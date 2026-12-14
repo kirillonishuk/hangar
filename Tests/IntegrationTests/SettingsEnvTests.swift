@@ -171,6 +171,17 @@ private func env(_ text: String) throws -> JSONValue? {
             == "notify = [\"/B/hangar\", \"event\", \"codex-notify\"]\n")
     }
 
+    // /A wrapped /B's wrapper; /B's app is gone, so /B counts as ours too: turning /A off still writes /B's line.
+    @Test func nestedWrapperOfAGoneCopyUnwraps() throws {
+        let ours: (String) -> Bool = { $0 == "/A/hangar" || $0 == "/B/hangar" }
+        let settings = #"{"statusLine": {"type": "command", "command": "/A/hangar statusline --then '/B/hangar statusline --then user'"}}"#
+        let off = try #require(try claudeApply(settings, cli: "/A/hangar", hooks: false, statusline: false, ours: ours))
+        #expect(off.contains(#""command": "/B/hangar statusline --then user""#))
+        let toml = "notify = [\"/A/hangar\", \"event\", \"codex-notify\", \"--then\", \"/B/hangar\", \"event\", \"codex-notify\", \"--then\", \"say\"]\n"
+        #expect(try codexApply(toml, cli: "/A/hangar", notify: false, ours: ours)
+            == "notify = [\"/B/hangar\", \"event\", \"codex-notify\", \"--then\", \"say\"]\n")
+    }
+
     @Test func projectWrappedLineOfAnotherCopySurvives() throws {
         let local = #"{"statusLine": {"type": "command", "command": "'/A/hangar' statusline --project-wrapped --then '/B/hangar statusline'"}}"#
         guard case .write(let moved)? = try projectStatuslineApply(shared: nil, local: local, cli: "/A2/hangar") else {

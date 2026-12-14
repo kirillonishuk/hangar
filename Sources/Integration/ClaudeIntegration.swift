@@ -332,11 +332,15 @@ func claudeApply(_ text: String?, cli: String, hooks: Bool, statusline: Bool, ou
 /// The user's part of a status line command in their settings: the `--then` of Hangar's wrapper (nil = all Hangar's).
 func userStatusline(_ command: String) -> String? { isHangarCommand(command) ? thenArgument(command) : command }
 
-/// The user's part as the copy `ours` accepts sees it (HD-170): its own wrapper gives back the `--then`, anything else
-/// (another Hangar copy's command included) is all the user's, so unwrapping /A around /B's line keeps /B's.
+/// The user's part as the copy `ours` accepts sees it (HD-170): its own wrappers are peeled down to the first command
+/// that is not (another Hangar copy's included), so the part is the same before and after any one unwrap.
 func userStatusline(_ command: String, ours: (String) -> Bool) -> String? {
-    guard let cli = hangarCLI(of: command), ours(cli) else { return command }
-    return thenArgument(command)
+    var c = command
+    while let cli = hangarCLI(of: c), ours(cli) {
+        guard let then = thenArgument(c) else { return nil }
+        c = then
+    }
+    return c
 }
 
 /// A hook handler Hangar owns: exactly `<hangar> event <kind>` (HD-096; a compound command stays the user's).

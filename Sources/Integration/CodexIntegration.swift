@@ -315,13 +315,14 @@ func codexApply(_ toml: String?, cli: String, notify: Bool, ours: (String) -> Bo
 }
 
 /// What of Codex's config Hangar does not own (HD-170): every line outside the root `notify` statement, and the user's
-/// notify argv (the `--then` of this copy's notify; another copy's notify is all the user's) with its comment.
+/// notify argv (this copy's wrappers peeled down to the first notify that is not, as for the status line) with its comment.
 /// shortcut: an empty user notify counts as none (Codex runs nothing).
 func foreignCodex(_ toml: String, ours: (String) -> Bool) throws(IntegrationError) -> (lines: [String], notify: [String], comment: String) {
     var lines = toml.components(separatedBy: "\n")
     guard let found = try scanNotify(toml, key: notifyKey).entry else { return (lines, [], "") }
     lines.removeSubrange(found.lines)
-    let user = isHangarNotify(found.values) && ours(found.values[0]) ? chained(found.values) : found.values
+    var user = found.values
+    while isHangarNotify(user), ours(user[0]) { user = chained(user) }
     return (lines, user, user.isEmpty ? "" : found.comment)
 }
 

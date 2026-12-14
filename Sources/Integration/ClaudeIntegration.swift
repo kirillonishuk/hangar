@@ -319,8 +319,7 @@ public func claudeApply(_ text: String?, cli: String, hooks: Bool, statusline: B
     default: break
     }
     guard root != original else { return nil }
-    try checkForeignKept(original, root, userStatusline: userStatusline)
-    return printJSON(.object(root))
+    return try printKeepingForeign(original, root, userStatusline: userStatusline)
 }
 
 /// The user's part of a status line command in their settings: the `--then` of Hangar's wrapper (nil = all Hangar's).
@@ -364,11 +363,15 @@ func foreignSettings(_ root: [JSONMember], userStatusline: (String) -> String?) 
 }
 
 /// The check before every write of a Claude settings file (HD-170): what Hangar does not own must stay exactly as it
-/// was, or the write is refused (`.foreignChanged`) and the file is left alone.
-func checkForeignKept(_ before: [JSONMember], _ after: [JSONMember],
-                      userStatusline: (String) -> String?) throws(IntegrationError) {
-    guard foreignSettings(before, userStatusline: userStatusline) == foreignSettings(after, userStatusline: userStatusline)
+/// was, or the write is refused (`.foreignChanged`) and the file is left alone. Returns the text to write.
+func printKeepingForeign(_ before: [JSONMember], _ after: [JSONMember],
+                         userStatusline: (String) -> String?) throws(IntegrationError) -> String {
+    let text = printJSON(.object(after))
+    // The bytes that will be written, read back: the guard covers the printer too, not only the edited tree.
+    guard case .object(let written)? = try? parseJSON(text),
+          foreignSettings(before, userStatusline: userStatusline) == foreignSettings(written, userStatusline: userStatusline)
     else { throw .foreignChanged }
+    return text
 }
 
 /// `claudeApply` on a file: backup next to it, atomic write that refuses if the file changed meanwhile.

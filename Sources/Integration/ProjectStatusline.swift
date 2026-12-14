@@ -103,8 +103,7 @@ public func projectStatuslineApply(shared: String?, local: String?, cli: String)
         }
     default: return nil
     }
-    try checkForeignKept(original, root, userStatusline: projectUserStatusline)
-    return .write(printJSON(.object(root)))
+    return .write(try printKeepingForeign(original, root, userStatusline: projectUserStatusline))
 }
 
 /// Takes back exactly what `projectStatuslineApply` did: an added key goes (with the file, if Hangar created it and
@@ -122,6 +121,6 @@ public func projectStatuslineRevert(local: String?) throws(IntegrationError) -> 
         sl["command"] = .string(then)
         root["statusLine"] = .object(sl)
     }
-    try checkForeignKept(original, root, userStatusline: projectUserStatusline)
-    return m == .created && root.isEmpty ? .remove : .write(printJSON(.object(root)))
+    let text = try printKeepingForeign(original, root, userStatusline: projectUserStatusline)
+    return m == .created && root.isEmpty ? .remove : .write(text)
 }

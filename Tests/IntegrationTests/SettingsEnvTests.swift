@@ -99,7 +99,7 @@ private func env(_ text: String) throws -> JSONValue? {
         let ours = localOwnership(cli: "/A/hangar", exists: { _ in true })
         let before = try rootObject(mixed)
         let on = try #require(try claudeApply(mixed, cli: "/A/hangar", hooks: true, statusline: true, ours: ours))
-        try checkForeignKept(before, rootObject(on), userStatusline: userStatusline)
+        _ = try printKeepingForeign(before, rootObject(on), userStatusline: userStatusline)
         #expect(on.contains("--then '~/sl.sh'") && on.contains("notify-send done"))
         let off = try #require(try claudeApply(on, cli: "/A/hangar", hooks: false, statusline: false, ours: ours))
         #expect(off == mixed)
@@ -112,7 +112,7 @@ private func env(_ text: String) throws -> JSONValue? {
         func refused(_ change: (inout [JSONMember]) -> Void) {
             var after = on
             change(&after)
-            #expect(throws: IntegrationError.foreignChanged) { try checkForeignKept(before, after, userStatusline: userStatusline) }
+            #expect(throws: IntegrationError.foreignChanged) { try printKeepingForeign(before, after, userStatusline: userStatusline) }
         }
         refused { $0["env"] = nil }
         refused { $0["model"] = .string("opus") }
@@ -148,12 +148,25 @@ private func env(_ text: String) throws -> JSONValue? {
                 var after = before
                 after["hooks"] = nil
                 after["env"] = nil
-                try checkForeignKept(before, after, userStatusline: userStatusline)
-                return printJSON(.object(after))
+                return try printKeepingForeign(before, after, userStatusline: userStatusline)
             }
         }
         #expect(try String(contentsOf: url, encoding: .utf8) == mixed)
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["settings.json"])  // no backup either
+    }
+
+    // A wrapped line that is itself another copy's Hangar command: undoing the wrap would leave no user part, so
+    // the real apply must refuse — this fails if the guard call goes from `claudeApply` / `codexApply`.
+    @Test func applyRefusesWhenUndoWouldLoseTheUserPart() throws {
+        let ours = localOwnership(cli: "/A/hangar", exists: { _ in true })
+        let settings = #"{"statusLine": {"type": "command", "command": "'/A/hangar' statusline --then '/B/hangar statusline'"}}"#
+        #expect(throws: IntegrationError.foreignChanged) {
+            try claudeApply(settings, cli: "/A/hangar", hooks: false, statusline: false, ours: ours)
+        }
+        let toml = "notify = [\"/A/hangar\", \"event\", \"codex-notify\", \"--then\", \"/B/hangar\", \"event\", \"codex-notify\"]\n"
+        #expect(throws: IntegrationError.foreignChanged) {
+            try codexApply(toml, cli: "/A/hangar", notify: false, ours: ours)
+        }
     }
 
     @Test func codexGuardKeepsOtherKeys() throws {

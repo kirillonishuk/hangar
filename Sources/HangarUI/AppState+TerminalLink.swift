@@ -23,7 +23,7 @@ extension AppState {
     }
 
     /// ⌘-click on a link in a terminal (HD-171): a file or folder of the selected local chat is shown in Files and a file
-    /// opens as a Files click would; web links and other files go to the system; a missing path does nothing.
+    /// opens as a Files click would; web links go to the system, other files are only selected in Finder; a missing path does nothing.
     func openTerminalLink(_ text: String, leafId: UUID) {
         let task = selectedTask.flatMap { t in location(ofLeaf: leafId)?.task == t.id ? t : nil }
         // A remote chat's paths are on its server: only web links make sense locally.
@@ -38,12 +38,17 @@ extension AppState {
             // One Files click: the reused preview tab.
             if !isDir { openInEditor(path: root + "/" + relative, line: line, column: column, preview: true) }
         case .system(let url): NSWorkspace.shared.open(url)
+        case .reveal(let url): NSWorkspace.shared.activateFileViewerSelecting([url])
         case .none: break
         }
     }
 }
 
-/// Terminals without a chat (the server check's install terminal): only web links and absolute paths, by the system.
+/// Terminals without a chat (the server check's install terminal): web links by the system, absolute paths in Finder.
 @MainActor func openTerminalLinkInSystem(_ text: String) {
-    if case .system(let url) = terminalLinkTarget(text, cwd: nil, root: nil) { NSWorkspace.shared.open(url) }
+    switch terminalLinkTarget(text, cwd: nil, root: nil) {
+    case .system(let url): NSWorkspace.shared.open(url)
+    case .reveal(let url): NSWorkspace.shared.activateFileViewerSelecting([url])
+    case .tree, .none: break
+    }
 }

@@ -4,13 +4,16 @@ import Foundation
 public enum TerminalLinkTarget: Equatable, Sendable {
     /// An existing file or folder inside the session's root: shown in the inspector's tree. `relative` is from the root.
     case tree(relative: String, isDir: Bool, line: Int?, column: Int?)
-    /// A web link or an existing file outside the root: opened by the system.
+    /// An http(s) or mailto link: opened by the system.
     case system(URL)
+    /// An existing file or folder outside the root: only selected in Finder, never opened (an `.app` or `.command`
+    /// printed by the program must not launch on a click).
+    case reveal(URL)
     /// A path that does not exist (or an unparsable link): nothing happens.
     case none
 }
 
-/// `text` is untrusted terminal output. A path may be `file://`-prefixed, `~`-based, relative to `cwd`, and end in
+/// `text` is untrusted terminal output: nothing it names is ever launched, only shown. A path may be `file://`-prefixed, `~`-based, relative to `cwd`, and end in
 /// `:line[:column]`; `root` is the session's folder (nil — no tree, files go to the system).
 public func terminalLinkTarget(_ text: String, cwd: String?, root: String?, home: String = NSHomeDirectory(),
                                fileManager: FileManager = .default) -> TerminalLinkTarget {
@@ -25,9 +28,7 @@ public func terminalLinkTarget(_ text: String, cwd: String?, root: String?, home
     if let scheme = s.firstMatch(of: /^([A-Za-z][A-Za-z0-9+.\-]*):/)?.1.lowercased(), line == nil || scheme == "file" {
         guard scheme == "file" else {
             // A web link keeps its port etc.: the original text, not the one with a `:N` suffix cut off.
-            let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            let url = URL(string: raw) ?? raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap { URL(string: $0) }
-            return url.map { .system($0) } ?? .none
+            return webLink(text.trimmingCharacters(in: .whitespacesAndNewlines), scheme: scheme)
         }
         guard let path = URL(string: s)?.path ?? s.replacing(/^[A-Za-z]+:(\/\/[^\/]*)?/, with: "").removingPercentEncoding,
               !path.isEmpty else { return .none }
@@ -35,7 +36,7 @@ public func terminalLinkTarget(_ text: String, cwd: String?, root: String?, home
     } else if line != nil, s.firstMatch(of: /^[A-Za-z][A-Za-z0-9+.\-]*:\/\//) != nil {
         // `http://host:8080`: the "line" was a port.
         let raw = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return URL(string: raw).map { .system($0) } ?? .none
+        return webLink(raw, scheme: raw.prefix { $0 != ":" }.lowercased())
     }
     if s == "~" { s = home } else if s.hasPrefix("~/") { s = home + s.dropFirst(1) }
     if !s.hasPrefix("/") {
@@ -49,7 +50,14 @@ public func terminalLinkTarget(_ text: String, cwd: String?, root: String?, home
     if let root, let relative = relativePath(path, in: root) {
         return .tree(relative: relative, isDir: isDir.boolValue, line: line, column: column)
     }
-    return .system(URL(fileURLWithPath: path))
+    return .reveal(URL(fileURLWithPath: path))
+}
+
+/// Only schemes that open a browser or a mail draft: other handlers (app schemes, `smb`, `vnc`…) are untrusted output's reach.
+private func webLink(_ raw: String, scheme: String) -> TerminalLinkTarget {
+    guard ["http", "https", "mailto"].contains(scheme) else { return .none }
+    let url = URL(string: raw) ?? raw.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed).flatMap { URL(string: $0) }
+    return url.map { .system($0) } ?? .none
 }
 
 /// `path` from `root` when strictly inside it (the root itself is not), also through symlinks (`/tmp` → `/private/tmp`).

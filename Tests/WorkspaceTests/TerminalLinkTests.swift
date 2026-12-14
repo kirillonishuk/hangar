@@ -46,17 +46,35 @@ import Testing
         #expect(target(url + ":3", f) == .tree(relative: "Sources/a b.swift", isDir: false, line: 3, column: nil))
     }
 
-    @Test func tildeAndOutsideRootGoToTheSystem() throws {
+    @Test func tildeAndOutsideRootAreOnlyRevealed() throws {
         let f = try fixture()
         defer { try? FileManager.default.removeItem(atPath: f.base) }
-        #expect(target("~/notes.md", f) == .system(URL(fileURLWithPath: f.base + "/home/notes.md")))
-        #expect(target("../outside/x.txt:4", f) == .system(URL(fileURLWithPath: f.base + "/outside/x.txt")))
+        #expect(target("~/notes.md", f) == .reveal(URL(fileURLWithPath: f.base + "/home/notes.md")))
+        #expect(target("../outside/x.txt:4", f) == .reveal(URL(fileURLWithPath: f.base + "/outside/x.txt")))
         // The root itself is not a tree row; a sibling whose name starts with the root's is outside.
-        #expect(target(f.root, f) == .system(URL(fileURLWithPath: f.root)))
+        #expect(target(f.root, f) == .reveal(URL(fileURLWithPath: f.root)))
         try FileManager.default.createDirectory(atPath: f.root + "-copy", withIntermediateDirectories: true)
-        #expect(target(f.root + "-copy", f) == .system(URL(fileURLWithPath: f.root + "-copy")))
+        #expect(target(f.root + "-copy", f) == .reveal(URL(fileURLWithPath: f.root + "-copy")))
         // Without a session root every existing file is the system's.
-        #expect(terminalLinkTarget(f.root + "/docs", cwd: nil, root: nil) == .system(URL(fileURLWithPath: f.root + "/docs")))
+        #expect(terminalLinkTarget(f.root + "/docs", cwd: nil, root: nil) == .reveal(URL(fileURLWithPath: f.root + "/docs")))
+    }
+
+    /// Untrusted output must not launch anything: an app, a `.command` or an executable outside the chat is only revealed.
+    @Test func outsideExecutablesAreRevealedNotOpened() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(atPath: f.base) }
+        let fm = FileManager.default
+        let app = f.base + "/outside/Evil.app", command = f.base + "/outside/run.command", tool = f.base + "/outside/tool"
+        try fm.createDirectory(atPath: app + "/Contents/MacOS", withIntermediateDirectories: true)
+        for file in [command, tool] {
+            try Data("#!/bin/sh\n".utf8).write(to: URL(fileURLWithPath: file))
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file)
+        }
+        #expect(target(app, f) == .reveal(URL(fileURLWithPath: app)))
+        #expect(target("../outside/run.command", f) == .reveal(URL(fileURLWithPath: command)))
+        #expect(target(tool + ":1", f) == .reveal(URL(fileURLWithPath: tool)))
+        #expect(target(URL(fileURLWithPath: command).absoluteString, f) == .reveal(URL(fileURLWithPath: command)))
+        #expect(target(URL(fileURLWithPath: app).absoluteString, f) == .reveal(URL(fileURLWithPath: app)))
     }
 
     @Test func missingPathsDoNothing() throws {
@@ -72,5 +90,8 @@ import Testing
         #expect(terminalLinkTarget("https://example.com/a?b=1", cwd: nil, root: nil) == .system(URL(string: "https://example.com/a?b=1")!))
         #expect(terminalLinkTarget("http://localhost:8080", cwd: nil, root: nil) == .system(URL(string: "http://localhost:8080")!))
         #expect(terminalLinkTarget("mailto:someone@example.com", cwd: nil, root: nil) == .system(URL(string: "mailto:someone@example.com")!))
+        // Other handlers (app schemes, network mounts) are not untrusted output's to call.
+        #expect(terminalLinkTarget("x-apple.systempreferences:com.apple.preference.security", cwd: nil, root: nil) == .none)
+        #expect(terminalLinkTarget("smb://server/share", cwd: nil, root: nil) == .none)
     }
 }

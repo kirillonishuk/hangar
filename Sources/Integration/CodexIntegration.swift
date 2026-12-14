@@ -294,27 +294,34 @@ public func codexUninstall(_ toml: String) throws(IntegrationError) -> String {
 /// Hangar's own with an older path `ours` accepts moves to `cli`); not wanted → Hangar's own is taken out (the wrapped
 /// one restored). Another Hangar copy's notify is left alone (`.otherCopy`). nil = nothing to write.
 public func codexApply(_ toml: String?, cli: String, notify: Bool, ours: (String) -> Bool) throws(IntegrationError) -> String? {
+    try codexApply(toml, cli: cli, notify: notify, ours: ours, install: codexInstall)
+}
+
+// `install` is a test seam: no real input makes the edit touch a foreign line, so a test breaks it to reach the guard.
+func codexApply(_ toml: String?, cli: String, notify: Bool, ours: (String) -> Bool,
+                install: (String?, String) throws(IntegrationError) -> String) throws(IntegrationError) -> String? {
     let entry = try scanNotify(toml ?? "", key: notifyKey).entry
     let updated: String?
     if let found = entry, isHangarNotify(found.values) {
         guard ours(found.values[0]) else { throw .otherCopy }
-        if notify { updated = found.values[0] == cli ? nil : try codexInstall(toml, cli: cli) }
+        if notify { updated = found.values[0] == cli ? nil : try install(toml, cli) }
         else { updated = try codexUninstall(toml ?? "") }
     } else {
-        updated = notify ? try codexInstall(toml, cli: cli) : nil
+        updated = notify ? try install(toml, cli) : nil
     }
     guard let updated else { return nil }
-    guard try foreignCodex(toml ?? "") == foreignCodex(updated) else { throw .foreignChanged }
+    guard try foreignCodex(toml ?? "", ours: ours) == foreignCodex(updated, ours: ours) else { throw .foreignChanged }
     return updated
 }
 
 /// What of Codex's config Hangar does not own (HD-170): every line outside the root `notify` statement, and the user's
-/// notify argv (Hangar's `--then`) with its comment. shortcut: an empty user notify counts as none (Codex runs nothing).
-func foreignCodex(_ toml: String) throws(IntegrationError) -> (lines: [String], notify: [String], comment: String) {
+/// notify argv (the `--then` of this copy's notify; another copy's notify is all the user's) with its comment.
+/// shortcut: an empty user notify counts as none (Codex runs nothing).
+func foreignCodex(_ toml: String, ours: (String) -> Bool) throws(IntegrationError) -> (lines: [String], notify: [String], comment: String) {
     var lines = toml.components(separatedBy: "\n")
     guard let found = try scanNotify(toml, key: notifyKey).entry else { return (lines, [], "") }
     lines.removeSubrange(found.lines)
-    let user = isHangarNotify(found.values) ? chained(found.values) : found.values
+    let user = isHangarNotify(found.values) && ours(found.values[0]) ? chained(found.values) : found.values
     return (lines, user, user.isEmpty ? "" : found.comment)
 }
 

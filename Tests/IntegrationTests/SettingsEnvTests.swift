@@ -99,7 +99,7 @@ private func env(_ text: String) throws -> JSONValue? {
         let ours = localOwnership(cli: "/A/hangar", exists: { _ in true })
         let before = try rootObject(mixed)
         let on = try #require(try claudeApply(mixed, cli: "/A/hangar", hooks: true, statusline: true, ours: ours))
-        _ = try printKeepingForeign(before, rootObject(on), userStatusline: userStatusline)
+        _ = try printKeepingForeign(before, rootObject(on)) { userStatusline($0, ours: ours) }
         #expect(on.contains("--then '~/sl.sh'") && on.contains("notify-send done"))
         let off = try #require(try claudeApply(on, cli: "/A/hangar", hooks: false, statusline: false, ours: ours))
         #expect(off == mixed)
@@ -112,7 +112,7 @@ private func env(_ text: String) throws -> JSONValue? {
         func refused(_ change: (inout [JSONMember]) -> Void) {
             var after = on
             change(&after)
-            #expect(throws: IntegrationError.foreignChanged) { try printKeepingForeign(before, after, userStatusline: userStatusline) }
+            #expect(throws: IntegrationError.foreignChanged) { try printKeepingForeign(before, after) { userStatusline($0, ours: ours) } }
         }
         refused { $0["env"] = nil }
         refused { $0["model"] = .string("opus") }
@@ -148,24 +148,53 @@ private func env(_ text: String) throws -> JSONValue? {
                 var after = before
                 after["hooks"] = nil
                 after["env"] = nil
-                return try printKeepingForeign(before, after, userStatusline: userStatusline)
+                return try printKeepingForeign(before, after) { userStatusline($0, ours: { $0 == "/A/hangar" }) }
             }
         }
         #expect(try String(contentsOf: url, encoding: .utf8) == mixed)
         #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["settings.json"])  // no backup either
     }
 
-    // A wrapped line that is itself another copy's Hangar command: undoing the wrap would leave no user part, so
-    // the real apply must refuse — this fails if the guard call goes from `claudeApply` / `codexApply`.
-    @Test func applyRefusesWhenUndoWouldLoseTheUserPart() throws {
-        let ours = localOwnership(cli: "/A/hangar", exists: { _ in true })
+    // A release copy at /A wrapped a dev copy's line at /B: /B's command is the user's part, kept both ways.
+    @Test func anotherCopysWrappedLineSurvivesApplyAndUndo() throws {
+        let ours: (String) -> Bool = { $0 == "/A/hangar" || $0 == "/A2/hangar" }  // /A2: the same app, moved
         let settings = #"{"statusLine": {"type": "command", "command": "'/A/hangar' statusline --then '/B/hangar statusline'"}}"#
-        #expect(throws: IntegrationError.foreignChanged) {
-            try claudeApply(settings, cli: "/A/hangar", hooks: false, statusline: false, ours: ours)
-        }
+        let on = try #require(try claudeApply(settings, cli: "/A2/hangar", hooks: true, statusline: true, ours: ours))
+        #expect(on.contains(#""command": "/A2/hangar statusline --then '/B/hangar statusline'""#) && on.contains("event stop"))
+        let off = try #require(try claudeApply(settings, cli: "/A/hangar", hooks: false, statusline: false, ours: ours))
+        #expect(off.contains(#""command": "/B/hangar statusline""#))
+
         let toml = "notify = [\"/A/hangar\", \"event\", \"codex-notify\", \"--then\", \"/B/hangar\", \"event\", \"codex-notify\"]\n"
+        #expect(try codexApply(toml, cli: "/A2/hangar", notify: true, ours: ours)
+            == toml.replacingOccurrences(of: "\"/A/hangar\"", with: "\"/A2/hangar\""))
+        #expect(try codexApply(toml, cli: "/A/hangar", notify: false, ours: ours)
+            == "notify = [\"/B/hangar\", \"event\", \"codex-notify\"]\n")
+    }
+
+    @Test func projectWrappedLineOfAnotherCopySurvives() throws {
+        let local = #"{"statusLine": {"type": "command", "command": "'/A/hangar' statusline --project-wrapped --then '/B/hangar statusline'"}}"#
+        guard case .write(let moved)? = try projectStatuslineApply(shared: nil, local: local, cli: "/A2/hangar") else {
+            Issue.record("no write"); return
+        }
+        #expect(moved.contains(#"/A2/hangar statusline --project-wrapped --then '/B/hangar statusline'"#))
+        guard case .write(let off)? = try projectStatuslineRevert(local: local) else { Issue.record("no revert"); return }
+        #expect(off.contains(#""command": "/B/hangar statusline""#))
+        #expect(try projectStatuslineApply(shared: nil, local: #"{"statusLine": {"command": "/B/hangar statusline"}}"#,
+                                           cli: "/A/hangar") == nil)  // another copy's bare line is left alone
+    }
+
+    // The real apply functions must call the guard: these fail if the call goes from `claudeApply` / `codexApply`.
+    @Test func applyCallsTheGuard() throws {
+        let ours = localOwnership(cli: "/A/hangar", exists: { _ in true })
+        let settings = #"{"env": {"HTTPS_PROXY": "http://p:1"}}"#
         #expect(throws: IntegrationError.foreignChanged) {
-            try codexApply(toml, cli: "/A/hangar", notify: false, ours: ours)
+            try claudeApply(settings, cli: "/A/hangar", hooks: true, statusline: false, ours: ours) { $0["env"] = nil }  // a broken edit
+        }
+        let toml = "notify = [\"say\"]\n\n[profiles.x]\nmodel = \"o4\"\n"
+        #expect(throws: IntegrationError.foreignChanged) {
+            try codexApply(toml, cli: "/A/hangar", notify: true, ours: ours) { text, cli throws(IntegrationError) in
+                try codexInstall(text, cli: cli).replacingOccurrences(of: "model = \"o4\"", with: "")  // a broken edit
+            }
         }
     }
 
@@ -173,10 +202,10 @@ private func env(_ text: String) throws -> JSONValue? {
         let toml = "model = \"o3\"\nnotify = [\"say\", \"hi\"] # mine\n\n[profiles.x]\nmodel = \"o4\"\n"
         let ours = localOwnership(cli: "/A/hangar", exists: { _ in true })
         let on = try #require(try codexApply(toml, cli: "/A/hangar", notify: true, ours: ours))
-        #expect(try foreignCodex(toml) == foreignCodex(on))
+        #expect(try foreignCodex(toml, ours: ours) == foreignCodex(on, ours: ours))
         #expect(try codexApply(on, cli: "/A/hangar", notify: false, ours: ours) == toml)
-        #expect(try foreignCodex(toml) != foreignCodex(on.replacingOccurrences(of: "\"o4\"", with: "\"o5\"")))
-        #expect(try foreignCodex(toml) != foreignCodex(on.replacingOccurrences(of: "\"hi\"", with: "\"bye\"")))
-        #expect(try foreignCodex(toml) != foreignCodex(on.replacingOccurrences(of: " # mine", with: "")))
+        #expect(try foreignCodex(toml, ours: ours) != foreignCodex(on.replacingOccurrences(of: "\"o4\"", with: "\"o5\""), ours: ours))
+        #expect(try foreignCodex(toml, ours: ours) != foreignCodex(on.replacingOccurrences(of: "\"hi\"", with: "\"bye\""), ours: ours))
+        #expect(try foreignCodex(toml, ours: ours) != foreignCodex(on.replacingOccurrences(of: " # mine", with: ""), ours: ours))
     }
 }

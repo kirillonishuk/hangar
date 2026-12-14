@@ -217,6 +217,12 @@ private func hangarCLI(of c: String) -> String? {
 /// (a CLI `ours` refuses) leaves the whole file alone (`.otherCopy`). nil = nothing to write.
 public func claudeApply(_ text: String?, cli: String, hooks: Bool, statusline: Bool,
                         ours: (String) -> Bool) throws(IntegrationError) -> String? {
+    try claudeApply(text, cli: cli, hooks: hooks, statusline: statusline, ours: ours, broken: { _ in })
+}
+
+// `broken` is a test seam: no real input makes the edit touch a foreign key, so a test breaks it to reach the guard.
+func claudeApply(_ text: String?, cli: String, hooks: Bool, statusline: Bool, ours: (String) -> Bool,
+                 broken: (inout [JSONMember]) -> Void) throws(IntegrationError) -> String? {
     let original = try rootObject(text)
     var root = original
     var events: [JSONMember] = []
@@ -318,12 +324,20 @@ public func claudeApply(_ text: String?, cli: String, hooks: Bool, statusline: B
         root["statusLine"] = .object(sl)
     default: break
     }
+    broken(&root)
     guard root != original else { return nil }
-    return try printKeepingForeign(original, root, userStatusline: userStatusline)
+    return try printKeepingForeign(original, root) { userStatusline($0, ours: ours) }
 }
 
 /// The user's part of a status line command in their settings: the `--then` of Hangar's wrapper (nil = all Hangar's).
 func userStatusline(_ command: String) -> String? { isHangarCommand(command) ? thenArgument(command) : command }
+
+/// The user's part as the copy `ours` accepts sees it (HD-170): its own wrapper gives back the `--then`, anything else
+/// (another Hangar copy's command included) is all the user's, so unwrapping /A around /B's line keeps /B's.
+func userStatusline(_ command: String, ours: (String) -> Bool) -> String? {
+    guard let cli = hangarCLI(of: command), ours(cli) else { return command }
+    return thenArgument(command)
+}
 
 /// A hook handler Hangar owns: exactly `<hangar> event <kind>` (HD-096; a compound command stays the user's).
 private func isHangarHandler(_ handler: JSONValue) -> Bool {

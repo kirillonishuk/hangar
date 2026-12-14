@@ -103,6 +103,14 @@ public func writeUserFile(_ url: URL, text: String, expected: String?, now: Date
     return backup
 }
 
+/// An agent's settings file brought to `apply(original)`: nothing is written when it returns nil or throws (a refused
+/// change, HD-170); otherwise the checked write above. nil = nothing written.
+func applyUserFile(_ url: URL, now: Date, _ apply: (String?) throws -> String?) throws -> FileWrite? {
+    let original = try readUserFile(url)
+    guard let updated = try apply(original) else { return nil }
+    return FileWrite(backup: try writeUserFile(url, text: updated, expected: original, now: now))
+}
+
 /// Removes a user's file that is still exactly `expected` (and writable), after a backup in `backupDir`.
 public func removeUserFile(_ url: URL, expected: String, now: Date, backupDir: URL) throws -> URL {
     let target = try resolveLinks(url)

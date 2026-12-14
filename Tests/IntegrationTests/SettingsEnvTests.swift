@@ -63,4 +63,107 @@ private func env(_ text: String) throws -> JSONValue? {
         guard case .write(let off)? = try projectStatuslineRevert(local: on) else { Issue.record("no revert"); return }
         #expect(off == withEnv)
     }
+
+    // HD-170: the check before every write — what Hangar does not own stays exactly as it was.
+    private let mixed = #"""
+    {
+      "env": {
+        "HTTPS_PROXY": "http://p:1"
+      },
+      "hooks": {
+        "Stop": [
+          {
+            "hooks": [
+              {
+                "type": "command",
+                "command": "notify-send done"
+              },
+              {
+                "type": "command",
+                "command": "'/A/hangar' event stop && say hi"
+              }
+            ]
+          }
+        ]
+      },
+      "statusLine": {
+        "type": "command",
+        "command": "~/sl.sh",
+        "padding": 1
+      }
+    }
+
+    """#
+
+    @Test func guardPassesOnApplyAndUndo() throws {
+        let ours = localOwnership(cli: "/A/hangar", exists: { _ in true })
+        let before = try rootObject(mixed)
+        let on = try #require(try claudeApply(mixed, cli: "/A/hangar", hooks: true, statusline: true, ours: ours))
+        try checkForeignKept(before, rootObject(on), userStatusline: userStatusline)
+        #expect(on.contains("--then '~/sl.sh'") && on.contains("notify-send done"))
+        let off = try #require(try claudeApply(on, cli: "/A/hangar", hooks: false, statusline: false, ours: ours))
+        #expect(off == mixed)
+    }
+
+    @Test func guardRefusesForeignChanges() throws {
+        let ours = localOwnership(cli: "/A/hangar", exists: { _ in true })
+        let before = try rootObject(mixed)
+        let on = try rootObject(try #require(try claudeApply(mixed, cli: "/A/hangar", hooks: true, statusline: true, ours: ours)))
+        func refused(_ change: (inout [JSONMember]) -> Void) {
+            var after = on
+            change(&after)
+            #expect(throws: IntegrationError.foreignChanged) { try checkForeignKept(before, after, userStatusline: userStatusline) }
+        }
+        refused { $0["env"] = nil }
+        refused { $0["model"] = .string("opus") }
+        refused { root in  // the user's `notify-send` handler goes, Hangar's stay
+            guard case .object(var events)? = root["hooks"], case .array(var groups)? = events["Stop"],
+                  case .object(var g) = groups[0], case .array(var handlers)? = g["hooks"] else { return }
+            handlers.removeFirst()
+            g["hooks"] = .array(handlers); groups[0] = .object(g); events["Stop"] = .array(groups); root["hooks"] = .object(events)
+        }
+        refused { root in  // the compound command is the user's (HD-096)
+            guard case .object(var events)? = root["hooks"], case .array(var groups)? = events["Stop"],
+                  case .object(var g) = groups[0], case .array(var handlers)? = g["hooks"] else { return }
+            handlers.remove(at: 1)
+            g["hooks"] = .array(handlers); groups[0] = .object(g); events["Stop"] = .array(groups); root["hooks"] = .object(events)
+        }
+        refused { $0["statusLine"] = nil }  // the wrapped user line would be lost
+        refused { root in
+            guard case .object(var sl)? = root["statusLine"] else { return }
+            sl["padding"] = nil
+            root["statusLine"] = .object(sl)
+        }
+    }
+
+    @Test func refusedChangeLeavesTheFileUntouched() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("guard-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let url = dir.appendingPathComponent("settings.json")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try mixed.write(to: url, atomically: true, encoding: .utf8)
+        #expect(throws: IntegrationError.foreignChanged) {
+            _ = try applyUserFile(url, now: Date()) { text in  // a broken writer: Hangar's change plus a dropped `env`
+                let before = try rootObject(text)
+                var after = before
+                after["hooks"] = nil
+                after["env"] = nil
+                try checkForeignKept(before, after, userStatusline: userStatusline)
+                return printJSON(.object(after))
+            }
+        }
+        #expect(try String(contentsOf: url, encoding: .utf8) == mixed)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["settings.json"])  // no backup either
+    }
+
+    @Test func codexGuardKeepsOtherKeys() throws {
+        let toml = "model = \"o3\"\nnotify = [\"say\", \"hi\"] # mine\n\n[profiles.x]\nmodel = \"o4\"\n"
+        let ours = localOwnership(cli: "/A/hangar", exists: { _ in true })
+        let on = try #require(try codexApply(toml, cli: "/A/hangar", notify: true, ours: ours))
+        #expect(try foreignCodex(toml) == foreignCodex(on))
+        #expect(try codexApply(on, cli: "/A/hangar", notify: false, ours: ours) == toml)
+        #expect(try foreignCodex(toml) != foreignCodex(on.replacingOccurrences(of: "\"o4\"", with: "\"o5\"")))
+        #expect(try foreignCodex(toml) != foreignCodex(on.replacingOccurrences(of: "\"hi\"", with: "\"bye\"")))
+        #expect(try foreignCodex(toml) != foreignCodex(on.replacingOccurrences(of: " # mine", with: "")))
+    }
 }

@@ -254,6 +254,7 @@ import Workspace
             self?.app.signal(.focused, leaf: leaf.id)
         }
         view.onBell = { [weak self] in self?.app.signal(.bell, leaf: leaf.id) }
+        view.onOpenURL = { [weak self] text in self?.app.openTerminalLink(text, leafId: leaf.id) }
         view.onNotification = { [weak self] in self?.app.signal(.desktopNotification(text: $0), leaf: leaf.id) }
         view.onRelaunch = { [weak self] keepsStatus in
             if !keepsStatus { self?.app.signal(.relaunched, leaf: leaf.id) }

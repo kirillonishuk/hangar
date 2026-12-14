@@ -37,6 +37,8 @@ public struct ClipboardPromptText: Sendable {
     public var onPaste: (() -> Bool)?
     /// Ghostty's scrollback search (HD-159): the host shows a find bar and drives it with `search` / `navigateSearch` / `endSearch`.
     public var onSearch: ((SearchEvent) -> Void)?
+    /// ⌘-click on a link: the matched text as printed (a URL or a bare path, maybe `:line`), untrusted; the host resolves it.
+    public var onOpenURL: ((String) -> Void)?
     /// Something was typed, pasted or sent into this surface (a password, a command): a new surface per launch.
     public internal(set) var hadInput = false
 
@@ -286,9 +288,8 @@ public struct ClipboardPromptText: Sendable {
             cellSize = convertFromBacking(NSSize(width: Double(w), height: Double(h)))
         case .search(let e): onSearch?(e)
         case .openURL(let s):
-            guard let url = URL(string: s) ?? URL(string: s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")
-            else { return false }
-            NSWorkspace.shared.open(url)
+            guard let onOpenURL else { return false }
+            onOpenURL(s)
         }
         return true
     }

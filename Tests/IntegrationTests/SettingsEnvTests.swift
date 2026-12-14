@@ -108,7 +108,7 @@ private func env(_ text: String) throws -> JSONValue? {
     @Test func guardRefusesForeignChanges() throws {
         let ours = localOwnership(cli: "/A/hangar", exists: { _ in true })
         let before = try rootObject(mixed)
-        let on = try rootObject(try #require(try claudeApply(mixed, cli: "/A/hangar", hooks: true, statusline: true, ours: ours)))
+        let on = try rootObject(try claudeApply(mixed, cli: "/A/hangar", hooks: true, statusline: true, ours: ours))
         func refused(_ change: (inout [JSONMember]) -> Void) {
             var after = on
             change(&after)

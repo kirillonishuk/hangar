@@ -57,7 +57,7 @@ import Workspace
             app.syncSubagentPanel(windowVisible: windowVisible())
         }
         let task = app.selectedTask
-        let want = task.flatMap { t in app.inspectorRoot(of: t).map { (t.id, $0) } }
+        let want = task.flatMap { t in self.app.inspectorRoot(of: t).map { (t.id, $0) } }
         // The shown diff tab is the inspector's data too: it keeps loading (and refreshing) with the inspector hidden.
         guard shouldWatch(inspectorVisible: app.inspectorShown || app.activeDiff != nil, windowVisible: windowVisible(), hasTask: want != nil),
               let task, let (id, root) = want else {

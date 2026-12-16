@@ -68,10 +68,12 @@ cd "$cwd" 2>/dev/null || { echo "hangar: no such folder: $cwd" >&2; exit 254; }
 """#
 
 /// Attach first: `attach -d` to a live session (detaching any other client, so a lingering old connection never
-/// reads the code). Only when that fails is the session gone, and then an exit file is final: the agent ended (maybe
-/// while no client was attached) — report it, start nothing; an empty or garbled file is "exit status lost" (254),
-/// never success. Else `new-session` (`-A -D` for a racing second client). A check-then-act (`has-session`, `rm`,
-/// `new-session`) could lose a code written in between and start the agent again.
+/// reads the code). `has-session` guards it: `attach` starts a server when none runs, that empty server exits at once,
+/// and a `new-session` that reaches it on its way out is lost (HD-172). Only when either fails is the session gone, and
+/// then an exit file is final: the agent ended (maybe while no client was attached) — report it, start nothing; an
+/// empty or garbled file is "exit status lost" (254), never success. Else `new-session` (`-A -D` for a racing second
+/// client). A check-then-act (`has-session`, `rm`, `new-session`) could lose a code written in between and start the
+/// agent again.
 /// tmux gets the pane command as argv (no shell parses it). No `-c`: tmux format-expands it (`#`, `;`), the pane
 /// starts in the client's folder from the `cd` above. `set-option -t "=$s:"`: the trailing `:` makes it a session
 /// target (a bare `=$s` is read as a pane and fails).
@@ -79,7 +81,7 @@ cd "$cwd" 2>/dev/null || { echo "hangar: no such folder: $cwd" >&2; exit 254; }
 // shortcut: a client detached by `-d` in the same instant the agent exits may still read the code; harmless for one view per leaf
 let remoteTmuxScript = remoteScriptPrologue + #"""
 code() { c=$(cat "$f" 2>/dev/null); rm -f "$f"; case $c in ''|*[!0-9]*) c=254 ;; esac; exit "$c"; }
-if tmux -L hangar attach -d -t "=$s" 2>/dev/null; then
+if tmux -L hangar has-session -t "=$s" 2>/dev/null && tmux -L hangar attach -d -t "=$s" 2>/dev/null; then
   if [ -f "$f" ]; then code; fi
   exit 255
 fi

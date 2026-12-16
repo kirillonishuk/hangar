@@ -309,7 +309,7 @@ import TestSupport
         #expect(try await second.value == 7)
     } }
 
-    /// Attach first, so a live session is never replaced: `attach -d` to a live session; only when that fails
+    /// Attach first, so a live session is never replaced: `attach -d` to a live session; only when there is none
     /// (the session is gone, any exit file is final) the file, then `new-session`. The status line is off.
     @Test(.enabled(if: tmuxPath != nil)) func attachComesFirst() async throws { try await Fixture.with { f in
         // A tmux on PATH that logs each subcommand (`tmux -L hangar <cmd> …`) and runs the real one.
@@ -325,14 +325,15 @@ import TestSupport
         let cmd = command(f, leaf: leaf, agent: "while [ ! -f \(shellQuote(go)) ]; do sleep 0.05; done; exit 4")
         let first = Task { try await f.run(cmd) }
         #expect(await waitUntil(polls: 1200, every: .milliseconds(50)) { await f.clients().count == 1 })
-        #expect(launches() == ["attach", "new-session"])
+        // No `attach` without a session: it would start a server that exits under `new-session` (HD-172).
+        #expect(launches() == ["has-session", "new-session"])
         #expect(try await f.tmux(["show-options", "-t", "=" + name + ":", "status"]).stdout == "status off\n")
 
         // A live session: the next client only attaches (the old one is detached).
         let second = Task { try await f.run(cmd) }
         #expect(try await first.value == 255)
         #expect(await waitUntil(polls: 1200, every: .milliseconds(50)) { await f.clients().count == 1 })
-        #expect(launches() == ["attach", "new-session", "attach"])
+        #expect(launches() == ["has-session", "new-session", "has-session", "attach"])
         try "".write(toFile: go, atomically: true, encoding: .utf8)
         #expect(try await second.value == 4)
     } }

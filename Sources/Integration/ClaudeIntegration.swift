@@ -217,6 +217,12 @@ private func hangarCLI(of c: String) -> String? {
 /// (a CLI `ours` refuses) leaves the whole file alone (`.otherCopy`). nil = nothing to write.
 public func claudeApply(_ text: String?, cli: String, hooks: Bool, statusline: Bool,
                         ours: (String) -> Bool) throws(IntegrationError) -> String? {
+    try claudeApply(text, cli: cli, hooks: hooks, statusline: statusline, ours: ours, broken: { _ in })
+}
+
+// `broken` is a test seam: no real input makes the edit touch a foreign key, so a test breaks it to reach the guard.
+func claudeApply(_ text: String?, cli: String, hooks: Bool, statusline: Bool, ours: (String) -> Bool,
+                 broken: (inout [JSONMember]) -> Void) throws(IntegrationError) -> String? {
     let original = try rootObject(text)
     var root = original
     var events: [JSONMember] = []
@@ -318,15 +324,78 @@ public func claudeApply(_ text: String?, cli: String, hooks: Bool, statusline: B
         root["statusLine"] = .object(sl)
     default: break
     }
-    return root == original ? nil : printJSON(.object(root))
+    broken(&root)
+    guard root != original else { return nil }
+    return try printKeepingForeign(original, root) { userStatusline($0, ours: ours) }
+}
+
+/// The user's part of a status line command in their settings: the `--then` of Hangar's wrapper (nil = all Hangar's).
+func userStatusline(_ command: String) -> String? { isHangarCommand(command) ? thenArgument(command) : command }
+
+/// The user's part as the copy `ours` accepts sees it (HD-170): its own wrappers are peeled down to the first command
+/// that is not (another Hangar copy's included), so the part is the same before and after any one unwrap.
+func userStatusline(_ command: String, ours: (String) -> Bool) -> String? {
+    var c = command
+    while let cli = hangarCLI(of: c), ours(cli) {
+        guard let then = thenArgument(c) else { return nil }
+        c = then
+    }
+    return c
+}
+
+/// A hook handler Hangar owns: exactly `<hangar> event <kind>` (HD-096; a compound command stays the user's).
+private func isHangarHandler(_ handler: JSONValue) -> Bool {
+    guard let c = command(of: handler), let w = shellWords(c) else { return false }
+    return hangarCLI(of: c) != nil && w[1] == "event"
+}
+
+/// Everything in a settings file Hangar does not own (HD-170): all top-level keys but `hooks`/`statusLine`, the hook
+/// handlers that are not Hangar's, and the status line with Hangar's wrapper peeled off (`userStatusline`).
+/// shortcut: empty hook groups, events and `hooks` count as absent (Claude runs nothing for them either).
+func foreignSettings(_ root: [JSONMember], userStatusline: (String) -> String?) -> [JSONMember] {
+    var out = root
+    if case .object(let events)? = root["hooks"] {
+        var kept: [JSONMember] = []
+        for event in events {
+            guard case .array(let groups) = event.value else { kept.append(event); continue }
+            let left: [JSONValue] = groups.compactMap { group in
+                guard case .object(var g) = group, case .array(let handlers)? = g["hooks"] else { return group }
+                let theirs = handlers.filter { !isHangarHandler($0) }
+                guard !theirs.isEmpty else { return nil }
+                g["hooks"] = .array(theirs)
+                return .object(g)
+            }
+            if !left.isEmpty { kept.append(JSONMember(key: event.key, value: .array(left))) }
+        }
+        out["hooks"] = kept.isEmpty ? nil : .object(kept)
+    }
+    if case .object(var sl)? = root["statusLine"], case .string(let c)? = sl["command"] {
+        if let user = userStatusline(c) {
+            sl["command"] = .string(user)
+            out["statusLine"] = .object(sl)
+        } else {
+            out["statusLine"] = nil
+        }
+    }
+    return out
+}
+
+/// The check before every write of a Claude settings file (HD-170): what Hangar does not own must stay exactly as it
+/// was, or the write is refused (`.foreignChanged`) and the file is left alone. Returns the text to write.
+func printKeepingForeign(_ before: [JSONMember], _ after: [JSONMember],
+                         userStatusline: (String) -> String?) throws(IntegrationError) -> String {
+    let text = printJSON(.object(after))
+    // The bytes that will be written, read back: the guard covers the printer too, not only the edited tree.
+    guard case .object(let written)? = try? parseJSON(text),
+          foreignSettings(before, userStatusline: userStatusline) == foreignSettings(written, userStatusline: userStatusline)
+    else { throw .foreignChanged }
+    return text
 }
 
 /// `claudeApply` on a file: backup next to it, atomic write that refuses if the file changed meanwhile.
 /// nil = nothing written. Throws (file untouched) on an unreadable or unparsable file or a failed write.
 public func claudeApplyFile(_ url: URL, cli: String, hooks: Bool, statusline: Bool, ours: (String) -> Bool, now: Date) throws -> FileWrite? {
-    let original = try readUserFile(url)
-    guard let updated = try claudeApply(original, cli: cli, hooks: hooks, statusline: statusline, ours: ours) else { return nil }
-    return FileWrite(backup: try writeUserFile(url, text: updated, expected: original, now: now))
+    try applyUserFile(url, now: now) { try claudeApply($0, cli: cli, hooks: hooks, statusline: statusline, ours: ours) }
 }
 
 public func claudeUninstall(_ text: String) throws(IntegrationError) -> String {

@@ -955,6 +955,7 @@
 "intSkillHelp" = "File %@: installed only by this switch; off removes it (a backup is kept).";
 "awaitingIntegrationAnswer" = "Waiting for an answer: connect Hangar?";
 "intOtherCopy" = "Hangar's entries here belong to another copy of the app";
+"intForeignChanged" = "Hangar didn't write the file: the change would have touched settings that aren't Hangar's. Please report a bug";
 "intRemoteMissing" = "couldn't install hangar-remote — no hooks written";
 
 "sectionChats" = "Chats";

@@ -35,6 +35,8 @@ struct RefreshParts: OptionSet, Sendable {
     /// The file tree's and «Изменения»' keyboard cursors (HD-161); a path no longer shown is no cursor.
     var cursor: String?
     var changesCursor: String?
+    /// Bumped by `reveal`: the tree scrolls to the cursor once its row is there (the list may appear or load after it).
+    private(set) var revealRequest = 0
     /// ⌥⌘1 / ⌥⌘2: that segment's list takes the keyboard (`listFocus(_:)`); the last request served.
     private(set) var listFocusRequest = 0
     private(set) var listFocusSegment = Segment.files
@@ -182,6 +184,18 @@ struct RefreshParts: OptionSet, Sendable {
     }
 
     func collapse(_ dir: String) { expanded.remove(dir) }
+
+    /// A terminal link (HD-171): its folders open and its row takes the cursor (scrolled to); a folder opens too.
+    func reveal(_ path: String, isDir: Bool) {
+        var parts = path.split(separator: "/").dropLast(isDir ? 0 : 1)
+        while !parts.isEmpty {
+            expanded.insert(parts.joined(separator: "/"))
+            parts.removeLast()
+        }
+        cursor = path
+        revealRequest += 1
+        if !isGit { refresh(.tree) }
+    }
 
     /// Path relative to the root; nil closes the diff.
     func loadDiff(path: String?) {

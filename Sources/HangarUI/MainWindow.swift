@@ -870,7 +870,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         }
         let task = app.selectedTask
         let project = task.flatMap { app.project($0.projectId) }
-        let root = task.flatMap { inspectorWatch?.root(of: $0) }
+        let root = task.flatMap { app.inspectorRoot(of: $0) }
         // The inspector's list when it has this task's; else one `ls-files` (capped) on first need, no watcher.
         var files: [String]?
         var load: (() -> Void)?

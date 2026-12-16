@@ -182,6 +182,8 @@ final class PaneFrameView: NSView {
     var onExit: ((Int32) -> Void)?
     var onTitle: ((String) -> Void)?
     var onPwd: ((String) -> Void)?
+    /// ⌘-click on a link in the terminal: the text as printed.
+    var onOpenURL: ((String) -> Void)?
     /// A host terminal's login exited (HD-124): code and whether anything was typed; true = log in again at once, plain.
     var onHookFailed: ((Int32, Bool) -> Bool)?
     var onFocus: (() -> Void)?
@@ -338,6 +340,7 @@ final class PaneFrameView: NSView {
         view.onBell = { [weak self] in self?.onBell?() }
         view.onDesktopNotification = { [weak self] title, body in self?.onNotification?(oscNotificationText(title: title, body: body)) }
         view.onSearch = { [weak self] event in self?.searchChanged(event) }
+        view.onOpenURL = { [weak self] text in self?.onOpenURL?(text) }
         view.onPaste = { [weak self, weak view] in
             guard let self, let view, pasteAction(kind: self.kind) == .ctrlV else { return false }
             view.sendKey(.ctrlV)
@@ -963,6 +966,7 @@ final class PaneFrameView: NSView {
             self.app.setTitle(title, leafId: leaf.id)
         }
         view.onPwd = { [weak self] path in self?.app.remoteFiles.pwd(leaf.id, path) }
+        view.onOpenURL = { [weak self] text in self?.app.openTerminalLink(text, leafId: leaf.id) }
         view.onHookFailed = { [weak self] code, typed in self?.app.hostShellHookFailed(leaf: leaf.id, code: code, typed: typed) ?? false }
         view.onExit = { [weak self] code in
             self?.app.exited(leafId: leaf.id, code: code)

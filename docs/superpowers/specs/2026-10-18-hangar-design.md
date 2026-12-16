@@ -46,7 +46,7 @@ Swift (AppKit + SwiftUI), один Swift Package с модулями и Xcode-п
 | `Git` | Вызов `git` CLI: default branch (`origin/HEAD`), список веток, `fetch`, `worktree add/remove`, `status --porcelain=v2`, `diff`, `switch` / `switch -c` (HD-114), откат файла `restore --source=HEAD` со снимком для «Вернуть» (HD-156). | git |
 | `AgentStatus` | Приём событий агентов, свёртка в статус вкладки и сессии. | — |
 | `Usage` | Лимиты подписок: приём `rate_limits` от `hangar statusline`, вызов `codex app-server`, свёртка в окна, пороги. | `ControlServer`, `Exec` |
-| `Integration` | Правка файлов агентов (`~/.claude/settings.json`, `~/.codex/config.toml`): показ diff, копия, запись, откат (HD-043). | — |
+| `Integration` | Правка файлов агентов (`~/.claude/settings.json`, `~/.codex/config.toml`): показ diff, копия, запись, откат (HD-043); запись, задевающая чужие ключи, отклоняется (HD-170). | — |
 | `History` | Прошлые разговоры агентов папки (jsonl Claude/Codex, только чтение, голова+хвост, кэш по mtime) — локально и через runner хоста (HD-074). | `Exec`, `AgentStatus` |
 | `Update` | Обновления из GitHub Releases (HD-086): `releases/latest`, сравнение версий, загрузка DMG и `.sha256`, проверка, `hdiutil attach`, проверка bundle id и версии, скрипт-помощник замены бандла. | `hdiutil`, `ditto` |
 | `Power` | Блокировка сна, пока есть вкладки в `working` (число работающих передаёт UI). | IOKit |

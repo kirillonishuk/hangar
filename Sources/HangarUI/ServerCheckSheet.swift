@@ -282,6 +282,7 @@ struct InstallTerminal: NSViewRepresentable {
     func makeNSView(context: Context) -> TerminalSurfaceView {
         let view = TerminalSurfaceView(spec: spec)
         view.onChildExit = onExit
+        view.onOpenURL = { openTerminalLinkInSystem($0) }
         DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
         return view
     }

@@ -46,24 +46,6 @@ import Workspace
 
     deinit { for o in observers { NotificationCenter.default.removeObserver(o) } }
 
-    func root(of task: HangarTask) -> String? {
-        let project = app.project(task.projectId)
-        switch task.mode {
-        case .worktree:
-            // Only a checked copy: a moved one's old folder would show the main checkout (HD-122).
-            guard let path = app.gitFolder(of: task.id) else { return nil }
-            // A subfolder project: the same subfolder inside the worktree (local only; a remote one shows the whole worktree).
-            guard let project, project.host == nil, let sub = subfolderInRepository(project.path),
-                  FileManager.default.fileExists(atPath: path + "/" + sub) else { return path }
-            return path + "/" + sub
-        case .mainFolder:
-            if let project { return project.path }
-            // Chats without a project: the shared folder, recreated if the user removed it (spec free-chats §3).
-            guard app.state.isFreeChatTask(task), app.ensureChatsFolder() else { return nil }
-            return app.state.chatsFolder
-        }
-    }
-
     /// Call after any change of the inspector flag, the selection or the window state; cheap when nothing changed.
     func update() {
         // The Git tab loads only while the inspector itself is on screen (a shown diff tab alone keeps the watch, not it).
@@ -75,7 +57,7 @@ import Workspace
             app.syncSubagentPanel(windowVisible: windowVisible())
         }
         let task = app.selectedTask
-        let want = task.flatMap { t in root(of: t).map { (t.id, $0) } }
+        let want = task.flatMap { t in self.app.inspectorRoot(of: t).map { (t.id, $0) } }
         // The shown diff tab is the inspector's data too: it keeps loading (and refreshing) with the inspector hidden.
         guard shouldWatch(inspectorVisible: app.inspectorShown || app.activeDiff != nil, windowVisible: windowVisible(), hasTask: want != nil),
               let task, let (id, root) = want else {

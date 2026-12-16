@@ -294,20 +294,41 @@ public func codexUninstall(_ toml: String) throws(IntegrationError) -> String {
 /// Hangar's own with an older path `ours` accepts moves to `cli`); not wanted → Hangar's own is taken out (the wrapped
 /// one restored). Another Hangar copy's notify is left alone (`.otherCopy`). nil = nothing to write.
 public func codexApply(_ toml: String?, cli: String, notify: Bool, ours: (String) -> Bool) throws(IntegrationError) -> String? {
+    try codexApply(toml, cli: cli, notify: notify, ours: ours, install: codexInstall)
+}
+
+// `install` is a test seam: no real input makes the edit touch a foreign line, so a test breaks it to reach the guard.
+func codexApply(_ toml: String?, cli: String, notify: Bool, ours: (String) -> Bool,
+                install: (String?, String) throws(IntegrationError) -> String) throws(IntegrationError) -> String? {
     let entry = try scanNotify(toml ?? "", key: notifyKey).entry
+    let updated: String?
     if let found = entry, isHangarNotify(found.values) {
         guard ours(found.values[0]) else { throw .otherCopy }
-        if notify { return found.values[0] == cli ? nil : try codexInstall(toml, cli: cli) }
-        return try codexUninstall(toml ?? "")
+        if notify { updated = found.values[0] == cli ? nil : try install(toml, cli) }
+        else { updated = try codexUninstall(toml ?? "") }
+    } else {
+        updated = notify ? try install(toml, cli) : nil
     }
-    return notify ? try codexInstall(toml, cli: cli) : nil
+    guard let updated else { return nil }
+    guard try foreignCodex(toml ?? "", ours: ours) == foreignCodex(updated, ours: ours) else { throw .foreignChanged }
+    return updated
+}
+
+/// What of Codex's config Hangar does not own (HD-170): every line outside the root `notify` statement, and the user's
+/// notify argv (this copy's wrappers peeled down to the first notify that is not, as for the status line) with its comment.
+/// shortcut: an empty user notify counts as none (Codex runs nothing).
+func foreignCodex(_ toml: String, ours: (String) -> Bool) throws(IntegrationError) -> (lines: [String], notify: [String], comment: String) {
+    var lines = toml.components(separatedBy: "\n")
+    guard let found = try scanNotify(toml, key: notifyKey).entry else { return (lines, [], "") }
+    lines.removeSubrange(found.lines)
+    var user = found.values
+    while isHangarNotify(user), ours(user[0]) { user = chained(user) }
+    return (lines, user, user.isEmpty ? "" : found.comment)
 }
 
 /// `codexApply` on a file, through the same checked write as Claude's.
 public func codexApplyFile(_ url: URL, cli: String, notify: Bool, ours: (String) -> Bool, now: Date) throws -> FileWrite? {
-    let original = try readUserFile(url)
-    guard let updated = try codexApply(original, cli: cli, notify: notify, ours: ours) else { return nil }
-    return FileWrite(backup: try writeUserFile(url, text: updated, expected: original, now: now))
+    try applyUserFile(url, now: now) { try codexApply($0, cli: cli, notify: notify, ours: ours) }
 }
 
 public func codexState(_ toml: String?, cli: String) -> IntegrationState {

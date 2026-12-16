@@ -191,6 +191,10 @@ private struct FilesList: View {
                 }
                 .listKeys(focusRequest: model.listFocus(.files), served: Bindable(model).listFocusServed, onKey: key, onEscape: { app.focusTerminal?() })
                 .onChange(of: model.cursor) { if let c = model.cursor { proxy.scrollTo(c) } }
+                // A terminal link's reveal (HD-171): the list may only now appear, or its rows load after the cursor was set.
+                .onAppear { if let c = model.cursor { proxy.scrollTo(c) } }
+                .onChange(of: model.revealRequest) { if let c = model.cursor { proxy.scrollTo(c) } }
+                .onChange(of: model.tree.count) { if model.revealRequest > 0, let c = model.cursor { proxy.scrollTo(c) } }
             }
         }
     }

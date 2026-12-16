@@ -28,6 +28,8 @@ public enum IntegrationError: Error, Equatable {
     case otherCopy
     /// `skills/hangar` holds a skill that is not Hangar's: left as it is.
     case foreignSkill
+    /// The change would alter a setting Hangar does not own (HD-170): refused, nothing written.
+    case foreignChanged
 }
 
 public func parseJSON(_ text: String) throws(IntegrationError) -> JSONValue {

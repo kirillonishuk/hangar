@@ -46,7 +46,17 @@ public func hangarStatuslineCLI(_ userSettings: String?) -> String? {
 /// The original command kept in the user's Hangar status line (`--then`), if any: what «Ваша» shows.
 public func userStatuslineCommand(_ userSettings: String?) -> String? {
     guard let root = try? rootObject(userSettings), let c = statusLine(root)?.command else { return nil }
-    return isHangarCommand(c) ? thenArgument(c) : c
+    return userStatusline(c)
+}
+
+/// The user's part of a project's local status line (HD-170): an added line is all Hangar's, a wrapped one gives back
+/// its `--then`, an unmarked one (even a hand-written `hangar statusline`) is the user's.
+private func projectUserStatusline(_ command: String) -> String? {
+    switch mark(command) {
+    case nil: command
+    case .wrapped?: thenArgument(command)
+    case .added?, .created?: nil
+    }
 }
 
 /// Whether a project's local settings carry a line Hangar put there.
@@ -59,7 +69,8 @@ public func projectHasHangarStatusline(_ local: String?) -> Bool {
 /// already current, or a Hangar command the user wrote). The `--then` snapshot follows the shared command; a shared
 /// line that is gone takes Hangar's added key (or created file) with it. An unparsable shared file counts as no line.
 public func projectStatuslineApply(shared: String?, local: String?, cli: String) throws(IntegrationError) -> ProjectFileChange? {
-    var root = try rootObject(local)
+    let original = try rootObject(local)
+    var root = original
     let sharedLine = (try? rootObject(shared)).flatMap(statusLine).flatMap { isHangarCommand($0.command) ? nil : $0 }
     func added(_ m: ProjectStatuslineMark) -> JSONValue? {
         guard var sl = sharedLine?.object, let c = sharedLine?.command else { return nil }
@@ -92,23 +103,24 @@ public func projectStatuslineApply(shared: String?, local: String?, cli: String)
         }
     default: return nil
     }
-    return .write(printJSON(.object(root)))
+    return .write(try printKeepingForeign(original, root, userStatusline: projectUserStatusline))
 }
 
 /// Takes back exactly what `projectStatuslineApply` did: an added key goes (with the file, if Hangar created it and
 /// nothing else is in it), a wrapped command is restored. nil = nothing of Hangar's there.
 public func projectStatuslineRevert(local: String?) throws(IntegrationError) -> ProjectFileChange? {
-    var root = try rootObject(local)
+    let original = try rootObject(local)
+    var root = original
     guard let line = statusLine(root), let m = mark(line.command) else { return nil }
     switch m {
     case .added, .created:
         root["statusLine"] = nil
-        if m == .created && root.isEmpty { return .remove }
     case .wrapped:
         guard let then = thenArgument(line.command) else { return nil }
         var sl = line.object
         sl["command"] = .string(then)
         root["statusLine"] = .object(sl)
     }
-    return .write(printJSON(.object(root)))
+    let text = try printKeepingForeign(original, root, userStatusline: projectUserStatusline)
+    return m == .created && root.isEmpty ? .remove : .write(text)
 }

@@ -220,6 +220,24 @@ import TestSupport
         #expect(listDirectory(URL(fileURLWithPath: dir + "/sub")).map(\.name) == ["x.txt"])
     }
 
+    /// HD-171: a terminal link opens the folders down to its file (loading them in a plain folder) and takes the cursor.
+    @Test func revealOpensFoldersAndTakesTheCursor() async throws {
+        let dir = NSTemporaryDirectory() + "hangar-reveal \(UUID().uuidString)"
+        try FileManager.default.createDirectory(atPath: dir + "/a/b", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try write("x", dir + "/a/b/x.txt")
+        let model = InspectorModel()
+        model.show(taskId: UUID(), root: dir, baseBranch: { nil })
+        await settle(model)
+        model.reveal("a/b/x.txt", isDir: false)
+        await settle(model)
+        #expect(model.expanded == ["a", "a/b"])
+        #expect(model.cursor == "a/b/x.txt")
+        #expect(visibleRows(model.tree, expanded: model.expanded).contains { $0.id == "a/b/x.txt" })
+        model.reveal("a/b", isDir: true)
+        #expect(model.expanded == ["a", "a/b"] && model.cursor == "a/b" && model.revealRequest == 2)
+    }
+
     @Test func diffWithoutChangesFailsInsteadOfLoadingForever() async throws {
         let dir = NSTemporaryDirectory() + "hangar-nogit-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)

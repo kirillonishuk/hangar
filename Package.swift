@@ -18,6 +18,7 @@ let package = Package(
         .target(name: "History", dependencies: ["Exec", "AgentStatus"]),
         .target(name: "Power", linkerSettings: [.linkedFramework("IOKit")]),
         .target(name: "Update"),
+        .target(name: "FileOps"),
         .target(
             name: "GhosttyBridge",
             dependencies: ["GhosttyKit", "Exec"],
@@ -35,7 +36,7 @@ let package = Package(
                 .linkedFramework("UniformTypeIdentifiers"),
             ]
         ),
-        .target(name: "HangarUI", dependencies: ["Workspace", "Exec", "Git", "GhosttyBridge", "AgentStatus", "ControlServer", "Usage", "Integration", "Power", "History", "Update"], resources: [.process("Resources"), .copy("FileIcons"), .copy("Monaco")]),
+        .target(name: "HangarUI", dependencies: ["Workspace", "Exec", "Git", "GhosttyBridge", "AgentStatus", "ControlServer", "Usage", "Integration", "Power", "History", "Update", "FileOps"], resources: [.process("Resources"), .copy("FileIcons"), .copy("Monaco")]),
         .executableTarget(name: "hangar", dependencies: ["ControlServer", "Workspace"]),
         .executableTarget(name: "HangarApp", dependencies: ["HangarUI", "GhosttyBridge", "Workspace", "ControlServer", "Exec"]),
         // Shared test helpers (waits); not shipped.
@@ -51,6 +52,7 @@ let package = Package(
         .testTarget(name: "PowerTests", dependencies: ["TestSupport", "Power"]),
         .testTarget(name: "HistoryTests", dependencies: ["History", "Exec"]),
         .testTarget(name: "UpdateTests", dependencies: ["TestSupport", "Update"]),
-        .testTarget(name: "HangarUITests", dependencies: ["TestSupport", "HangarUI", "Integration", "Git", "AgentStatus", "ControlServer", "Usage", "Power", "History", "Update"]),
+        .testTarget(name: "FileOpsTests", dependencies: ["FileOps"]),
+        .testTarget(name: "HangarUITests", dependencies: ["TestSupport", "HangarUI", "Integration", "Git", "AgentStatus", "ControlServer", "Usage", "Power", "History", "Update", "FileOps"]),
     ]
 )

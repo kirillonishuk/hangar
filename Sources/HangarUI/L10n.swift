@@ -148,7 +148,7 @@ import Workspace
         case worktreeRootHint, worktreeCopy, worktreeCopyHelp, setupCommand, setupCommandHelp, setupCommandSuggested, afterCreate, afterCreateSuggestedHelp, copyingEntry, copyFailed
         case connectToHost, connectHostTitle, openTerminal, closeTerminal, hostTerminal, plainSSHHint
         case editorLargeReadOnly, editorTooLarge, editorBinary, editorSpecialFile, editorMissing, editorReadFailed, editorSaveFailed
-        case editorConflict, editorReload, editorKeepMine, editorUnsavedTitle, editorUnsavedInfo, editorDontSave
+        case editorConflict, editorGone, editorReload, editorKeepMine, editorUnsavedTitle, editorUnsavedInfo, editorDontSave
         case diffInline, diffSideBySide, editorMinimap, editorUnsavedQuit
         case diffWrap, diffNewFile, diffDeletedFile, diffOneSide, diffInlineNarrow, diffNarrow
         case revertFile, revertTitle, revertInfoCounts, revertInfoEdits, revertInfoNew, revertInfoDeleted, revertInfoRenamed, revertButton, revertDone, revertUndo, revertRemote, revertUnsavedTitle, revertUnsavedInfo, revertFailed, revertUndoFailed, revertNotAFile, revertNothing, revertDiffHelp, revertUndoChanged, revertSnapshotKept, revertChangedMeanwhile
@@ -916,6 +916,7 @@ import Workspace
     static func editorReadFailed(_ message: String) -> String { f(.editorReadFailed, message) }
     static func editorSaveFailed(_ message: String) -> String { f(.editorSaveFailed, message) }
     static var editorConflict: String { s(.editorConflict) }
+    static var editorGone: String { s(.editorGone) }
     static var editorReload: String { s(.editorReload) }
     static var editorKeepMine: String { s(.editorKeepMine) }
     static func editorUnsavedTitle(_ name: String) -> String { f(.editorUnsavedTitle, name) }

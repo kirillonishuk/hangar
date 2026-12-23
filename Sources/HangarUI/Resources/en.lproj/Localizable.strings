@@ -611,6 +611,7 @@
 "editorReadFailed" = "Couldn't read the file: %@";
 "editorSaveFailed" = "Couldn't save: %@";
 "editorConflict" = "The file changed on disk";
+"editorGone" = "The file is no longer on disk";
 "editorReload" = "Reload";
 "editorKeepMine" = "Keep mine";
 "editorUnsavedTitle" = "Save changes to “%@”?";

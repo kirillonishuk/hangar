@@ -424,10 +424,25 @@ import Workspace
         pane.handle(.save(file: new, text: "unsaved"))
         #expect(await waitUntil { w.read("b.txt") == "unsaved" && pane.unsaved.isEmpty })
         #expect(w.read("a.ts") == nil)
+        // ⌘S at any moment of a rename, also with the pane on its way to the other page: never the old path, no question.
+        for (from, to, page) in [("b.txt", "c.txt", nil), ("c.txt", "d.txt", 1)] as [(String, String, Int?)] {
+            let was = w.root + "/" + from, now = w.root + "/" + to
+            pane.handle(.changed(file: was, dirty: true))
+            try #require(await waitUntil { pane.unsaved == [was] })
+            let late = Task { while !Task.isCancelled { pane.handle(.save(file: was, text: "late")); await Task.yield() } }
+            w.app.beginRename(from)
+            if let edit = w.model.explorer.edit { w.app.commitEdit(edit, to) }
+            if let page { await pane.rehome(to: page) }
+            await w.done()
+            late.cancel()
+            await late.value
+            #expect(await waitUntil { pane.session.files[now] != nil })
+            #expect(w.read(from) == nil && w.read(to) != nil && pane.session.files[now]?.conflict == false)
+        }
         // Held while an operation runs: a save would write the old path anew.
         await pane.holdSaves()
-        pane.handle(.save(file: new, text: "late"))
+        pane.handle(.save(file: w.root + "/d.txt", text: "held"))
         pane.releaseSaves()
-        #expect(w.read("b.txt") == "unsaved")
+        #expect(w.read("d.txt") != "held")
     }
 }

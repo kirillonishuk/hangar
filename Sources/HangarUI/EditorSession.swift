@@ -10,6 +10,8 @@ import Foundation
         /// Not loaded (too large, binary, missing): the tab shows only its notice.
         var refused = false
         var conflict = false
+        /// The conflict is that the file is no longer on disk.
+        var gone = false
 
         /// A buffer carried to the other page: the latest stamp / conflict (a save may have finished meanwhile), but
         /// still unsaved — text typed on the old page during the move is not what that save wrote.
@@ -92,7 +94,7 @@ import Foundation
         send(.open(EditorOpen(path: path, text: text, readOnly: file.readOnly, notice: nil, line: line ?? 1, column: column ?? 1,
                               dirty: file.dirty)))
         onDirty?(path, file.dirty)
-        if file.conflict { send(.conflict(path: path, shown: true)) }
+        if file.conflict { send(.conflict(path: path, shown: true, gone: file.gone)) }
         if text.utf8.count <= limits.editable { onOpened?(path, text) }
     }
 
@@ -109,10 +111,10 @@ import Foundation
         case .save(let path, let text): await save(path, text)
         case .conflict(let path, let keepMine):
             guard files[path]?.conflict == true else { return }
-            files[path]?.conflict = false
-            send(.conflict(path: path, shown: false))
+            setConflict(path, false)
             if keepMine {
-                if let current = try? await io.stat(path) { files[path]?.stamp = current }
+                // Gone: without a stamp the next save makes the file anew — the user asked for it.
+                do { files[path]?.stamp = try await io.stat(path) } catch {}
             } else {
                 await reload(path)
             }
@@ -122,12 +124,13 @@ import Foundation
 
     private func save(_ path: String, _ text: String) async {
         guard let file = files[path], !file.readOnly, !file.refused else { return }
-        guard !file.conflict else { send(.conflict(path: path, shown: true)); return }
+        guard !file.conflict else { setConflict(path, true, gone: file.gone); return }
         do {
-            // Changed on disk since the load (no watcher event yet, or a server): ask instead of overwriting.
-            if let current = try await io.stat(path), current != file.stamp {
-                files[path]?.conflict = true
-                send(.conflict(path: path, shown: true))
+            // Changed on disk since the load (no watcher event yet, or a server): ask instead of overwriting. Gone since
+            // then (renamed, moved, deleted): ask too, or the old path would appear again.
+            let current = try await io.stat(path)
+            if current != file.stamp {
+                setConflict(path, true, gone: current == nil)
                 return
             }
             let stamp = try await io.write(path, text)
@@ -146,14 +149,19 @@ import Foundation
         for (path, file) in files where !file.refused && (only?.contains(path) ?? true) {
             guard let current = try? await io.stat(path), let latest = files[path] else { continue }
             switch diskChange(loaded: latest.stamp, current: current, dirty: latest.dirty) {
-            case .none: break
+            case .none: if latest.conflict { setConflict(path, false) }  // as it was loaded again (put back)
             case .reload: await reload(path)
             case .conflict:
-                guard !latest.conflict else { continue }
-                files[path]?.conflict = true
-                send(.conflict(path: path, shown: true))
+                guard !latest.conflict || latest.gone else { continue }
+                setConflict(path, true)
             }
         }
+    }
+
+    private func setConflict(_ path: String, _ shown: Bool, gone: Bool = false) {
+        files[path]?.conflict = shown
+        files[path]?.gone = gone
+        send(.conflict(path: path, shown: shown, gone: gone))
     }
 
     private func reload(_ path: String) async {

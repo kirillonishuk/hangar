@@ -27,7 +27,6 @@
 
   $('bar-reload').textContent = cfg.strings.reload;
   $('bar-keep').textContent = cfg.strings.keepMine;
-  $('bar-text').textContent = cfg.strings.conflict;
   const conflictChoice = (keepMine) => { const f = active && files.get(active); if (f) postFile(f, { type: 'conflict', keepMine }); };
   $('bar-reload').onclick = () => conflictChoice(false);
   $('bar-keep').onclick = () => conflictChoice(true);
@@ -244,6 +243,8 @@
   function renderChrome() {
     const f = active && files.get(active);
     $('bar').hidden = !(f && f.conflict);
+    $('bar-text').textContent = f && f.gone ? cfg.strings.gone : cfg.strings.conflict;
+    $('bar-reload').hidden = !!(f && f.gone);  // nothing to reload
     $('notice').hidden = !(f && f.notice && !f.refused);
     $('notice').textContent = (f && f.notice) || '';
     $('refused').hidden = !(f && f.refused);
@@ -816,7 +817,7 @@
       case 'close': close(c.doc); break;
       case 'reload': if (cfg.mode === 'diff') reloadDiff(c.path, c.text); else reload(c.doc, c.text); break;
       case 'saved': { const f = files.get(keyOf(c)); if (f && f.model) { f.saved = f.model.getAlternativeVersionId(); f.dirty = false; } renderChrome(); break; }
-      case 'conflict': { const f = files.get(keyOf(c)); if (f) { f.conflict = c.shown; renderChrome(); } break; }
+      case 'conflict': { const f = files.get(keyOf(c)); if (f) { f.conflict = c.shown; f.gone = c.gone; renderChrome(); } break; }
       case 'notice': { const f = files.get(keyOf(c)); if (f) { f.notice = c.text; renderChrome(); } break; }
       case 'markers': { const f = files.get(keyOf(c)); if (f && f.model) monaco.editor.setModelMarkers(f.model, 'hangar', c.markers.map((m) => ({
         startLineNumber: m.line, startColumn: m.column, endLineNumber: m.endLine, endColumn: m.endColumn, message: m.message,

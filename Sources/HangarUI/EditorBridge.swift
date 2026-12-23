@@ -315,7 +315,8 @@ enum EditorCommand: Equatable {
     case close(path: String)
     case reload(path: String, text: String)
     case saved(path: String)
-    case conflict(path: String, shown: Bool)
+    /// `gone`: the file is no longer on disk (else: changed there).
+    case conflict(path: String, shown: Bool, gone: Bool = false)
     /// A calm line over the file (save failed); nil text hides it.
     case notice(path: String, text: String?)
     case resolve(id: Int, result: ProviderResult?)
@@ -346,7 +347,7 @@ enum EditorCommand: Equatable {
         case .close(let p): return ["type": "close", "path": p]
         case .reload(let p, let t): return ["type": "reload", "path": p, "text": t]
         case .saved(let p): return ["type": "saved", "path": p]
-        case .conflict(let p, let shown): return ["type": "conflict", "path": p, "shown": shown]
+        case .conflict(let p, let shown, let gone): return ["type": "conflict", "path": p, "shown": shown, "gone": gone]
         case .notice(let p, let t): return ["type": "notice", "path": p, "text": n(t)]
         case .resolve(let id, let result): return ["type": "resolve", "id": id, "result": n(result.map(Self.json))]
         case .markers(let p, let list):

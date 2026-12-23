@@ -11,7 +11,8 @@ import Workspace
     /// The host's page holding this pane's model; two panes on screen at once are on different pages.
     private(set) var page: Int
     /// A move between pages in flight, and where the latest sync wants the pane.
-    private var moving = false
+    private var moving = false { didSet { if !moving { moveEnds.forEach { $0.resume() }; moveEnds = [] } } }
+    private var moveEnds: [CheckedContinuation<Void, Never>] = []
     private var wanted: Int?
     private var held = false
     private var saving: Task<Void, Never>?
@@ -104,8 +105,8 @@ import Workspace
         let from = page, old = host.page(from)
         page = target
         host.beginMove(self, from: from)
-        let path = app.editorLeaf(leafId)?.openFile
-        if let path, let file = session.files[path], file.dirty {
+        // By the session's path: the leaf's may be new already, its buffer not reopened under it yet (HD-175).
+        if let (path, file) = session.files.first(where: { $0.value.dirty }) {
             guard let text = await old.text(of: leafId.uuidString) else {
                 // The unsaved buffer couldn't be read: it stays on its page rather than reloading from disk without it.
                 page = from
@@ -139,25 +140,26 @@ import Workspace
     func releaseSaves() { held = false }
 
     /// The leaf's file has a new path: the model reopens under it — an unsaved buffer as it is, a clean one from disk.
-    func fileMoved() {
-        // A page not ready yet, or a move between pages in flight, loads the leaf's path of then.
-        guard !moving, host.page(page).isReady, let path = app.editorLeaf(leafId)?.openFile, session.files[path] == nil else { return }
+    /// Returns when the pane is done with the old path, so saves may go on.
+    func fileMoved() async {
+        while moving { await withCheckedContinuation { moveEnds.append($0) } }
+        // A page not ready yet loads the leaf's path of then.
+        guard host.holds(self), host.page(page).isReady, let path = app.editorLeaf(leafId)?.openFile, session.files[path] == nil else { return }
         moving = true
-        Task {
-            var lost = false
-            if let (old, file) = session.files.first(where: { $0.value.dirty }) {
-                if let text = await host.page(page).text(of: leafId.uuidString) { carried = (old, text, file) } else { lost = true }
-            }
-            moving = false
-            // An unsaved buffer that couldn't be read stays as it is rather than reloading from disk without it.
-            if !lost, host.holds(self) {
-                host.page(page).send(.close(path: ""), doc: leafId)
-                load()
-            }
-            if let next = wanted {
-                wanted = nil
-                await rehome(to: next)
-            }
+        var lost = false
+        if let (old, file) = session.files.first(where: { $0.value.dirty }) {
+            if let text = await host.page(page).text(of: leafId.uuidString) { carried = (old, text, file) } else { lost = true }
+        }
+        moving = false
+        // An unsaved buffer that couldn't be read stays as it is rather than reloading from disk without it (its save then
+        // finds the old path gone and asks).
+        if !lost, host.holds(self) {
+            host.page(page).send(.close(path: ""), doc: leafId)
+            load()
+        }
+        if let next = wanted {
+            wanted = nil
+            await rehome(to: next)
         }
     }
 
@@ -195,8 +197,9 @@ import Workspace
             app.focused(leafId: leafId)
             onFocus?()
             if !session.io.isLocal { Task { await session.checkDisk() } }
-        case .save:
-            guard !held else { return }
+        case .save(let path, _):
+            // Held, or the buffer waits for its page to reopen under the file's new path: dropped, it stays unsaved.
+            guard !held, carried == nil || app.editorLeaf(leafId)?.openFile == path else { return }
             let before = saving
             saving = Task { await before?.value; await session.handle(m) }
         case .changed, .conflict: Task { await session.handle(m) }

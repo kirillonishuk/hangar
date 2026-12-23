@@ -611,6 +611,7 @@
 "editorReadFailed" = "Не удалось прочитать файл: %@";
 "editorSaveFailed" = "Не удалось сохранить: %@";
 "editorConflict" = "Файл изменён на диске";
+"editorGone" = "Файла больше нет на диске";
 "editorReload" = "Перезагрузить";
 "editorKeepMine" = "Оставить мой";
 "editorUnsavedTitle" = "Сохранить изменения в «%@»?";

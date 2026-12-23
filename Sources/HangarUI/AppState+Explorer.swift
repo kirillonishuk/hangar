@@ -261,7 +261,7 @@ extension AppState {
                 if explorer.edit == edit { explorer.edit = nil }
             case .success(let r):
                 for leaf in editorLeaves(r.removed, root) { closeLeaf(leaf.id) }
-                followEditors(r.moves, root)
+                await followEditors(r.moves, root)  // before saves go on: a late ⌘S would write the old path anew
                 panes.forEach { $0.releaseSaves() }
                 let id = r.steps.isEmpty ? nil : explorer.remember(r.steps, root: root)
                 if let undoing { explorer.tookBack(undoing, root: root, left: r.left) }
@@ -314,12 +314,12 @@ extension AppState {
         editorLeaves(paths, root).flatMap { editorUnsaved?($0.id) ?? [] }
     }
 
-    private func followEditors(_ moves: [FileMove], _ root: String) {
+    private func followEditors(_ moves: [FileMove], _ root: String) async {
         guard !moves.isEmpty else { return }
         let full = moves.flatMap { m in Set([root, realPath(root)]).map { FileMove(from: $0 + "/" + m.from, to: $0 + "/" + m.to) } }
         var leaves: [UUID] = []
         perform { s in leaves = s.moveFiles { path in full.lazy.compactMap { followed(path, $0) }.first } }
-        for id in leaves { editorPane?(id)?.fileMoved() }
+        for id in leaves { await editorPane?(id)?.fileMoved() }
     }
 
     /// The diff tab's page can't be handed another path: its unsaved edits are saved or dropped first (as for a revert, HD-156).

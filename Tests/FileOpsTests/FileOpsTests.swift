@@ -187,7 +187,7 @@ private final class Fixture {
         #expect(try f.ops.conflicts(moving: ["a.txt", "b.txt"], to: "to") == ["a.txt"])
         #expect(throws: FileOpError.exists(["a.txt"])) { try f.ops.move(["a.txt", "b.txt"], to: "to") }
         #expect(f.all == ["a.txt", "b.txt", "to", "to/a.txt", "to/keep.txt"])
-        let r = try f.ops.move(["a.txt", "b.txt"], to: "to", replacing: true)
+        let r = try f.ops.move(["a.txt", "b.txt"], to: "to", replacing: ["a.txt"])
         #expect(f.read("to/a.txt") == "text of a.txt" && f.trashed == 1 && r.removed == ["to/a.txt"])
         _ = try f.ops.undo(r.steps)
         #expect(f.read("to/a.txt") == "text of to/a.txt" && f.read("a.txt") == "text of a.txt" && f.read("b.txt") != nil)
@@ -195,9 +195,68 @@ private final class Fixture {
 
     @Test func dangerousReplacesAreRefused() throws {
         let f = try Fixture(["a/b/a/x.txt", "p/n.txt", "q/n.txt"])
-        #expect(throws: FileOpError.containsMoved("a")) { try f.ops.move(["a/b/a"], to: "", replacing: true) }
-        #expect(throws: FileOpError.sameNames("n.txt")) { try f.ops.move(["p/n.txt", "q/n.txt"], to: "", replacing: true) }
+        #expect(throws: FileOpError.containsMoved("a")) { try f.ops.move(["a/b/a"], to: "", replacing: ["a"]) }
+        #expect(throws: FileOpError.sameNames("n.txt")) { try f.ops.move(["p/n.txt", "q/n.txt"], to: "", replacing: ["n.txt"]) }
         #expect(f.all.filter { $0.hasSuffix(".txt") } == ["a/b/a/x.txt", "p/n.txt", "q/n.txt"])
+    }
+
+    /// The folder in the way is the one the item lies in, whatever its case.
+    @Test func aFolderAroundTheMovedItemIsNeverReplaced() throws {
+        let f = try Fixture(["A/b/a/x.txt"])
+        #expect(throws: FileOpError.containsMoved("a")) { try f.ops.move(["A/b/a"], to: "", replacing: ["a"]) }
+        #expect(f.read("A/b/a/x.txt") != nil && f.trashed == 0)
+    }
+
+    /// Only names the user agreed to are replaced: `b.txt` appeared while the sheet was open.
+    @Test func anUnconfirmedNameIsNotReplaced() throws {
+        let f = try Fixture(["a.txt", "b.txt", "to/a.txt", "to/b.txt"])
+        #expect(throws: FileOpError.exists(["b.txt"])) { try f.ops.move(["a.txt", "b.txt"], to: "to", replacing: ["a.txt"]) }
+        #expect(f.read("to/a.txt") == "text of to/a.txt" && f.read("to/b.txt") == "text of to/b.txt" && f.trashed == 0)
+    }
+
+    /// `b.txt` appears in the middle of the batch (as the replaced `a.txt` goes to the Trash): it stays, the move stops there.
+    @Test func aNameTakenDuringTheBatchIsNotReplaced() throws {
+        let f = try Fixture(["a.txt", "b.txt", "to/a.txt"])
+        let bin = f.bin, root = f.root
+        let ops = FileOps(root: root) { path in
+            try FileManager.default.moveItem(atPath: path, toPath: bin + "/a")
+            try "agent".write(toFile: root + "/to/b.txt", atomically: false, encoding: .utf8)
+            return bin + "/a"
+        }
+        let r = try ops.move(["a.txt", "b.txt"], to: "to", replacing: ["a.txt"])
+        #expect(r.error == .exists(["b.txt"]) && r.paths == ["to/a.txt"] && r.removed == ["to/a.txt"])
+        #expect(f.read("to/b.txt") == "agent" && f.read("b.txt") == "text of b.txt" && f.trashed == 1)
+        _ = try ops.undo(r.steps)
+        #expect(f.read("a.txt") == "text of a.txt" && f.read("to/a.txt") == "text of to/a.txt" && f.read("to/b.txt") == "agent")
+    }
+
+    /// Names that are one to APFS but not to `lowercased()`: the second stays where it was, also when it was agreed to.
+    @Test(arguments: [("ς.txt", "σ.txt"), ("ß.txt", "ss.txt"), ("ﬁ.txt", "fi.txt"), ("N.txt", "n.txt")])
+    func namesTheDiskFoldsAreNotLost(_ one: String, _ two: String) throws {
+        let f = try Fixture(["p/" + one, "q/" + two, "to/z.txt"])
+        try f.write("probe/" + one, "")
+        guard f.read("probe/" + two) != nil else { return }  // a case-sensitive disk: two files
+        for replaced in [[], [one, two]] as [Set<String>] {
+            if !replaced.isEmpty { try f.write("to/" + two, "old") }
+            let r = try f.ops.move(["p/" + one, "q/" + two], to: "to", replacing: replaced)
+            #expect(r.error == .exists([two]) && r.moves.count == 1 && f.trashed == (replaced.isEmpty ? 0 : 1))
+            #expect(f.read("to/" + one) == "text of p/" + one && f.read("q/" + two) == "text of q/" + two)
+            _ = try f.ops.undo(r.steps)
+            #expect(f.read("p/" + one) == "text of p/" + one && f.read("to/" + two) == (replaced.isEmpty ? nil : "old"))
+        }
+        // Copies get a free name, a rename to the other spelling is only that.
+        #expect(try f.ops.copy([f.root + "/p/" + one, f.root + "/q/" + two], to: "").paths.count == 2)
+        #expect(f.ops.problem(two, in: "p", renaming: "p/" + one) == nil)
+        _ = try f.ops.rename("p/" + one, to: two)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: f.root + "/p") == [two])
+    }
+
+    /// Two hard links are two items, however alike.
+    @Test func aRenameOntoAHardLinkIsRefused() throws {
+        let f = try Fixture(["a.txt"])
+        try FileManager.default.linkItem(atPath: f.root + "/a.txt", toPath: f.root + "/b.txt")
+        #expect(throws: FileOpError.exists(["b.txt"])) { try f.ops.rename("a.txt", to: "b.txt") }
+        #expect(f.all == ["a.txt", "b.txt"])
     }
 
     @Test func copiesGetFreeNames() throws {

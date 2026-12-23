@@ -91,7 +91,7 @@ extension AppState {
         let replaced = taken.map { joined(folder, $0) }
         guard !refusedByDiff(paths + replaced, root) else { return }
         let move = { [self] in
-            run(root, touching: paths + replaced) { try $0.move(paths, to: folder, replacing: !taken.isEmpty) }
+            run(root, touching: paths + replaced) { try $0.move(paths, to: folder, replacing: Set(taken)) }
         }
         guard !taken.isEmpty else { move(); return }
         confirmDestructive?(taken.count == 1 ? L10n.explorerReplaceTitle(shortName(taken[0])) : L10n.explorerReplaceManyTitle(L10n.explorerItems(taken.count)),

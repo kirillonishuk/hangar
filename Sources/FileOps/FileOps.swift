@@ -124,16 +124,19 @@ public struct FileOps: Sendable {
         try plan(sources, folder).filter { exists($0.to) }.map { lastName($0.to) }
     }
 
-    /// Moves into `folder`; an item already there stays. Taken names throw `.exists` unless `replacing` (they go to the Trash).
-    public func move(_ sources: [String], to folder: String, replacing: Bool = false) throws(FileOpError) -> FileOpResult {
+    /// Moves into `folder`; an item already there stays. `replacing`: the names (of `conflicts`) the user agreed to lose to
+    /// the Trash; any other taken name, also one that appears on the way, throws `.exists` and stays as it is.
+    public func move(_ sources: [String], to folder: String, replacing: Set<String> = []) throws(FileOpError) -> FileOpResult {
         let moves = try plan(sources, folder)
-        let taken = moves.filter { exists($0.to) }.map { lastName($0.to) }
-        guard replacing || taken.isEmpty else { throw .exists(taken) }
+        let taken = moves.filter { exists($0.to) }.map { lastName($0.to) }.filter { !replacing.contains($0) }
+        guard taken.isEmpty else { throw .exists(taken) }
         var r = FileOpResult()
+        // What this move has put there: two chosen names may be one to the disk (`ς`, `σ`), and that isn't what was agreed to.
+        var placed = Set<ItemID>()
         do throws(FileOpError) {
             for m in moves {
                 var replaced: String?
-                if exists(m.to) { replaced = try trash(m.to) }
+                if replacing.contains(lastName(m.to)), let there = info(full(m.to)), !placed.contains(there.id) { replaced = try trash(m.to) }
                 do throws(FileOpError) { try moveItem(full(m.from), full(m.to)) } catch {
                     // The replaced item comes back rather than staying in the Trash for nothing; if it can't, undo still can.
                     if let replaced, (try? moveItem(replaced, full(m.to))) == nil {
@@ -146,6 +149,7 @@ public struct FileOps: Sendable {
                     r.steps.append(.trashed(m.to, at: replaced))
                     r.removed.append(m.to)
                 }
+                if let there = info(full(m.to)) { placed.insert(there.id) }
                 r.steps.append(.moved(m))
                 r.moves.append(m)
                 r.paths.append(m.to)
@@ -171,12 +175,15 @@ public struct FileOps: Sendable {
         var r = FileOpResult()
         do throws(FileOpError) {
             for source in sources {
-                let target = joined(folder, freeName(lastName(source), isDir: info(source)?.isDir == true) { exists(joined(folder, $0)) })
+                var target = ""
                 // Under a hidden name first: the tree never shows half a copy, and a failed one leaves nothing.
                 let temp = full(joined(folder, ".hangar-copy-" + UUID().uuidString))
                 do {
                     try FileManager.default.copyItem(atPath: source, toPath: temp)
-                    try moveItem(temp, full(target))
+                    while true {
+                        target = joined(folder, freeName(lastName(source), isDir: info(source)?.isDir == true) { exists(joined(folder, $0)) })
+                        do { try moveItem(temp, full(target)); break } catch FileOpError.exists where exists(target) {}  // taken meanwhile: the next name
+                    }
                 } catch {
                     try? FileManager.default.removeItem(atPath: temp)
                     throw (error as? FileOpError) ?? .system(error.localizedDescription)
@@ -257,10 +264,18 @@ public struct FileOps: Sendable {
             for step in steps.reversed() {
                 switch step {
                 case .madeFolder(let path):
+                    // `rmdir` takes only an empty one: something put there this very moment stays.
                     guard exists(path), contents(path).isEmpty else { continue }
-                    if rmdir(full(path)) != 0 { _ = try trash(path) }  // a `.DS_Store` in it
+                    if rmdir(full(path)) != 0 {
+                        unlink(full(path) + "/.DS_Store")
+                        if rmdir(full(path)) != 0 {
+                            if errno == ENOTEMPTY { continue }
+                            throw .system(errnoText())
+                        }
+                    }
                     r.removed.append(path)
-                case .made(let path, _):
+                case .made(let path, let print):
+                    guard fingerprint(path) == print else { throw .changedSince(lastName(path)) }  // written while the later steps went back
                     _ = try trash(path)
                     r.removed.append(path)
                 case .moved(let m):
@@ -319,14 +334,16 @@ public struct FileOps: Sendable {
             guard parentFolder(source) != folder else { continue }
             let name = lastName(source)
             if isInside(folder, source) { throw .intoItself(name) }
-            guard names.insert(name.lowercased()).inserted else { throw .sameNames(name) }
+            // Names that differ only for us and not for the disk are the disk's to refuse (`moveItem`).
+            guard names.insert(name).inserted else { throw .sameNames(name) }
             let target = joined(folder, name)
             try check(target)
             moves.append(FileMove(from: source, to: target))
         }
-        for m in moves where exists(m.to) {
-            if sources.contains(where: { isInside($0, m.to) }) { throw .containsMoved(lastName(m.to)) }
-        }
+        let parents = Set(moves.flatMap { m in
+            sequence(first: parentFolder(m.from)) { $0.isEmpty ? nil : parentFolder($0) }.compactMap { info(full($0))?.id }
+        })
+        for m in moves { if let there = info(full(m.to)), parents.contains(there.id) { throw .containsMoved(lastName(m.to)) } }
         return moves
     }
 
@@ -384,10 +401,13 @@ public struct FileOps: Sendable {
         return String(cString: p)
     }
 
-    /// Two spellings of one directory entry (`a.txt` / `A.txt` on a case-insensitive disk), not two hard links.
+    /// Two spellings of one directory entry (`a.txt` / `A.txt` on a case-insensitive disk), not two hard links: the folder
+    /// lists one of them only.
     private func sameItem(_ a: String, _ b: String) -> Bool {
-        guard a.compare(b, options: .caseInsensitive) == .orderedSame, let x = info(a), let y = info(b) else { return false }
-        return x.st_ino == y.st_ino && x.st_dev == y.st_dev
+        let folder = parentFolder(a)
+        guard folder == parentFolder(b), let x = info(a), let y = info(b), x.id == y.id,
+              let names = try? FileManager.default.contentsOfDirectory(atPath: folder) else { return false }
+        return names.count { $0 == lastName(a) || $0 == lastName(b) } == 1
     }
 
     private func trash(_ path: String) throws(FileOpError) -> String {
@@ -396,14 +416,14 @@ public struct FileOps: Sendable {
 
     /// Never over an existing item: the kernel checks (`RENAME_EXCL`), so one that appears meanwhile isn't lost either.
     private func moveItem(_ from: String, _ to: String) throws(FileOpError) {
-        if sameItem(from, to) {
-            guard Darwin.rename(from, to) == 0 else { throw .system(errnoText()) }
-            return
-        }
         if renamex_np(from, to, UInt32(RENAME_EXCL)) == 0 { return }
         switch errno {
         case EEXIST: throw .exists([lastName(to)])
         case EXDEV, ENOTSUP:  // another volume, or a disk without RENAME_EXCL: Foundation checks and copies
+            if sameItem(from, to) {
+                guard Darwin.rename(from, to) == 0 else { throw .system(errnoText()) }
+                return
+            }
             guard info(to) == nil else { throw .exists([lastName(to)]) }
             do { try FileManager.default.moveItem(atPath: from, toPath: to) } catch { throw .system(error.localizedDescription) }
         default: throw .system(errnoText())
@@ -436,6 +456,9 @@ public struct FileOps: Sendable {
     private func errnoText() -> String { String(cString: strerror(errno)) }
 }
 
+private struct ItemID: Hashable { var device: dev_t, inode: ino_t }
+
 private extension stat {
+    var id: ItemID { ItemID(device: st_dev, inode: st_ino) }
     var isDir: Bool { st_mode & S_IFMT == S_IFDIR }
 }

@@ -255,6 +255,21 @@ import Workspace
         #expect(w.read("to/a.ts") == "text of to/a.ts" && w.read("a.ts") == "text of a.ts" && w.files == ["a.ts"])
     }
 
+    /// The sheet asked about `a.ts` only; `b.ts` appeared while it was open. Neither is touched, nor their tabs.
+    @Test func aNameThatAppearsBehindTheSheetIsKept() async throws {
+        let w = try await World(["a.ts", "b.ts", "to/a.ts"])
+        defer { w.close() }
+        w.app.confirmDestructive = { [root = w.root] _, _, _, then in
+            try? "agent".write(toFile: root + "/to/b.ts", atomically: false, encoding: .utf8)
+            then()
+        }
+        w.app.openInEditor(path: w.root + "/to/b.ts", line: nil)
+        w.app.moveFiles(["a.ts", "b.ts"], to: "to")
+        await w.done()
+        #expect(w.read("to/a.ts") == "text of to/a.ts" && w.read("to/b.ts") == "agent" && w.read("b.ts") == "text of b.ts")
+        #expect(w.files == ["to/b.ts"] && w.toasts.count == 1 && w.toasts[0].contains("b.ts"))
+    }
+
     @Test func cutCopyPaste() async throws {
         let w = try await World(["a.ts", "d/x.ts"])
         defer { w.close() }

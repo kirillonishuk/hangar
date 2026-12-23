@@ -45,18 +45,19 @@ public func terminalLinkTarget(_ text: String, folders: [String], root: String?,
         return webLink(raw, scheme: raw.prefix { $0 != ":" }.lowercased())
     }
     if s == "~" { s = home } else if s.hasPrefix("~/") { s = home + s.dropFirst(1) }
-    // As written first: a name may really contain `%20`.
-    let decoded = s.removingPercentEncoding.flatMap { $0 == s || $0.contains("\0") ? nil : $0 }
-    let spellings = [s] + [decoded].compactMap { $0 }
+    // As written first: a name may really contain `%20` or `#`. Last, without a markdown link's `#heading`.
+    func decoded(_ s: String) -> String? { s.removingPercentEncoding.flatMap { $0 == s || $0.contains("\0") ? nil : $0 } }
+    func spellings(_ s: String) -> [String] { [s] + [decoded(s)].compactMap { $0 } }
+    let noAnchor = s.lastIndex(of: "#").map { String(s[..<$0]) }.flatMap { $0.isEmpty ? nil : $0 }
     let bases = s.hasPrefix("/") ? [""] : (folders + [root].compactMap { $0 }).map { $0 + "/" }
-    let candidates = bases.flatMap { base in spellings.map { base + $0 } }.map {
+    let candidates = [s, noAnchor].compactMap { $0 }.flatMap { s in bases.flatMap { base in spellings(s).map { base + $0 } } }.map {
         var path = URL(fileURLWithPath: $0).standardized.path
         while path.count > 1, path.hasSuffix("/") { path.removeLast() }
         return path
     }
     var isDir: ObjCBool = false
     guard let path = candidates.first(where: { fileManager.fileExists(atPath: $0, isDirectory: &isDir) }) else {
-        return .missing(name: ((decoded ?? s) as NSString).lastPathComponent)
+        return .missing(name: ((decoded(s) ?? s) as NSString).lastPathComponent)
     }
     if let root, let relative = relativePath(path, in: root) {
         return .tree(relative: relative, isDir: isDir.boolValue, line: line, column: column)
@@ -66,11 +67,13 @@ public func terminalLinkTarget(_ text: String, folders: [String], root: String?,
 
 /// The top of the git checkout `folder` is in: the nearest folder up with a `.git` (a file in a worktree); nil — none.
 public func checkoutRoot(of folder: String, fileManager: FileManager = .default) -> String? {
-    var url = URL(fileURLWithPath: folder).standardized
+    // By NSString: `/..` (a hook's `cwd` may be that) never gets shorter through URL's deleteLastPathComponent.
+    var path = URL(fileURLWithPath: folder).standardized.path
     while true {
-        if fileManager.fileExists(atPath: url.path + "/.git") { return url.path }
-        if url.path == "/" { return nil }
-        url.deleteLastPathComponent()
+        if fileManager.fileExists(atPath: (path as NSString).appendingPathComponent(".git")) { return path }
+        let parent = (path as NSString).deletingLastPathComponent
+        if parent == path { return nil }
+        path = parent
     }
 }
 

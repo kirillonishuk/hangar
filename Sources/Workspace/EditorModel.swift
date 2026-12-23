@@ -84,6 +84,26 @@ extension WorkspaceState {
         return (tab.id, editor.id)
     }
 
+    /// Files were renamed or moved on this Mac (HD-175): editors follow (`moved`: the new path, nil — not affected), and
+    /// a shell opened in a moved folder restores in it. Returns the editor leaves that changed.
+    public mutating func moveFiles(_ moved: (String) -> String?) -> [UUID] {
+        var changed: [UUID] = []
+        for i in tasks.indices where !isHostShellTask(tasks[i]) && projects.first(where: { $0.id == tasks[i].projectId })?.host == nil {
+            for t in tasks[i].tabs.indices {
+                tasks[i].tabs[t].root = tasks[i].tabs[t].root.mapLeaves { leaf in
+                    var leaf = leaf
+                    if leaf.kind == .shell, let cwd = moved(leaf.cwd) { leaf.cwd = cwd }
+                    guard leaf.kind == .editor, let file = leaf.openFile, let path = moved(file) else { return leaf }
+                    leaf.openFile = path
+                    leaf.editorFiles = leaf.editorFiles?.map { var f = $0; f.path = moved(f.path) ?? f.path; return f }
+                    changed.append(leaf.id)
+                    return leaf
+                }
+            }
+        }
+        return changed
+    }
+
     /// A preview tab becomes a normal one (edited, double-clicked, opened for real).
     public mutating func pinTab(taskId: UUID, tabId: UUID) {
         guard let i = tasks.firstIndex(where: { $0.id == taskId }), let t = tasks[i].tabs.firstIndex(where: { $0.id == tabId }),

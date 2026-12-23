@@ -1,3 +1,4 @@
+import FileOps
 import AgentStatus
 import AppKit
 import Foundation
@@ -80,7 +81,7 @@ extension AppState {
         for url in urls where url.isFileURL && !url.standardizedFileURL.path.hasPrefix(state.chatsFolder + "/") {
             // `"` can't be mentioned inside a quoted name by either agent: it becomes `'`. A dangling symlink is taken too.
             let base = url.lastPathComponent.replacingOccurrences(of: "\"", with: "'")
-            let name = freeChatCopyName(base) { (try? fm.attributesOfItem(atPath: state.chatsFolder + "/" + $0)) != nil }
+            let name = freeName(base) { (try? fm.attributesOfItem(atPath: state.chatsFolder + "/" + $0)) != nil }
             do {
                 try fm.copyItem(at: url, to: URL(fileURLWithPath: state.chatsFolder + "/" + name))
                 names.append(name)
@@ -148,18 +149,5 @@ func freeChatMention(_ name: String, agent: LeafKind) -> String {
         let days = calendar.dateComponents([.day], from: day, to: calendar.startOfDay(for: now)).day ?? 0
         f.setLocalizedDateFormatFromTemplate(days < 7 ? "EEE" : calendar.isDate(d, equalTo: now, toGranularity: .year) ? "dMMM" : "ddMMyy")
         return f.string(from: d)
-    }
-}
-
-/// A free name in the folder: «report.pdf», then «report 2.pdf», «report 3.pdf»…
-func freeChatCopyName(_ name: String, taken: (String) -> Bool) -> String {
-    guard taken(name) else { return name }
-    let ext = (name as NSString).pathExtension
-    let stem = ext.isEmpty ? name : String(name.dropLast(ext.count + 1))
-    var n = 2
-    while true {
-        let candidate = ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)"
-        if !taken(candidate) { return candidate }
-        n += 1
     }
 }

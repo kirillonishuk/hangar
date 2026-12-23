@@ -346,6 +346,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         column.sessions.rootView = SessionsHost(app: app, model: column.sessionsModel, ctx: ctx)
         // Undo selects the task again only if the archive left nothing selected (it was the selected one).
         app.branchModel.toast = { [weak self] in self?.column.archiveUndo.show(message: $0) }
+        app.showToast = { [weak self] in self?.column.archiveUndo.show(message: $0) }
         app.undoToast = { [weak self] text, undo in self?.column.archiveUndo.show(message: text, undo: undo) }
         app.confirmDestructive = { [weak self] message, info, button, then in self?.confirm(message, info, button, then) }
         column.archiveUndo.onUndo = { [weak self] id in
@@ -665,6 +666,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             case .prevDiffFile: app.diffNeighbour(-1)
             case .nextDiffFile: app.diffNeighbour(1)
             }
+            return true
+        }
+        // The «Файлы» tree has the keyboard: F2, ⌘⌫, ⌘X/C/V, ⌘Z act on its rows (HD-175).
+        if !editingText, app.inspectorListShown(.files), (window.firstResponder as? NSView)?.isDescendant(of: inspectorItem.viewController.view) == true,
+           let key = explorerKey(keyCode: event.keyCode, modifiers: event.modifierFlags), app.perform(key, repeated: event.isARepeat) {
+            app.hangarShortcutConsumed()
             return true
         }
         // ⌘F with the keyboard in a terminal (or its find bar): the terminal's find bar, before the Git tab (HD-159).

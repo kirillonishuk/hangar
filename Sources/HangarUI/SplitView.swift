@@ -636,6 +636,7 @@ final class PaneFrameView: NSView {
             pane.focusEditor()
         }
         app.editorUnsaved = { [weak self] id in self?.leafViews[id]?.editor?.unsaved ?? [] }
+        app.editorPane = { [weak self] id in self?.leafViews[id]?.editor }
         app.onEditorAppearance = { [weak self] look in
             self?.editorHost?.setAppearance(look)
             self?.diffHosts.values.forEach { $0.editor.page.send(.appearance(look)) }

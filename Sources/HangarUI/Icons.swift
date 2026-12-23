@@ -18,6 +18,7 @@ enum Icon: CaseIterable {
     case filter
     case play, stop
     case wrap
+    case newFile, newFolder, collapseAll
     case claude, codex
 
     /// The strokes in the mockup's 16×16 SVG space (y down); copied from its `<symbol id="g-…">` path data.
@@ -126,6 +127,14 @@ enum Icon: CaseIterable {
         // A funnel: Search's include / exclude filters.
         case .filter: [.poly([p(2.25, 3), p(13.75, 3), p(9.25, 8.5), p(9.25, 13), p(6.75, 11.75), p(6.75, 8.5)], closed: true)]
         // ▶ / ■: project actions (HD-133) — run, stop.
+        case .newFile:  // the tree's «Новый файл…» (HD-175): a sheet with a turned corner and a plus
+            [.line(p(8, 13.25), p(3.25, 13.25, r: 2), p(3.25, 1.75, r: 2), p(8.75, 1.75), p(12.25, 5.25), p(12.25, 7.5)),
+             .line(p(8.5, 1.75), p(8.5, 5.5), p(12.25, 5.5)), .line(p(12, 9.75), p(12, 14.25)), .line(p(9.75, 12), p(14.25, 12))]
+        case .newFolder:
+            [.line(p(8, 13.25), p(1.75, 13.25, r: 2), p(1.75, 2.75, r: 2), p(6.35, 2.75), p(7.95, 4.5), p(14.25, 4.5, r: 2), p(14.25, 8)),
+             .line(p(12, 9.75), p(12, 14.25)), .line(p(9.75, 12), p(14.25, 12))]
+        case .collapseAll:  // as VS Code's: a minus on a box over another box
+            [.rect(1.75, 5.25, 9, 9, 2), .line(p(5, 2.25), p(13.75, 2.25, r: 2), p(13.75, 11)), .line(p(4, 9.75), p(8.5, 9.75))]
         case .play: [.shape(p(4.75, 2.75, r: 1), p(13, 8, r: 1), p(4.75, 13.25, r: 1))]
         case .stop: [.rect(3.25, 3.25, 9.5, 9.5, 1.5)]
         case .wrap:  // the diff's «Переносить строки» (HD-150): a line that turns back under itself
@@ -572,8 +581,8 @@ struct HoverRow<Content: View>: View {
     /// Vertical drag (reorder): live translation, then the final one. nil = not draggable.
     var onDrag: ((CGFloat) -> Void)?
     var onDragEnd: ((CGFloat) -> Void)?
-    /// A file the row drags out as a file URL (into a terminal, Finder, another app; HD-159). Not with `onDrag`.
-    var dragFile: URL?
+    /// Files the row drags out as file URLs (into a terminal, Finder, another app; HD-159). Not with `onDrag`.
+    var dragFiles: [URL] = []
     /// Drawn as hovered regardless of the pointer (debug snapshots).
     var forceHover = false
     @ViewBuilder var content: (_ hover: Bool) -> Content
@@ -582,7 +591,7 @@ struct HoverRow<Content: View>: View {
     @State private var hover = false
     @State private var pressed = false
     @State private var dragging = false
-    /// Where the press that dragged `dragFile` out started, until the drag session ends: that press is no click.
+    /// Where the press that dragged `dragFiles` out started, until the drag session ends: that press is no click.
     @State private var fileDragged: CGPoint?
 
     private var interactive: Bool { action != nil || doubleAction != nil }
@@ -607,12 +616,12 @@ struct HoverRow<Content: View>: View {
                     if let onDrag, dragging || moved {
                         dragging = true
                         onDrag(value.translation.height)
-                    } else if let dragFile, moved, fileDragged != value.startLocation, let event = NSApp.currentEvent,
+                    } else if !dragFiles.isEmpty, moved, fileDragged != value.startLocation, let event = NSApp.currentEvent,
                               let view = event.window?.contentView {
                         // AppKit's drag loop takes the mouse: this press may never end here, so the drag session's end clears it.
                         fileDragged = value.startLocation
                         pressed = false
-                        FileDragSource.begin(dragFile, from: view, event: event) { fileDragged = nil }
+                        FileDragSource.begin(dragFiles, from: view, event: event) { fileDragged = nil }
                     }
                 }
                 .onEnded { value in
@@ -628,30 +637,43 @@ struct HoverRow<Content: View>: View {
     }
 }
 
-/// Drags a file out of a list row as its file URL (HD-159): a terminal pastes the escaped path, Finder copies the file.
+/// Drags files out of a list row as file URLs (HD-159): a terminal pastes the escaped paths, Finder copies the files.
+/// Outside the app it is never a move; inside, only the tree itself moves what it is dropped (HD-175).
 @MainActor final class FileDragSource: NSObject, NSDraggingSource {
     private static let shared = FileDragSource()
     /// The running session's end: the row's press state is reset there, not by its own (maybe never sent) mouse-up.
     private var ended: (() -> Void)?
+    /// What the running session drags: the tree knows its own rows from files dropped from outside.
+    private(set) static var dragged: [URL]?
+    #if DEBUG
+    static var debugDragged: [URL]? { get { dragged } set { dragged = newValue } }
+    #endif
 
-    static func begin(_ url: URL, from view: NSView, event: NSEvent, ended: @escaping () -> Void) {
+    static func begin(_ urls: [URL], from view: NSView, event: NSEvent, ended: @escaping () -> Void) {
         shared.ended?()
         shared.ended = ended
-        let item = NSDraggingItem(pasteboardWriter: url as NSURL)
-        let icon = NSWorkspace.shared.icon(forFile: url.path)
+        dragged = urls
         let size = NSSize(width: Theme.Icon.dragFile, height: Theme.Icon.dragFile)
         let at = view.convert(event.locationInWindow, from: nil)
-        item.setDraggingFrame(NSRect(x: at.x - size.width / 2, y: at.y - size.height / 2, width: size.width, height: size.height), contents: icon)
-        view.beginDraggingSession(with: [item], event: event, source: shared)
+        let items = urls.enumerated().map { i, url in
+            let item = NSDraggingItem(pasteboardWriter: url as NSURL)
+            // A small pile: more than a few icons say nothing more.
+            let shift = CGFloat(min(i, 3)) * Theme.Space.s1
+            item.setDraggingFrame(NSRect(x: at.x - size.width / 2 + shift, y: at.y - size.height / 2 - shift, width: size.width, height: size.height),
+                                  contents: i < 4 ? NSWorkspace.shared.icon(forFile: url.path) : nil)
+            return item
+        }
+        view.beginDraggingSession(with: items, event: event, source: shared)
     }
 
     nonisolated func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        context == .outsideApplication ? [.copy, .link] : .copy
+        context == .outsideApplication ? [.copy, .link] : [.copy, .move]
     }
 
     nonisolated func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
         MainActor.assumeIsolated {
             let ended = ended
+            Self.dragged = nil
             self.ended = nil
             ended?()
         }

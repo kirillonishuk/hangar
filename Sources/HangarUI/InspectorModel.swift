@@ -1,4 +1,5 @@
 import Foundation
+import FileOps
 import Git
 import Observation
 
@@ -33,7 +34,14 @@ struct RefreshParts: OptionSet, Sendable {
     private(set) var treeLoaded = false
     var expanded: Set<String> = []
     /// The file tree's and «Изменения»' keyboard cursors (HD-161); a path no longer shown is no cursor.
-    var cursor: String?
+    /// Setting it makes that row the whole selection; `select` keeps several.
+    var cursor: String? { didSet { selection = cursor.map { [$0] } ?? []; selectionAnchor = cursor } }
+    /// The chosen rows of the tree (HD-175): ⌘- and ⇧-click; what drag, delete, cut and copy take.
+    private(set) var selection: Set<String> = []
+    /// Where a ⇧-range starts.
+    private(set) var selectionAnchor: String?
+    /// Inline name field, cut items, drop target, undo of the tree's file operations (HD-175).
+    let explorer = ExplorerModel()
     var changesCursor: String?
     /// Bumped by `reveal`: the tree scrolls to the cursor once its row is there (the list may appear or load after it).
     private(set) var revealRequest = 0
@@ -143,6 +151,7 @@ struct RefreshParts: OptionSet, Sendable {
         ignored.paths = []
         expanded = []
         cursor = nil
+        explorer.reset()
         changesCursor = nil
         badges = [:]
         filesTruncated = false
@@ -181,6 +190,54 @@ struct RefreshParts: OptionSet, Sendable {
     func expand(_ dir: String) {
         expanded.insert(dir)
         if !isGit, tree.children(of: dir) == nil { refresh(.tree) }
+        if isGit { findEmptyFolders([dir]) }
+    }
+
+    func collapseAll() {
+        expanded = []
+        // A row inside a closed folder is no cursor: its top folder's row takes over.
+        if let c = cursor { cursor = visibleRows(tree, expanded: []).first { isInside(c, $0.chain.first ?? $0.id) }?.id }
+    }
+
+    /// Several rows; `cursor` is the one the keys move from.
+    func select(_ rows: Set<String>, cursor: String?, anchor: String?) {
+        self.cursor = cursor
+        selection = rows
+        selectionAnchor = anchor
+    }
+
+    /// A file operation moved these (HD-175): open folders stay open and the selection follows.
+    func follow(_ moves: [FileMove]) {
+        func moved(_ path: String) -> String { moves.lazy.compactMap { followed(path, $0) }.first ?? path }
+        expanded = Set(expanded.map(moved))
+        select(Set(selection.map(moved)), cursor: cursor.map(moved), anchor: selectionAnchor.map(moved))
+    }
+
+    /// Opens the folders above `paths`, so their rows are on screen.
+    func openParents(of paths: [String]) {
+        for path in paths {
+            var dir = parentFolder(path)
+            while !dir.isEmpty { expand(dir); dir = parentFolder(dir) }
+        }
+    }
+
+    /// No load is running or queued.
+    func settled() async { while let load = loading { await load.value } }
+
+    /// Empty folders of a folder just opened: a tree load looks only into those open when it started.
+    private func findEmptyFolders(_ folders: Set<String>) {
+        guard isGit, !remote, treeLoaded, !filesTruncated, let root = context.root, !folders.isEmpty else { return }
+        let ctx = context, tree = self.tree, ignored = self.ignored.paths
+        Task { [weak self] in
+            let filled = await Task.detached {
+                var filled = tree
+                matchDisk(&filled, root: root, in: folders, ignored: ignored)
+                return filled
+            }.value
+            guard let self, self.context == ctx, filled != tree else { return }
+            // Loaded anew meanwhile: that tree is looked over again.
+            if self.tree == tree { self.tree = filled } else { self.findEmptyFolders(folders) }
+        }
     }
 
     func collapse(_ dir: String) { expanded.remove(dir) }
@@ -292,6 +349,8 @@ struct RefreshParts: OptionSet, Sendable {
         var tree: FileTree?
         var filesTruncated = false
         var paths = 0
+        /// Folders that were open when the load started (their empty subfolders are in `tree`).
+        var expanded: Set<String> = []
         var ignored: Set<String>?
         var status: StatusResult?
         var baseName: String?
@@ -309,6 +368,7 @@ struct RefreshParts: OptionSet, Sendable {
                                          baseBranch: @Sendable () async -> String?) async -> LoadResult {
         var r = LoadResult()
         r.diffPath = input.diffPath
+        r.expanded = input.expanded
         let git = makeGit(input.root)
         if input.top == nil, !input.remote, (try? await git.isRepository()) != true {
             r.isGit = false
@@ -351,7 +411,9 @@ struct RefreshParts: OptionSet, Sendable {
                     // Only the local watcher uses them (and `realPath` is this Mac's disk).
                     if !input.remote, let rel = try? await git.ignoredPaths() {
                         let base = realPath(top)
-                        r.ignored = Set(rel.map { base + "/" + ($0.hasSuffix("/") ? String($0.dropLast()) : $0) })
+                        let ignored = Set(rel.map { base + "/" + ($0.hasSuffix("/") ? String($0.dropLast()) : $0) })
+                        r.ignored = ignored
+                        if !listing.truncated { matchDisk(&r.tree!, root: input.root, in: input.expanded.union([""]), ignored: ignored) }
                     }
                 } catch where !(input.remote && Self.isOffline(error)) {
                     r.filesError = Self.message(error)
@@ -451,6 +513,7 @@ struct RefreshParts: OptionSet, Sendable {
             firstLoad = false
             expanded.formUnion(autoExpanded(for: changes.files.map(\.path), fileCount: r.paths))
         }
+        if r.tree != nil { findEmptyFolders(expanded.subtracting(r.expanded)) }
     }
 
     // MARK: Untracked counts

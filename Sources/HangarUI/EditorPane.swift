@@ -13,6 +13,8 @@ import Workspace
     /// A move between pages in flight, and where the latest sync wants the pane.
     private var moving = false
     private var wanted: Int?
+    private var held = false
+    private var saving: Task<Void, Never>?
     /// Bumped with each new session: output of a replaced one (a load still reading, a save finishing) is dropped.
     private var generation = 0
     private let app: AppState
@@ -77,9 +79,11 @@ import Workspace
         removeImage()  // the new session shows it again if the file is still an image
         guard let leaf = app.editorLeaf(leafId), let path = leaf.openFile else { return }
         let cursor = leaf.editorFileList.first { $0.path == path }
-        if let moved, moved.path == path {
+        // The buffer goes to the leaf's path of now: the file may have been renamed meanwhile (HD-175).
+        if let moved {
             session.adopt(path: path, text: moved.text, file: .carried(moved.file, latest: latest), line: cursor?.line, column: cursor?.column)
             restartWatcher()
+            syncRendered()
             return
         }
         Task {
@@ -125,6 +129,38 @@ import Workspace
         }
     }
 
+    /// The file is about to be renamed, moved or deleted in «Файлы» (HD-175): a save under way ends first, a new one is
+    /// dropped (the buffer stays unsaved) — it would write the old path anew.
+    func holdSaves() async {
+        held = true
+        await saving?.value
+    }
+
+    func releaseSaves() { held = false }
+
+    /// The leaf's file has a new path: the model reopens under it — an unsaved buffer as it is, a clean one from disk.
+    func fileMoved() {
+        // A page not ready yet, or a move between pages in flight, loads the leaf's path of then.
+        guard !moving, host.page(page).isReady, let path = app.editorLeaf(leafId)?.openFile, session.files[path] == nil else { return }
+        moving = true
+        Task {
+            var lost = false
+            if let (old, file) = session.files.first(where: { $0.value.dirty }) {
+                if let text = await host.page(page).text(of: leafId.uuidString) { carried = (old, text, file) } else { lost = true }
+            }
+            moving = false
+            // An unsaved buffer that couldn't be read stays as it is rather than reloading from disk without it.
+            if !lost, host.holds(self) {
+                host.page(page).send(.close(path: ""), doc: leafId)
+                load()
+            }
+            if let next = wanted {
+                wanted = nil
+                await rehome(to: next)
+            }
+        }
+    }
+
     /// Opened again (Files, ⌘P, a definition): the cursor moves there.
     func open(path: String, line: Int?, column: Int?) {
         guard host.page(page).isReady, session.files[path] != nil else { return }
@@ -159,7 +195,11 @@ import Workspace
             app.focused(leafId: leafId)
             onFocus?()
             if !session.io.isLocal { Task { await session.checkDisk() } }
-        case .changed, .save, .conflict: Task { await session.handle(m) }
+        case .save:
+            guard !held else { return }
+            let before = saving
+            saving = Task { await before?.value; await session.handle(m) }
+        case .changed, .conflict: Task { await session.handle(m) }
         case .cursor(let path, let line, let column):
             app.perform { $0.setEditorCursor(leafId: leafId, path: path, line: line, column: column) }
         case .openFile(let path, let line, let column): app.openInEditor(path: path, line: line, column: column)

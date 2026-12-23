@@ -2,6 +2,7 @@ import AgentStatus
 import AppKit
 import ControlServer
 import Exec
+import FileOps
 import GhosttyBridge
 import Git
 import History
@@ -158,6 +159,13 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored var confirmDestructive: ((String, String, String, @escaping () -> Void) -> Void)?
     /// The toast with «Вернуть» (message, then on «Вернуть») — set by the window (HD-156).
     @ObservationIgnored var undoToast: ((String, @escaping () -> Void) -> Void)?
+    /// A plain toast — set by the window.
+    @ObservationIgnored var showToast: ((String) -> Void)?
+    /// The editor pane of a file tab, if it was shown (set by `TerminalArea`): it follows its moved file (HD-175).
+    @ObservationIgnored var editorPane: ((UUID) -> EditorPane?)?
+    /// The Trash and the pasteboard of the «Файлы» tree (tests use their own).
+    @ObservationIgnored var fileTrash = FileOps.systemTrash
+    @ObservationIgnored var pasteboard = NSPasteboard.general
     /// Files / Changes of the visible task (stage 4).
     let inspector = InspectorModel()
     /// `+N −M` of the sidebar's session rows.
@@ -853,14 +861,15 @@ enum EmptyProjectRow: Hashable {
 
     /// Files, Changes, ⌘P, diff ↩, links, Go to Definition: the file's own tab in the selected task (HD-083) — focused if
     /// open, else new (`preview`: a Files click, which reuses the task's preview tab). Without a selected task — nothing.
-    func openInEditor(path: String, line: Int?, column: Int? = nil, preview: Bool = false) {
+    /// `focus: false`: the keyboard stays where it is (a click in the tree, so F2 and ⌘⌫ still act on the row).
+    func openInEditor(path: String, line: Int?, column: Int? = nil, preview: Bool = false, focus: Bool = true) {
         guard let task = selectedTask else { return }
         deactivateDiff()  // the file's tab is shown instead
         var opened: (tab: UUID, leaf: UUID)?
         perform { opened = $0.openFileTab(taskId: task.id, path: path, line: line, column: column, preview: preview) }
         guard let opened else { return }
         activate(tabId: opened.tab)
-        onOpenInEditor?(opened.leaf, path, line, column)
+        if focus { onOpenInEditor?(opened.leaf, path, line, column) }
     }
 
     /// A file tab's buffer became dirty or clean: its dot; the first edit pins a preview tab.

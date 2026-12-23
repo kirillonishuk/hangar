@@ -1,0 +1,366 @@
+import AppKit
+import Exec
+import FileOps
+import Foundation
+import Git
+import Testing
+@testable import HangarUI
+import TestSupport
+import Workspace
+
+/// The tree's selection, keys, drop rules and rows (HD-175).
+@MainActor @Suite struct ExplorerRulesTests {
+    @Test func clicksChooseRows() {
+        let rows = ["a", "b", "c", "d"]
+        var now = treeClick("b", command: false, shift: false, rows: rows, now: TreeSelection(rows: ["d"], cursor: "d", anchor: "d"))
+        #expect(now == TreeSelection(rows: ["b"], cursor: "b", anchor: "b"))
+        now = treeClick("d", command: false, shift: true, rows: rows, now: now)
+        #expect(now == TreeSelection(rows: ["b", "c", "d"], cursor: "d", anchor: "b"))
+        now = treeClick("a", command: false, shift: true, rows: rows, now: now)
+        #expect(now.rows == ["a", "b"] && now.anchor == "b")
+        now = treeClick("d", command: true, shift: false, rows: rows, now: now)
+        #expect(now.rows == ["a", "b", "d"])
+        now = treeClick("a", command: true, shift: false, rows: rows, now: now)
+        #expect(now.rows == ["b", "d"])
+        // The anchor's row is gone: ⇧ is a plain click.
+        #expect(treeClick("c", command: false, shift: true, rows: rows, now: TreeSelection(rows: [], cursor: nil, anchor: "x")).rows == ["c"])
+    }
+
+    @Test func keysByCode() {
+        #expect(explorerKey(keyCode: 120, modifiers: []) == .rename)
+        #expect(explorerKey(keyCode: 51, modifiers: .command) == .delete && explorerKey(keyCode: 51, modifiers: []) == nil)
+        #expect(explorerKey(keyCode: 9, modifiers: [.command]) == .paste && explorerKey(keyCode: 9, modifiers: [.command, .option]) == nil)
+        #expect(explorerKey(keyCode: 126, modifiers: [.shift, .function, .numericPad]) == .extendUp)
+        // Only F2 is shared with the app's table: there it renames the chat.
+        let shared = ExplorerKey.allCases.filter { shortcut(keyCode: $0.key.code, modifiers: $0.key.mods) != nil }
+        #expect(shared == [.rename])
+    }
+
+    @Test func dropRules() {
+        #expect(dropAction(["a.txt"], into: "d", option: false) == .move)
+        #expect(dropAction(["a.txt"], into: "d", option: true) == .copy)
+        #expect(dropAction(["d/a.txt"], into: "d", option: false) == nil)  // already there
+        #expect(dropAction(["d/a.txt"], into: "d", option: true) == .copy)
+        #expect(dropAction(["d/a.txt", "b"], into: "d", option: false) == .move)
+        #expect(dropAction(["d/a.txt"], into: "", option: false) == .move)
+        #expect(dropAction(["d"], into: "d", option: false) == nil)
+        #expect(dropAction(["d"], into: "d/e", option: true) == nil)
+        #expect(dropAction(["d"], into: "de", option: false) == .move)
+        #expect(dropAction(nil, into: "d", option: false) == .copy)  // from Finder
+    }
+
+    @Test func fieldOfANewItemIsFirstInItsFolder() {
+        let rows = visibleRows(FileTree(paths: ["src/a.ts", "src/b.ts", "z.txt"]), expanded: ["src"])
+        let ids = { (e: ExplorerModel.Edit?) in explorerItems(rows, edit: e).map(\.id) }
+        #expect(ids(nil) == ["src", "src/a.ts", "src/b.ts", "z.txt"])
+        #expect(ids(.create(folder: "", isDir: true)).first == ExplorerItem.fieldId)
+        #expect(ids(.create(folder: "src", isDir: false)) == ["src", ExplorerItem.fieldId, "src/a.ts", "src/b.ts", "z.txt"])
+        #expect(explorerItems(rows, edit: .create(folder: "src", isDir: false))[1] == .field(depth: 1, isDir: false))
+        #expect(ids(.rename("z.txt")) == ids(nil))
+    }
+
+    @Test func undoIsTakenOnce() {
+        let m = ExplorerModel()
+        let first = m.remember([.madeFolder("a")], root: "/r"), second = m.remember([.madeFolder("b")], root: "/r")
+        #expect(m.takeUndo(nil, root: "/other") == nil)
+        #expect(m.takeUndo(first, root: "/r")?.steps == [.madeFolder("a")])
+        #expect(m.takeUndo(first, root: "/r") == nil)
+        #expect(m.takeUndo(nil, root: "/r")?.id == second && !m.hasUndo(root: "/r"))
+        for _ in 0..<60 { m.remember([.madeFolder("c")], root: "/r") }
+        #expect((0..<100).filter { _ in m.takeUndo(nil, root: "/r") != nil }.count == ExplorerModel.undoLimit)
+    }
+
+    /// A late «exited» of the row left doesn't clear the row entered.
+    @Test func dropTargetFollowsTheLastRow() {
+        let m = ExplorerModel()
+        m.dragOver("d", folder: "d", open: nil)
+        m.dragOver("d/x", folder: "d", open: nil)
+        m.dragLeft("d")
+        #expect(m.dropTarget == "d")
+        m.dragOver("e", folder: nil, open: nil)
+        #expect(m.dropTarget == nil)
+        m.dragLeft("e")
+        #expect(m.dropTarget == nil)
+    }
+}
+
+/// Whole operations on temporary repositories, with a Trash and a pasteboard of their own.
+@MainActor @Suite struct ExplorerFlowTests {
+    @MainActor private final class World {
+        let repo: TempRepo
+        let app: AppState
+        let task: UUID
+        var toasts: [String] = []
+        var sheets: [(title: String, info: String)] = []
+        var undo: (() -> Void)?
+        var root: String { repo.repo }
+        var model: InspectorModel { app.inspector }
+
+        init(_ files: [String]) async throws {
+            repo = try await TempRepo.offMain()
+            for file in files {
+                let url = URL(fileURLWithPath: repo.repo + "/" + file)
+                try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try ("text of " + file).write(to: url, atomically: false, encoding: .utf8)
+            }
+            var s = WorkspaceState()
+            task = s.addTask(projectId: s.addProject(name: "app", path: repo.repo), name: "a")
+            s.selectedTaskId = task
+            let dir = URL(fileURLWithPath: repo.root + "/state"), bin = repo.root + "/trash"
+            for d in [dir.path, bin] { try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) }
+            app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("c.toml"))
+            app.fileTrash = { path in
+                let to = bin + "/" + UUID().uuidString
+                try FileManager.default.moveItem(atPath: path, toPath: to)
+                return to
+            }
+            app.pasteboard = NSPasteboard(name: .init("hg-test-" + UUID().uuidString))
+            app.showToast = { [weak self] in self?.toasts.append($0) }
+            app.undoToast = { [weak self] in self?.toasts.append($0); self?.undo = $1 }
+            app.confirmDestructive = { [weak self] title, info, _, then in self?.sheets.append((title, info)); then() }
+            model.show(taskId: task, root: repo.repo, baseBranch: { nil })
+            await model.settled()
+        }
+
+        func done() async { await model.explorer.running?.value; await model.settled() }
+        func close() { app.pasteboard.releaseGlobally(); repo.cleanup() }
+        func read(_ path: String) -> String? { try? String(contentsOfFile: root + "/" + path, encoding: .utf8) }
+        func listed(_ path: String) -> Bool { model.tree.children(of: parentFolder(path))?.contains { $0.path == path } == true }
+        var files: [String] {
+            app.state.tasks.flatMap(\.tabs).flatMap(\.root.leaves).compactMap { $0.kind == .editor ? $0.openFile.map { String($0.dropFirst(root.count + 1)) } : nil }
+        }
+        /// As ↩ in the inline field.
+        func commit(_ text: String) async {
+            if let edit = model.explorer.edit { app.commitEdit(edit, text) }
+            await done()
+        }
+    }
+
+    @Test func createsInTheChosenFolderAndOpensTheFile() async throws {
+        let w = try await World(["src/a.ts"])
+        defer { w.close() }
+        w.model.cursor = "src/a.ts"
+        #expect(w.app.explorerFolder == "src")
+        w.app.beginCreate(isDir: false)
+        #expect(w.model.explorer.edit == .create(folder: "src", isDir: false) && w.model.expanded.contains("src"))
+        #expect(w.app.nameProblem(.create(folder: "src", isDir: false), "a.ts") != nil)
+        await w.commit("lib/b.ts")
+        #expect(w.read("src/lib/b.ts") == "" && w.listed("src/lib/b.ts") && w.model.explorer.edit == nil)
+        #expect(w.files == ["src/lib/b.ts"] && w.model.cursor == "src/lib/b.ts" && w.model.expanded.contains("src/lib"))
+        // ⌘Z: the untouched file and folder go, its tab too.
+        #expect(w.app.perform(.undo, repeated: false))
+        await w.done()
+        #expect(!w.listed("src/lib") && w.files.isEmpty && w.toasts.isEmpty)
+    }
+
+    /// `ls-files` doesn't know an empty folder; it shows and stays, a git-ignored one doesn't appear by itself.
+    @Test func emptyFolderIsListed() async throws {
+        let w = try await World(["src/a.ts", ".gitignore", "logs/x.log", "node_modules/m/i.js"])
+        defer { w.close() }
+        try "node_modules\n*.log\n".write(toFile: w.root + "/.gitignore", atomically: false, encoding: .utf8)
+        w.model.cursor = nil
+        w.app.beginCreate(isDir: true)
+        await w.commit("empty")
+        #expect(w.listed("empty") && w.model.tree.children(of: "empty") == [])
+        try FileManager.default.createDirectory(atPath: w.root + "/src/deep/er", withIntermediateDirectories: true)
+        w.model.collapse("src")  // opened by itself for the new file in it
+        w.model.refresh(.all)
+        await w.model.settled()
+        #expect(w.listed("empty") && !w.listed("logs") && !w.listed("node_modules") && !w.listed("src/deep"))
+        // Another folder is looked into when it opens; nothing polls.
+        w.model.expand("src")
+        #expect(await waitUntil { w.listed("src/deep") })
+        w.model.expand("src/deep")
+        #expect(await waitUntil { w.listed("src/deep/er") })
+        w.model.refresh(.all)
+        await w.model.settled()
+        #expect(w.listed("src/deep/er"))
+    }
+
+    @Test func renameMovesTabsAndOpenFolders() async throws {
+        let w = try await World(["src/lib/a.ts", "src/lib/b.ts"])
+        defer { w.close() }
+        w.app.openInEditor(path: w.root + "/src/lib/a.ts", line: 3)
+        w.app.openInEditor(path: realPath(w.root) + "/src/lib/b.ts", line: nil)
+        w.model.expand("src/lib")
+        w.app.beginRename("src/lib")
+        #expect(w.app.nameProblem(.rename("src/lib"), "LIB") == nil && w.app.nameProblem(.rename("src/lib"), "x/y") != nil)
+        await w.commit("core")
+        #expect(w.listed("src/core/a.ts") && !w.listed("src/lib") && w.model.expanded.contains("src/core") && w.model.cursor == "src/core")
+        let paths = w.app.state.tasks[0].tabs.flatMap(\.root.leaves).compactMap(\.openFile)
+        #expect(paths == [w.root + "/src/core/a.ts", realPath(w.root) + "/src/core/b.ts"])
+        #expect(w.app.state.tasks[0].tabs[0].root.leaves[0].editorFileList == [EditorFile(path: w.root + "/src/core/a.ts", line: 3, column: 1)])
+        w.app.undoFiles()
+        await w.done()
+        #expect(w.app.state.tasks[0].tabs[0].root.leaves[0].openFile == w.root + "/src/lib/a.ts" && w.listed("src/lib/b.ts"))
+    }
+
+    /// The index keeps the old name of what was moved without git: gone from the tree, and a case-only rename shows.
+    @Test func trackedFilesFollowTheDisk() async throws {
+        let w = try await World(["docs/a.md", "docs/in/b.md", "readme.md"])
+        defer { w.close() }
+        try await RemoteHostsTests.offMain { [repo = w.repo] in
+            try repo.git("add", "-A", in: repo.repo)
+            try repo.git("commit", "-q", "-m", "s", in: repo.repo)
+        }
+        w.app.beginRename("docs")
+        await w.commit("papers")
+        #expect(w.listed("papers/a.md") && !w.listed("docs"))
+        w.app.undoFiles()
+        await w.done()
+        #expect(w.listed("docs/a.md") && !w.listed("papers"))
+        w.app.beginRename("readme.md")
+        await w.commit("README.md")
+        #expect(w.listed("README.md") && !w.listed("readme.md"))
+        w.app.beginRename("docs")
+        await w.commit("Docs")
+        #expect(w.listed("Docs") && !w.listed("docs") && w.listed("Docs/in/b.md"))
+    }
+
+    @Test func deleteAsksWarnsAndCanBeTakenBack() async throws {
+        let w = try await World(["src/a.ts", "src/b.ts", "c.ts"])
+        defer { w.close() }
+        w.app.openInEditor(path: w.root + "/src/a.ts", line: nil)
+        w.app.editorUnsaved = { [root = w.root] _ in [root + "/src/a.ts"] }
+        w.model.select(["src", "src/b.ts", "c.ts"], cursor: "c.ts", anchor: "src")
+        #expect(w.app.perform(.delete, repeated: false))
+        await w.done()
+        #expect(w.sheets.count == 1 && w.sheets[0].info.contains("a.ts"))
+        #expect(w.read("src/a.ts") == nil && w.read("c.ts") == nil && w.files.isEmpty)
+        w.app.editorUnsaved = { _ in [] }
+        let undo = try #require(w.undo)
+        undo()
+        await w.done()
+        #expect(w.read("src/a.ts") == "text of src/a.ts" && w.read("c.ts") != nil && w.model.selection == ["src", "c.ts"])
+        #expect(!w.app.perform(.undo, repeated: false))  // taken back already
+    }
+
+    @Test func moveAsksBeforeReplacing() async throws {
+        let w = try await World(["a.ts", "to/a.ts", "b.ts"])
+        defer { w.close() }
+        w.app.openInEditor(path: w.root + "/to/a.ts", line: nil)
+        w.app.openInEditor(path: w.root + "/a.ts", line: nil)
+        let confirm = w.app.confirmDestructive
+        w.app.confirmDestructive = { _, _, _, _ in }  // «Отмена»
+        w.app.moveFiles(["a.ts", "b.ts"], to: "to")
+        await w.done()
+        #expect(w.read("to/a.ts") == "text of to/a.ts" && w.read("b.ts") != nil)
+        w.app.confirmDestructive = confirm
+        w.app.moveFiles(["a.ts", "b.ts"], to: "to")
+        await w.done()
+        #expect(w.sheets.count == 1 && w.read("to/a.ts") == "text of a.ts" && w.read("a.ts") == nil)
+        #expect(w.files == ["to/a.ts"])  // the replaced file's tab closed, the moved one's followed
+        w.app.undoFiles()
+        await w.done()
+        #expect(w.read("to/a.ts") == "text of to/a.ts" && w.read("a.ts") == "text of a.ts" && w.files == ["a.ts"])
+    }
+
+    @Test func cutCopyPaste() async throws {
+        let w = try await World(["a.ts", "d/x.ts"])
+        defer { w.close() }
+        #expect(!w.app.perform(.paste, repeated: false))  // nothing to paste: the key goes on
+        w.model.cursor = "a.ts"
+        #expect(w.app.perform(.copy, repeated: false) && w.app.filePasteboard == [w.root + "/a.ts"])
+        #expect(w.app.perform(.paste, repeated: false))
+        await w.done()
+        #expect(w.read("a 2.ts") == "text of a.ts")
+        // A folder pasted onto itself goes beside it.
+        w.model.cursor = "d"
+        _ = w.app.perform(.copy, repeated: false)
+        _ = w.app.perform(.paste, repeated: false)
+        await w.done()
+        #expect(w.read("d 2/x.ts") == "text of d/x.ts")
+        w.model.cursor = "a.ts"
+        _ = w.app.perform(.cut, repeated: false)
+        #expect(w.model.explorer.isCut("a.ts", root: w.root) && w.read("a.ts") != nil)
+        w.app.pasteFiles(into: "d")
+        await w.done()
+        #expect(w.read("d/a.ts") == "text of a.ts" && w.read("a.ts") == nil && w.model.explorer.cut == nil)
+        // Something else was copied since the cut (in Finder): that is pasted, the cut row stays.
+        w.model.cursor = "d/a.ts"
+        _ = w.app.perform(.cut, repeated: false)
+        w.app.pasteboard.clearContents()
+        w.app.pasteboard.writeObjects([URL(fileURLWithPath: w.root + "/a 2.ts") as NSURL])
+        w.app.pasteFiles(into: "")
+        await w.done()
+        #expect(w.read("a 2 2.ts") != nil && w.read("d/a.ts") != nil)
+    }
+
+    @Test func undoKeepsUnsavedTyping() async throws {
+        let w = try await World(["a.ts"])
+        defer { w.close() }
+        w.app.beginCreate(isDir: false, in: "")
+        await w.commit("n.ts")
+        w.app.editorUnsaved = { [root = w.root] _ in [root + "/n.ts"] }
+        w.app.undoFiles()
+        await w.done()
+        #expect(w.read("n.ts") == "" && w.files == ["n.ts"] && w.toasts.count == 1)
+    }
+
+    @Test func diffEditsBlockAMove() async throws {
+        let w = try await World(["d/a.ts", "to/b.ts"])
+        defer { w.close() }
+        w.app.diffUnsavedPaths = { [root = w.root] in [root + "/d/a.ts"] }
+        w.app.moveFiles(["d"], to: "to")
+        w.app.requestDelete(["d"])
+        w.app.beginRename("d")
+        await w.commit("e")
+        #expect(w.read("d/a.ts") != nil && w.sheets.isEmpty && w.toasts.count == 3)
+    }
+
+    @Test func ignoredResultIsExplained() async throws {
+        let w = try await World(["a.ts"])
+        defer { w.close() }
+        try "*.log\n".write(toFile: w.root + "/.gitignore", atomically: false, encoding: .utf8)
+        w.app.beginCreate(isDir: false, in: "")
+        await w.commit("x.log")
+        #expect(w.read("x.log") == "" && w.toasts.count == 1 && w.toasts[0].contains("x.log"))
+    }
+
+    /// A server's project has none of it.
+    @Test func remoteProjectHasNoFileOperations() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hg-explorer-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var s = WorkspaceState()
+        let t = s.addTask(projectId: s.addRemoteProject(name: "app", host: "box", path: "/srv/app"), name: "a")
+        s.selectedTaskId = t
+        let app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("c.toml"))
+        app.inspector.show(taskId: t, root: "/srv/app", git: { Git(repo: $0, runner: Runner { _, _ in throw CancellationError() }) }, remote: true, baseBranch: { nil })
+        #expect(app.explorerRoot == nil)
+        app.beginCreate(isDir: false)
+        #expect(app.inspector.explorer.edit == nil && !app.perform(.paste, repeated: false) && !app.perform(.rename, repeated: false))
+    }
+
+    /// An unsaved buffer goes with its renamed file: the text stays, still unsaved, and is saved to the new path.
+    @Test func unsavedBufferFollowsItsFile() async throws {
+        let w = try await World(["a.ts"])
+        defer { w.close() }
+        w.app.openInEditor(path: w.root + "/a.ts", line: nil)
+        let leaf = try #require(w.app.state.tasks[0].tabs.first?.root.leaves.first?.id)
+        let host = EditorHost(minimap: false, appearance: EditorAppearance(w.app.config))
+        defer { host.tearDown() }
+        let pane = EditorPane(leafId: leaf, app: w.app, host: host)
+        defer { pane.tearDown() }
+        w.app.editorPane = { $0 == leaf ? pane : nil }
+        w.app.editorUnsaved = { $0 == leaf ? pane.unsaved : [] }
+        let page = host.page(0), old = w.root + "/a.ts", new = w.root + "/b.txt"
+        try #require(await waitUntil { page.isReady })
+        try #require(await waitUntil { await page.text(of: leaf.uuidString) == "text of a.ts" })
+        pane.session.adopt(path: old, text: "unsaved", file: EditorSession.File(stamp: pane.session.files[old]?.stamp, dirty: true), line: nil, column: nil)
+        #expect(pane.unsaved == [old])
+        w.app.beginRename("a.ts")
+        await w.commit("b.txt")
+        try #require(await waitUntil { pane.unsaved == [new] })
+        #expect(await waitUntil { await page.text(of: leaf.uuidString) == "unsaved" })
+        #expect(w.read("b.txt") == "text of a.ts" && w.read("a.ts") == nil)
+        pane.handle(.save(file: new, text: "unsaved"))
+        #expect(await waitUntil { w.read("b.txt") == "unsaved" && pane.unsaved.isEmpty })
+        #expect(w.read("a.ts") == nil)
+        // Held while an operation runs: a save would write the old path anew.
+        await pane.holdSaves()
+        pane.handle(.save(file: new, text: "late"))
+        pane.releaseSaves()
+        #expect(w.read("b.txt") == "unsaved")
+    }
+}

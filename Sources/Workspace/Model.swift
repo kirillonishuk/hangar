@@ -538,15 +538,16 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         }
     }
 
+    /// `cwd`: another start folder than the chat's («Открыть терминал здесь», HD-175).
     @discardableResult
-    public mutating func addTab(taskId: UUID, kind: LeafKind, openFile: String? = nil, openLine: Int? = nil) -> UUID {
+    public mutating func addTab(taskId: UUID, kind: LeafKind, openFile: String? = nil, openLine: Int? = nil, cwd: String? = nil) -> UUID {
         guard let i = tasks.firstIndex(where: { $0.id == taskId }) else {
             assertionFailure("addTab: unknown task")
             return UUID()
         }
         // A host's terminal holds only ssh shells.
         let kind = isHostShellTask(tasks[i]) ? .shell : kind
-        let leaf = Leaf(kind: kind, cwd: cwd(for: tasks[i]), openFile: openFile, openLine: openLine)
+        let leaf = Leaf(kind: kind, cwd: cwd ?? self.cwd(for: tasks[i]), openFile: openFile, openLine: openLine)
         let tab = Tab(title: kind.rawValue, root: .leaf(leaf), focusedLeafId: leaf.id)
         tasks[i].tabs.append(tab)
         tasks[i].activeTabId = tab.id

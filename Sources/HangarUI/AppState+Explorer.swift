@@ -1,0 +1,354 @@
+import AppKit
+import FileOps
+import Workspace
+
+/// File operations of the «Файлы» tree (HD-175): asks where needed, runs `FileOps` off the main thread one after another,
+/// then open tabs, the tree's selection and undo follow. Only a folder on this Mac.
+extension AppState {
+    /// The shown tree's root when its files can be changed; nil for a server's project or while nothing is shown.
+    var explorerRoot: String? {
+        guard let task = selectedTask, inspector.shownTaskId == task.id, project(task.projectId)?.host == nil, !isHostShellTask(task.id),
+              inspectorNotice == nil else { return nil }
+        return inspector.root
+    }
+
+    private var explorer: ExplorerModel { inspector.explorer }
+
+    private func fileOps(_ root: String) -> FileOps { FileOps(root: root, trash: fileTrash) }
+
+    // MARK: Targets
+
+    /// Where a new or pasted item goes: the folder under the cursor, a file's folder, else the root.
+    var explorerFolder: String {
+        guard let cursor = inspector.cursor else { return "" }
+        return inspector.tree.children(of: cursor) != nil || entry(cursor)?.isDir == true ? cursor : parentFolder(cursor)
+    }
+
+    private func entry(_ path: String) -> FileTree.Entry? {
+        inspector.tree.children(of: parentFolder(path))?.first { $0.path == path }
+    }
+
+    /// What a menu on `row` or a drag of it takes: the whole selection when the row is in it.
+    func explorerTargets(_ row: String) -> [String] {
+        inspector.selection.contains(row) ? topmost(inspector.selection) : [row]
+    }
+
+    // MARK: Inline name
+
+    func beginCreate(isDir: Bool, in folder: String? = nil) {
+        guard explorerRoot != nil else { return }
+        let folder = folder ?? explorerFolder
+        if !folder.isEmpty {
+            inspector.expand(folder)
+            inspector.openParents(of: [folder])
+        }
+        explorer.edit = .create(folder: folder, isDir: isDir)
+    }
+
+    func beginRename(_ path: String? = nil) {
+        guard explorerRoot != nil, let path = path ?? inspector.cursor, entry(path) != nil else { return }
+        inspector.cursor = path
+        explorer.edit = .rename(path)
+    }
+
+    /// The field's text can't be used: why (shown under it).
+    func nameProblem(_ edit: ExplorerModel.Edit, _ text: String) -> String? {
+        guard let root = explorerRoot else { return nil }
+        let error = switch edit {
+        case .create(let folder, _): fileOps(root).problem(text, in: folder)
+        case .rename(let path): fileOps(root).problem(text, in: parentFolder(path), renaming: path)
+        }
+        return error.map(fileErrorText)
+    }
+
+    func cancelEdit(_ edit: ExplorerModel.Edit) {
+        guard explorer.edit == edit else { return }
+        explorer.edit = nil
+        inspector.requestListFocus(.files)
+    }
+
+    func commitEdit(_ edit: ExplorerModel.Edit, _ text: String) {
+        guard explorer.edit == edit, let root = explorerRoot else { explorer.edit = nil; return }
+        inspector.requestListFocus(.files)
+        switch edit {
+        case .create(let folder, let isDir):
+            run(root, touching: []) { try $0.create(text, in: folder, isDir: isDir) } done: { [self] r in
+                if !isDir, let path = r.paths.first, inspector.root == root { openInEditor(path: root + "/" + path, line: nil) }
+            }
+        case .rename(let path):
+            guard !refusedByDiff([path], root) else { explorer.edit = nil; return }
+            run(root, touching: [path]) { try $0.rename(path, to: text) }
+        }
+    }
+
+    // MARK: Move, copy, delete
+
+    /// A drop or a pasted cut. Taken names ask first; the replaced items go to the Trash.
+    func moveFiles(_ paths: [String], to folder: String) {
+        guard let root = explorerRoot else { return }
+        let taken: [String]
+        do { taken = try fileOps(root).conflicts(moving: paths, to: folder) } catch { showToast?(fileErrorText(error)); return }
+        let replaced = taken.map { joined(folder, $0) }
+        guard !refusedByDiff(paths + replaced, root) else { return }
+        let move = { [self] in
+            run(root, touching: paths + replaced) { try $0.move(paths, to: folder, replacing: !taken.isEmpty) }
+        }
+        guard !taken.isEmpty else { move(); return }
+        confirmDestructive?(taken.count == 1 ? L10n.explorerReplaceTitle(shortName(taken[0])) : L10n.explorerReplaceManyTitle(L10n.explorerItems(taken.count)),
+                            withUnsaved(L10n.explorerReplaceInfo(nameList(taken)), replaced, root), L10n.explorerReplaceButton, move)
+    }
+
+    /// Absolute paths from this tree, Finder or another project; a taken name gets a free one.
+    func copyFiles(_ sources: [String], to folder: String) {
+        guard let root = explorerRoot else { return }
+        run(root, touching: []) { try $0.copy(sources, to: folder) }
+    }
+
+    func absolute(_ paths: [String]) -> [String] {
+        guard let root = explorerRoot else { return [] }
+        return paths.map { root + "/" + $0 }
+    }
+
+    /// Files from Finder: copied. Into the root of a chat without a project they are also mentioned to its agent.
+    func dropFromOutside(_ urls: [URL], into folder: String) {
+        if folder.isEmpty, selectedTask.map(state.isFreeChatTask) == true { dropIntoChats(urls) } else { copyFiles(urls.map(\.path), to: folder) }
+    }
+
+    func duplicateFiles(_ paths: [String]) {
+        guard let root = explorerRoot else { return }
+        run(root, touching: []) { try $0.duplicate(paths) }
+    }
+
+    func requestDelete(_ paths: [String]) {
+        let paths = topmost(paths)
+        guard let root = explorerRoot, !paths.isEmpty, !refusedByDiff(paths, root) else { return }
+        let names = paths.map(lastName)
+        let info = paths.count == 1 ? L10n.explorerDeleteInfo : nameList(names) + "\n" + L10n.explorerDeleteInfo
+        confirmDestructive?(paths.count == 1 ? L10n.explorerDeleteTitle(shortName(names[0])) : L10n.explorerDeleteManyTitle(L10n.explorerItems(paths.count)),
+                            withUnsaved(info, paths, root), L10n.explorerDeleteButton) { [self] in
+            run(root, touching: paths) { try $0.trash(paths) } done: { [self] r in
+                guard r.error == nil, let id = r.undo else { return }
+                let what = paths.count == 1 ? shortName(names[0]) : L10n.explorerItems(paths.count)
+                undoToast?(L10n.explorerDeleted(what)) { [self] in undoFiles(id, root: root) }
+            }
+        }
+    }
+
+    // MARK: Pasteboard
+
+    /// Files on the pasteboard, as Finder reads and writes them.
+    var filePasteboard: [String] {
+        let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return urls.map(\.path)
+    }
+
+    func copyToPasteboard(_ paths: [String], cut: Bool) {
+        guard let root = explorerRoot, !paths.isEmpty else { return }
+        let paths = topmost(paths)
+        pasteboard.clearContents()
+        pasteboard.writeObjects(paths.map { URL(fileURLWithPath: root + "/" + $0) as NSURL })
+        if cut { explorer.setCut(paths, root: root, change: pasteboard.changeCount) } else { explorer.clearCut() }
+    }
+
+    /// Cut rows of this folder move, everything else is copied (also what was cut in another project). A folder pasted
+    /// while it is itself chosen goes beside it, as in VS Code.
+    func pasteFiles(into folder: String? = nil) {
+        guard let root = explorerRoot else { return }
+        var folder = folder ?? explorerFolder
+        let sources = filePasteboard
+        guard !sources.isEmpty else { return }
+        if sources.contains(root + "/" + folder) { folder = parentFolder(folder) }
+        if let cut = explorer.cut, cut.root == root, cut.change == pasteboard.changeCount {
+            explorer.clearCut()
+            moveFiles(cut.paths.sorted(), to: folder)
+        } else {
+            copyFiles(sources, to: folder)
+        }
+    }
+
+    // MARK: Undo
+
+    /// ⌘Z in the tree, or a toast's «Вернуть» (`id`).
+    func undoFiles(_ id: UUID? = nil, root: String? = nil) {
+        guard let root = root ?? explorerRoot, let entry = explorer.takeUndo(id, root: root) else { return }
+        var made: [String] = [], moved: [String] = []
+        for step in entry.steps {
+            switch step {
+            case .made(let path, _), .madeFolder(let path): made.append(path)
+            case .moved(let m): moved.append(m.to)
+            case .trashed: break
+            }
+        }
+        // Typed into the new file but not saved yet: as good as written.
+        if let path = unsavedPaths(made, root).first { showToast?(L10n.explorerErrChanged(shortName(lastName(path)))); return }
+        guard !refusedByDiff(made + moved, root) else { return }
+        run(root, touching: made + moved, undoable: false) { try $0.undo(entry.steps) }
+    }
+
+    // MARK: Terminal
+
+    /// A shell tab of the chat in `folder`.
+    func openTerminal(in folder: String) {
+        guard let root = explorerRoot, let task = selectedTask else { return }
+        deactivateDiff()
+        perform { $0.addTab(taskId: task.id, kind: .shell, cwd: folder.isEmpty ? root : root + "/" + folder) }
+    }
+
+    // MARK: Keys
+
+    /// false: the key isn't the tree's now (nothing to paste or undo).
+    func perform(_ key: ExplorerKey, repeated: Bool) -> Bool {
+        guard explorerRoot != nil else { return false }
+        if repeated, key != .extendUp, key != .extendDown { return true }
+        switch key {
+        case .rename: beginRename()
+        case .delete: requestDelete(Array(inspector.selection))
+        case .cut, .copy: copyToPasteboard(Array(inspector.selection), cut: key == .cut)
+        case .paste:
+            guard !filePasteboard.isEmpty else { return false }
+            pasteFiles()
+        case .undo:
+            guard let root = explorerRoot, explorer.hasUndo(root: root) else { return false }
+            undoFiles()
+        case .extendUp, .extendDown:
+            let rows = visibleRows(inspector.tree, expanded: inspector.expanded).map(\.id)
+            guard let at = inspector.cursor.flatMap(rows.firstIndex(of:)) else { return true }
+            let next = key == .extendUp ? at - 1 : at + 1
+            if rows.indices.contains(next) { clickRow(rows[next], command: false, shift: true, rows: rows) }
+        }
+        return true
+    }
+
+    func clickRow(_ id: String, command: Bool, shift: Bool, rows: [String]) {
+        let now = TreeSelection(rows: inspector.selection, cursor: inspector.cursor, anchor: inspector.selectionAnchor)
+        let next = treeClick(id, command: command, shift: shift, rows: rows, now: now)
+        inspector.select(next.rows, cursor: next.cursor, anchor: next.anchor)
+    }
+
+    // MARK: Running
+
+    struct FileOpDone {
+        var paths: [String]
+        var error: FileOpError?
+        /// Its undo entry; nil when nothing was done or it was an undo itself.
+        var undo: UUID?
+    }
+
+    /// `touching`: what moves or goes away — its open editors save nothing until the tabs have followed.
+    private func run(_ root: String, touching: [String], undoable: Bool = true,
+                     _ op: @escaping @Sendable (FileOps) throws -> FileOpResult, done: @escaping (FileOpDone) -> Void = { _ in }) {
+        let ops = fileOps(root), before = explorer.running, edit = explorer.edit
+        explorer.running = Task {
+            await before?.value
+            let panes = editorLeaves(touching, root).compactMap { editorPane?($0.id) }
+            for pane in panes { await pane.holdSaves() }
+            let result = await Task.detached(priority: .userInitiated) { () -> Result<FileOpResult, FileOpError> in
+                do { return .success(try op(ops)) } catch { return .failure(error as? FileOpError ?? .system(error.localizedDescription)) }
+            }.value
+            switch result {
+            case .failure(let error):
+                panes.forEach { $0.releaseSaves() }
+                showToast?(fileErrorText(error))
+                if explorer.edit == edit { explorer.edit = nil }
+            case .success(let r):
+                for leaf in editorLeaves(r.removed, root) { closeLeaf(leaf.id) }
+                followEditors(r.moves, root)
+                panes.forEach { $0.releaseSaves() }
+                let id = undoable && !r.steps.isEmpty ? explorer.remember(r.steps, root: root) : nil
+                await show(r, root)
+                if explorer.edit == edit { explorer.edit = nil }
+                if let error = r.error { showToast?(fileErrorText(error)) }
+                done(FileOpDone(paths: r.paths, error: r.error, undo: id))
+            }
+        }
+    }
+
+    /// The tree after an operation: reloaded at once (FSEvents would take a moment), the results open and chosen.
+    private func show(_ r: FileOpResult, _ root: String) async {
+        guard inspector.root == root, !(r.steps.isEmpty && r.moves.isEmpty && r.paths.isEmpty && r.removed.isEmpty) else { return }
+        inspector.follow(r.moves)
+        if let cursor = inspector.cursor, r.removed.contains(where: { isInside(cursor, $0) }) {
+            // The next row takes the cursor (at the end — the one before), so ⌘⌫ and ↓ go on from here.
+            let rows = visibleRows(inspector.tree, expanded: inspector.expanded).map(\.id), at = rows.firstIndex(of: cursor) ?? 0
+            let left = { (id: String) in !r.removed.contains { isInside(id, $0) } }
+            inspector.cursor = rows.dropFirst(at).first(where: left) ?? rows.prefix(at).last(where: left)
+        }
+        inspector.openParents(of: r.paths)
+        inspector.refresh(.all)
+        await inspector.settled()
+        guard inspector.root == root, !r.paths.isEmpty else { return }
+        inspector.select(Set(r.paths), cursor: r.paths.last, anchor: r.paths.last)
+        // Git's ignore rules hide it from the tree: say so, or it looks as if nothing happened.
+        if inspector.isGit, !inspector.filesTruncated, inspector.filesError == nil, inspector.error == nil,
+           let hidden = r.paths.first(where: { entry($0) == nil }) {
+            showToast?(L10n.explorerHidden(shortName(lastName(hidden))))
+        }
+    }
+
+    // MARK: Open editors
+
+    /// Both spellings a tab may hold: as the project's path and resolved (a terminal link, a language server).
+    private func fullPaths(_ path: String, _ root: String) -> [String] { Set([root, realPath(root)]).map { $0 + "/" + path } }
+
+    /// Editor leaves of this Mac's chats whose file is one of `paths` or inside it.
+    private func editorLeaves(_ paths: [String], _ root: String) -> [Leaf] {
+        let full = paths.flatMap { fullPaths($0, root) }
+        guard !full.isEmpty else { return [] }
+        return state.tasks.filter { project($0.projectId)?.host == nil }.flatMap(\.tabs).flatMap(\.root.leaves).filter { leaf in
+            leaf.kind == .editor && leaf.openFile.map { file in full.contains { isInside(file, $0) } } == true
+        }
+    }
+
+    private func unsavedPaths(_ paths: [String], _ root: String) -> [String] {
+        editorLeaves(paths, root).flatMap { editorUnsaved?($0.id) ?? [] }
+    }
+
+    private func followEditors(_ moves: [FileMove], _ root: String) {
+        guard !moves.isEmpty else { return }
+        let full = moves.flatMap { m in Set([root, realPath(root)]).map { FileMove(from: $0 + "/" + m.from, to: $0 + "/" + m.to) } }
+        var leaves: [UUID] = []
+        perform { s in leaves = s.moveFiles { path in full.lazy.compactMap { followed(path, $0) }.first } }
+        for id in leaves { editorPane?(id)?.fileMoved() }
+    }
+
+    /// The diff tab's page can't be handed another path: its unsaved edits are saved or dropped first (as for a revert, HD-156).
+    private func refusedByDiff(_ paths: [String], _ root: String) -> Bool {
+        let full = paths.flatMap { fullPaths($0, root) }
+        guard let path = (diffUnsavedPaths?() ?? []).first(where: { p in full.contains { isInside(p, $0) } }) else { return false }
+        showToast?(L10n.explorerDiffUnsaved(shortName(lastName(path))))
+        return true
+    }
+
+    // MARK: Texts
+
+    private func withUnsaved(_ info: String, _ paths: [String], _ root: String) -> String {
+        let unsaved = Set(unsavedPaths(paths, root).map(lastName)).sorted()
+        return unsaved.isEmpty ? info : info + "\n" + L10n.explorerDeleteUnsaved(nameList(unsaved))
+    }
+
+    /// Up to five names, then «…».
+    private func nameList(_ names: [String]) -> String {
+        names.prefix(5).map(shortName).joined(separator: ", ") + (names.count > 5 ? "…" : "")
+    }
+
+    private func shortName(_ name: String) -> String {
+        name.count <= 40 ? name : name.prefix(20) + "…" + name.suffix(18)
+    }
+
+    private func fileErrorText(_ error: FileOpError) -> String {
+        switch error {
+        case .emptyName: L10n.explorerErrEmpty
+        case .badName(let n): L10n.explorerErrName(shortName(n))
+        case .outsideRoot(let n): L10n.explorerErrOutside(shortName(n))
+        case .protected(let n): L10n.explorerErrProtected(shortName(n))
+        case .missing(let n): L10n.explorerErrMissing(shortName(n))
+        case .notFolder(let n): L10n.explorerErrNotFolder(shortName(n))
+        case .exists(let names): L10n.explorerErrExists(nameList(names))
+        case .sameNames(let n): L10n.explorerErrSameNames(shortName(n))
+        case .intoItself(let n): L10n.explorerErrIntoItself(shortName(n))
+        case .containsMoved(let n): L10n.explorerErrContains(shortName(n))
+        case .changedSince(let n): L10n.explorerErrChanged(shortName(n))
+        case .system(let text): L10n.explorerErrSystem(text)
+        }
+    }
+}

@@ -28,6 +28,8 @@ import Workspace
     private var image: (path: String, stamp: FileStamp?, view: ImageHostingView)?
     /// A media file's player (or its «can't play» notice) over the page, and the stamp of the file it opened (HD-174).
     private(set) var media: (path: String, stamp: FileStamp?, view: MediaPreviewView)?
+    /// Bumped by every preview load: only the latest one's result is shown.
+    private var previewLoad = 0
     /// The image or media file being watched; kept when a decode fails (a rewrite caught half-way), so the next change retries.
     private var imagePath: String?
     /// «Просмотр» (HD-151): the rendered file over the page, and the stamp of the disk file it shows. Monaco stays
@@ -79,16 +81,23 @@ import Workspace
         // shortcut: a save still writing when the move ends keeps the old stamp (a false conflict bar on the next save); rare.
         let latest = moved.flatMap { session.files[$0.path] }
         session = makeSession(io: session.io, limits: session.limits)
-        removeImage()  // the new session shows it again if the file is still an image
-        guard let leaf = app.editorLeaf(leafId), let path = leaf.openFile else { return }
+        let leaf = app.editorLeaf(leafId)
+        // A player of the same file goes on through a move to the other page; an image is shown again by the new session.
+        if media == nil || media?.path != leaf?.openFile { removeImage() }
+        guard let leaf, let path = leaf.openFile else { return }
         let cursor = leaf.editorFileList.first { $0.path == path }
         if let moved, moved.path == path {
             session.adopt(path: path, text: moved.text, file: .carried(moved.file, latest: latest), line: cursor?.line, column: cursor?.column)
             restartWatcher()
             return
         }
+        let gen = generation
         Task {
             await session.open(path: path, line: cursor?.line, column: cursor?.column)
+            guard gen == generation else { return }
+            if media != nil {
+                if session.files[path]?.refused == false { removeImage() } else { showPreview(path) }  // text now, or gone
+            }
             restartWatcher()
             syncRendered()
         }
@@ -215,86 +224,79 @@ import Workspace
         return session
     }
 
-    /// A file that isn't text (or is too large for the editor): a player for video and audio, else an image if it is one.
+    /// A file that isn't text (or is too large for the editor), opened, shown again or changed on disk: a player for
+    /// video and audio (HD-174; a rewritten one opens again, paused at its start), else an image if it is one (HD-142),
+    /// else Monaco's own notice; gone → «Файл не найден». Still the file and stamp on screen → nothing.
     private func showPreview(_ path: String) {
         // shortcut: a server's file keeps the notice — EditorIO reads text only; add a byte read when asked for.
         guard session.io.isLocal else { return }
-        let gen = generation
-        Task { [weak self] in
-            let isMedia = await MediaPreview.isMedia(path)
-            guard let self, gen == generation else { return }
-            if isMedia { showMedia(path) } else { showImage(path) }
+        previewLoad += 1  // a file still being written: an earlier, slower load must not replace this one
+        let io = session.io, gen = generation, load = previewLoad
+        let current = { [weak self] in
+            guard let self else { return false }
+            return gen == generation && load == previewLoad && app.editorLeaf(leafId)?.openFile == path
         }
-    }
-
-    /// The player over the page (HD-174); a rewritten file is opened again, paused at its start; gone → the notice.
-    private func showMedia(_ path: String) {
-        let io = session.io, gen = generation
         Task { [weak self] in
             let stamp = try? await io.stat(path)
-            guard let self, gen == generation else { return }
+            guard let self, current() else { return }
             if let media, media.path == path, media.stamp == stamp { return }
-            let asset = await MediaPreview.load(path: path)
-            guard gen == generation, app.editorLeaf(leafId)?.openFile == path else { return }
-            if let media, media.path == path, media.stamp == stamp { return }  // another event opened it meanwhile
-            let focused = (window?.firstResponder as? NSView)?.isDescendant(of: keyView) == true
-            removeImage()
-            imagePath = path
-            restartWatcher()
-            guard stamp != nil else { return }
-            let view = MediaPreviewView(app: app, path: path, asset: asset)
-            view.frame = bounds
-            view.autoresizingMask = [.width, .height]
-            view.onFocus = { [weak self] in
-                guard let self else { return }
-                app.focused(leafId: leafId)
-                onFocus?()
+            if let image, image.path == path, image.stamp == stamp { return }
+            if stamp == nil {
+                showMedia(path, stamp: nil, .missing)
+            } else if await MediaPreview.isMedia(path) {
+                let playable = await MediaPreview.load(path: path)
+                if current() { showMedia(path, stamp: stamp, playable.map { .player($0) } ?? .unplayable) }
+            } else {
+                let decoded = await ImagePreview.load(path: path)
+                if current() { showImage(path, stamp: stamp, decoded) }
             }
-            addSubview(view)  // over the web view, as the image
-            media = (path, stamp, view)
-            app.editorImage.insert(leafId)
-            if focused { window?.makeFirstResponder(view.keyView) }
         }
     }
 
-    /// A binary (or too large for the editor) file that decodes as an image covers the page's notice, read-only (HD-142).
-    /// Also on a change of the shown image's file: decoded again only when its stamp moved; gone → the notice.
-    private func showImage(_ path: String) {
-        let io = session.io, gen = generation
-        Task { [weak self] in
-            let stamp = try? await io.stat(path)
-            guard let self, gen == generation else { return }
-            if let image, image.path == path, image.stamp == stamp { return }
-            let decoded = await ImagePreview.load(path: path)
-            guard gen == generation, app.editorLeaf(leafId)?.openFile == path else { return }
-            guard let decoded else {
-                removeImage()
-                imagePath = path  // still watched: the file may be complete on the next event
-                restartWatcher()
-                return
-            }
-            imagePath = path
-            let root = ImagePreviewView(name: (path as NSString).lastPathComponent, sides: [.init(id: 0, image: decoded)], showsBytes: true)
-            if let view = image?.view {
-                view.rootView = root
-                image = (path, stamp, view)
-            } else {
-                let view = ImageHostingView(rootView: root)
-                view.frame = bounds
-                view.autoresizingMask = [.width, .height]
-                // A click focuses the pane, as one in Monaco does.
-                view.onMouseDown = { [weak self] in
-                    guard let self else { return }
-                    window?.makeFirstResponder(webView)
-                    app.focused(leafId: leafId)
-                    onFocus?()
-                }
-                addSubview(view)  // over the web view (`EditorHost.show` keeps that one at the bottom)
-                image = (path, stamp, view)
-                app.editorImage.insert(leafId)
-            }
-            restartWatcher()
+    private func showMedia(_ path: String, stamp: FileStamp?, _ content: MediaPreview.Content) {
+        let focused = (window?.firstResponder as? NSView)?.isDescendant(of: keyView) == true
+        removeImage()
+        let view = MediaPreviewView(app: app, path: path, content: content)
+        view.frame = bounds
+        view.autoresizingMask = [.width, .height]
+        view.onFocus = { [weak self] in
+            guard let self else { return }
+            app.focused(leafId: leafId)
+            onFocus?()
         }
+        addSubview(view)  // over the web view, as the image
+        media = (path, stamp, view)
+        app.editorImage.insert(leafId)
+        if focused { window?.makeFirstResponder(view.keyView) }
+        imagePath = path
+        restartWatcher()
+    }
+
+    /// `decoded` nil: not an image; the page's notice shows, and the file stays watched: it may be complete next time.
+    private func showImage(_ path: String, stamp: FileStamp?, _ decoded: PreviewImage?) {
+        if decoded == nil || media != nil { removeImage() }
+        imagePath = path
+        defer { restartWatcher() }
+        guard let decoded else { return }
+        let root = ImagePreviewView(name: (path as NSString).lastPathComponent, sides: [.init(id: 0, image: decoded)], showsBytes: true)
+        if let view = image?.view {
+            view.rootView = root
+            image = (path, stamp, view)
+            return
+        }
+        let view = ImageHostingView(rootView: root)
+        view.frame = bounds
+        view.autoresizingMask = [.width, .height]
+        // A click focuses the pane, as one in Monaco does.
+        view.onMouseDown = { [weak self] in
+            guard let self else { return }
+            window?.makeFirstResponder(webView)
+            app.focused(leafId: leafId)
+            onFocus?()
+        }
+        addSubview(view)  // over the web view (`EditorHost.show` keeps that one at the bottom)
+        image = (path, stamp, view)
+        app.editorImage.insert(leafId)
     }
 
     /// Shows, refreshes or removes the rendered file per «Код · Просмотр» (called on every sync, open, show and disk event).

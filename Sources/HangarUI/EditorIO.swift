@@ -45,8 +45,9 @@ struct EditorIO: Sendable {
         return String(data: data, encoding: .utf8)
     }
 
-    /// The first 8 KB of a file on this Mac.
+    /// The first 8 KB of a file on this Mac; a device, FIFO or socket (which could block) is refused.
     static func header(_ path: String) throws -> Data {
+        if isSpecialFile(path) { throw EditorIOError(description: "not a regular file") }
         let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
         defer { try? file.close() }
         return try file.read(upToCount: 8192) ?? Data()

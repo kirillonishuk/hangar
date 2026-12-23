@@ -56,9 +56,54 @@ import Workspace
         let file = dir.appendingPathComponent("a.ts")
         try Data(("x" + String(repeating: "ы", count: 6000)).utf8).write(to: file)  // the header ends inside a letter
         #expect(await !MediaPreview.isMedia(file.path))
-        try Data([0x47, 0x40, 0x00, 0x10, 0x00]).write(to: file)
+        for encoding in [String.Encoding.windowsCP1251, .utf16] {
+            try #require("const имя = 1 // комментарий\n".data(using: encoding)).write(to: file)
+            #expect(await !MediaPreview.isMedia(file.path), "\(encoding)")
+        }
+        var packets = Data(count: 188 * 2)
+        packets[0] = 0x47
+        packets[188] = 0x47
+        try packets.write(to: file)
         #expect(await MediaPreview.isMedia(file.path))
+        try (Data(count: 4) + packets.prefix(188) + Data(count: 4) + packets.suffix(188)).write(to: file)  // m2ts: timestamps
+        #expect(await MediaPreview.isMedia(file.path))
+        #expect(!MediaPreview.isTransportStream(Data([0x47])))
         #expect(await !MediaPreview.isMedia(dir.appendingPathComponent("gone.mp4").path))
+    }
+
+    /// A FIFO in place of the file is refused, not waited on.
+    @Test func fifoIsNotRead() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = dir.appendingPathComponent("a.mp4").path
+        try #require(mkfifo(path, 0o600) == 0)
+        #expect(await !MediaPreview.isMedia(path))
+    }
+
+    /// A movie whose media is in another file by a `file:///` reference (an agent's file must not reach others).
+    @Test func referenceMovieIsRefused() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let secret = dir.appendingPathComponent("secret.m4a")
+        do {
+            let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44_100))
+            buffer.frameLength = 44_100
+            let out = try AVAudioFile(forWriting: secret, settings: [
+                AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1,
+            ])
+            try out.write(from: buffer)
+        }  // closed: its header is complete
+        #expect(await MediaPreview.load(path: secret.path) != nil)
+        let source = AVMovie(url: secret)
+        let track = try #require(try await source.loadTracks(withMediaType: .audio).first)
+        let movie = try AVMutableMovie(settingsFrom: source)
+        let copy = try #require(movie.addMutableTrack(withMediaType: .audio, copySettingsFrom: track))
+        try copy.insertTimeRange(try await track.load(.timeRange), of: track, at: .zero, copySampleData: false)
+        let reference = dir.appendingPathComponent("ref.mov")
+        try movie.writeHeader(to: reference, fileType: .mov, options: .truncateDestinationToMovieHeaderOnly)
+        #expect(await MediaPreview.isMedia(reference.path))
+        #expect(await MediaPreview.load(path: reference.path) == nil)
     }
 
     /// Larger than the editor and image caps, too: played from disk.
@@ -115,6 +160,68 @@ import Workspace
         try #require(await waitUntil { pane.media.map { $0.view.playerView?.player !== old } == true })
         #expect(old.rate == 0 && old.currentItem == nil)
         #expect(pane.media?.view.playerView?.player?.rate == 0)
+    }
+
+    /// Written in steps: the loads of the unfinished file never replace the player of the finished one.
+    @Test func staleLoadIsDropped() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("a.wav")
+        try Data(count: 64).write(to: file)
+        let (pane, _, host) = try open(file, in: dir)
+        defer { pane.tearDown(); host.tearDown() }
+        try #require(await waitUntil { pane.media != nil })
+        for size in 65..<75 {
+            try Data(count: size).write(to: file)
+            pane.setVisible(false)
+            pane.setVisible(true)
+            await Task.yield()
+        }
+        try wav().write(to: file)
+        pane.setVisible(false)
+        pane.setVisible(true)
+        try #require(await waitUntil { pane.media?.view.playerView != nil })
+        let player = pane.media?.view.playerView?.player
+        for _ in 0..<5 { _ = await MediaPreview.load(path: file.path) }  // time for a late one
+        #expect(player != nil && pane.media?.view.playerView?.player === player)
+    }
+
+    /// Moved to the split's other page (or the page reloaded): the same player goes on.
+    @Test func playerSurvivesAMoveToTheOtherPage() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("a.wav")
+        try wav(seconds: 60).write(to: file)
+        let (pane, app, host) = try open(file, in: dir)
+        defer { pane.tearDown(); host.tearDown() }
+        try #require(await waitUntil { pane.media?.view.playerView != nil })
+        let player = try #require(pane.media?.view.playerView?.player)
+        player.play()
+        await pane.rehome(to: 1)
+        pane.load()  // what the new page's `.ready` does
+        try #require(await waitUntil { pane.session.files[file.path]?.refused == true })
+        for _ in 0..<5 { _ = await MediaPreview.load(path: file.path) }
+        #expect(pane.media?.view.playerView?.player === player && player.rate == 1)
+        #expect(app.editorImage.contains(pane.leafId))
+    }
+
+    /// Deleted: the player goes, «Файл не найден» covers the page (no «Миникарта»); back on disk → a player again.
+    @Test func deletedFileShowsMissing() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("a.wav")
+        try wav().write(to: file)
+        let (pane, app, host) = try open(file, in: dir)
+        defer { pane.tearDown(); host.tearDown() }
+        try #require(await waitUntil { pane.media?.view.playerView != nil })
+        try FileManager.default.removeItem(at: file)
+        pane.setVisible(true)
+        try #require(await waitUntil { pane.media != nil && pane.media?.stamp == nil })
+        #expect(pane.media?.view.playerView == nil && app.editorImage.contains(pane.leafId))
+        try wav().write(to: file)
+        pane.setVisible(false)
+        pane.setVisible(true)
+        #expect(await waitUntil { pane.media?.view.playerView != nil })
     }
 
     @Test func damagedFileShowsNotice() async throws {

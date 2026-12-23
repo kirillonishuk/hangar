@@ -211,6 +211,22 @@ import Testing
         #expect(read(path) == "mine\n" && !s.isDirty(path))
     }
 
+    /// ⌘S of an unchanged buffer hits the moment between a formatter's delete and write: the new text loads, saving works.
+    @Test func aFileGoneForAMomentReloadsWithoutTheBar() async throws {
+        let path = try write("a.txt", "one\n")
+        let (s, sink) = session()
+        await s.open(path: path, line: nil, column: nil)
+        try FileManager.default.removeItem(atPath: path)
+        await s.handle(.save(file: path, text: "one\n"))
+        #expect(sink.sent.last == .conflict(path: path, shown: true, gone: true))
+        _ = try write("a.txt", "two\n")
+        try touch(path)
+        await s.checkDisk()
+        #expect(sink.sent.suffix(2) == [.conflict(path: path, shown: false), .reload(path: path, text: "two\n")])
+        await s.handle(.save(file: path, text: "three\n"))
+        #expect(read(path) == "three\n")
+    }
+
     @Test func conflictReloadTakesDisk() async throws {
         let path = try write("a.txt", "one\n")
         let (s, sink) = session()

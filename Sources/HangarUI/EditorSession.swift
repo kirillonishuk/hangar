@@ -168,6 +168,7 @@ import Foundation
         guard case .text(let text, let stamp)? = try? await io.read(path, limits.refuse), files[path] != nil else { return }
         files[path]?.stamp = stamp
         files[path]?.dirty = false
+        if files[path]?.conflict == true { setConflict(path, false) }  // gone for a moment (a stash, a formatter) and back
         onDirty?(path, false)
         send(.reload(path: path, text: text))
     }

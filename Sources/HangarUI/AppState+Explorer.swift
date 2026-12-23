@@ -285,8 +285,7 @@ extension AppState {
             inspector.cursor = rows.dropFirst(at).first(where: left) ?? rows.prefix(at).last(where: left)
         }
         inspector.openParents(of: r.paths)
-        inspector.refresh(.all)
-        await inspector.settled()
+        await inspector.reload(.all)
         guard inspector.root == root, !r.paths.isEmpty else { return }
         inspector.select(Set(r.paths), cursor: r.paths.last, anchor: r.paths.last)
         // Git's ignore rules hide it from the tree: say so, or it looks as if nothing happened.

@@ -375,6 +375,23 @@ import Workspace
         #expect(w.read("d/a.ts") != nil && w.sheets.isEmpty && w.toasts.count == 3)
     }
 
+    /// An agent writes all the time, so loads never stop: operations still finish, one after another, on a fresh tree.
+    @Test(.timeLimit(.minutes(1))) func operationsEndWhileTheTreeKeepsReloading() async throws {
+        let w = try await World(["a.ts"])
+        defer { w.close() }
+        var writing = true
+        w.model.onStatusLoad = { [weak model = w.model] _ in Task { if writing { model?.refresh(.all) } } }
+        w.model.refresh(.all)
+        for name in ["b.ts", "c.ts", "d.ts"] {
+            w.app.beginRename(w.model.cursor ?? "a.ts")
+            if let edit = w.model.explorer.edit { w.app.commitEdit(edit, name) }
+            await w.model.explorer.running?.value
+            #expect(w.listed(name) && w.model.cursor == name && w.model.explorer.edit == nil && w.model.loading != nil)
+        }
+        writing = false
+        await w.done()
+    }
+
     @Test func ignoredResultIsExplained() async throws {
         let w = try await World(["a.ts"])
         defer { w.close() }

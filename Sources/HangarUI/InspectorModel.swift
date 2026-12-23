@@ -125,6 +125,8 @@ struct RefreshParts: OptionSet, Sendable {
     @ObservationIgnored private var top: (top: String, prefix: String)?
     /// Bumped by every start and cancel: a load applies only while it is the current one.
     @ObservationIgnored private var generation = 0
+    /// The latest load whose tree is shown.
+    @ObservationIgnored private var treeGeneration = 0
     @ObservationIgnored private var running: RefreshParts = []
     @ObservationIgnored private var pending: RefreshParts = []
     /// No load of this context has finished yet (auto-expansion runs once).
@@ -221,6 +223,14 @@ struct RefreshParts: OptionSet, Sendable {
         }
     }
 
+    /// `parts` (with the tree) from a load that began after this call. Not `settled()`: an agent writing all the time
+    /// starts the next load before the last one ends.
+    func reload(_ parts: RefreshParts) async {
+        let before = generation
+        refresh(parts)
+        while treeGeneration <= before, let load = mainLoad { await load.value }
+    }
+
     /// No load is running or queued.
     func settled() async { while let load = loading { await load.value } }
 
@@ -297,6 +307,7 @@ struct RefreshParts: OptionSet, Sendable {
             let result = await Self.load(parts, input, git: git, baseBranch: baseBranch)
             guard let self, !Task.isCancelled, gen == self.generation else { return }
             self.apply(result, parts: parts, seq: seq)
+            if parts.contains(.tree) { self.treeGeneration = gen }
             let again = self.pending
             self.pending = []
             if again.isEmpty {

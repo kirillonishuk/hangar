@@ -9,13 +9,16 @@ public enum TerminalLinkTarget: Equatable, Sendable {
     /// An existing file or folder outside the root: only selected in Finder, never opened (an `.app` or `.command`
     /// printed by the program must not launch on a click).
     case reveal(URL)
-    /// A path that does not exist (or an unparsable link): nothing happens.
+    /// A path that exists in none of the folders: its last component, for the notice (HD-173).
+    case missing(name: String)
+    /// Nothing to resolve: an empty or unparsable link, a scheme that is not opened.
     case none
 }
 
-/// `text` is untrusted terminal output: nothing it names is ever launched, only shown. A path may be `file://`-prefixed, `~`-based, relative to `cwd`, and end in
-/// `:line[:column]`; `root` is the session's folder (nil — no tree, files go to the system).
-public func terminalLinkTarget(_ text: String, cwd: String?, root: String?, home: String = NSHomeDirectory(),
+/// `text` is untrusted terminal output: nothing it names is ever launched, only shown. A path may be `file://`-prefixed, `~`-based or relative, and end in
+/// `:line[:column]`; a relative one is looked up in `folders` in order, then in `root`: the first existing wins (HD-173).
+/// `root` is the session's folder (nil — no tree, files go to the system).
+public func terminalLinkTarget(_ text: String, folders: [String], root: String?, home: String = NSHomeDirectory(),
                                fileManager: FileManager = .default) -> TerminalLinkTarget {
     var s = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !s.isEmpty, !s.contains("\0") else { return .none }
@@ -39,14 +42,15 @@ public func terminalLinkTarget(_ text: String, cwd: String?, root: String?, home
         return webLink(raw, scheme: raw.prefix { $0 != ":" }.lowercased())
     }
     if s == "~" { s = home } else if s.hasPrefix("~/") { s = home + s.dropFirst(1) }
-    if !s.hasPrefix("/") {
-        guard let base = cwd ?? root else { return .none }
-        s = base + "/" + s
+    let candidates = (s.hasPrefix("/") ? [s] : (folders + [root].compactMap { $0 }).map { $0 + "/" + s }).map {
+        var path = URL(fileURLWithPath: $0).standardized.path
+        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+        return path
     }
-    var path = URL(fileURLWithPath: s).standardized.path
-    while path.count > 1, path.hasSuffix("/") { path.removeLast() }
     var isDir: ObjCBool = false
-    guard fileManager.fileExists(atPath: path, isDirectory: &isDir) else { return .none }
+    guard let path = candidates.first(where: { fileManager.fileExists(atPath: $0, isDirectory: &isDir) }) else {
+        return .missing(name: (s as NSString).lastPathComponent)
+    }
     if let root, let relative = relativePath(path, in: root) {
         return .tree(relative: relative, isDir: isDir.boolValue, line: line, column: column)
     }

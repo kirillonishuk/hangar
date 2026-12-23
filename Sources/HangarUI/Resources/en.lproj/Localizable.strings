@@ -96,6 +96,7 @@
 "revealInFinder" = "Reveal in Finder";
 "copyPath" = "Copy Path";
 "linkNotFound" = "Link leads nowhere: its target is not in Hangar";
+"terminalLinkMissing" = "File not found: %@";
 "attentionOnly" = "Waiting only";
 "nobodyWaiting" = "Nobody is waiting";
 "openIn" = "Open in %@";

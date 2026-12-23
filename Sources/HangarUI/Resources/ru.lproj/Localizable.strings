@@ -96,6 +96,7 @@
 "revealInFinder" = "Открыть в Finder";
 "copyPath" = "Скопировать путь";
 "linkNotFound" = "Ссылка никуда не ведёт: её цели в Hangar нет";
+"terminalLinkMissing" = "Файл не найден: %@";
 "attentionOnly" = "Только ждущие";
 "nobodyWaiting" = "Никто не ждёт";
 "openIn" = "Открыть в %@";

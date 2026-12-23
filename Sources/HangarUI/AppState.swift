@@ -158,6 +158,8 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored var confirmDestructive: ((String, String, String, @escaping () -> Void) -> Void)?
     /// The toast with «Вернуть» (message, then on «Вернуть») — set by the window (HD-156).
     @ObservationIgnored var undoToast: ((String, @escaping () -> Void) -> Void)?
+    /// A plain toast — set by the window (HD-173).
+    @ObservationIgnored var toast: ((String) -> Void)?
     /// Files / Changes of the visible task (stage 4).
     let inspector = InspectorModel()
     /// `+N −M` of the sidebar's session rows.
@@ -172,7 +174,7 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored var worktreeRechecks: Set<UUID> = []
     /// Each project's last `git worktree list` ([] — never answered): where agents work, nested copies (HD-134).
     var worktreeLists: [UUID: [WorktreeEntry]] = [:]
-    /// The last `cwd` each agent leaf's hooks reported (HD-134).
+    /// The last `cwd` each agent leaf's hooks reported (HD-134); terminal links resolve against it first (HD-173).
     @ObservationIgnored var agentCwds: [UUID: String] = [:]
     /// Chats whose agent works in another worktree of the project (HD-134), and the «Скрыть» clicks («<chat>|<path>»).
     var agentElsewhere: [UUID: WorktreeEntry] = [:]

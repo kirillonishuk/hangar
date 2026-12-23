@@ -16,9 +16,10 @@ extension AppState {
     /// A hook of the tab's own agent said where it works. A new place asks git once (the worktree list), never polls.
     /// shortcut: cwds of closed tabs stay in memory until quit (a few strings); prune if it ever matters.
     func noteAgentCwd(leaf leafId: UUID, _ cwd: String) {
-        guard agentCwds[leafId] != cwd, let taskId = location(ofLeaf: leafId)?.task, !isFreeChatTask(taskId),
+        guard agentCwds[leafId] != cwd, let taskId = location(ofLeaf: leafId)?.task,
               let task = state.tasks.first(where: { $0.id == taskId }) else { return }
         agentCwds[leafId] = cwd
+        if isFreeChatTask(taskId) { return }  // no repository of its own
         if agentElsewhere[taskId] == nil, cwd == path(of: .task(taskId)) { return }  // at home: nothing to ask
         checkWorktrees(projectId: task.projectId)
     }

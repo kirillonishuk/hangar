@@ -37,7 +37,10 @@ public func launchSpec(for leaf: Leaf, tabId: UUID, config: HangarConfig, socket
     let inner = agentCommand(for: leaf, agent: { config.agentCommands[$0] ?? $0.rawValue },
                              shell: userShellQuoted, restoring: restoring, initialPrompt: initialPrompt,
                              hookCLI: hookCLI.map(shellQuote))
-    let script = inner + #"; c=$?; printf "\e]133;C\a\e]133;D;%d\a" $c; exit $c"#
+    // An empty OSC 7 drops Ghostty's idea of the folder: it would itself resolve a clicked relative path against the tab's
+    // start folder, while the agent may have moved on (HD-173). A shell keeps it: its own OSC 7 follows `cd`.
+    let forgetPwd = leaf.kind == .claude || leaf.kind == .codex ? #"printf "\e]7;\a"; "# : ""
+    let script = forgetPwd + inner + #"; c=$?; printf "\e]133;C\a\e]133;D;%d\a" $c; exit $c"#
     var env = ["HANGAR_TAB_ID": tabId.uuidString, "HANGAR_LEAF_ID": leaf.id.uuidString, "HANGAR_SOCKET": socketPath]
     env["HANGAR_PORT"] = port.map(String.init)  // the task's port (HD-060)
     return LaunchSpec(command: "\(shell) -l -i -c \(shellQuote(script))", cwd: leaf.cwd, env: env)

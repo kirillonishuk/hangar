@@ -32,7 +32,8 @@ extension AppState {
                 perform { $0.setAgentSessionId(leafId: leaf.id, id) }
             }
             // Where the tab's agent works now (HD-134): its own hooks, or the installed ones of its conversation (Stop).
-            if let cwd = e.cwd, leaf.kind == agent,
+            // A subagent's hooks carry the same conversation id, but it may work in its own copy (HD-173).
+            if let cwd = e.cwd, leaf.kind == agent, e.inSubagent != true, e.kind != .subagentRun, e.kind != .subagentStop,
                own || validSessionId(e.session).map({ $0 == (statuses.status(leaf.id).sessionId ?? leaf.agentSessionId) }) == true {
                 noteAgentCwd(leaf: leaf.id, cwd)
             }
@@ -93,7 +94,10 @@ extension AppState {
         subSessionSignal(leaf: leaf.id)
         switch signal {
         case .exited: updateSubagents(leaf.id, .exited)
-        case .relaunched: updateSubagents(leaf.id, .reset)
+        case .relaunched:
+            updateSubagents(leaf.id, .reset)
+            // The new process starts in the tab's folder; a server's agent may live on in tmux where it was.
+            if remoteLeafHost(leaf.id) == nil { agentCwds[leaf.id] = nil }
         default: break
         }
     }

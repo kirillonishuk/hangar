@@ -18,7 +18,7 @@ import Testing
     }
 
     private func target(_ text: String, cwd: String? = nil, _ f: (base: String, root: String)) -> TerminalLinkTarget {
-        terminalLinkTarget(text, cwd: cwd, root: f.root, home: f.base + "/home")
+        terminalLinkTarget(text, folders: [cwd].compactMap { $0 }, root: f.root, home: f.base + "/home")
     }
 
     @Test func relativeToCwdAndRoot() throws {
@@ -28,6 +28,32 @@ import Testing
         #expect(target("a b.swift", cwd: f.root + "/Sources", f) == .tree(relative: "Sources/a b.swift", isDir: false, line: nil, column: nil))
         #expect(target("./docs", f) == .tree(relative: "docs", isDir: true, line: nil, column: nil))
         #expect(target("../docs/", cwd: f.root + "/Sources", f) == .tree(relative: "docs", isDir: true, line: nil, column: nil))
+    }
+
+    /// The agent's folder, the tab's start folder, the chat's root — the first with the file wins (HD-173).
+    @Test func foldersAreTriedInOrder() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(atPath: f.base) }
+        let copy = f.root + "/.claude/worktrees/w", start = f.root + "/Sources"
+        func add(_ path: String) throws {
+            try FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: URL(fileURLWithPath: path))
+        }
+        func found() -> TerminalLinkTarget {
+            terminalLinkTarget("docs/p.md:7", folders: [copy, start], root: f.root, home: f.base + "/home")
+        }
+        #expect(found() == .missing(name: "p.md"))
+        try add(f.root + "/docs/p.md")
+        #expect(found() == .tree(relative: "docs/p.md", isDir: false, line: 7, column: nil))
+        try add(start + "/docs/p.md")
+        #expect(found() == .tree(relative: "Sources/docs/p.md", isDir: false, line: 7, column: nil))
+        try add(copy + "/docs/p.md")
+        #expect(found() == .tree(relative: ".claude/worktrees/w/docs/p.md", isDir: false, line: 7, column: nil))
+        // An absolute path is what it says, whatever the folders.
+        #expect(target(f.root + "/docs/p.md", cwd: copy, f) == .tree(relative: "docs/p.md", isDir: false, line: nil, column: nil))
+        // The agent went outside the chat: its file is only revealed.
+        #expect(terminalLinkTarget("x.txt", folders: [f.base + "/outside", f.root], root: f.root)
+                == .reveal(URL(fileURLWithPath: f.base + "/outside/x.txt")))
     }
 
     @Test func lineAndColumn() throws {
@@ -56,7 +82,7 @@ import Testing
         try FileManager.default.createDirectory(atPath: f.root + "-copy", withIntermediateDirectories: true)
         #expect(target(f.root + "-copy", f) == .reveal(URL(fileURLWithPath: f.root + "-copy")))
         // Without a session root every existing file is the system's.
-        #expect(terminalLinkTarget(f.root + "/docs", cwd: nil, root: nil) == .reveal(URL(fileURLWithPath: f.root + "/docs")))
+        #expect(terminalLinkTarget(f.root + "/docs", folders: [], root: nil) == .reveal(URL(fileURLWithPath: f.root + "/docs")))
     }
 
     /// Untrusted output must not launch anything: an app, a `.command` or an executable outside the chat is only revealed.
@@ -77,21 +103,21 @@ import Testing
         #expect(target(URL(fileURLWithPath: app).absoluteString, f) == .reveal(URL(fileURLWithPath: app)))
     }
 
-    @Test func missingPathsDoNothing() throws {
+    @Test func missingPathsAreNamed() throws {
         let f = try fixture()
         defer { try? FileManager.default.removeItem(atPath: f.base) }
-        #expect(target("Sources/missing.swift:3", f) == .none)
-        #expect(target("~/missing", f) == .none)
+        #expect(target("Sources/missing.swift:3", f) == .missing(name: "missing.swift"))
+        #expect(target("~/missing", f) == .missing(name: "missing"))
         #expect(target("", f) == .none)
-        #expect(terminalLinkTarget("relative.txt", cwd: nil, root: nil) == .none)
+        #expect(terminalLinkTarget("relative.txt", folders: [], root: nil) == .missing(name: "relative.txt"))
     }
 
     @Test func webLinksKeepTheirText() {
-        #expect(terminalLinkTarget("https://example.com/a?b=1", cwd: nil, root: nil) == .system(URL(string: "https://example.com/a?b=1")!))
-        #expect(terminalLinkTarget("http://localhost:8080", cwd: nil, root: nil) == .system(URL(string: "http://localhost:8080")!))
-        #expect(terminalLinkTarget("mailto:someone@example.com", cwd: nil, root: nil) == .system(URL(string: "mailto:someone@example.com")!))
+        #expect(terminalLinkTarget("https://example.com/a?b=1", folders: [], root: nil) == .system(URL(string: "https://example.com/a?b=1")!))
+        #expect(terminalLinkTarget("http://localhost:8080", folders: [], root: nil) == .system(URL(string: "http://localhost:8080")!))
+        #expect(terminalLinkTarget("mailto:someone@example.com", folders: [], root: nil) == .system(URL(string: "mailto:someone@example.com")!))
         // Other handlers (app schemes, network mounts) are not untrusted output's to call.
-        #expect(terminalLinkTarget("x-apple.systempreferences:com.apple.preference.security", cwd: nil, root: nil) == .none)
-        #expect(terminalLinkTarget("smb://server/share", cwd: nil, root: nil) == .none)
+        #expect(terminalLinkTarget("x-apple.systempreferences:com.apple.preference.security", folders: [], root: nil) == .none)
+        #expect(terminalLinkTarget("smb://server/share", folders: [], root: nil) == .none)
     }
 }

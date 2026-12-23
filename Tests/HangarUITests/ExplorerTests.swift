@@ -3,6 +3,7 @@ import Exec
 import FileOps
 import Foundation
 import Git
+import SwiftUI
 import Testing
 @testable import HangarUI
 import TestSupport
@@ -343,6 +344,53 @@ import Workspace
         #expect(w.read("a.ts") == "text of a.ts")
     }
 
+    /// What was written since can't be undone, ever: said once, then ⌘Z goes on to the operation before.
+    @Test func anUndoThatCannotWorkIsDropped() async throws {
+        let w = try await World(["a.ts"])
+        defer { w.close() }
+        w.app.beginRename("a.ts")
+        await w.commit("a1.ts")
+        w.app.beginCreate(isDir: false, in: "")
+        await w.commit("n.ts")
+        try "typed".write(toFile: w.root + "/n.ts", atomically: false, encoding: .utf8)
+        w.app.undoFiles()
+        await w.done()
+        #expect(w.read("n.ts") == "typed" && w.read("a1.ts") != nil && w.toasts.count == 1)
+        w.app.undoFiles()
+        await w.done()
+        #expect(w.read("a.ts") == "text of a.ts" && w.read("n.ts") == "typed")
+        // Half undone (`d.ts` came back, `c.ts` is no longer in the Trash): the rest can't be, so it goes too.
+        for name in ["c.ts", "d.ts"] { try name.write(toFile: w.root + "/" + name, atomically: false, encoding: .utf8) }
+        let bin = w.repo.root + "/trash"
+        w.app.fileTrash = { path in
+            let to = bin + "/" + lastName(path), dir = (to as NSString).deletingPathExtension
+            try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(atPath: path, toPath: dir + "/x")
+            return dir + "/x"
+        }
+        w.app.requestDelete(["c.ts", "d.ts"])
+        await w.done()
+        chmod(bin + "/c", 0)
+        defer { chmod(bin + "/c", 0o755) }
+        w.app.undoFiles()
+        await w.done()
+        #expect(w.read("d.ts") == "d.ts" && w.read("c.ts") == nil && w.toasts.last?.contains("c.ts") == true)
+        #expect(!w.model.explorer.hasUndo(root: w.root))
+    }
+
+    /// `readme.md` over an open `README.md` with unsaved text: the question names it, its tab closes.
+    @Test func replacingAnotherCaseWarnsAndClosesTheTab() async throws {
+        let w = try await World(["readme.md", "to/README.md"])
+        defer { w.close() }
+        guard w.read("to/readme.md") != nil else { return }  // a case-sensitive disk
+        w.app.openInEditor(path: w.root + "/to/README.md", line: nil)
+        w.app.editorUnsaved = { [root = w.root] _ in [root + "/to/README.md"] }
+        w.app.moveFiles(["readme.md"], to: "to")
+        await w.done()
+        #expect(w.sheets.count == 1 && w.sheets[0].title.contains("README.md") && w.sheets[0].info.components(separatedBy: "README.md").count > 2)
+        #expect(w.files.isEmpty && w.read("to/readme.md") == "text of readme.md")
+    }
+
     /// ⌘Z while an operation runs: the key is the tree's but takes nothing back; a toast's «Вернуть» waits for its turn.
     @Test func undoWaitsForTheOperationInFlight() async throws {
         let w = try await World(["a.ts", "b.ts", "c.ts"])
@@ -524,5 +572,49 @@ import Workspace
         pane.handle(.save(file: w.root + "/d.txt", text: "held"))
         pane.releaseSaves()
         #expect(w.read("d.txt") != "held")
+    }
+
+    /// A window that is key without the app being in front, off the screen.
+    private final class KeyWindow: NSWindow {
+        override var isKeyWindow: Bool { true }
+        override var isMainWindow: Bool { true }
+        override var canBecomeKey: Bool { true }
+    }
+
+    /// One click on a file while the keyboard is in a pane (then: in the tree, then in a diff): the file opens beside,
+    /// Monaco loads it, and the keyboard is the tree's, so F2 names the row.
+    @Test func oneClickThenF2() async throws {
+        let w = try await World(["a.ts", "b.ts", "c.ts"])
+        defer { w.close() }
+        w.app.keepAwake = .inert()
+        w.app.perform { $0.addTab(taskId: w.task, kind: .choose) }
+        let window = KeyWindow(contentRect: NSRect(x: -3000, y: 0, width: 1000, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let area = TerminalArea(app: w.app), list = NSHostingView(rootView: FilesList(app: w.app, model: w.model))
+        area.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
+        list.frame = NSRect(x: 700, y: 0, width: 300, height: 600)
+        window.contentView!.addSubview(area)
+        window.contentView!.addSubview(list)
+        w.app.didChange = { area.sync() }
+        area.sync()
+        window.orderBack(nil)
+        defer { window.close() }
+        func inside(_ view: NSView) -> Bool { (window.firstResponder as? NSView)?.isDescendant(of: view) == true }
+        try #require(inside(area))
+        for name in ["a.ts", "b.ts", "c.ts"] {
+            if name == "c.ts" {
+                w.app.openDiff(path: "a.ts")
+                try #require(await waitUntil { w.app.activeDiff != nil && inside(area) })
+            }
+            w.app.openTreeFile(name, double: false)  // what a click runs: SwiftUI takes no mouse events in a test process
+            #expect(w.app.activeDiff == nil)
+            try #require(await waitUntil { area.shownEditor?.session.files[w.root + "/" + name]?.refused == false })
+            try await Task.sleep(for: .milliseconds(300))  // Monaco's own focus call comes after the text
+            #expect(inside(list), "\(name): \(String(describing: window.firstResponder))")
+            w.app.beginRename()
+            #expect(await waitUntil { (window.firstResponder as? NSTextView)?.string == name })
+            w.app.cancelEdit(.rename(name))
+            #expect(await waitUntil { inside(list) && !(window.firstResponder is NSTextView) })
+        }
     }
 }

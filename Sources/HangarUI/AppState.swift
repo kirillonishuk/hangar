@@ -869,10 +869,10 @@ enum EmptyProjectRow: Hashable {
     /// `focus: false`: the keyboard stays where it is (a click in the tree, so F2 and ⌘⌫ still act on the row).
     func openInEditor(path: String, line: Int?, column: Int? = nil, preview: Bool = false, focus: Bool = true) {
         guard let task = selectedTask else { return }
-        deactivateDiff()  // the file's tab is shown instead
-        var opened: (tab: UUID, leaf: UUID)?
         tabKeepsKeyboardOut = !focus
         defer { tabKeepsKeyboardOut = false }
+        deactivateDiff()  // the file's tab is shown instead
+        var opened: (tab: UUID, leaf: UUID)?
         perform { opened = $0.openFileTab(taskId: task.id, path: path, line: line, column: column, preview: preview) }
         guard let opened else { return }
         activate(tabId: opened.tab)

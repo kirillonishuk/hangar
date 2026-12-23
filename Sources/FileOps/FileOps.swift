@@ -123,35 +123,40 @@ public struct FileOps: Sendable {
         return r
     }
 
-    /// Items of the folder `moving` would replace there, as names; throws when the move can't be done at all.
+    /// Items of the folder `moving` would replace there, by their names on disk; throws when the move can't be done at all.
     public func conflicts(moving sources: [String], to folder: String) throws(FileOpError) -> [String] {
-        try plan(sources, folder).filter { exists($0.to) }.map { lastName($0.to) }
+        var names: [String] = []
+        for m in try plan(sources, folder) { if let there = present(m.to).map(lastName), !names.contains(there) { names.append(there) } }
+        return names
     }
 
     /// Moves into `folder`; an item already there stays. `replacing`: the names (of `conflicts`) the user agreed to lose to
     /// the Trash; any other taken name, also one that appears on the way, throws `.exists` and stays as it is.
     public func move(_ sources: [String], to folder: String, replacing: Set<String> = []) throws(FileOpError) -> FileOpResult {
         let moves = try plan(sources, folder)
-        let taken = moves.filter { exists($0.to) }.map { lastName($0.to) }.filter { !replacing.contains($0) }
+        let taken = moves.compactMap { present($0.to).map(lastName) }.filter { !replacing.contains($0) }
         guard taken.isEmpty else { throw .exists(taken) }
         var r = FileOpResult()
         // What this move has put there: two chosen names may be one to the disk (`ς`, `σ`), and that isn't what was agreed to.
         var placed = Set<ItemID>()
         do throws(FileOpError) {
             for m in moves {
-                var replaced: String?
-                if replacing.contains(lastName(m.to)), let there = info(full(m.to)), !placed.contains(there.id) { replaced = try trash(m.to) }
+                var replaced: String?, there = m.to
+                if let item = info(full(m.to)), !placed.contains(item.id), let path = present(m.to), replacing.contains(lastName(path)) {
+                    there = path
+                    replaced = try trash(there)
+                }
                 do throws(FileOpError) { try moveItem(full(m.from), full(m.to)) } catch {
                     // The replaced item comes back rather than staying in the Trash for nothing; if it can't, undo still can.
-                    if let replaced, (try? moveItem(replaced, full(m.to))) == nil {
-                        r.steps.append(.trashed(m.to, at: replaced))
-                        r.removed.append(m.to)
+                    if let replaced, (try? moveItem(replaced, full(there))) == nil {
+                        r.steps.append(.trashed(there, at: replaced))
+                        r.removed.append(there)
                     }
                     throw error
                 }
                 if let replaced {
-                    r.steps.append(.trashed(m.to, at: replaced))
-                    r.removed.append(m.to)
+                    r.steps.append(.trashed(there, at: replaced))
+                    r.removed.append(there)
                 }
                 if let there = info(full(m.to)) { placed.insert(there.id) }
                 r.steps.append(.moved(m))
@@ -241,7 +246,7 @@ public struct FileOps: Sendable {
     /// Takes `steps` back, last first. Everything is checked before anything is touched: what was made must be as it was
     /// left (then it goes to the Trash), a moved or deleted item's old place must be free. Stopped half-way: `left`.
     public func undo(_ steps: [FileOpStep]) throws(FileOpError) -> FileOpResult {
-        var freed = Set<String>()
+        var freed = Set<ItemID>()  // by identity: an old name may be another spelling of one that goes
         for (i, step) in steps.reversed().enumerated() {
             switch step {
             case .madeFolder(let path):
@@ -249,15 +254,15 @@ public struct FileOps: Sendable {
                 try check(path)
                 // The folder asked for must still be empty; one made on the way just stays when it is in use.
                 if i == 0, !contents(path).isEmpty { throw .changedSince(lastName(path)) }
-                freed.insert(path)
+                freed.formUnion(id(path))
             case .made(let path, let print):
                 try checkSource(path)
                 guard fingerprint(path) == print else { throw .changedSince(lastName(path)) }
-                freed.insert(path)
+                freed.formUnion(id(path))
             case .moved(let m):
                 try checkSource(m.to)
                 try checkFree(m.from, freed, unless: m.to)
-                freed.insert(m.to)
+                freed.formUnion(id(m.to))
             case .trashed(let path, let at):
                 guard info(at) != nil || errno == EPERM || errno == EACCES else { throw .missing(lastName(path)) }
                 try checkFree(path, freed, unless: nil)
@@ -373,9 +378,9 @@ public struct FileOps: Sendable {
         guard st.isDir || (path.isEmpty && isFolder(root)) else { throw .notFolder(lastName(path)) }
     }
 
-    private func checkFree(_ path: String, _ freed: Set<String>, unless same: String?) throws(FileOpError) {
+    private func checkFree(_ path: String, _ freed: Set<ItemID>, unless same: String?) throws(FileOpError) {
         try check(path)
-        if exists(path), !freed.contains(path), same.map({ sameItem(full($0), full(path)) }) != true { throw .exists([lastName(path)]) }
+        if exists(path), freed.isDisjoint(with: id(path)), same.map({ sameItem(full($0), full(path)) }) != true { throw .exists([lastName(path)]) }
         let parent = parentFolder(path)
         guard isFolder(full(parent)) else { throw .missing(lastName(parent)) }
     }
@@ -396,6 +401,15 @@ public struct FileOps: Sendable {
     private func full(_ path: String) -> String { path.isEmpty ? root : root + "/" + path }
     /// Something is there, a dangling symlink included.
     private func exists(_ path: String) -> Bool { info(full(path)) != nil }
+    private func id(_ path: String) -> [ItemID] { info(full(path)).map { [$0.id] } ?? [] }
+
+    /// What is at `path` as the disk spells it (`README.md` for `readme.md`); nil — nothing.
+    private func present(_ path: String) -> String? {
+        guard let there = info(full(path)) else { return nil }
+        let folder = parentFolder(path), names = (try? FileManager.default.contentsOfDirectory(atPath: full(folder))) ?? []
+        if names.contains(lastName(path)) { return path }
+        return names.map { joined(folder, $0) }.first { info(full($0))?.id == there.id } ?? path
+    }
 
     /// Not followed: a symlink is itself.
     private func info(_ full: String) -> stat? {

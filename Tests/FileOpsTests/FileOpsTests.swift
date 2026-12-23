@@ -251,6 +251,17 @@ private final class Fixture {
         #expect(try FileManager.default.contentsOfDirectory(atPath: f.root + "/p") == [two])
     }
 
+    /// The replaced item is named as the disk spells it, for the question and for its open tab, and comes back so.
+    @Test func replacesAnotherCaseByItsOwnName() throws {
+        let f = try Fixture(["readme.md", "to/README.md"])
+        guard f.read("to/readme.md") != nil else { return }  // a case-sensitive disk: two files
+        #expect(try f.ops.conflicts(moving: ["readme.md"], to: "to") == ["README.md"])
+        let r = try f.ops.move(["readme.md"], to: "to", replacing: ["README.md"])
+        #expect(r.removed == ["to/README.md"] && f.all == ["to", "to/readme.md"] && f.read("to/readme.md") == "text of readme.md")
+        _ = try f.ops.undo(r.steps)
+        #expect(f.all == ["readme.md", "to", "to/README.md"] && f.read("to/README.md") == "text of to/README.md")
+    }
+
     /// Two hard links are two items, however alike.
     @Test func aRenameOntoAHardLinkIsRefused() throws {
         let f = try Fixture(["a.txt"])

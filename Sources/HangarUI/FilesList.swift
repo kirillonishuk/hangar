@@ -140,13 +140,8 @@ struct FilesList: View {
             return
         }
         if row.entry.isDir { toggle(row); model.requestListFocus(.files); return }
-        model.cursor = row.id
-        guard row.entry.opensInEditor, let root = model.root else { model.requestListFocus(.files); return }
-        // One click previews (one reused tab), a double click keeps the tab (as in VS Code, HD-083); the first leaves the
-        // keyboard in the tree, the second hands it to the editor.
-        let double = (event?.clickCount ?? 1) >= 2
-        if !double { model.requestListFocus(.files) }
-        app.openInEditor(path: root + "/" + row.id, line: nil, preview: !double, focus: double)
+        guard row.entry.opensInEditor else { model.cursor = row.id; model.requestListFocus(.files); return }
+        app.openTreeFile(row.id, double: (event?.clickCount ?? 1) >= 2)
     }
 }
 

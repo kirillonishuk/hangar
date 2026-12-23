@@ -168,7 +168,8 @@ extension AppState {
 
     // MARK: Undo
 
-    /// ⌘Z in the tree, or a toast's «Вернуть» (`id`). A refused undo stays the next one to take back. While an operation
+    /// ⌘Z in the tree, or a toast's «Вернуть» (`id`). An undo that may work later
+    /// (`mayClear`, unsaved text) stays the next one. While an operation
     /// runs, ⌘Z does nothing (the last entry isn't the one just started); «Вернуть» knows its own and waits.
     func undoFiles(_ id: UUID? = nil, root: String? = nil) {
         guard let root = root ?? explorerRoot else { return }
@@ -225,6 +226,15 @@ extension AppState {
         return true
     }
 
+    /// One click previews (one reused tab), a double click keeps the tab (as in VS Code, HD-083); the first leaves the
+    /// keyboard in the tree, the second hands it to the editor.
+    func openTreeFile(_ path: String, double: Bool) {
+        guard let root = inspector.root else { return }
+        inspector.cursor = path
+        if !double { inspector.requestListFocus(.files) }
+        openInEditor(path: root + "/" + path, line: nil, preview: !double, focus: double)
+    }
+
     func clickRow(_ id: String, command: Bool, shift: Bool, rows: [String]) {
         let now = TreeSelection(rows: inspector.selection, cursor: inspector.cursor, anchor: inspector.selectionAnchor)
         let next = treeClick(id, command: command, shift: shift, rows: rows, now: now)
@@ -255,6 +265,7 @@ extension AppState {
             }.value
             switch result {
             case .failure(let error):
+                if let undoing, !mayClear(error) { explorer.tookBack(undoing, root: root, left: []) }
                 explorer.inFlight -= 1
                 panes.forEach { $0.releaseSaves() }
                 showToast?(fileErrorText(error))
@@ -264,7 +275,7 @@ extension AppState {
                 await followEditors(r.moves, root)  // before saves go on: a late ⌘S would write the old path anew
                 panes.forEach { $0.releaseSaves() }
                 let id = r.steps.isEmpty ? nil : explorer.remember(r.steps, root: root)
-                if let undoing { explorer.tookBack(undoing, root: root, left: r.left) }
+                if let undoing { explorer.tookBack(undoing, root: root, left: r.error.map(mayClear) == false ? [] : r.left) }
                 explorer.inFlight -= 1
                 await show(r, root)
                 if explorer.edit == edit { explorer.edit = nil }
@@ -272,6 +283,12 @@ extension AppState {
                 done(FileOpDone(paths: r.paths, error: r.error, undo: id))
             }
         }
+    }
+
+    /// An undo refused for this can work later: the taken name gets free. Any other refusal (changed since, gone, still in
+    /// the Trash) stays, and keeping its entry would shut ⌘Z off for everything before it.
+    private func mayClear(_ error: FileOpError) -> Bool {
+        if case .exists = error { true } else { false }
     }
 
     /// The tree after an operation: reloaded at once (FSEvents would take a moment), the results open and chosen.

@@ -28,7 +28,7 @@ import Foundation
     var onDirty: ((String, Bool) -> Void)?
     /// An editable text file is now in the page (path, text): the language server gets it.
     var onOpened: ((String, String) -> Void)?
-    /// A binary or too large file got its notice: the pane may show it as an image instead (HD-142).
+    /// A binary or too large file got its notice: the pane may show it as an image or play it instead (HD-142, HD-174).
     var onNotText: ((String) -> Void)?
 
     init(io: EditorIO, limits: EditorLimits = EditorLimits(), send: @escaping (EditorCommand) -> Void) {

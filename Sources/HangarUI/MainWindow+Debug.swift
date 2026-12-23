@@ -492,9 +492,9 @@ extension MainWindowController {
             let item = all.first { $0.title == f[1] }
             uiLog.info("menuItem \(arg, privacy: .public): found=\(item != nil) enabled=\(item?.isEnabled ?? false)")
             if let item, let owner = item.menu, let i = owner.items.firstIndex(of: item) { owner.performActionForItem(at: i) }
-        case "listKey":  // listKey up|down|left|right|enter|esc: a plain key through the window's key routing (focus as it is)
+        case "listKey":  // listKey up|down|left|right|enter|esc|space: a plain key through the window's key routing (focus as it is)
             let keys: [String: (UInt16, Int)] = ["up": (126, NSUpArrowFunctionKey), "down": (125, NSDownArrowFunctionKey), "left": (123, NSLeftArrowFunctionKey),
-                                                 "right": (124, NSRightArrowFunctionKey), "enter": (36, 13), "esc": (53, 27)]
+                                                 "right": (124, NSRightArrowFunctionKey), "enter": (36, 13), "esc": (53, 27), "space": (49, 32)]
             guard let window, let (code, ch) = keys[arg], let scalar = Unicode.Scalar(ch) else { return }
             let chars = String(Character(scalar))
             let mods: NSEvent.ModifierFlags = code >= 123 ? [.function, .numericPad] : []

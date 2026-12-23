@@ -26,7 +26,9 @@ import Workspace
     var onFocus: (() -> Void)?
     /// The image shown over the page instead of its «binary file» notice, and the file's stamp it was decoded at.
     private var image: (path: String, stamp: FileStamp?, view: ImageHostingView)?
-    /// The image file being watched; kept when a decode fails (a rewrite caught half-way), so the next change retries.
+    /// A media file's player (or its «can't play» notice) over the page, and the stamp of the file it opened (HD-174).
+    private(set) var media: (path: String, stamp: FileStamp?, view: MediaPreviewView)?
+    /// The image or media file being watched; kept when a decode fails (a rewrite caught half-way), so the next change retries.
     private var imagePath: String?
     /// «Просмотр» (HD-151): the rendered file over the page, and the stamp of the disk file it shows. Monaco stays
     /// underneath with its buffer, so «Код» brings back unsaved edits; the page shows the saved file.
@@ -48,9 +50,12 @@ import Workspace
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     var webView: NSView { host.page(page).webView }
+    /// What takes the keyboard: a player covers Monaco.
+    var keyView: NSView { media?.view.keyView ?? webView }
 
     /// The tab is closed: its model, language document and watcher go.
     func tearDown() {
+        generation += 1  // a preview still loading must not appear in a closed tab
         app.languages.closedAll(owner: leafId)
         watcher?.stop()
         watcher = nil
@@ -136,6 +141,10 @@ import Workspace
             window?.makeFirstResponder(page)
             return
         }
+        if let media {
+            window?.makeFirstResponder(media.view.keyView)
+            return
+        }
         window?.makeFirstResponder(webView)
         host.page(page).send(.focus, doc: leafId)
     }
@@ -147,7 +156,7 @@ import Workspace
         visible = shown
         if shown {
             Task { await session.checkDisk() }
-            if let path = imagePath { showImage(path) }  // rewritten while hidden (no watcher then)
+            if let path = imagePath { showPreview(path) }  // rewritten while hidden (no watcher then)
         }
         syncRendered()
         restartWatcher()
@@ -195,7 +204,7 @@ import Workspace
         let current = { [weak self] in self?.page == index && self?.generation == gen }
         let session = EditorSession(io: io, limits: limits) { if current() { page.send($0, doc: doc) } }
         session.onDirty = { [weak self] _, dirty in if current() { self?.app.editorDirtyChanged(leafId: doc, dirty: dirty) } }
-        session.onNotText = { [weak self] path in if current() { self?.showImage(path) } }
+        session.onNotText = { [weak self] path in if current() { self?.showPreview(path) } }
         session.onOpened = { [weak self] path, text in
             guard let self, current() else { return }
             let owner = Languages.Owner(id: doc, root: app.editorLeaf(doc)?.cwd ?? "/", send: { [weak self] cmd in
@@ -206,11 +215,51 @@ import Workspace
         return session
     }
 
+    /// A file that isn't text (or is too large for the editor): a player for video and audio, else an image if it is one.
+    private func showPreview(_ path: String) {
+        // shortcut: a server's file keeps the notice — EditorIO reads text only; add a byte read when asked for.
+        guard session.io.isLocal else { return }
+        let gen = generation
+        Task { [weak self] in
+            let isMedia = await MediaPreview.isMedia(path)
+            guard let self, gen == generation else { return }
+            if isMedia { showMedia(path) } else { showImage(path) }
+        }
+    }
+
+    /// The player over the page (HD-174); a rewritten file is opened again, paused at its start; gone → the notice.
+    private func showMedia(_ path: String) {
+        let io = session.io, gen = generation
+        Task { [weak self] in
+            let stamp = try? await io.stat(path)
+            guard let self, gen == generation else { return }
+            if let media, media.path == path, media.stamp == stamp { return }
+            let asset = await MediaPreview.load(path: path)
+            guard gen == generation, app.editorLeaf(leafId)?.openFile == path else { return }
+            if let media, media.path == path, media.stamp == stamp { return }  // another event opened it meanwhile
+            let focused = (window?.firstResponder as? NSView)?.isDescendant(of: keyView) == true
+            removeImage()
+            imagePath = path
+            restartWatcher()
+            guard stamp != nil else { return }
+            let view = MediaPreviewView(app: app, path: path, asset: asset)
+            view.frame = bounds
+            view.autoresizingMask = [.width, .height]
+            view.onFocus = { [weak self] in
+                guard let self else { return }
+                app.focused(leafId: leafId)
+                onFocus?()
+            }
+            addSubview(view)  // over the web view, as the image
+            media = (path, stamp, view)
+            app.editorImage.insert(leafId)
+            if focused { window?.makeFirstResponder(view.keyView) }
+        }
+    }
+
     /// A binary (or too large for the editor) file that decodes as an image covers the page's notice, read-only (HD-142).
     /// Also on a change of the shown image's file: decoded again only when its stamp moved; gone → the notice.
     private func showImage(_ path: String) {
-        // shortcut: a server's image keeps the notice — EditorIO reads text only; add a byte read when asked for.
-        guard session.io.isLocal else { return }
         let io = session.io, gen = generation
         Task { [weak self] in
             let stamp = try? await io.stat(path)
@@ -296,6 +345,9 @@ import Workspace
     private func removeImage() {
         image?.view.removeFromSuperview()
         image = nil
+        media?.view.stop()
+        media?.view.removeFromSuperview()
+        media = nil
         imagePath = nil
         app.editorImage.remove(leafId)
     }
@@ -315,7 +367,7 @@ import Workspace
         watcher = FileWatcher(paths: dirs, onChange: { [weak self] _ in
             guard let self else { return }
             Task { await self.session.checkDisk() }
-            if let path = imagePath { showImage(path) }
+            if let path = imagePath { showPreview(path) }
             syncRendered()  // a save or an edit on disk
         }, classify: { events in events.contains { paths.contains($0.path) } ? .status : [] })
     }

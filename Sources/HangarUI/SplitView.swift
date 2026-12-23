@@ -860,7 +860,7 @@ final class PaneFrameView: NSView {
             shownDiff = diffShown
             if diffShown {
                 window?.makeFirstResponder(diffHost)  // typed keys must not reach the hidden terminal
-            } else if let tab = active, let leaf = leafViews[tab.focusedLeafId] {
+            } else if !app.tabKeepsKeyboardOut, let tab = active, let leaf = leafViews[tab.focusedLeafId] {
                 window?.makeFirstResponder(leaf.keyView)
             }
         }

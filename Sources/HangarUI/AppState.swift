@@ -122,6 +122,8 @@ enum EmptyProjectRow: Hashable {
     var editorLanguage: [UUID: LanguageStatus] = [:]
     /// File tabs showing an image instead of Monaco (HD-142): their header has no «Миникарта».
     var editorImage: Set<UUID> = []
+    /// The tab being shown right now doesn't take the keyboard from where it is (`openInEditor(focus: false)`).
+    @ObservationIgnored private(set) var tabKeepsKeyboardOut = false
     /// Moves an existing file tab's cursor (a line and column) and focuses it; set by `TerminalArea`.
     @ObservationIgnored var onOpenInEditor: ((UUID, String, Int?, Int?) -> Void)?
     /// Esc in an inspector list: the keyboard goes back to the active terminal (HD-161).
@@ -866,6 +868,8 @@ enum EmptyProjectRow: Hashable {
         guard let task = selectedTask else { return }
         deactivateDiff()  // the file's tab is shown instead
         var opened: (tab: UUID, leaf: UUID)?
+        tabKeepsKeyboardOut = !focus
+        defer { tabKeepsKeyboardOut = false }
         perform { opened = $0.openFileTab(taskId: task.id, path: path, line: line, column: column, preview: preview) }
         guard let opened else { return }
         activate(tabId: opened.tab)

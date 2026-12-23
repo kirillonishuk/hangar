@@ -125,6 +125,8 @@
     ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => save());
     ed.addCommand(monaco.KeyMod.WinCtrl | monaco.KeyCode.Minus, () => navigate(back, fwd));
     ed.addCommand(monaco.KeyMod.WinCtrl | monaco.KeyMod.Shift | monaco.KeyCode.Minus, () => navigate(fwd, back));
+    // The page got the keyboard with a file opened while it had none.
+    window.addEventListener('focus', () => { const f = active && files.get(active); if (f && f.model && document.activeElement === document.body) ed.focus(); });
     ed.onDidFocusEditorText(() => { const f = active && files.get(active); post(f ? { type: 'focus', doc: f.doc } : { type: 'focus' }); });
     let timer = null;
     // One-shot, only after a move: the cursor is kept for restore without a message per keystroke.
@@ -227,7 +229,8 @@
       editor.revealPositionInCenterIfOutsideViewport(pos);
     }
     renderChrome();
-    if (f.model) editor.focus();
+    // Only when the page has the keyboard: `focus()` makes WebKit take it from the native side (a click in the file tree).
+    if (f.model && document.hasFocus()) editor.focus();
   }
 
   function close(doc) {

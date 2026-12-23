@@ -90,6 +90,9 @@ import Exec
         #expect(Set(l.paths) == ["src/m.swift", "new.txt", "a.txt", ".gitignore"])
         let small = try await g.listFiles(limit: 2)
         #expect(small.truncated && small.paths.count == 2)
+        // Moved without git: the old path is gone from the list, though the index still has it.
+        try FileManager.default.moveItem(atPath: t.repo + "/src", toPath: t.repo + "/lib")
+        #expect(Set(try await g.listFiles().paths) == ["lib/m.swift", "new.txt", "a.txt", ".gitignore"])
     }
 
     /// An agent's worktree inside the folder is a separate checkout: not listed as a stray file (HD-134).

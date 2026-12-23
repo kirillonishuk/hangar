@@ -49,10 +49,11 @@ extension Git {
         return out.split(separator: "\0", omittingEmptySubsequences: true).compactMap { $0.hasPrefix("! ") ? String($0.dropFirst(2)) : nil }
     }
 
-    /// Tracked + untracked, not ignored, under the folder (`ls-files` lists its cwd); paths relative to it.
+    /// Tracked and still on disk (HD-175) + untracked, not ignored, under the folder (`ls-files` lists its cwd); paths relative to it.
     public func listFiles(limit: Int = FileListing.limit) async throws -> FileListing {
         // `-s`: "<mode> <sha> <stage>\t<path>" (mode 120000 = symlink); works on every git, unlike `--format`.
         let tracked = try await inspect(["ls-files", "-c", "-s", "-z"])
+        let deleted = Set(try await inspect(["ls-files", "-d", "-z"]).split(separator: "\0", omittingEmptySubsequences: true))
         let others = try await inspect(["ls-files", "-o", "--exclude-standard", "-z"])
         var seen = Set<Substring>()  // unmerged entries are listed once per stage
         var paths: [String] = []
@@ -68,7 +69,9 @@ extension Git {
         }
         for line in tracked.split(separator: "\0", omittingEmptySubsequences: true) {
             guard let tab = line.firstIndex(of: "\t") else { continue }
-            guard add(line[line.index(after: tab)...], link: line.hasPrefix("120000 ")) else { break }
+            let path = line[line.index(after: tab)...]
+            if deleted.contains(path) { continue }
+            guard add(path, link: line.hasPrefix("120000 ")) else { break }
         }
         if !truncated {
             // An untracked symlink looks like a file to git: only the file system tells.

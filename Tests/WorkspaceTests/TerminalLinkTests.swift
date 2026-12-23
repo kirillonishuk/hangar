@@ -56,6 +56,38 @@ import Testing
                 == .reveal(URL(fileURLWithPath: f.base + "/outside/x.txt")))
     }
 
+    /// Claude's markdown links: `[f](Sources/a%20b.swift#L3)` arrives as written.
+    @Test func markdownTargets() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(atPath: f.base) }
+        func swift(_ line: Int?) -> TerminalLinkTarget { .tree(relative: "Sources/a b.swift", isDir: false, line: line, column: nil) }
+        #expect(target("Sources/a%20b.swift", f) == swift(nil))
+        #expect(target("Sources/a b.swift#L3", f) == swift(3))
+        #expect(target("Sources/a%20b.swift#L3-L9", f) == swift(3))
+        #expect(target(URL(fileURLWithPath: f.root + "/Sources/a b.swift").absoluteString + "#L3", f) == swift(3))
+        // Decoding opens no way around the root: outside is still only revealed.
+        #expect(target("%2e%2e/outside/x.txt", f) == .reveal(URL(fileURLWithPath: f.base + "/outside/x.txt")))
+        #expect(target("Sources/a%00", f) == .missing(name: "a%00"))
+        // A name that really contains `%20` wins over the decoded one.
+        try Data("x".utf8).write(to: URL(fileURLWithPath: f.root + "/Sources/a%20b.swift"))
+        #expect(target("Sources/a%20b.swift", f) == .tree(relative: "Sources/a%20b.swift", isDir: false, line: nil, column: nil))
+        #expect(terminalLinkTarget("https://example.com/a%20b#L3", folders: [], root: nil) == .system(URL(string: "https://example.com/a%20b#L3")!))
+    }
+
+    @Test func checkoutRootIsTheNearestUp() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(atPath: f.base) }
+        let fm = FileManager.default
+        #expect(checkoutRoot(of: f.root + "/Sources") == nil)
+        try fm.createDirectory(atPath: f.root + "/.git", withIntermediateDirectories: true)
+        try fm.createDirectory(atPath: f.root + "/w/packages/api", withIntermediateDirectories: true)
+        try Data("gitdir: x".utf8).write(to: URL(fileURLWithPath: f.root + "/w/.git"))  // a worktree's is a file
+        #expect(checkoutRoot(of: f.root + "/w/packages/api") == f.root + "/w")
+        #expect(checkoutRoot(of: f.root + "/w") == f.root + "/w")
+        #expect(checkoutRoot(of: f.root + "/Sources/") == f.root)
+        #expect(checkoutRoot(of: f.base + "/outside") == nil)
+    }
+
     @Test func lineAndColumn() throws {
         let f = try fixture()
         defer { try? FileManager.default.removeItem(atPath: f.base) }

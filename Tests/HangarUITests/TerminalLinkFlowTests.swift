@@ -58,6 +58,29 @@ import Workspace
         #expect(f.app.inspector.segment == .files)
     }
 
+    /// The agent went down into the copy but prints from the copy's top; the main checkout has the same file.
+    @Test func pathFromTheTopOfTheAgentsCheckout() throws {
+        let f = try make()
+        defer { try? FileManager.default.removeItem(atPath: f.base) }
+        let main = f.repo + "/" + Self.doc, sub = f.copy + "/packages/api"
+        try write(main)
+        try write(sub + "/index.ts")
+        try FileManager.default.createDirectory(atPath: f.repo + "/.git", withIntermediateDirectories: true)
+        try write(f.copy + "/.git")
+        hook(f.app, 0, .prompt, cwd: sub, pid: 7)
+        f.app.openTerminalLink(Self.doc, leafId: leaf(f.app, 0))
+        #expect(opened(f.app) == [f.copy + "/" + Self.doc])
+        // Its own folder still comes first.
+        try write(sub + "/" + Self.doc)
+        f.app.openTerminalLink(Self.doc, leafId: leaf(f.app, 0))
+        #expect(opened(f.app) == [sub + "/" + Self.doc])
+        // Outside any repository: the tab's folder is next.
+        try write(f.base + "/elsewhere/a.txt")
+        hook(f.app, 0, .tool, cwd: f.base + "/elsewhere")
+        f.app.openTerminalLink(Self.doc, leafId: leaf(f.app, 0))
+        #expect(opened(f.app) == [main])
+    }
+
     /// Only the tab's own agent moves the folder: not its subagents, another conversation or another tab.
     @Test func othersDoNotRedirect() throws {
         let f = try make()

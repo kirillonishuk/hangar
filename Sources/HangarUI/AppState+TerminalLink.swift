@@ -24,14 +24,16 @@ extension AppState {
 
     /// ⌘-click on a link in a terminal (HD-171): a file or folder of the selected local chat is shown in Files and a file
     /// opens as a Files click would; web links go to the system, other files are only selected in Finder.
-    /// A relative path is looked up where the tab's agent works now, then in the tab's start folder, then in the chat's;
+    /// A relative path is looked up where the tab's agent works now, then at the top of that git checkout
+    /// (agents print paths from there too, and the main checkout has a file of the same name), then in the tab's start folder, then in the chat's;
     /// found nowhere — a toast (HD-173).
     func openTerminalLink(_ text: String, leafId: UUID) {
         let task = selectedTask.flatMap { t in location(ofLeaf: leafId)?.task == t.id ? t : nil }
         // A remote chat's paths are on its server: only web links make sense locally.
         let local = task.flatMap { project($0.projectId) }?.host == nil && task.map { !isHostShellTask($0.id) } ?? false
         let root = local ? task.flatMap(inspectorRoot(of:)) : nil
-        let folders = local ? [agentCwds[leafId], leaf(id: leafId)?.cwd].compactMap { $0 } : []
+        let agent = agentCwds[leafId]
+        let folders = local ? [agent, agent.flatMap { checkoutRoot(of: $0) }, leaf(id: leafId)?.cwd].compactMap { $0 } : []
         switch terminalLinkTarget(text, folders: folders, root: root) {
         case .tree(let relative, let isDir, let line, let column):
             guard let root else { return }

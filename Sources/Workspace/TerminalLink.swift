@@ -16,7 +16,7 @@ public enum TerminalLinkTarget: Equatable, Sendable {
 }
 
 /// `text` is untrusted terminal output: nothing it names is ever launched, only shown. A path may be `file://`-prefixed, `~`-based or relative, and end in
-/// `:line[:column]`; a relative one is looked up in `folders` in order, then in `root`: the first existing wins (HD-173).
+/// `:line[:column]` or `#L<line>` (agents' markdown links, which may also be percent-encoded); a relative one is looked up in `folders` in order, then in `root`: the first existing wins (HD-173).
 /// `root` is the session's folder (nil — no tree, files go to the system).
 public func terminalLinkTarget(_ text: String, folders: [String], root: String?, home: String = NSHomeDirectory(),
                                fileManager: FileManager = .default) -> TerminalLinkTarget {
@@ -26,6 +26,9 @@ public func terminalLinkTarget(_ text: String, folders: [String], root: String?,
     if let m = s.firstMatch(of: /:(\d{1,9})(?::(\d{1,9}))?$/) {
         line = Int(m.1)
         column = m.2.flatMap { Int($0) }
+        s.removeSubrange(m.range)
+    } else if let m = s.firstMatch(of: /#L(\d{1,9})(?:-L?\d{1,9})?$/) {
+        line = Int(m.1)
         s.removeSubrange(m.range)
     }
     if let scheme = s.firstMatch(of: /^([A-Za-z][A-Za-z0-9+.\-]*):/)?.1.lowercased(), line == nil || scheme == "file" {
@@ -42,19 +45,33 @@ public func terminalLinkTarget(_ text: String, folders: [String], root: String?,
         return webLink(raw, scheme: raw.prefix { $0 != ":" }.lowercased())
     }
     if s == "~" { s = home } else if s.hasPrefix("~/") { s = home + s.dropFirst(1) }
-    let candidates = (s.hasPrefix("/") ? [s] : (folders + [root].compactMap { $0 }).map { $0 + "/" + s }).map {
+    // As written first: a name may really contain `%20`.
+    let decoded = s.removingPercentEncoding.flatMap { $0 == s || $0.contains("\0") ? nil : $0 }
+    let spellings = [s] + [decoded].compactMap { $0 }
+    let bases = s.hasPrefix("/") ? [""] : (folders + [root].compactMap { $0 }).map { $0 + "/" }
+    let candidates = bases.flatMap { base in spellings.map { base + $0 } }.map {
         var path = URL(fileURLWithPath: $0).standardized.path
         while path.count > 1, path.hasSuffix("/") { path.removeLast() }
         return path
     }
     var isDir: ObjCBool = false
     guard let path = candidates.first(where: { fileManager.fileExists(atPath: $0, isDirectory: &isDir) }) else {
-        return .missing(name: (s as NSString).lastPathComponent)
+        return .missing(name: ((decoded ?? s) as NSString).lastPathComponent)
     }
     if let root, let relative = relativePath(path, in: root) {
         return .tree(relative: relative, isDir: isDir.boolValue, line: line, column: column)
     }
     return .reveal(URL(fileURLWithPath: path))
+}
+
+/// The top of the git checkout `folder` is in: the nearest folder up with a `.git` (a file in a worktree); nil — none.
+public func checkoutRoot(of folder: String, fileManager: FileManager = .default) -> String? {
+    var url = URL(fileURLWithPath: folder).standardized
+    while true {
+        if fileManager.fileExists(atPath: url.path + "/.git") { return url.path }
+        if url.path == "/" { return nil }
+        url.deleteLastPathComponent()
+    }
 }
 
 /// Only schemes that open a browser or a mail draft: other handlers (app schemes, `smb`, `vnc`…) are untrusted output's reach.

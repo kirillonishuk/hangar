@@ -260,14 +260,57 @@ extension TerminalSurfaceView {
 
     public override func mouseDown(with event: NSEvent) {
         guard let surface else { return }
+        capturedLinkClick = isCapturedLink(event)
+        if capturedLinkClick { return }  // opened on release
         _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, Self.mods(event.modifierFlags))
     }
 
     public override func mouseUp(with event: NSEvent) {
         if suppressNextLeftMouseUp { suppressNextLeftMouseUp = false; return }
         guard let surface else { return }
+        if capturedLinkClick {
+            capturedLinkClick = false
+            // Let go elsewhere, or without ⌘: cancelled; the program saw no press, so no release either.
+            openCapturedLink(event)
+            return
+        }
         _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, Self.mods(event.modifierFlags))
         ghostty_surface_mouse_pressure(surface, 0, 0)
+    }
+
+    // While the program tracks the mouse (Claude Code does), Ghostty finds links only with ⇧ held, its way out of the
+    // tracking, and a plain ⌘-click goes to the program (HD-173). So ⌘ alone asks for a link as ⇧⌘ would.
+
+    /// ⌘-press on a link Ghostty would leave to the program.
+    private func isCapturedLink(_ event: NSEvent) -> Bool {
+        defer { leaveLinkProbe(event) }
+        return probeLink(event)
+    }
+
+    private func openCapturedLink(_ event: NSEvent) {
+        defer { leaveLinkProbe(event) }
+        guard let surface, probeLink(event) else { return }
+        _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_RELEASE, GHOSTTY_MOUSE_LEFT, Self.mods(event.modifierFlags.union(.shift)))
+    }
+
+    /// Ghostty answers a position over a link with the pointer shape, inline. A step outside in between: it skips a
+    /// repeated position and a cell it has already looked up.
+    private func probeLink(_ event: NSEvent) -> Bool {
+        guard let surface, ghostty_surface_mouse_captured(surface),
+              event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command else { return false }
+        sendMousePos(event)  // a motion report, if any, goes out without the borrowed ⇧
+        ghostty_surface_mouse_pos(surface, -1, -1, Self.mods(event.modifierFlags))
+        linkProbe = false
+        sendMousePos(event, flags: event.modifierFlags.union(.shift))
+        defer { linkProbe = nil }
+        return linkProbe == true
+    }
+
+    /// Drops the link's highlight and pointer, and the borrowed ⇧.
+    private func leaveLinkProbe(_ event: NSEvent) {
+        guard let surface, event.modifierFlags.contains(.command), ghostty_surface_mouse_captured(surface) else { return }
+        ghostty_surface_mouse_pos(surface, -1, -1, Self.mods(event.modifierFlags))
+        sendMousePos(event)
     }
 
     public override func rightMouseDown(with event: NSEvent) {
@@ -307,14 +350,14 @@ extension TerminalSurfaceView {
     }
 
     public override func mouseMoved(with event: NSEvent) { sendMousePos(event) }
-    public override func mouseDragged(with event: NSEvent) { sendMousePos(event) }
+    public override func mouseDragged(with event: NSEvent) { if !capturedLinkClick { sendMousePos(event) } }
     public override func rightMouseDragged(with event: NSEvent) { sendMousePos(event) }
     public override func otherMouseDragged(with event: NSEvent) { sendMousePos(event) }
 
-    private func sendMousePos(_ event: NSEvent) {
+    private func sendMousePos(_ event: NSEvent, flags: NSEvent.ModifierFlags? = nil) {
         guard let surface else { return }
         let pos = convert(event.locationInWindow, from: nil)
-        ghostty_surface_mouse_pos(surface, pos.x, frame.height - pos.y, Self.mods(event.modifierFlags))
+        ghostty_surface_mouse_pos(surface, pos.x, frame.height - pos.y, Self.mods(flags ?? event.modifierFlags))
     }
 
     public override func scrollWheel(with event: NSEvent) {

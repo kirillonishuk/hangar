@@ -1177,4 +1177,5 @@
 "explorerErrIntoItself" = "“%@” can’t go into itself";
 "explorerErrContains" = "“%@” can’t be replaced: it holds what you are moving";
 "explorerErrChanged" = "Not undone: “%@” was changed since";
+"explorerErrStillInTrash" = "Couldn’t put “%@” back: it is still in the Trash, restore it in Finder";
 "explorerErrSystem" = "Failed: %@";

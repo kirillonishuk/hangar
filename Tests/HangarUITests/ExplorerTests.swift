@@ -59,15 +59,18 @@ import Workspace
         #expect(ids(.rename("z.txt")) == ids(nil))
     }
 
-    @Test func undoIsTakenOnce() {
+    @Test func undoEntries() {
         let m = ExplorerModel()
-        let first = m.remember([.madeFolder("a")], root: "/r"), second = m.remember([.madeFolder("b")], root: "/r")
-        #expect(m.takeUndo(nil, root: "/other") == nil)
-        #expect(m.takeUndo(first, root: "/r")?.steps == [.madeFolder("a")])
-        #expect(m.takeUndo(first, root: "/r") == nil)
-        #expect(m.takeUndo(nil, root: "/r")?.id == second && !m.hasUndo(root: "/r"))
+        let first = m.remember([.madeFolder("a")], root: "/r"), second = m.remember([.madeFolder("b"), .madeFolder("c")], root: "/r")
+        #expect(m.undoEntry(nil, root: "/other") == nil && m.undoEntry(first, root: "/r")?.steps == [.madeFolder("a")])
+        m.tookBack(second, root: "/r", left: [.madeFolder("b")])  // half of it
+        #expect(m.undoEntry(nil, root: "/r")?.id == second && m.undoEntry(nil, root: "/r")?.steps == [.madeFolder("b")])
+        m.tookBack(second, root: "/r", left: [])
+        #expect(m.undoEntry(second, root: "/r") == nil && m.undoEntry(nil, root: "/r")?.id == first)
         for _ in 0..<60 { m.remember([.madeFolder("c")], root: "/r") }
-        #expect((0..<100).filter { _ in m.takeUndo(nil, root: "/r") != nil }.count == ExplorerModel.undoLimit)
+        var count = 0
+        while let entry = m.undoEntry(nil, root: "/r") { m.tookBack(entry.id, root: "/r", left: []); count += 1 }
+        #expect(count == ExplorerModel.undoLimit && !m.hasUndo(root: "/r"))
     }
 
     /// A late «exited» of the row left doesn't clear the row entered.
@@ -310,6 +313,55 @@ import Workspace
         w.app.undoFiles()
         await w.done()
         #expect(w.read("n.ts") == "" && w.files == ["n.ts"] && w.toasts.count == 1)
+        // Refused, not forgotten: the next ⌘Z is still about `n.ts`.
+        w.app.editorUnsaved = { _ in [] }
+        w.app.undoFiles()
+        await w.done()
+        #expect(w.read("n.ts") == nil && w.read("a.ts") != nil && w.files.isEmpty)
+    }
+
+    /// The disk refuses the last undo: an older operation isn't undone in its place, and it can be tried again.
+    @Test func refusedUndoStaysTheNext() async throws {
+        let w = try await World(["a.ts", "b.ts"])
+        defer { w.close() }
+        w.app.beginRename("a.ts")
+        await w.commit("a1.ts")
+        w.app.beginRename("b.ts")
+        await w.commit("b1.ts")
+        try "agent".write(toFile: w.root + "/b.ts", atomically: false, encoding: .utf8)
+        for _ in 0..<2 {
+            w.app.undoFiles()
+            await w.done()
+        }
+        #expect(w.read("a1.ts") != nil && w.read("b.ts") == "agent" && w.read("b1.ts") == "text of b.ts" && w.toasts.count == 2)
+        try FileManager.default.removeItem(atPath: w.root + "/b.ts")
+        w.app.undoFiles()
+        await w.done()
+        #expect(w.read("b.ts") == "text of b.ts" && w.read("a1.ts") != nil)
+        w.app.undoFiles()
+        await w.done()
+        #expect(w.read("a.ts") == "text of a.ts")
+    }
+
+    /// ⌘Z while an operation runs: the key is the tree's but takes nothing back; a toast's «Вернуть» waits for its turn.
+    @Test func undoWaitsForTheOperationInFlight() async throws {
+        let w = try await World(["a.ts", "b.ts", "c.ts"])
+        defer { w.close() }
+        w.app.requestDelete(["c.ts"])
+        await w.done()
+        let undo = try #require(w.undo)
+        w.app.beginRename("a.ts")
+        await w.commit("a1.ts")
+        w.app.duplicateFiles(["b.ts"])
+        #expect(w.app.perform(.undo, repeated: false))
+        undo()
+        await w.done()
+        #expect(await waitUntil { w.read("c.ts") != nil })
+        await w.done()
+        #expect(w.read("a1.ts") != nil && w.read("b 2.ts") != nil)
+        #expect(w.app.perform(.undo, repeated: false))
+        await w.done()
+        #expect(w.read("a1.ts") != nil && w.read("b 2.ts") == nil)
     }
 
     @Test func diffEditsBlockAMove() async throws {

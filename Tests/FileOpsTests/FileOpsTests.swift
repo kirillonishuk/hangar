@@ -271,6 +271,27 @@ private final class Fixture {
         #expect(!f.all.contains { $0.contains("hangar-copy") })
     }
 
+    /// Half taken back: `left` holds the rest, and undoing that ends where it began.
+    @Test func undoStoppedHalfWayGoesOn() throws {
+        let f = try Fixture(["a.txt", "b.txt", "c.txt", "to/z.txt"])
+        let bin = f.bin
+        let r = try f.ops.trash(["a.txt", "b.txt", "c.txt"])
+        guard case .trashed("b.txt", let at)? = r.steps.dropFirst().first else { Issue.record("no step"); return }
+        // As macOS keeping the app out: the check can't look, the move isn't allowed.
+        let locked = bin + "/locked"
+        try FileManager.default.createDirectory(atPath: locked, withIntermediateDirectories: true)
+        try FileManager.default.moveItem(atPath: at, toPath: locked + "/b.txt")
+        var steps = r.steps
+        steps[1] = .trashed("b.txt", at: locked + "/b.txt")
+        chmod(locked, 0)
+        let half = try f.ops.undo(steps)
+        #expect(half.error == .stillInTrash("b.txt") && half.paths == ["c.txt"] && half.left == Array(steps.prefix(2)))
+        #expect(throws: FileOpError.stillInTrash("b.txt")) { try f.ops.undo(half.left) }
+        chmod(locked, 0o755)
+        let rest = try f.ops.undo(half.left)
+        #expect(rest.error == nil && rest.left.isEmpty && f.all == ["a.txt", "b.txt", "c.txt", "to", "to/z.txt"])
+    }
+
     @Test func undoKeepsWhatWasWrittenSince() throws {
         let f = try Fixture(["d/x.txt"])
         let file = try f.ops.create("n.txt", in: "", isDir: false)

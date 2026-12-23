@@ -156,7 +156,7 @@ import Workspace
         case explorerItemsFew, explorerItemsMany, explorerDeleteTitle, explorerDeleteManyTitle, explorerDeleteInfo, explorerDeleteUnsaved, explorerDeleteButton
         case explorerDeleted, explorerReplaceTitle, explorerReplaceManyTitle, explorerReplaceInfo, explorerReplaceButton, explorerDiffUnsaved, explorerHidden
         case explorerErrEmpty, explorerErrName, explorerErrOutside, explorerErrProtected, explorerErrMissing, explorerErrNotFolder, explorerErrExists
-        case explorerErrSameNames, explorerErrIntoItself, explorerErrContains, explorerErrChanged, explorerErrSystem
+        case explorerErrSameNames, explorerErrIntoItself, explorerErrContains, explorerErrChanged, explorerErrStillInTrash, explorerErrSystem
         case editorMenuDefinition, editorMenuReferences, editorMenuRename, editorMenuFormat, editorMenuComment
         case editorMenuCut, editorMenuCopy, editorMenuPaste, editorMenuSendLines, sendPathToChat, sendToChatNoAgent, sendToChatRefused, sendToChatRefusedInfo
         case edCustom, edAsTheme, edHintTheme, edHintCustom, edHintCustomSame, edResetAll, edColors, edSyntax, edCreated, edAllReset, edReplaceTitle, edReplaceInfo, edReplace, edReset, edResetTo, edThemeColors, edSystemPalette, edHue, edLightness, edOpacity, edFontSection, edIndentSection, edViewSection, edFont, edSize, edLineHeight, edLigatures, edTabSize, edDetect, edWrap, edLineHighlight, edCursor, edBlink, edWhitespace, edBracketColors, edBracketGuides, edIndentGuides, edFormatOnSave, edSystemFont, edPt, edLineAuto, edAuto, edSmaller, edLarger, edWrapOff, edWrapOn, edLhNone, edLhGutter, edLhLine, edLhAll, edCursorLine, edCursorBlock, edCursorUnderline, edBlinkBlink, edBlinkSmooth, edBlinkSolid, edWsNone, edWsSelection, edWsAll, edGuidesNone, edGuidesActive, edGuidesAll, edDetectTip, edFormatTip, edLineHeightTip, edLigaturesTip, edcKeyword, edcControl, edcString, edcEscape, edcRegexp, edcComment, edcNumber, edcType, edcFunction, edcVariable, edcConstant, edcJsonKey, edcPunctuation, edcOperator, edcText, edcBackground, edcLine, edcSelection, edcFind, edcGutter, edcGutterActive, edcCursor, edcIndent, edcIndentActive, edcWhitespace, edcBrackets, edcBracket1, edcBracket2, edcBracket3, edcDiffAddedLine, edcDiffRemovedLine, edcDiffAddedText, edcDiffRemovedText, edsKeyword, edsControl, edsString, edsEscape, edsComment, edsNumber, edsType, edsFunction, edsVariable, edsConstant, edsJsonKey, edsPunctuation, edsOperator, edsText
@@ -1360,5 +1360,6 @@ extension L10n {
     static func explorerErrIntoItself(_ a: String) -> String { f(.explorerErrIntoItself, a) }
     static func explorerErrContains(_ a: String) -> String { f(.explorerErrContains, a) }
     static func explorerErrChanged(_ a: String) -> String { f(.explorerErrChanged, a) }
+    static func explorerErrStillInTrash(_ a: String) -> String { f(.explorerErrStillInTrash, a) }
     static func explorerErrSystem(_ a: String) -> String { f(.explorerErrSystem, a) }
 }

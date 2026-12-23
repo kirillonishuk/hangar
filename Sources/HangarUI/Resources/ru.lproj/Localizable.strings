@@ -1177,4 +1177,5 @@
 "explorerErrIntoItself" = "«%@» нельзя поместить в саму себя";
 "explorerErrContains" = "«%@» нельзя заменить: внутри то, что вы перемещаете";
 "explorerErrChanged" = "Не отменено: «%@» изменили после действия";
+"explorerErrStillInTrash" = "Не удалось вернуть «%@»: он остался в Корзине, верните его в Finder";
 "explorerErrSystem" = "Не получилось: %@";

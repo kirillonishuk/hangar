@@ -19,6 +19,8 @@ public enum FileOpError: Error, Equatable, Sendable {
     case containsMoved(String)
     /// Undo: what the operation made was changed since, so it isn't taken away.
     case changedSince(String)
+    /// Undo: the item couldn't be brought back (macOS may keep apps out of the Trash) and is still in the Trash.
+    case stillInTrash(String)
     case system(String)
 }
 
@@ -47,6 +49,8 @@ public struct FileOpResult: Equatable, Sendable {
     public var removed: [String] = []
     /// It stopped half-way: `steps` were done, the rest was not.
     public var error: FileOpError?
+    /// An undo that stopped half-way: the steps not taken back yet, for the next try.
+    public var left: [FileOpStep] = []
     public init() {}
 }
 
@@ -235,7 +239,7 @@ public struct FileOps: Sendable {
     }
 
     /// Takes `steps` back, last first. Everything is checked before anything is touched: what was made must be as it was
-    /// left (then it goes to the Trash), a moved or deleted item's old place must be free.
+    /// left (then it goes to the Trash), a moved or deleted item's old place must be free. Stopped half-way: `left`.
     public func undo(_ steps: [FileOpStep]) throws(FileOpError) -> FileOpResult {
         var freed = Set<String>()
         for (i, step) in steps.reversed().enumerated() {
@@ -260,38 +264,47 @@ public struct FileOps: Sendable {
             }
         }
         var r = FileOpResult()
+        r.left = steps
         do throws(FileOpError) {
             for step in steps.reversed() {
-                switch step {
-                case .madeFolder(let path):
-                    // `rmdir` takes only an empty one: something put there this very moment stays.
-                    guard exists(path), contents(path).isEmpty else { continue }
-                    if rmdir(full(path)) != 0 {
-                        unlink(full(path) + "/.DS_Store")
-                        if rmdir(full(path)) != 0 {
-                            if errno == ENOTEMPTY { continue }
-                            throw .system(errnoText())
-                        }
-                    }
-                    r.removed.append(path)
-                case .made(let path, let print):
-                    guard fingerprint(path) == print else { throw .changedSince(lastName(path)) }  // written while the later steps went back
-                    _ = try trash(path)
-                    r.removed.append(path)
-                case .moved(let m):
-                    try moveItem(full(m.to), full(m.from))
-                    r.moves.append(FileMove(from: m.to, to: m.from))
-                    r.paths.append(m.from)
-                case .trashed(let path, let at):
-                    try moveItem(at, full(path))
-                    r.paths.append(path)
-                }
+                try takeBack(step, &r)
+                r.left.removeLast()
             }
         } catch {
             if r.moves.isEmpty, r.removed.isEmpty, r.paths.isEmpty { throw error }
             r.error = error
         }
         return r
+    }
+
+    private func takeBack(_ step: FileOpStep, _ r: inout FileOpResult) throws(FileOpError) {
+        switch step {
+        case .madeFolder(let path):
+            // `rmdir` takes only an empty one: something put there this very moment stays.
+            guard exists(path), contents(path).isEmpty else { return }
+            if rmdir(full(path)) != 0 {
+                unlink(full(path) + "/.DS_Store")
+                if rmdir(full(path)) != 0 {
+                    if errno == ENOTEMPTY { return }
+                    throw .system(errnoText())
+                }
+            }
+            r.removed.append(path)
+        case .made(let path, let print):
+            guard fingerprint(path) == print else { throw .changedSince(lastName(path)) }  // written while the later steps went back
+            _ = try trash(path)
+            r.removed.append(path)
+        case .moved(let m):
+            try moveItem(full(m.to), full(m.from))
+            r.moves.append(FileMove(from: m.to, to: m.from))
+            r.paths.append(m.from)
+        case .trashed(let path, let at):
+            do throws(FileOpError) { try moveItem(at, full(path)) } catch {
+                if case .system = error { throw .stillInTrash(lastName(path)) }
+                throw error
+            }
+            r.paths.append(path)
+        }
     }
 
     // MARK: Checks for the inline field

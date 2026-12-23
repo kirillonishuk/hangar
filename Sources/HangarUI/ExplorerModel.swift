@@ -28,6 +28,8 @@ import Observation
     static let undoLimit = 50
     /// Operations run one after another.
     @ObservationIgnored var running: Task<Void, Never>?
+    /// Operations started and not finished on disk yet: ⌘Z waits for them to end, or it would take back the one before.
+    @ObservationIgnored var inFlight = 0
 
     /// Another chat or folder is shown.
     func reset() {
@@ -54,10 +56,15 @@ import Observation
 
     func hasUndo(root: String) -> Bool { undos[root]?.isEmpty == false }
 
-    /// The last operation, or the one a toast is about; each is taken back once.
-    func takeUndo(_ id: UUID?, root: String) -> Undo? {
-        guard let list = undos[root], let i = id == nil ? list.indices.last : list.firstIndex(where: { $0.id == id }) else { return nil }
-        return undos[root]!.remove(at: i)
+    /// The last operation, or the one a toast is about.
+    func undoEntry(_ id: UUID?, root: String) -> Undo? {
+        id == nil ? undos[root]?.last : undos[root]?.first { $0.id == id }
+    }
+
+    /// Entry `id` was taken back; `left`: its steps that were not — they stay for the next ⌘Z.
+    func tookBack(_ id: UUID, root: String, left: [FileOpStep]) {
+        guard let i = undos[root]?.firstIndex(where: { $0.id == id }) else { return }
+        if left.isEmpty { undos[root]!.remove(at: i) } else { undos[root]![i].steps = left }
     }
 
     // MARK: Drag over the tree

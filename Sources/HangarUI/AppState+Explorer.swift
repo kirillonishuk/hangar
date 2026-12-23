@@ -168,9 +168,15 @@ extension AppState {
 
     // MARK: Undo
 
-    /// ⌘Z in the tree, or a toast's «Вернуть» (`id`).
+    /// ⌘Z in the tree, or a toast's «Вернуть» (`id`). A refused undo stays the next one to take back. While an operation
+    /// runs, ⌘Z does nothing (the last entry isn't the one just started); «Вернуть» knows its own and waits.
     func undoFiles(_ id: UUID? = nil, root: String? = nil) {
-        guard let root = root ?? explorerRoot, let entry = explorer.takeUndo(id, root: root) else { return }
+        guard let root = root ?? explorerRoot else { return }
+        guard explorer.inFlight == 0 else {
+            if id != nil { Task { while explorer.inFlight > 0 { await explorer.running?.value }; undoFiles(id, root: root) } }
+            return
+        }
+        guard let entry = explorer.undoEntry(id, root: root) else { return }
         var made: [String] = [], moved: [String] = []
         for step in entry.steps {
             switch step {
@@ -182,7 +188,7 @@ extension AppState {
         // Typed into the new file but not saved yet: as good as written.
         if let path = unsavedPaths(made, root).first { showToast?(L10n.explorerErrChanged(shortName(lastName(path)))); return }
         guard !refusedByDiff(made + moved, root) else { return }
-        run(root, touching: made + moved, undoable: false) { try $0.undo(entry.steps) }
+        run(root, touching: made + moved, undoing: entry.id) { try $0.undo(entry.steps) }
     }
 
     // MARK: Terminal
@@ -208,7 +214,7 @@ extension AppState {
             guard !filePasteboard.isEmpty else { return false }
             pasteFiles()
         case .undo:
-            guard let root = explorerRoot, explorer.hasUndo(root: root) else { return false }
+            guard let root = explorerRoot, explorer.inFlight > 0 || explorer.hasUndo(root: root) else { return false }
             undoFiles()
         case .extendUp, .extendDown:
             let rows = visibleRows(inspector.tree, expanded: inspector.expanded).map(\.id)
@@ -234,10 +240,12 @@ extension AppState {
         var undo: UUID?
     }
 
-    /// `touching`: what moves or goes away — its open editors save nothing until the tabs have followed.
-    private func run(_ root: String, touching: [String], undoable: Bool = true,
+    /// `touching`: what moves or goes away — its open editors save nothing until the tabs have followed. `undoing`: the
+    /// entry `op` takes back.
+    private func run(_ root: String, touching: [String], undoing: UUID? = nil,
                      _ op: @escaping @Sendable (FileOps) throws -> FileOpResult, done: @escaping (FileOpDone) -> Void = { _ in }) {
         let ops = fileOps(root), before = explorer.running, edit = explorer.edit
+        explorer.inFlight += 1
         explorer.running = Task {
             await before?.value
             let panes = editorLeaves(touching, root).compactMap { editorPane?($0.id) }
@@ -247,6 +255,7 @@ extension AppState {
             }.value
             switch result {
             case .failure(let error):
+                explorer.inFlight -= 1
                 panes.forEach { $0.releaseSaves() }
                 showToast?(fileErrorText(error))
                 if explorer.edit == edit { explorer.edit = nil }
@@ -254,7 +263,9 @@ extension AppState {
                 for leaf in editorLeaves(r.removed, root) { closeLeaf(leaf.id) }
                 followEditors(r.moves, root)
                 panes.forEach { $0.releaseSaves() }
-                let id = undoable && !r.steps.isEmpty ? explorer.remember(r.steps, root: root) : nil
+                let id = r.steps.isEmpty ? nil : explorer.remember(r.steps, root: root)
+                if let undoing { explorer.tookBack(undoing, root: root, left: r.left) }
+                explorer.inFlight -= 1
                 await show(r, root)
                 if explorer.edit == edit { explorer.edit = nil }
                 if let error = r.error { showToast?(fileErrorText(error)) }
@@ -348,6 +359,7 @@ extension AppState {
         case .intoItself(let n): L10n.explorerErrIntoItself(shortName(n))
         case .containsMoved(let n): L10n.explorerErrContains(shortName(n))
         case .changedSince(let n): L10n.explorerErrChanged(shortName(n))
+        case .stillInTrash(let n): L10n.explorerErrStillInTrash(shortName(n))
         case .system(let text): L10n.explorerErrSystem(text)
         }
     }

@@ -224,6 +224,25 @@ import Workspace
         #expect(await waitUntil { pane.media?.view.playerView != nil })
     }
 
+    /// The same through the watcher alone, in a folder reached by a symlink (FSEvents reports real paths).
+    @Test func deletedFileComesBackUnderASymlink() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let real = dir.appendingPathComponent("real"), link = dir.appendingPathComponent("link")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let file = link.appendingPathComponent("a.wav")
+        try wav().write(to: file)
+        let (pane, _, host) = try open(file, in: dir)
+        defer { pane.tearDown(); host.tearDown() }
+        pane.setVisible(true)
+        try #require(await waitUntil { pane.media?.view.playerView != nil })
+        try FileManager.default.removeItem(at: file)
+        try #require(await waitUntil { pane.media != nil && pane.media?.stamp == nil })
+        try wav().write(to: file)
+        #expect(await waitUntil { pane.media?.view.playerView != nil })
+    }
+
     @Test func damagedFileShowsNotice() async throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

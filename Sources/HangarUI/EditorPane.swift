@@ -28,9 +28,13 @@ import Workspace
     private var image: (path: String, stamp: FileStamp?, view: ImageHostingView)?
     /// A media file's player (or its «can't play» notice) over the page, and the stamp of the file it opened (HD-174).
     private(set) var media: (path: String, stamp: FileStamp?, view: MediaPreviewView)?
+    /// A document, or the notice of a binary file, over the page (HD-177); only while the tab is on screen.
+    private(set) var document: (path: String, stamp: FileStamp?, view: DocumentPreviewView)?
+    /// Where the PDF released with a hidden tab (or being replaced) was scrolled to.
+    private var documentPlace: (path: String, place: DocumentPreviewView.Place)?
     /// Bumped by every preview load: only the latest one's result is shown.
     private var previewLoad = 0
-    /// The image or media file being watched; kept when a decode fails (a rewrite caught half-way), so the next change retries.
+    /// The image, media file or document being watched; kept when a decode fails (a rewrite caught half-way), so the next change retries.
     private var imagePath: String?
     /// «Просмотр» (HD-151): the rendered file over the page, and the stamp of the disk file it shows. Monaco stays
     /// underneath with its buffer, so «Код» brings back unsaved edits; the page shows the saved file.
@@ -52,8 +56,8 @@ import Workspace
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     var webView: NSView { host.page(page).webView }
-    /// What takes the keyboard: a player covers Monaco.
-    var keyView: NSView { media?.view.keyView ?? webView }
+    /// What takes the keyboard: a player or a document covers Monaco.
+    var keyView: NSView { media?.view.keyView ?? document?.view.keyView ?? webView }
 
     /// The tab is closed: its model, language document and watcher go.
     func tearDown() {
@@ -83,7 +87,7 @@ import Workspace
         session = makeSession(io: session.io, limits: session.limits)
         let leaf = app.editorLeaf(leafId)
         // A player of the same file goes on through a move to the other page; an image is shown again by the new session.
-        if media == nil || media?.path != leaf?.openFile { removeImage() }
+        if (media?.path ?? document?.path) != leaf?.openFile || leaf?.openFile == nil { removeImage() }
         guard let leaf, let path = leaf.openFile else { return }
         let cursor = leaf.editorFileList.first { $0.path == path }
         if let moved, moved.path == path {
@@ -95,7 +99,7 @@ import Workspace
         Task {
             await session.open(path: path, line: cursor?.line, column: cursor?.column)
             guard gen == generation else { return }
-            if media != nil {
+            if media != nil || document != nil {
                 if session.files[path]?.refused == false { removeImage() } else { showPreview(path) }  // text now, or gone
             }
             restartWatcher()
@@ -150,8 +154,8 @@ import Workspace
             window?.makeFirstResponder(page)
             return
         }
-        if let media {
-            window?.makeFirstResponder(media.view.keyView)
+        if media != nil || document != nil {
+            window?.makeFirstResponder(keyView)
             return
         }
         window?.makeFirstResponder(webView)
@@ -166,6 +170,8 @@ import Workspace
         if shown {
             Task { await session.checkDisk() }
             if let path = imagePath { showPreview(path) }  // rewritten while hidden (no watcher then)
+        } else {
+            releaseDocument()  // opened again when shown
         }
         syncRendered()
         restartWatcher()
@@ -225,30 +231,42 @@ import Workspace
     }
 
     /// A file that isn't text (or is too large for the editor), opened, shown again or changed on disk: a player for
-    /// video and audio (HD-174; a rewritten one opens again, paused at its start), else an image if it is one (HD-142),
-    /// else Monaco's own notice; gone → «Файл не найден». Still the file and stamp on screen → nothing.
+    /// video and audio (HD-174; a rewritten one opens again, paused at its start), a document (HD-177), an image (HD-142),
+    /// else the binary file's notice; gone → «Файл не найден». Still the file and stamp on screen → nothing.
     private func showPreview(_ path: String) {
         // shortcut: a server's file keeps the notice — EditorIO reads text only; add a byte read when asked for.
         guard session.io.isLocal else { return }
         previewLoad += 1  // a file still being written: an earlier, slower load must not replace this one
-        let io = session.io, gen = generation, load = previewLoad
+        let io = session.io, limit = session.limits.refuse, gen = generation, loadId = previewLoad
         let current = { [weak self] in
             guard let self else { return false }
-            return gen == generation && load == previewLoad && app.editorLeaf(leafId)?.openFile == path
+            return gen == generation && loadId == previewLoad && app.editorLeaf(leafId)?.openFile == path
         }
+        if DocumentPreview.isDocumentType(realPath(path)) { app.editorImage.insert(leafId) }  // no «Миникарта» flash while it loads
         Task { [weak self] in
             let stamp = try? await io.stat(path)
             guard let self, current() else { return }
             if let media, media.path == path, media.stamp == stamp { return }
             if let image, image.path == path, image.stamp == stamp { return }
+            if let document, document.path == path, document.stamp == stamp { return }
             if stamp == nil {
                 showMedia(path, stamp: nil, .missing)
             } else if await MediaPreview.isMedia(path) {
                 let playable = await MediaPreview.load(path: path)
                 if current() { showMedia(path, stamp: stamp, playable.map { .player($0) } ?? .unplayable) }
-            } else {
-                let decoded = await ImagePreview.load(path: path)
+            } else if let loaded = await DocumentPreview.load(path) {
+                if current() { showDocument(path, stamp: stamp, loaded.content, openable: loaded.openable) }
+            } else if let decoded = await ImagePreview.load(path: path) {
                 if current() { showImage(path, stamp: stamp, decoded) }
+            } else {
+                let read = try? await io.read(path, limit), head = (try? EditorIO.header(path)) ?? Data()
+                guard current() else { return }
+                let isDocument = DocumentPreview.isDocumentType(realPath(path))
+                switch read {
+                case .text: self.load()  // rewritten as text
+                case .tooLarge where !isDocument && !head.contains(0): showTooLarge(path)
+                default: showDocument(path, stamp: stamp, isDocument ? .unshowable : .binary)
+                }
             }
         }
     }
@@ -272,12 +290,47 @@ import Workspace
         restartWatcher()
     }
 
-    /// `decoded` nil: not an image; the page's notice shows, and the file stays watched: it may be complete next time.
-    private func showImage(_ path: String, stamp: FileStamp?, _ decoded: PreviewImage?) {
-        if decoded == nil || media != nil { removeImage() }
+    /// A hidden tab gets its document when shown (`setVisible`): until then nothing is held.
+    private func showDocument(_ path: String, stamp: FileStamp?, _ content: DocumentPreview.Content, openable: Bool = false) {
+        let focused = (window?.firstResponder as? NSView)?.isDescendant(of: keyView) == true
+        removeImage()
+        imagePath = path
+        app.editorImage.insert(leafId)
+        if openable { app.editorOpenable.insert(leafId) }
+        defer { restartWatcher() }
+        guard visible else { return }
+        let view = DocumentPreviewView(app: app, path: path, content: content, place: documentPlace?.path == path ? documentPlace?.place : nil)
+        view.frame = bounds
+        view.autoresizingMask = [.width, .height]
+        view.onFocus = { [weak self] in
+            guard let self else { return }
+            app.focused(leafId: leafId)
+            onFocus?()
+        }
+        addSubview(view)  // over the web view, as the image
+        document = (path, stamp, view)
+        if focused { window?.makeFirstResponder(view.keyView) }
+    }
+
+    private func releaseDocument() {
+        guard let shown = document else { return }
+        documentPlace = shown.view.place.map { (shown.path, $0) }
+        shown.view.stop()
+        shown.view.removeFromSuperview()
+        document = nil
+    }
+
+    /// Text over the editor's limit: the page's own notice; the file stays watched.
+    private func showTooLarge(_ path: String) {
+        removeImage()
+        imagePath = path
+        restartWatcher()
+    }
+
+    private func showImage(_ path: String, stamp: FileStamp?, _ decoded: PreviewImage) {
+        if media != nil || document != nil { removeImage() }
         imagePath = path
         defer { restartWatcher() }
-        guard let decoded else { return }
         let root = ImagePreviewView(name: (path as NSString).lastPathComponent, sides: [.init(id: 0, image: decoded)], showsBytes: true)
         if let view = image?.view {
             view.rootView = root
@@ -302,7 +355,7 @@ import Workspace
     /// Shows, refreshes or removes the rendered file per «Код · Просмотр» (called on every sync, open, show and disk event).
     func syncRendered() {
         guard visible, app.state.renderPreview, session.io.isLocal, let leaf = app.editorLeaf(leafId), let path = leaf.openFile,
-              RenderKind(path: path) != nil, image == nil else { removeRendered(); return }
+              RenderKind(path: path) != nil, image == nil, document == nil else { removeRendered(); return }
         let io = session.io, gen = generation
         Task { [weak self] in
             let stamp = try? await io.stat(path)
@@ -350,8 +403,10 @@ import Workspace
         media?.view.stop()
         media?.view.removeFromSuperview()
         media = nil
+        releaseDocument()
         imagePath = nil
         app.editorImage.remove(leafId)
+        app.editorOpenable.remove(leafId)
     }
 
     /// FSEvents on the folder of the file (local), only while shown; a clean buffer reloads, a dirty one asks, an image

@@ -119,8 +119,11 @@ enum EmptyProjectRow: Hashable {
     /// File tabs with unsaved edits (the tab's dot) and their tsserver status (the editor header), by editor leaf (HD-083).
     var editorDirty: Set<UUID> = []
     var editorLanguage: [UUID: LanguageStatus] = [:]
-    /// File tabs showing an image or a player instead of Monaco (HD-142, HD-174): their header has no «Миникарта».
+    /// File tabs showing an image, a player, a document or the binary notice instead of Monaco (HD-142, HD-174, HD-177):
+    /// their header has no «Миникарта».
     var editorImage: Set<UUID> = []
+    /// File tabs whose document may be opened in its app: «Открыть в приложении» in the header (HD-177).
+    var editorOpenable: Set<UUID> = []
     /// Moves an existing file tab's cursor (a line and column) and focuses it; set by `TerminalArea`.
     @ObservationIgnored var onOpenInEditor: ((UUID, String, Int?, Int?) -> Void)?
     /// Esc in an inspector list: the keyboard goes back to the active terminal (HD-161).

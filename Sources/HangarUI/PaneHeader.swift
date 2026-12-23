@@ -159,6 +159,11 @@ private struct EditorHeaderItems: View {
             if let path = leaf.openFile, previewEligible(path: path, isText: true, local: app.remoteLeafHost(leaf.id) == nil) {
                 RenderSwitch(app: app)
             }
+            if app.editorOpenable.contains(leaf.id) {
+                Button(L10n.editorOpenInApp) { app.openDocumentInApp(leafId: leaf.id) }
+                    .buttonStyle(.hangar(.plain, .small))
+                    .help(L10n.editorOpenInApp)
+            }
             if !app.editorImage.contains(leaf.id), !app.editorRendered.contains(leaf.id) {
                 let minimap = app.state.editorMinimap
                 Button(L10n.editorMinimap) { app.perform { $0.editorMinimap.toggle() } }

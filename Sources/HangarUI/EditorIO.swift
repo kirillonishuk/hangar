@@ -53,6 +53,16 @@ struct EditorIO: Sendable {
         return try file.read(upToCount: 8192) ?? Data()
     }
 
+    /// The last 1 MB of a file on this Mac (a zip's list of files); a device, FIFO or socket is refused.
+    static func tail(_ path: String) throws -> Data {
+        if isSpecialFile(path) { throw EditorIOError(description: "not a regular file") }
+        let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+        defer { try? file.close() }
+        let end = try file.seekToEnd()
+        try file.seek(toOffset: end - min(end, 1 << 20))
+        return try file.read(upToCount: 1 << 20) ?? Data()
+    }
+
     static let local = EditorIO(
         isLocal: true,
         read: { path, maxBytes in

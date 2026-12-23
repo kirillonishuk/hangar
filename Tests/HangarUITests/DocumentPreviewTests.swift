@@ -1,0 +1,302 @@
+import AppKit
+import Foundation
+import PDFKit
+import Testing
+import TestSupport
+@testable import HangarUI
+import WebKit
+import Workspace
+
+/// Documents in the editor tab (HD-177): which files, what «Открыть в приложении» may open, released with the tab.
+@MainActor @Suite final class DocumentPreviewTests {
+    private var windows: [NSWindow] = []
+
+    private func tempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hg документы \(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    private func document(_ type: NSAttributedString.DocumentType) throws -> Data {
+        let text = NSAttributedString(string: "Тайм-коды\n" + String(repeating: "00:00 строка\n", count: 50))
+        return try text.data(from: NSRange(location: 0, length: text.length), documentAttributes: [.documentType: type])
+    }
+
+    private func pdf(pages: Int = 4, password: String? = nil) throws -> Data {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let consumer = try #require(CGDataConsumer(data: data))
+        let info = password.map { [kCGPDFContextUserPassword: $0, kCGPDFContextOwnerPassword: $0 + "o"] as CFDictionary }
+        let context = try #require(CGContext(consumer: consumer, mediaBox: &box, info))
+        for _ in 0..<pages {
+            context.beginPDFPage(nil)
+            context.fill(CGRect(x: 10, y: 10, width: 50, height: 50))
+            context.endPDFPage()
+        }
+        context.closePDF()
+        return data as Data
+    }
+
+    /// A stored zip with these names (empty files): enough for the list at its end.
+    private func zip(_ names: [String]) -> Data {
+        func le<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+        var out = Data(), list = Data()
+        for name in names {
+            let n = Data(name.utf8), offset = UInt32(out.count)
+            out += Data("PK\u{3}\u{4}".utf8) + Data(count: 22) + le(UInt16(n.count)) + le(UInt16(0)) + n
+            list += Data("PK\u{1}\u{2}".utf8) + Data(count: 24) + le(UInt16(n.count)) + Data(count: 12) + le(offset) + n
+        }
+        let start = UInt32(out.count)
+        return out + list + Data("PK\u{5}\u{6}".utf8) + Data(count: 4) + le(UInt16(names.count)) + le(UInt16(names.count))
+            + le(UInt32(list.count)) + le(start) + le(UInt16(0))
+    }
+
+    /// An editor pane with `file` open, in a window that is never shown (Quick Look needs one).
+    private func open(_ file: URL, in dir: URL) throws -> (pane: EditorPane, app: AppState, host: EditorHost) {
+        var s = WorkspaceState()
+        let t = s.addTask(projectId: s.addProject(name: "app", path: dir.path), name: "a")
+        let tab = s.addTab(taskId: t, kind: .editor, openFile: file.path)
+        let leaf = try #require(s.tasks[0].tabs.first { $0.id == tab }?.root.leaves.first?.id)
+        let app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("c.toml"))
+        let host = EditorHost(minimap: false, appearance: EditorAppearance(app.config))
+        let pane = EditorPane(leafId: leaf, app: app, host: host)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 500), styleMask: [.titled], backing: .buffered, defer: true)
+        window.isReleasedWhenClosed = false
+        window.contentView = pane
+        windows.append(window)
+        pane.setVisible(true)
+        pane.load()
+        return (pane, app, host)
+    }
+
+    @Test func typeDecision() {
+        for name in ["a.docx", "a.DOC", "a.xlsx", "a.xls", "a.pptx", "a.ppt", "a.rtf", "a.odt", "a.pages", "a.numbers", "a.key", "Тайм - коды.pdf"] {
+            #expect(DocumentPreview.isDocumentType("/r/" + name), "\(name)")
+        }
+        for name in ["a.app", "a.command", "a.terminal", "a.webloc", "a.url", "a.fileloc", "a.shortcut", "a.workflow", "a.sh", "a.py", "a.scpt",
+                     "a.jar", "a.zip", "a.dmg", "a.pkg", "a.docm", "a.xlsm", "a.xlsb", "a.pptm", "a.rtfd", "a.html", "a.svg", "a.png", "a.mp4", "a.dylib", "docx", "a"] {
+            #expect(!DocumentPreview.isDocumentType("/r/" + name), "\(name)")
+        }
+    }
+
+    @Test func contentDecision() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("f").path
+        func check(_ data: Data) throws -> Bool {
+            try data.write(to: URL(fileURLWithPath: file))
+            return DocumentPreview.hasDocumentContent(file)
+        }
+        let docx = try document(.officeOpenXML)
+        for data in [docx, try document(.openDocument), try document(.docFormat), try document(.rtf), try pdf(),
+                     zip(["[Content_Types].xml", "xl/workbook.xml"]), zip(["[Content_Types].xml", "ppt/presentation.xml"]), zip(["Index/Document.iwa"])] {
+            #expect(try check(data))
+        }
+        let machO = Data([0xCF, 0xFA, 0xED, 0xFE]) + Data(count: 100)
+        for data in [Data(), docx.prefix(docx.count / 2), zip(["a.txt"]), zip(["META-INF/MANIFEST.MF", "Main.class"]), machO,
+                     Data("#!/bin/sh\n%PDF-1.4".utf8), Data("%!PS".utf8), Data("bplist00".utf8)] {
+            #expect(try !check(Data(data)))
+        }
+    }
+
+    /// «Открыть в приложении»: the document behind a symlink, by its type's app; anything else named or linked as one — never.
+    @Test func openTargetNeverLaunches() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("Отчёт за май.pdf")
+        try pdf().write(to: file)
+        let target = try #require(DocumentPreview.openTarget(file.path))
+        #expect(target.file.path == realPath(file.path))
+        #expect(target.app == NSWorkspace.shared.urlForApplication(toOpen: .pdf))
+        // The file's own «open with» isn't asked.
+        let terminal = "/System/Applications/Utilities/Terminal.app"
+        let binding = try PropertyListSerialization.data(fromPropertyList: ["version": 0, "path": terminal, "bundleidentifier": "com.apple.Terminal"], format: .binary, options: 0)
+        #expect(binding.withUnsafeBytes { setxattr(file.path, "com.apple.LaunchServices.OpenWith", $0.baseAddress, $0.count, 0, 0) } == 0)
+        #expect(DocumentPreview.openTarget(file.path)?.app == target.app)
+
+        func write(_ name: String, _ data: Data) throws -> String {
+            let url = dir.appendingPathComponent(name)
+            try data.write(to: url)
+            return url.path
+        }
+        func link(_ name: String, to path: String) throws -> String {
+            let url = dir.appendingPathComponent(name)
+            try FileManager.default.createSymbolicLink(atPath: url.path, withDestinationPath: path)
+            return url.path
+        }
+        let script = try write("run.command", Data("#!/bin/sh\necho hi\n".utf8))
+        #expect(try DocumentPreview.openTarget(link("report.pdf", to: file.path))?.file.path == realPath(file.path))
+        let app = dir.appendingPathComponent("Evil.app")
+        try FileManager.default.createDirectory(at: app, withIntermediateDirectories: true)
+        let bad = [script, app.path,
+                   try write("a.docx", Data("#!/bin/sh\necho hi\n".utf8)),
+                   try write("b.docx", zip(["a.txt"])),
+                   try write("c.pdf", Data([0xCF, 0xFA, 0xED, 0xFE]) + Data(count: 64)),
+                   try write("d.command", pdf()), try write("e.terminal", pdf()), try write("f", pdf()), try write("g.pdf.app", pdf()),
+                   try write("h.docm", zip(["[Content_Types].xml", "word/document.xml"])),
+                   try link("i.pdf", to: script), try link("j.docx", to: app.path), try link("k.pdf", to: "/usr/bin/true"),
+                   try link("l.pdf", to: dir.appendingPathComponent("gone.pdf").path), dir.appendingPathComponent("gone.docx").path]
+        for path in bad { #expect(DocumentPreview.openTarget(path) == nil, "\(path)") }
+        let fifo = dir.appendingPathComponent("m.pdf").path
+        try #require(mkfifo(fifo, 0o600) == 0)
+        #expect(DocumentPreview.openTarget(fifo) == nil)
+    }
+
+    @Test func linkDecision() throws {
+        for link in ["https://example.com/a", "HTTP://example.com", "mailto:a@example.com"] {
+            #expect(DocumentPreview.opensLink(try #require(URL(string: link))), "\(link)")
+        }
+        for link in ["file:///tmp/x.command", "shortcuts://run-shortcut?name=x", "smb://h/x", "ssh://h", "x-apple.systempreferences:x", "javascript:1", "x.command"] {
+            #expect(!DocumentPreview.opensLink(try #require(URL(string: link))), "\(link)")
+        }
+    }
+
+    /// Clicks stay off Quick Look's text view (it follows links of any scheme); a web view gets them, its scroller too.
+    @Test func quickLookClicks() {
+        let scroll = NSTextView.scrollableTextView()
+        let text = scroll.documentView!, web = NSView()
+        #expect(!DocumentPreviewView.reachesQuickLook(text, event: .leftMouseDown, control: false))
+        #expect(!DocumentPreviewView.reachesQuickLook(text, event: .leftMouseUp, control: false))
+        #expect(DocumentPreviewView.reachesQuickLook(text, event: .scrollWheel, control: false))
+        #expect(DocumentPreviewView.reachesQuickLook(scroll, event: .leftMouseDown, control: false))
+        #expect(DocumentPreviewView.reachesQuickLook(web, event: .leftMouseDown, control: false))
+        #expect(!DocumentPreviewView.reachesQuickLook(web, event: .leftMouseDown, control: true))
+        #expect(!DocumentPreviewView.reachesQuickLook(web, event: .rightMouseDown, control: false))
+    }
+
+    @Test func officeFileByQuickLook() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("Тайм - коды.docx")
+        try document(.officeOpenXML).write(to: file)
+        let (pane, app, host) = try open(file, in: dir)
+        defer { pane.tearDown(); host.tearDown() }
+        try #require(await waitUntil { pane.document != nil })
+        let view = try #require(pane.document?.view)
+        #expect(view.quickLook != nil)
+        #expect(view.quickLook?.previewItem?.previewItemURL?.path == realPath(file.path))
+        #expect(app.editorImage.contains(pane.leafId) && app.editorOpenable.contains(pane.leafId))
+        let released = { [weak quickLook = view.quickLook] in quickLook == nil }
+        pane.setVisible(false)
+        #expect(await waitUntil(released))
+        #expect(pane.document == nil && view.quickLook == nil && view.superview == nil)
+        #expect(app.editorOpenable.contains(pane.leafId))  // the header doesn't change under a hidden tab
+        pane.setVisible(true)
+        #expect(await waitUntil { pane.document?.view.quickLook != nil })
+        pane.tearDown()
+        #expect(pane.document == nil && !app.editorImage.contains(pane.leafId) && !app.editorOpenable.contains(pane.leafId))
+    }
+
+    /// PDF: released when hidden or closed; a rewrite and a return keep the place.
+    @Test func pdfKeepsItsPlace() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("a.pdf")
+        try pdf().write(to: file)
+        let (pane, _, host) = try open(file, in: dir)
+        defer { pane.tearDown(); host.tearDown() }
+        try #require(await waitUntil { pane.document?.view.pdf != nil })
+        let first = try #require(pane.document?.view)
+        weak var held: PDFDocument?
+        do {
+            let view = try #require(first.pdf), document = try #require(view.document), page = try #require(document.page(at: 2))
+            held = document
+            first.layoutSubtreeIfNeeded()
+            view.go(to: PDFDestination(page: page, at: CGPoint(x: 0, y: 400)))
+        }
+        #expect(first.place?.page == 2)
+        try pdf(pages: 6).write(to: file)
+        try #require(await waitUntil { pane.document.map { $0.view !== first } == true })  // by the watcher
+        #expect(first.pdf == nil)
+        #expect(await waitUntil { held == nil })
+        let second = try #require(pane.document?.view)
+        second.layoutSubtreeIfNeeded()
+        #expect(second.pdf?.document?.pageCount == 6 && second.place?.page == 2)
+        pane.setVisible(false)
+        #expect(pane.document == nil && second.pdf == nil)
+        pane.setVisible(true)
+        try #require(await waitUntil { pane.document != nil })
+        #expect(pane.document?.view.place?.page == 2)
+    }
+
+    /// An all-ASCII PDF is no text file; one with a password says why nothing shows.
+    @Test func asciiAndLockedPDF() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let ascii = dir.appendingPathComponent("ascii.pdf")
+        try Data("""
+        %PDF-1.1
+        1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj
+        2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj
+        3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj
+        trailer<</Root 1 0 R>>
+        %%EOF
+        """.utf8).write(to: ascii)
+        let (pane, _, host) = try open(ascii, in: dir)
+        defer { pane.tearDown(); host.tearDown() }
+        #expect(await waitUntil { pane.document?.view.pdf != nil })
+
+        let locked = dir.appendingPathComponent("locked.pdf")
+        try pdf(password: "x").write(to: locked)
+        let (other, _, otherHost) = try open(locked, in: dir)
+        defer { other.tearDown(); otherHost.tearDown() }
+        #expect(await waitUntil { other.document?.view.notice != nil })
+    }
+
+    /// Damaged, a plain archive, a program: the centred notice, only «Открыть в Finder»; finished later → the document.
+    @Test func otherBinariesShowTheNotice() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let docx = try document(.officeOpenXML)
+        for (name, data) in [("cut.docx", docx.prefix(docx.count / 2)), ("a.zip", zip(["a.txt"])), ("tool", Data([0xCF, 0xFA, 0xED, 0xFE, 0, 0]))] {
+            let file = dir.appendingPathComponent(name)
+            try data.write(to: file)
+            let (pane, app, host) = try open(file, in: dir)
+            defer { pane.tearDown(); host.tearDown() }
+            #expect(await waitUntil { pane.document?.view.notice != nil }, "\(name)")
+            #expect(app.editorImage.contains(pane.leafId) && !app.editorOpenable.contains(pane.leafId), "\(name)")
+            guard name == "cut.docx" else { continue }
+            try docx.write(to: file)
+            #expect(await waitUntil { pane.document?.view.quickLook != nil && app.editorOpenable.contains(pane.leafId) })
+            try FileManager.default.removeItem(at: file)
+            #expect(await waitUntil { pane.media != nil && pane.document == nil && !app.editorOpenable.contains(pane.leafId) })
+            try docx.write(to: file)
+            #expect(await waitUntil { pane.media == nil && pane.document?.view.quickLook != nil })
+        }
+    }
+
+    /// Text over the editor's limit keeps the page's own notice; a binary rewritten as text opens as text.
+    @Test func textIsNotBinary() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("a.dat")
+        try Data([0, 1, 2]).write(to: file)
+        let (pane, app, host) = try open(file, in: dir)
+        defer { pane.tearDown(); host.tearDown() }
+        try #require(await waitUntil { pane.document?.view.notice != nil })
+        try Data("text\n".utf8).write(to: file)
+        #expect(await waitUntil { pane.document == nil && pane.session.files[file.path]?.refused == false })
+
+        let large = dir.appendingPathComponent("large.txt")
+        try Data(repeating: 0x61, count: pane.session.limits.refuse + 1).write(to: large)
+        let (other, _, otherHost) = try open(large, in: dir)
+        defer { other.tearDown(); otherHost.tearDown() }
+        try #require(await waitUntil { other.session.files[large.path] != nil })
+        for _ in 0..<5 { _ = await DocumentPreview.load(large.path) }
+        #expect(other.document == nil && !app.editorImage.contains(other.leafId))
+    }
+
+    /// Closed while the document is still loading: nothing appears afterwards.
+    @Test func closedWhileLoading() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("a.pdf")
+        try pdf().write(to: file)
+        let (pane, _, host) = try open(file, in: dir)
+        defer { host.tearDown() }
+        try #require(await waitUntil { pane.session.files[file.path] != nil })
+        pane.tearDown()
+        for _ in 0..<5 { _ = await DocumentPreview.load(file.path) }
+        #expect(pane.document == nil)
+    }
+}

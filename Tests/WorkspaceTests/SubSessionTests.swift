@@ -85,6 +85,21 @@ import Testing
         #expect(orphans.map(\.depth) == [0, 0, 1])
     }
 
+    /// HD-175: kept across a restart, capped, gone with the archive.
+    @Test func openFoldersPersist() throws {
+        var s = WorkspaceState()
+        let p = s.addProject(name: "app", path: "/tmp/app")
+        let a = s.addTask(projectId: p, name: "A"), b = s.addTask(projectId: p, name: "B")
+        s.setOpenFolders([a: ["src/db", "src"], b: Set((0..<300).map { "d\($0)" })])
+        let back = try JSONDecoder().decode(WorkspaceState.self, from: JSONEncoder().encode(s))
+        #expect(back.tasks.first { $0.id == a }?.openFolders == ["src", "src/db"])
+        #expect(back.tasks.first { $0.id == b }?.openFolders?.count == WorkspaceState.openFoldersLimit)
+        s.setOpenFolders([a: []])
+        #expect(s.tasks.first { $0.id == a }?.openFolders == nil && s.tasks.first { $0.id == b }?.openFolders != nil)
+        s.archiveTask(id: b)
+        #expect(s.tasks.first { $0.id == b }?.openFolders == nil)
+    }
+
     @Test func persists() throws {
         var s = WorkspaceState()
         let p = s.addProject(name: "app", path: "/tmp/app")

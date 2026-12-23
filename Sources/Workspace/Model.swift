@@ -319,6 +319,8 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
     public var parentTaskId: UUID?
     /// Its sub-chats are folded under it in the sidebar.
     public var subsCollapsed = false
+    /// Open folders of its «Файлы» tree (HD-175), relative to its folder; nil — all closed.
+    public var openFolders: [String]?
     /// Its agent's progress note (`sessions_note`, one sanitised line); kept until the agent replaces or clears it.
     public var note: String?
 
@@ -346,7 +348,7 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, projectId, name, mode, order, archived, tabs, activeTabId, pinned, drawer, port, archivedAt, archivedChanges, muted
-        case autoNamed, parentTaskId, subsCollapsed, note
+        case autoNamed, parentTaskId, subsCollapsed, note, openFolders
     }
 
     /// `pinned`, `drawer`, `port` and the `archived…` details were added later; older files decode with the default.
@@ -367,6 +369,7 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
         parentTaskId = try c.decodeIfPresent(UUID.self, forKey: .parentTaskId)
         subsCollapsed = try c.decodeIfPresent(Bool.self, forKey: .subsCollapsed) ?? false
         note = try c.decodeIfPresent(String.self, forKey: .note)
+        openFolders = try c.decodeIfPresent([String].self, forKey: .openFolders)
     }
 }
 
@@ -524,8 +527,18 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         tasks[i].archived = true
         tasks[i].archivedAt = date
         tasks[i].archivedChanges = nil
+        tasks[i].openFolders = nil
         if selectedTaskId == id { selectedTaskId = nil }
     }
+
+    /// Open folders of the live chats among `folders`; the rest keep theirs. At most `openFoldersLimit` each.
+    public mutating func setOpenFolders(_ folders: [UUID: Set<String>]) {
+        for i in tasks.indices where !tasks[i].archived {
+            guard let open = folders[tasks[i].id] else { continue }
+            tasks[i].openFolders = open.isEmpty ? nil : Array(open.sorted().prefix(Self.openFoldersLimit))
+        }
+    }
+    static let openFoldersLimit = 200
 
     // MARK: Tabs / leaves
 

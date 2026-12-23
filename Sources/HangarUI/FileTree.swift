@@ -147,20 +147,6 @@ nonisolated func matchDisk(_ tree: inout FileTree, root: String, in folders: som
     }
 }
 
-/// Ancestors of the first 50 changed paths; a huge tree (≥ 50 000 paths) opens nothing by itself.
-func autoExpanded(for changes: [String], fileCount: Int) -> Set<String> {
-    guard fileCount < 50_000 else { return [] }
-    var dirs = Set<String>()
-    for path in changes.prefix(50) {
-        var parts = path.split(separator: "/").dropLast()
-        while !parts.isEmpty {
-            dirs.insert(parts.joined(separator: "/"))
-            parts.removeLast()
-        }
-    }
-    return dirs
-}
-
 /// One directory of a plain (non-git) folder; paths are names (`setChildren` rebases them).
 /// shortcut: local FileManager, stage 6 goes through Exec.
 nonisolated func listDirectory(_ url: URL) -> [FileTree.Entry] {

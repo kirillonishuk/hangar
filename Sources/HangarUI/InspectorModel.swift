@@ -45,6 +45,8 @@ struct RefreshParts: OptionSet, Sendable {
     var changesCursor: String?
     /// Bumped by `reveal`: the tree scrolls to the cursor once its row is there (the list may appear or load after it).
     private(set) var revealRequest = 0
+    /// The last one that found its row: later loads leave the scroll alone.
+    @ObservationIgnored var revealServed = 0
     /// ⌥⌘1 / ⌥⌘2: that segment's list takes the keyboard (`listFocus(_:)`); the last request served.
     private(set) var listFocusRequest = 0
     private(set) var listFocusSegment = Segment.files
@@ -129,11 +131,33 @@ struct RefreshParts: OptionSet, Sendable {
     @ObservationIgnored private var treeGeneration = 0
     @ObservationIgnored private var running: RefreshParts = []
     @ObservationIgnored private var pending: RefreshParts = []
-    /// No load of this context has finished yet (auto-expansion runs once).
-    @ObservationIgnored private var firstLoad = true
+
+    /// How a chat's tree was left, for the way back to it (HD-175); nothing opens a folder by itself.
+    struct Place {
+        var root: String
+        var expanded: Set<String>
+        var cursor: String?
+        var selection: Set<String> = []
+        var anchor: String?
+    }
+    /// Of the chats shown before; the shown one's is what is on screen.
+    @ObservationIgnored private var places: [UUID: Place] = [:]
+
+    /// Open folders of every chat shown since launch, for state.json.
+    var openFolders: [UUID: Set<String>] {
+        var all = places.mapValues(\.expanded)
+        if let id = context.taskId, root != nil { all[id] = expanded }
+        return all
+    }
+
+    /// Archived and deleted chats leave nothing behind.
+    func retainPlaces(_ live: (UUID) -> Bool) {
+        if places.keys.contains(where: { !live($0) }) { places = places.filter { live($0.key) } }
+    }
 
     /// `git`: git at a path on the task's machine; `remote`: that machine is an ssh host (no FileManager on its paths).
-    func show(taskId: UUID?, root: String?, git: @escaping @Sendable (String) -> Git = { Git(repo: $0) }, remote: Bool = false,
+    /// `openFolders`: the chat's open folders as saved, for its first time here.
+    func show(taskId: UUID?, root: String?, git: @escaping @Sendable (String) -> Git = { Git(repo: $0) }, remote: Bool = false, openFolders: [String] = [],
               baseBranch: @escaping @Sendable () async -> String?) {
         self.baseBranch = baseBranch
         self.git = git
@@ -141,6 +165,9 @@ struct RefreshParts: OptionSet, Sendable {
         knownBase = nil  // one `baseBranch()` per show: settings may have changed it
         let next = Context(taskId: taskId, root: root, mode: modeChoice)
         guard next != context else { refresh(.all); return }
+        if let id = context.taskId, let root = self.root {
+            places[id] = Place(root: root, expanded: expanded, cursor: cursor, selection: selection, anchor: selectionAnchor)
+        }
         context = next
         cancel()
         self.root = root
@@ -151,13 +178,14 @@ struct RefreshParts: OptionSet, Sendable {
         tree = FileTree()
         treeLoaded = false
         ignored.paths = []
-        expanded = []
-        cursor = nil
+        let place = taskId.flatMap { places[$0] }
+        expanded = place?.expanded ?? Set(openFolders)
+        select(place?.selection ?? [], cursor: place?.cursor, anchor: place?.anchor)
+        if cursor != nil { revealRequest += 1 }  // its row comes into view once loaded
         explorer.reset()
         changesCursor = nil
         badges = [:]
         filesTruncated = false
-        firstLoad = true
         baseName = nil
         filesError = nil
         resetChanges()
@@ -209,8 +237,15 @@ struct RefreshParts: OptionSet, Sendable {
     }
 
     /// A file operation moved these (HD-175): open folders stay open and the selection follows.
-    func follow(_ moves: [FileMove]) {
+    func follow(_ moves: [FileMove], root: String) {
+        guard !moves.isEmpty else { return }
         func moved(_ path: String) -> String { moves.lazy.compactMap { followed(path, $0) }.first ?? path }
+        // Other chats on this folder: their trees are as they were left, under the new names.
+        for (id, p) in places where p.root == root {
+            places[id] = Place(root: root, expanded: Set(p.expanded.map(moved)), cursor: p.cursor.map(moved),
+                               selection: Set(p.selection.map(moved)), anchor: p.anchor.map(moved))
+        }
+        guard self.root == root else { return }
         expanded = Set(expanded.map(moved))
         select(Set(selection.map(moved)), cursor: cursor.map(moved), anchor: selectionAnchor.map(moved))
     }
@@ -336,7 +371,7 @@ struct RefreshParts: OptionSet, Sendable {
 
     private func loadInput() -> LoadInput {
         LoadInput(root: context.root!, remote: remote, mode: context.mode, top: top,
-                  known: changes, base: knownBase, diffPath: diffPath, expanded: expanded, firstLoad: firstLoad)
+                  known: changes, base: knownBase, diffPath: diffPath, expanded: expanded)
     }
 
     private struct LoadInput: Sendable {
@@ -349,7 +384,6 @@ struct RefreshParts: OptionSet, Sendable {
         var base: String??
         var diffPath: String?
         var expanded: Set<String>
-        var firstLoad: Bool
     }
 
     private struct LoadResult: Sendable {
@@ -359,7 +393,6 @@ struct RefreshParts: OptionSet, Sendable {
         var top: (top: String, prefix: String)?
         var tree: FileTree?
         var filesTruncated = false
-        var paths = 0
         /// Folders that were open when the load started (their empty subfolders are in `tree`).
         var expanded: Set<String> = []
         var ignored: Set<String>?
@@ -418,7 +451,6 @@ struct RefreshParts: OptionSet, Sendable {
                     let listing = try await git.listFiles()
                     r.tree = FileTree(paths: listing.paths, dirLinks: listing.dirLinks)
                     r.filesTruncated = listing.truncated
-                    r.paths = listing.paths.count
                     // Only the local watcher uses them (and `realPath` is this Mac's disk).
                     if !input.remote, let rel = try? await git.ignoredPaths() {
                         let base = realPath(top)
@@ -519,10 +551,6 @@ struct RefreshParts: OptionSet, Sendable {
             self.diff = diff
             diffLoads &+= 1
             onDiffApplied?()
-        }
-        if firstLoad, r.tree != nil, let changes = r.changes {
-            firstLoad = false
-            expanded.formUnion(autoExpanded(for: changes.files.map(\.path), fileCount: r.paths))
         }
         if r.tree != nil { findEmptyFolders(expanded.subtracting(r.expanded)) }
     }

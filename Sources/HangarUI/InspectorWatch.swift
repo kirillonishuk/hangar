@@ -73,7 +73,7 @@ import Workspace
         generation += 1
         let gen = generation
         let runner = app.runner(for: project)
-        app.inspector.show(taskId: id, root: root, git: { Git(repo: $0, runner: runner) }, remote: remote,
+        app.inspector.show(taskId: id, root: root, git: { Git(repo: $0, runner: runner) }, remote: remote, openFolders: task.openFolders ?? [],
                            baseBranch: { await app.baseBranch(of: task) })
         app.gitPanel.show(taskId: id, root: root, git: { Git(repo: $0, runner: runner) }, remote: remote)
         // `show` of another task drops the open diff: this task's diff tab asks for its file again.

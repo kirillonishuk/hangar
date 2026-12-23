@@ -494,6 +494,7 @@ enum EmptyProjectRow: Hashable {
         if viewedFiles.keys.contains(where: { id in !state.tasks.contains { $0.id == id && !$0.archived } }) {
             viewedFiles = viewedFiles.filter { entry in state.tasks.contains { $0.id == entry.key && !$0.archived } }
         }
+        inspector.retainPlaces { id in state.tasks.contains { $0.id == id && !$0.archived } }
         // Another session getting selected (palette, a new or restored one) leaves «Сессии».
         if state.selectedTaskId != selectedBefore, state.selectedTaskId != nil { sessionsViewVisible = false }
         // A chat's copy may have been moved since it was last shown (HD-122).
@@ -503,10 +504,12 @@ enum EmptyProjectRow: Hashable {
         refreshSeen()
     }
 
-    /// What state.json gets: the state without setup leaves (their tab goes when it has nothing else).
+    /// What state.json gets: the state without setup leaves (their tab goes when it has nothing else), with the open folders
+    /// of the shown chats' trees — they go along with other saves (a chat switch, quit), a click in the tree writes nothing.
     var savedState: WorkspaceState {
-        guard !setupLeaves.isEmpty else { return state }
         var saved = state
+        saved.setOpenFolders(inspector.openFolders)
+        guard !setupLeaves.isEmpty else { return saved }
         for task in state.tasks {
             for tab in task.tabs {
                 for leaf in tab.root.leaves where setupLeaves.contains(leaf.id) { saved.closeLeaf(taskId: task.id, tabId: tab.id, leafId: leaf.id) }

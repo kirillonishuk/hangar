@@ -375,6 +375,69 @@ import Workspace
         #expect(w.read("d/a.ts") != nil && w.sheets.isEmpty && w.toasts.count == 3)
     }
 
+    /// The owner's report: folders collapsed, another project's chat shown, back again — they were open anew (those with
+    /// changed files opened by themselves on every load).
+    @Test func openFoldersAreKeptPerChat() async throws {
+        let w = try await World(["src/deep/a.ts", "src/b.ts", "docs/c.md"]), other = try await World(["src/deep/x.ts"])
+        defer { w.close(); other.close() }
+        let model = w.model
+        var added: [UUID] = []
+        w.app.perform { s in
+            let p = s.addProject(name: "other", path: other.root)
+            added = [s.addTask(projectId: p, name: "x"), s.addTask(projectId: s.projects[0].id, name: "twin")]
+        }
+        w.app.perform { $0.selectedTaskId = w.task }
+        let second = added[0], twin = added[1]
+        func show(_ id: UUID, _ root: String) async {
+            model.show(taskId: id, root: root, baseBranch: { nil })
+            await model.settled()
+        }
+        #expect(model.changes?.files.isEmpty == false && model.expanded.isEmpty)  // changed files open nothing
+        model.expand("docs"); model.expand("src"); model.expand("src/deep")
+        model.collapse("src")
+        model.cursor = "docs/c.md"
+        await show(second, other.root)
+        #expect(model.expanded.isEmpty && model.cursor == nil)
+        model.expand("src")
+        await show(w.task, w.root)
+        #expect(model.expanded == ["docs", "src/deep"] && model.cursor == "docs/c.md" && model.selection == ["docs/c.md"])
+        model.refresh(.all)
+        await model.settled()
+        #expect(!model.expanded.contains("src"))
+        // «Свернуть все» is remembered too; another chat on the same folder has its own.
+        model.collapseAll()
+        await show(twin, w.root)
+        model.expand("src")
+        await show(w.task, w.root)
+        #expect(model.expanded.isEmpty)
+        // A folder renamed here is open under its new name there.
+        w.app.beginRename("src")
+        await w.commit("lib")
+        await show(twin, w.root)
+        #expect(model.expanded == ["lib"])
+        await show(second, other.root)
+        #expect(model.expanded == ["src"])
+        // Saved with the state, without the click writing anything; an archived chat drops it.
+        await show(w.task, w.root)
+        model.expand("docs")
+        func saved(_ id: UUID) -> [String]? { w.app.savedState.tasks.first { $0.id == id }?.openFolders }
+        #expect(w.app.state.tasks.allSatisfy { $0.openFolders == nil } && saved(w.task) == ["docs"] && saved(twin) == ["lib"])
+        w.app.perform { $0.archiveTask(id: w.task) }
+        #expect(saved(w.task) == nil && saved(second) == ["src"])
+        await show(second, other.root)
+        w.app.perform { _ in }
+        #expect(Set(model.openFolders.keys) == [second, twin])
+    }
+
+    @Test func savedOpenFoldersComeBack() async throws {
+        let w = try await World(["src/a.ts"])
+        defer { w.close() }
+        let model = InspectorModel()
+        model.show(taskId: UUID(), root: w.root, openFolders: ["src"], baseBranch: { nil })
+        await model.settled()
+        #expect(model.expanded == ["src"])
+    }
+
     /// An agent writes all the time, so loads never stop: operations still finish, one after another, on a fresh tree.
     @Test(.timeLimit(.minutes(1))) func operationsEndWhileTheTreeKeepsReloading() async throws {
         let w = try await World(["a.ts"])

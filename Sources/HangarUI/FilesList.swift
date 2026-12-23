@@ -36,14 +36,20 @@ struct FilesList: View {
                     .onChange(of: model.cursor) { if let c = model.cursor { proxy.scrollTo(c) } }
                     // A terminal link's reveal (HD-171): the list may only now appear, or its rows load after the cursor was set.
                     .onAppear { if let c = model.cursor { proxy.scrollTo(c) } }
-                    .onChange(of: model.revealRequest) { if let c = model.cursor { proxy.scrollTo(c) } }
-                    .onChange(of: model.tree.count) { if model.revealRequest > 0, let c = model.cursor { proxy.scrollTo(c) } }
+                    .onChange(of: model.revealRequest) { showCursor(proxy) }
+                    .onChange(of: model.tree.count) { if model.revealRequest != model.revealServed { showCursor(proxy) } }
                     .onChange(of: explorer.edit) { if case .create = explorer.edit { proxy.scrollTo(ExplorerItem.fieldId) } }
                 }
             }
             .overlay { DropRing(shown: explorer.dropTarget == "") }
             .onDrop(of: [.fileURL], delegate: TreeDrop(app: app, id: "", folder: "", closed: nil))
         }
+    }
+
+    private func showCursor(_ proxy: ScrollViewProxy) {
+        guard let c = model.cursor else { return }
+        proxy.scrollTo(c)
+        if visibleRows(model.tree, expanded: model.expanded).contains(where: { $0.id == c }) { model.revealServed = model.revealRequest }
     }
 
     /// Above the tree, as VS Code's: new file, new folder, collapse all.

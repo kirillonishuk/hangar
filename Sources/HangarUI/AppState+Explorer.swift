@@ -276,8 +276,8 @@ extension AppState {
 
     /// The tree after an operation: reloaded at once (FSEvents would take a moment), the results open and chosen.
     private func show(_ r: FileOpResult, _ root: String) async {
+        inspector.follow(r.moves, root: root)
         guard inspector.root == root, !(r.steps.isEmpty && r.moves.isEmpty && r.paths.isEmpty && r.removed.isEmpty) else { return }
-        inspector.follow(r.moves)
         if let cursor = inspector.cursor, r.removed.contains(where: { isInside(cursor, $0) }) {
             // The next row takes the cursor (at the end — the one before), so ⌘⌫ and ↓ go on from here.
             let rows = visibleRows(inspector.tree, expanded: inspector.expanded).map(\.id), at = rows.firstIndex(of: cursor) ?? 0

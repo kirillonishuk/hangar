@@ -95,6 +95,20 @@ import Exec
         #expect(Set(try await g.listFiles().paths) == ["lib/m.swift", "new.txt", "a.txt", ".gitignore"])
     }
 
+    /// The tags of the one `ls-files` call: a conflict's three stages are one file, a deleted one of them and a link are told apart.
+    @Test func listFilesReadsTags() async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        try write(t, "R x.txt"); try write(t, "gone.txt")
+        try t.git("add", ".", in: t.repo); try t.git("commit", "-q", "-m", "s", in: t.repo)
+        try t.git("checkout", "-q", "-b", "other", in: t.repo)
+        try write(t, "a.txt", "theirs\n"); try write(t, "gone.txt", "theirs\n"); try t.git("commit", "-qam", "o", in: t.repo)
+        try t.git("checkout", "-q", "main", in: t.repo)
+        try write(t, "a.txt", "ours\n"); try write(t, "gone.txt", "ours\n"); try t.git("commit", "-qam", "m", in: t.repo)
+        _ = try? t.git("merge", "other", in: t.repo)
+        try FileManager.default.removeItem(atPath: t.repo + "/gone.txt")
+        #expect(try await Git(repo: t.repo).listFiles().paths.sorted() == ["R x.txt", "a.txt"])
+    }
+
     /// An agent's worktree inside the folder is a separate checkout: not listed as a stray file (HD-134).
     @Test func listFilesSkipsNestedWorktree() async throws {
         let t = try TempRepo(); defer { t.cleanup() }

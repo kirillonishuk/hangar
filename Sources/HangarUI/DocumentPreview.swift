@@ -69,9 +69,13 @@ enum DocumentPreview {
     /// Text by its bytes, a document to read: opens as one, its source by «Код».
     static func isRichText(_ path: String) -> Bool { (path as NSString).pathExtension.lowercased() == "rtf" }
 
+    /// Names text files have too (PEM keys, Graphviz, gettext templates; an .rtf is text by its bytes): empty, they are text to type in.
+    private static let maybeText: Set<String> = ["rtf", "key", "dot", "pot"]
+
     /// Text that is no text file under a document's name: an all-ASCII PDF, or nothing at all (never an empty editor).
     static func isNotText(_ text: String, path: String) -> Bool {
-        isDocumentType(path) && (text.isEmpty || text.hasPrefix("%PDF-"))
+        guard isDocumentType(path) else { return false }
+        return text.isEmpty ? !maybeText.contains((path as NSString).pathExtension.lowercased()) : text.hasPrefix("%PDF-")
     }
 
     /// The only links a shown document may open, on a click.

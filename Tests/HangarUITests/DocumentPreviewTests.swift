@@ -490,6 +490,23 @@ import Workspace
         }
     }
 
+    /// Names of text files too: empty, they open as text; an .rtf shows as a document once it has something in it.
+    @Test func emptyTextUnderADocumentsName() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for name in ["a.key", "a.dot", "a.POT", "a.rtf"] {
+            let file = dir.appendingPathComponent(name)
+            try Data().write(to: file)
+            let (pane, app, host) = try open(file, in: dir)
+            defer { pane.tearDown(); host.tearDown() }
+            #expect(await waitUntil { pane.session.files[file.path]?.refused == false }, "\(name)")
+            #expect(pane.document == nil && pane.richText == nil && !app.editorImage.contains(pane.leafId), "\(name)")
+            guard name == "a.rtf" else { continue }
+            try Data("{\\rtf1\\ansi text}".utf8).write(to: file)
+            #expect(await waitUntil { pane.richText != nil && pane.document == nil })
+        }
+    }
+
     /// Text over the editor's limit keeps the page's own notice; a binary rewritten as text opens as text.
     @Test func textIsNotBinary() async throws {
         let dir = try tempDir()

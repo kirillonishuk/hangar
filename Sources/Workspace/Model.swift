@@ -152,6 +152,7 @@ public struct Leaf: Codable, Identifiable, Equatable, Sendable {
         if kind != .editor, kind != .browser { customTitle = try c.decodeIfPresent(String.self, forKey: .customTitle) }
         relinkedFrom = try c.decodeIfPresent(String.self, forKey: .relinkedFrom)
         if kind == .shell { action = try c.decodeIfPresent(String.self, forKey: .action) }
+        if kind == .choose, c.contains(.url) { kind = .browser }  // how a page is saved, for older versions
         // state.json is editable: only a local address is ever loaded.
         if kind == .browser { url = try c.decodeIfPresent(URL.self, forKey: .url).flatMap(LocalPage.serverURL) }
         asCode = try c.decodeIfPresent(Bool.self, forKey: .asCode) ?? false
@@ -160,7 +161,8 @@ public struct Leaf: Codable, Identifiable, Equatable, Sendable {
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
-        try c.encode(kind, forKey: .kind)
+        // v0.24.1 and older drop choosers on load; a kind they don't know would make them set the whole state.json aside.
+        try c.encode(kind == .browser ? .choose : kind, forKey: .kind)
         try c.encode(cwd, forKey: .cwd)
         try c.encodeIfPresent(agentSessionId, forKey: .agentSessionId)
         try c.encodeIfPresent(openFile, forKey: .openFile)

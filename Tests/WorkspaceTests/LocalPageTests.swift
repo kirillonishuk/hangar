@@ -115,7 +115,9 @@ import Testing
         var (s, t) = state()
         let url = URL(string: "http://localhost:5173/a?b")!
         let opened = s.openPageTab(taskId: t, url: url)!
-        var data = try JSONEncoder().encode(s)
+        var data = try JSONEncoder().encode(s.prunedChoosers())
+        // Older versions know no `browser` and would set the whole file aside; a chooser they just drop.
+        #expect(!String(decoding: data, as: UTF8.self).contains(#""kind":"browser""#) && String(decoding: data, as: UTF8.self).contains(#""kind":"choose""#))
         #expect(try JSONDecoder().decode(WorkspaceState.self, from: data).tasks[0].tabs.last?.root.leaves.first?.url == url)
         // An edited state.json never makes Hangar load another host.
         data = Data(String(decoding: data, as: UTF8.self).replacingOccurrences(of: "localhost:5173", with: "example.com").utf8)

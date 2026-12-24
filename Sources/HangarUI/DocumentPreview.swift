@@ -66,6 +66,9 @@ enum DocumentPreview {
         return (URL(fileURLWithPath: real), app)
     }
 
+    /// Text by its bytes, a document to read: opens as one, its source by «Код».
+    static func isRichText(_ path: String) -> Bool { (path as NSString).pathExtension.lowercased() == "rtf" }
+
     /// Text that is no text file under a document's name: an all-ASCII PDF, or nothing at all (never an empty editor).
     static func isNotText(_ text: String, path: String) -> Bool {
         isDocumentType(path) && (text.isEmpty || text.hasPrefix("%PDF-"))

@@ -30,6 +30,8 @@ import Workspace
     private(set) var media: (path: String, stamp: FileStamp?, view: MediaPreviewView)?
     /// A document, or the notice of a binary file, over the page (HD-177); only while the tab is on screen.
     private(set) var document: (path: String, stamp: FileStamp?, view: DocumentPreviewView)?
+    /// An .rtf as a document over Monaco, which holds its source («Код»); its own «Просмотр» (HD-177).
+    private(set) var richText: (path: String, stamp: FileStamp?, view: DocumentPreviewView)?
     /// Where the PDF released with a hidden tab (or being replaced) was scrolled to.
     private var documentPlace: (path: String, place: DocumentPreviewView.Place)?
     /// Bumped by every preview load: only the latest one's result is shown.
@@ -57,7 +59,7 @@ import Workspace
 
     var webView: NSView { host.page(page).webView }
     /// What takes the keyboard: a player or a document covers Monaco.
-    var keyView: NSView { media?.view.keyView ?? document?.view.keyView ?? webView }
+    var keyView: NSView { media?.view.keyView ?? document?.view.keyView ?? richText?.view.keyView ?? webView }
 
     /// The tab is closed: its model, language document and watcher go.
     func tearDown() {
@@ -154,7 +156,7 @@ import Workspace
             window?.makeFirstResponder(page)
             return
         }
-        if media != nil || document != nil {
+        if media != nil || document != nil || richText != nil {
             window?.makeFirstResponder(keyView)
             return
         }
@@ -299,7 +301,14 @@ import Workspace
         if openable { app.editorOpenable.insert(leafId) }
         defer { restartWatcher() }
         guard visible else { return }
-        let view = DocumentPreviewView(app: app, path: path, content: content, place: documentPlace?.path == path ? documentPlace?.place : nil)
+        let view = documentView(path, content, place: documentPlace?.path == path ? documentPlace?.place : nil)
+        document = (path, stamp, view)
+        if focused { window?.makeFirstResponder(view.keyView) }
+    }
+
+    /// Placed over the web view, as the image.
+    private func documentView(_ path: String, _ content: DocumentPreview.Content, place: DocumentPreviewView.Place? = nil) -> DocumentPreviewView {
+        let view = DocumentPreviewView(app: app, path: path, content: content, place: place)
         view.frame = bounds
         view.autoresizingMask = [.width, .height]
         view.onFocus = { [weak self] in
@@ -310,9 +319,8 @@ import Workspace
         view.onFailed = { [weak self] in
             if let self { app.editorOpenable.remove(leafId) }
         }
-        addSubview(view)  // over the web view, as the image
-        document = (path, stamp, view)
-        if focused { window?.makeFirstResponder(view.keyView) }
+        addSubview(view)
+        return view
     }
 
     private func releaseDocument() {
@@ -356,8 +364,43 @@ import Workspace
         app.editorImage.insert(leafId)
     }
 
+    /// Shows, refreshes or removes the document over an .rtf's source.
+    private func syncRichText() {
+        guard visible, !app.state.richTextSource, session.io.isLocal, let path = app.editorLeaf(leafId)?.openFile,
+              DocumentPreview.isRichText(path), imagePath == nil, session.files[path]?.refused == false else { removeRichText(); return }
+        let io = session.io, gen = generation
+        Task { [weak self] in
+            let stamp = try? await io.stat(path)
+            guard let self, gen == generation else { return }
+            if let richText, richText.path == path, richText.stamp == stamp { return }
+            let loaded = await DocumentPreview.load(path)
+            guard gen == generation, visible, !app.state.richTextSource, app.editorLeaf(leafId)?.openFile == path, imagePath == nil else { return }
+            if let richText, richText.path == path, richText.stamp == stamp { return }  // an earlier load of the same bytes
+            let focused = (window?.firstResponder as? NSView)?.isDescendant(of: keyView) == true
+            removeRichText()
+            guard let loaded else { return }  // not RTF inside, or gone: Monaco's source or notice
+            let view = documentView(path, loaded.content)
+            richText = (path, stamp, view)
+            app.editorRendered.insert(leafId)
+            if loaded.openable { app.editorOpenable.insert(leafId) }
+            if focused { window?.makeFirstResponder(view.keyView) }
+        }
+    }
+
+    private func removeRichText() {
+        guard let view = richText?.view else { return }
+        let focused = (window?.firstResponder as? NSView)?.isDescendant(of: view) == true
+        view.stop()
+        view.removeFromSuperview()
+        richText = nil
+        app.editorRendered.remove(leafId)
+        app.editorOpenable.remove(leafId)
+        if focused { focusEditor() }
+    }
+
     /// Shows, refreshes or removes the rendered file per «Код · Просмотр» (called on every sync, open, show and disk event).
     func syncRendered() {
+        syncRichText()
         guard visible, app.state.renderPreview, session.io.isLocal, let leaf = app.editorLeaf(leafId), let path = leaf.openFile,
               RenderKind(path: path) != nil, image == nil, document == nil else { removeRendered(); return }
         let io = session.io, gen = generation
@@ -408,6 +451,7 @@ import Workspace
         media?.view.removeFromSuperview()
         media = nil
         releaseDocument()
+        removeRichText()
         imagePath = nil
         app.editorImage.remove(leafId)
         app.editorOpenable.remove(leafId)

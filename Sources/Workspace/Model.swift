@@ -406,6 +406,8 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     public var editorMinimap: Bool = false
     /// «Код · Просмотр» of HTML / Markdown / SVG files: rendered in the diff and the editor (HD-151; off by default).
     public var renderPreview: Bool = false
+    /// «Код» chosen for .rtf files, which open as documents (HD-177).
+    public var richTextSource: Bool = false
     /// «Новый чат» opens with «Задание для …» unfolded: it was left so last time (HD-164).
     public var newChatPromptOpen: Bool = false
 
@@ -426,7 +428,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case projects, tasks, selectedTaskId, inspectorVisible, sidebarWidth, sidebarCollapsed, inspectorWidth, hostShells
-        case attentionOnly, diffInline, diffWrap, editorMinimap, renderPreview, freeChats, chatOnly, newChatPromptOpen
+        case attentionOnly, diffInline, diffWrap, editorMinimap, renderPreview, richTextSource, freeChats, chatOnly, newChatPromptOpen
     }
 
     /// Keys added after the first release decode with defaults so older state.json files still load.
@@ -445,6 +447,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         diffWrap = try c.decodeIfPresent(Bool.self, forKey: .diffWrap) ?? false
         editorMinimap = try c.decodeIfPresent(Bool.self, forKey: .editorMinimap) ?? false
         renderPreview = try c.decodeIfPresent(Bool.self, forKey: .renderPreview) ?? false
+        richTextSource = try c.decodeIfPresent(Bool.self, forKey: .richTextSource) ?? false
         newChatPromptOpen = try c.decodeIfPresent(Bool.self, forKey: .newChatPromptOpen) ?? false
         freeChats = try c.decodeIfPresent([FreeChat].self, forKey: .freeChats) ?? []
         chatOnly = try c.decodeIfPresent(Bool.self, forKey: .chatOnly) ?? false

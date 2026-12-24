@@ -158,6 +158,8 @@ private struct EditorHeaderItems: View {
             }
             if let path = leaf.openFile, previewEligible(path: path, isText: true, local: app.remoteLeafHost(leaf.id) == nil) {
                 RenderSwitch(app: app)
+            } else if let path = leaf.openFile, DocumentPreview.isRichText(path), app.remoteLeafHost(leaf.id) == nil, !app.editorImage.contains(leaf.id) {
+                RenderSwitch(app: app, richText: true)
             }
             if app.editorOpenable.contains(leaf.id) {
                 Button(L10n.editorOpenInApp) { app.openDocumentInApp(leafId: leaf.id) }

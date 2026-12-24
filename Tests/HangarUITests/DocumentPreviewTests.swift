@@ -428,6 +428,37 @@ import Workspace
         }
     }
 
+    /// An .rtf is text by its bytes and opens as a document; «Код» shows its source, «Просмотр» brings the document back.
+    @Test func richTextOpensAsDocument() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("a.rtf")
+        try Data("{\\rtf1\\ansi \\u1057 ? text}".utf8).write(to: file)
+        let (pane, app, host) = try open(file, in: dir)
+        defer { pane.tearDown(); host.tearDown() }
+        #expect(await waitUntil { pane.richText != nil })
+        #expect(app.editorRendered.contains(pane.leafId) && !app.editorImage.contains(pane.leafId))
+        #expect(pane.session.files[file.path]?.refused == false)  // the source is loaded under it
+
+        app.perform { $0.richTextSource = true }
+        pane.syncRendered()
+        #expect(pane.richText == nil && !app.editorRendered.contains(pane.leafId) && !app.editorOpenable.contains(pane.leafId))
+        app.perform { $0.richTextSource = false }
+        pane.syncRendered()
+        #expect(await waitUntil { pane.richText != nil })
+        pane.setVisible(false)
+        #expect(pane.richText == nil)
+
+        // Not RTF inside: plain text to edit.
+        let plain = dir.appendingPathComponent("b.rtf")
+        try Data("just text".utf8).write(to: plain)
+        let (other, _, otherHost) = try open(plain, in: dir)
+        defer { other.tearDown(); otherHost.tearDown() }
+        #expect(await waitUntil { other.session.files[plain.path]?.refused == false })
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(other.richText == nil && other.document == nil)
+    }
+
     /// An empty document isn't an empty text file to type in.
     @Test func emptyDocumentShowsTheNotice() async throws {
         let dir = try tempDir()

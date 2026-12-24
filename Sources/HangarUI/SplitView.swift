@@ -1144,6 +1144,7 @@ final class PaneFrameView: NSView {
             return "editor leaf=\(view.leafId.uuidString.prefix(8)) page=\(pane.page) ready=\(pane.host.page(pane.page).isReady) files=\(files) pane=\(pane.frame) web=\(web.superview === pane ? "in" : "out") \(web.frame) hidden=\(web.isHiddenOrHasHiddenAncestor)"
                 + (pane.media.map { m in " media=" + (m.view.playerView?.player.map { "rate=\($0.rate) at=\($0.currentTime().seconds) volume=\($0.volume)" } ?? "notice") } ?? "")
                 + (pane.document.map { d in " document=" + (d.view.pdf != nil ? "pdf" : d.view.quickLook != nil ? "quicklook" : "notice") } ?? "")
+                + (pane.richText == nil ? "" : " richtext")
                 + (app.editorOpenable.contains(view.leafId) ? " openable" : "")
         }
     }

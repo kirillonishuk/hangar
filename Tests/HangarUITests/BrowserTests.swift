@@ -373,8 +373,11 @@ private final class TinyServer: @unchecked Sendable {
         let id = try #require(app.pages.keys.first), view = try #require(app.pages[id]?.view), pane = try #require(app.editorPane?(id))
         #expect(await until(view, "document.getElementById('a')?.textContent", "old"))
         #expect(await waitUntil { pane.session.files[w.root + "/page.html"] != nil })
-        pane.host.page(pane.page).run("(() => { const e = monaco.editor.getEditors().find(x => !x.getOption(monaco.editor.EditorOption.readOnly)); e.trigger('t', 'type', { text: 'UNSAVED' }) })()")
-        #expect(await waitUntil { !pane.unsaved.isEmpty })
+        for _ in 0..<200 where pane.unsaved.isEmpty {  // Monaco gets the model a moment after the session has the file
+            pane.host.page(pane.page).run("(() => { const e = monaco.editor.getEditors().find(x => !x.getOption(monaco.editor.EditorOption.readOnly)); if (e?.getModel() && !e.getValue().includes('UNSAVED')) e.trigger('t', 'type', { text: 'UNSAVED' }) })()")
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(!pane.unsaved.isEmpty)
         app.perform { $0.adoptWorktree(taskId: $0.tasks[0].id, path: w.base + "/copy", branch: "b", base: "main") }
         app.editorsFollow(app.state.tasks[0].id)
         area.sync()

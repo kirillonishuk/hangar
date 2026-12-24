@@ -450,8 +450,7 @@ final class PageWebView: WKWebView {
     /// Only a click on it and Hangar itself (`giveKeyboard`) may.
     var mayTakeKeyboard: Bool {
         if given { return true }
-        guard let event = NSApp?.currentEvent, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type), event.window === window else { return false }
-        return bounds.contains(convert(event.locationInWindow, from: nil))
+        return (window as? HangarWindow)?.click.map { bounds.contains(convert($0, from: nil)) } ?? false
     }
 
     override var acceptsFirstResponder: Bool { mayTakeKeyboard && super.acceptsFirstResponder }  // the Tab loop goes past it
@@ -483,6 +482,15 @@ final class PageWebView: WKWebView {
 /// The main window: a web view that asks for the keyboard is refused before the view that has it gives it up. That is a page,
 /// or Monaco under one: it focuses itself when the file's source is loaded, and would take the text typed meanwhile.
 final class HangarWindow: NSWindow {
+    /// Where the mouse button goes down, while that event is handled.
+    private(set) var click: NSPoint?
+
+    override func sendEvent(_ event: NSEvent) {
+        if [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type) { click = event.locationInWindow }
+        defer { click = nil }
+        super.sendEvent(event)
+    }
+
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         if let page = responder as? PageWebView, page !== firstResponder, !page.mayTakeKeyboard { return false }
         if let view = responder as? WKWebView, view !== firstResponder, (view.superview as? EditorPane)?.pageShown == true { return false }

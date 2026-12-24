@@ -487,10 +487,7 @@ private final class TinyServer: @unchecked Sendable {
             NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
                                context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
         }
-        _ = NSApplication.shared
-        NSApp.postEvent(click(.leftMouseDown), atStart: true)
-        let down = try #require(NSApp.nextEvent(matching: .leftMouseDown, until: .distantPast, inMode: .default, dequeue: true))
-        window.sendEvent(down)  // the application's current event, as in its own loop
+        window.sendEvent(click(.leftMouseDown))
         #expect(view.pageHasKeyboard && app.quietPages.isEmpty)
         window.sendEvent(click(.leftMouseUp))
     }

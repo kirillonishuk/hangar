@@ -313,9 +313,12 @@ private final class TinyServer: @unchecked Sendable {
         let enter = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
                                                   windowNumber: p.window.windowNumber, context: nil, characters: "\r", charactersIgnoringModifiers: "\r",
                                                   isARepeat: false, keyCode: 36))
+        // The parallel suites hold the main actor for seconds: WebKit's question about the link may come after the usual 2 s.
+        let page = try #require(p.view.debugWebView as? PageWebView)
+        page.clickLasts = 3600
         p.view.debugWebView.keyDown(with: enter)
         _ = await js(p.view, "document.getElementById('a').click()")
-        #expect(await waitUntil { !p.external.urls.isEmpty })
+        #expect(await waitUntil { !p.external.urls.isEmpty }, "\(p.view.debugState)")
         _ = await js(p.view, "document.getElementById('a').click()")
         try await Task.sleep(for: .milliseconds(200))
         #expect(p.external.urls == [URL(string: "https://example.com/a")!])

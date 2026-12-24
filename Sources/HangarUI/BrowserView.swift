@@ -447,6 +447,8 @@ enum PageScope: Equatable {
 final class PageWebView: WKWebView {
     var onFocus: (() -> Void)?
     private var clicked: TimeInterval?
+    /// How long a click counts, in seconds; tests on a stalled main actor raise it.
+    var clickLasts: TimeInterval = 2
     fileprivate var given = false
 
     /// WebKit makes the view first responder when a script calls `focus()`: the page would take the keyboard from a terminal.
@@ -475,10 +477,10 @@ final class PageWebView: WKWebView {
         return took
     }
 
-    /// A click of the last two seconds, spent: one click opens at most one thing outside the page.
+    /// A click of the last `clickLasts` seconds, spent: one click opens at most one thing outside the page.
     func takeClick() -> Bool {
         defer { clicked = nil }
-        return clicked.map { ProcessInfo.processInfo.systemUptime - $0 < 2 } ?? false
+        return clicked.map { ProcessInfo.processInfo.systemUptime - $0 < clickLasts } ?? false
     }
 }
 

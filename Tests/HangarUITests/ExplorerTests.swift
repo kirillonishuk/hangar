@@ -776,13 +776,13 @@ extension ExplorerFlowTests {
                 if name == "c.ts" {
                     w.app.openDiff(path: "a.ts")
                     try #require(await waitUntil { w.app.activeDiff != nil && inside(area) })
-                    try await Task.sleep(for: .milliseconds(300))  // SwiftUI learns a moment later that the list lost the keyboard
+                    try await Task.sleep(for: .seconds(1))  // SwiftUI learns later that the list lost the keyboard; no click is that fast
                 }
                 w.app.openTreeFile(name, double: false)  // what a click runs: SwiftUI takes no mouse events in a test process
                 #expect(w.app.activeDiff == nil)
                 try #require(await waitUntil { area.shownEditor?.session.files[w.root + "/" + name]?.refused == false })
                 try await Task.sleep(for: .milliseconds(300))  // Monaco's own focus call comes after the text
-                #expect(inside(list), "\(name): \(String(describing: window.firstResponder))")
+                #expect(await waitUntil(polls: 250) { inside(list) }, "\(name): \(String(describing: window.firstResponder))")
                 w.app.beginRename()
                 #expect(await waitUntil(polls: 500) { (window.firstResponder as? NSTextView)?.string == name },
                         "\(name): \(String(describing: window.firstResponder)) \(String(describing: w.model.explorer.edit))")
@@ -877,10 +877,11 @@ extension ExplorerFlowTests {
             defer { w.close() }
             let p = Panes(w)
             defer { p.window.close() }
-            /// Monaco and the list take the keyboard a moment later.
+            /// Monaco and the list take the keyboard a moment later: `view` has it, and still has it after a while.
             func settled(_ view: NSView) async throws -> Bool {
                 await w.done()
-                try await Task.sleep(for: .milliseconds(300))
+                _ = await waitUntil(polls: 250) { p.inside(view) }
+                try await Task.sleep(for: .seconds(1))
                 return p.inside(view)
             }
             func open(_ path: String) async throws {
@@ -916,7 +917,7 @@ extension ExplorerFlowTests {
             // From the row's menu with the keyboard in a pane: the tree has it afterwards.
             func toPane() async throws {
                 p.area.focusActiveLeaf()
-                try #require(try await settled(p.area))  // SwiftUI learns a moment later that the list lost the keyboard
+                try #require(try await settled(p.area))
             }
             try await toPane()
             w.app.requestDelete(["to/c.ts"])

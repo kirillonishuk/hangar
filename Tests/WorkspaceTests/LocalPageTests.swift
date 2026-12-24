@@ -90,6 +90,27 @@ import Testing
         #expect(other?.tab != first.tab)
     }
 
+    /// A program's open (HD-176): only the tab it runs in gives way, and the source the user types in stays the source.
+    @Test func programsOpenLeavesTheUserWhereTheyAre() throws {
+        var (s, t) = state()
+        let caller = s.tasks[0].tabs[0].id, active = s.tasks[0].activeTabId, url = URL(string: "http://localhost:5173/")!
+        let left = s.openPageTab(taskId: t, url: url, after: caller, focus: .leave)!
+        #expect(s.tasks[0].activeTabId == active && s.tasks[0].tabs[1].id == left.tab)
+        s.openPageTab(taskId: t, url: url, focus: .leave)
+        #expect(s.tasks[0].activeTabId == active && s.tasks[0].tabs.count == 4)
+        s.openPageTab(taskId: t, url: url, focus: .show)
+        #expect(s.tasks[0].activeTabId == left.tab)
+        let code = s.openFileTab(taskId: t, path: "/w/a.html", line: 3, column: nil, preview: false)!
+        func asCode() -> Bool? { s.tasks[0].tabs.first { $0.id == code.tab }?.root.leaf(id: code.leaf)?.asCode }
+        for focus in [OpenFocus.leave, .show] {
+            s.openFileTab(taskId: t, path: "/w/a.html", line: nil, column: nil, preview: false, page: true, focus: focus)
+            #expect(asCode() == true)
+        }
+        s.tasks[0].activeTabId = caller
+        s.openFileTab(taskId: t, path: "/w/a.html", line: nil, column: nil, preview: false, page: true, focus: .leave)
+        #expect(asCode() == false && s.tasks[0].activeTabId == caller)
+    }
+
     @Test func pageTabIsRestored() throws {
         var (s, t) = state()
         let url = URL(string: "http://localhost:5173/a?b")!

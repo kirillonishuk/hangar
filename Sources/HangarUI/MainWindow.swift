@@ -284,7 +284,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         column = TaskColumnController(app: app)
         TerminalSurfaceView.clipboardPromptText = L10n.clipboardPromptText
 
-        let window = NSWindow(
+        let window = HangarWindow(
             contentRect: NSRect(origin: .zero, size: Theme.windowSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)

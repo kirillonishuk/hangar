@@ -643,6 +643,7 @@ final class PaneFrameView: NSView {
             pane.open(path: path, line: line, column: column)
             pane.focusEditor()
         }
+        app.editorPane = { [weak self] id in self?.leafViews[id]?.editor }
         app.editorUnsaved = { [weak self] id in self?.leafViews[id]?.editor?.unsaved ?? [] }
         app.onEditorAppearance = { [weak self] look in
             self?.editorHost?.setAppearance(look)
@@ -831,6 +832,11 @@ final class PaneFrameView: NSView {
         for tab in liveTabs where tabViews[tab.id] != nil && tab.id != active?.id {
             if structure[tab.id] != signature(tab.root) { layoutTab(tab) }  // e.g. a hidden leaf exited with 0
         }
+        // A program's page comes up (HD-176): the keys leave the hidden terminal first, or AppKit would pass them to any view next
+        // in line. Typing elsewhere (sidebar, a search field, the TERMINAL panel) goes on.
+        let quiet = active.map { app.quietPages.contains($0.focusedLeafId) } ?? false
+        let typedHere = (window?.firstResponder as? NSView)?.isDescendant(of: content) == true
+        if quiet, active?.id != shownTab, typedHere { window?.makeFirstResponder(nil) }
         for (id, view) in tabViews { view.isHidden = diffShown || id != active?.id }
         // The active tab's editor panes on screen each get their own Monaco page; a moved model follows (`rehome`).
         let shownPanes = diffShown ? [] : (active?.root.leaves ?? []).compactMap { leafViews[$0.id]?.editor }
@@ -872,8 +878,8 @@ final class PaneFrameView: NSView {
             shownDiff = diffShown
             if diffShown {
                 window?.makeFirstResponder(diffHost)  // typed keys must not reach the hidden terminal
-            } else if let tab = active, let leaf = leafViews[tab.focusedLeafId] {
-                window?.makeFirstResponder(leaf.keyView)
+            } else if let tab = active, let leaf = leafViews[tab.focusedLeafId], !quiet || typedHere {
+                window?.giveKeyboard(to: leaf.keyView)
             }
         }
         applyPaneFrames()  // panes made by this sync
@@ -900,14 +906,15 @@ final class PaneFrameView: NSView {
 
     /// Keyboard focus into the surface of `leafId` (tab leaf or the TERMINAL panel's shell).
     func focus(leafId: UUID) {
-        if let leaf = leafViews[leafId] { window?.makeFirstResponder(leaf.keyView) }
+        app.quietPages.remove(leafId)
+        if let leaf = leafViews[leafId] { window?.giveKeyboard(to: leaf.keyView) }
         else if app.selectedTask?.drawer.leaf?.id == leafId { window?.makeFirstResponder(drawer.currentSurface) }
     }
 
     /// Back to the focused terminal (after inline rename left nothing focused).
     func focusActiveLeaf() {
         if app.activeDiff != nil, let diffHost { window?.makeFirstResponder(diffHost); return }
-        if let tab = activeTab, let leaf = leafViews[tab.focusedLeafId] { window?.makeFirstResponder(leaf.keyView) }
+        if let tab = activeTab, let leaf = leafViews[tab.focusedLeafId] { window?.giveKeyboard(to: leaf.keyView) }
     }
 
     private func show(_ tab: Tab) {
@@ -1112,7 +1119,8 @@ final class PaneFrameView: NSView {
             if let view = leafViews[leaf.id], view.window != nil { frames[leaf.id] = view.convert(view.bounds, to: nil) }
         }
         guard let next = splitNeighbour(of: current.leafId, in: frames, toward: direction), let view = leafViews[next] else { return false }
-        window?.makeFirstResponder(view.keyView ?? view)
+        app.quietPages.remove(next)
+        window?.giveKeyboard(to: view.keyView ?? view)
         return true
     }
 
@@ -1132,7 +1140,7 @@ final class PaneFrameView: NSView {
     /// Focuses the n-th leaf of the active tab like a click would (first responder).
     func debugFocus(_ n: Int) {
         guard let tab = activeTab, tab.root.leaves.indices.contains(n) else { return }
-        window?.makeFirstResponder(leafViews[tab.root.leaves[n].id]?.keyView)
+        window?.giveKeyboard(to: leafViews[tab.root.leaves[n].id]?.keyView)
     }
 
     /// Debug summary of every surface and whether it renders.

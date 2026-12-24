@@ -16,10 +16,10 @@ extension AppState {
         return .file(root: root, path: relative)
     }
 
-    /// Opens `page` in `task`, in its own tab — reused and reloaded if open — right after `after`'s. Another chat's tab only
-    /// waits there: the selected chat and its keyboard stay. False: not a page this chat may show.
+    /// Opens `page` in `task`, in its own tab — reused and reloaded if open — right after `after`'s; `focus`: who asked.
+    /// False: not a page this chat may show.
     @discardableResult
-    func openPage(_ page: LocalPage, in task: HangarTask, after: UUID? = nil, preview: Bool = false) -> Bool {
+    func openPage(_ page: LocalPage, in task: HangarTask, after: UUID? = nil, preview: Bool = false, focus: OpenFocus = .take) -> Bool {
         let target: PageTarget
         var opened: (tab: UUID, leaf: UUID)?
         switch page {
@@ -30,13 +30,17 @@ extension AppState {
             guard let file = pageTarget(file: path, in: task) else { return false }
             target = file
         }
-        if task.id == selectedTask?.id { deactivateDiff() }
+        if focus == .take, task.id == selectedTask?.id { deactivateDiff() }
         perform { s in
             switch target {
-            case .server(let url): opened = s.openPageTab(taskId: task.id, url: url, after: after)
+            case .server(let url): opened = s.openPageTab(taskId: task.id, url: url, after: after, focus: focus)
             case .file(let root, let path):
-                opened = s.openFileTab(taskId: task.id, path: root + "/" + path, line: nil, column: nil, preview: preview, page: true, after: after)
+                opened = s.openFileTab(taskId: task.id, path: root + "/" + path, line: nil, column: nil, preview: preview, page: true, after: after,
+                                       focus: focus)
             }
+            guard focus != .take, let opened, let now = s.tasks.first(where: { $0.id == task.id }), s.selectedTaskId == task.id,
+                  now.activeTabId == opened.tab, pages[opened.leaf]?.view?.pageHasKeyboard != true else { return }
+            quietPages.insert(opened.leaf)  // on screen by a program's wish: it gets no keys, also once it loads
         }
         guard let opened else { return false }
         pages[opened.leaf]?.view?.open(target)  // a pane made just now loads by itself
@@ -46,8 +50,10 @@ extension AppState {
     /// `open` in a tab (HD-176). Trust boundary: any program of this user can ask, so the page is checked anew against the chat.
     func openPage(fromControl text: String, caller: UUID) -> ControlError? {
         guard let task = localChat(ofLeaf: caller) else { return ControlError(code: .notFound, message: "no local chat for the calling pane") }
-        guard let page = LocalPage(text, cwd: nil), openShimPage([text], cwd: "/") == page,
-              openPage(page, in: task, after: location(ofLeaf: caller)?.tab) else {
+        // Only the tab the user is in may give way to its page; elsewhere the user works on something else, a diff included.
+        let tab = location(ofLeaf: caller)?.tab
+        let focus: OpenFocus = tab != nil && task.id == selectedTask?.id && task.activeTabId == tab && activeDiff == nil ? .show : .leave
+        guard let page = LocalPage(text, cwd: nil), openShimPage([text], cwd: "/") == page, openPage(page, in: task, after: tab, focus: focus) else {
             return ControlError(code: .badParams, message: "not a page of this chat")
         }
         return nil

@@ -224,6 +224,8 @@ enum EmptyProjectRow: Hashable {
     var editorRendered: Set<UUID> = []
     /// Panes showing a local page (HD-176), by leaf: their header is the page's.
     var pages: [UUID: PageStatus] = [:]
+    /// Pages a program put on screen (HD-176): no keys reach them until the user clicks one, goes to its pane or comes back to its tab.
+    @ObservationIgnored var quietPages: Set<UUID> = []
     /// `now` for limits and limit-red dots: advanced on app activation, popover open, ↻ and new data — no ticking clock.
     var usageClock = Date()
     var limitsPopoverShown = false
@@ -352,6 +354,8 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored public var integrationCLI: String?
     /// The `hangar` every claude tab's own hooks call (`--settings`, HD-119), whatever the integration; nil — no such hooks.
     @ObservationIgnored public var tabHookCLI: String?
+    /// The live pane of an editor leaf; nil — its tab was never shown.
+    @ObservationIgnored var editorPane: ((UUID) -> EditorPane?)?
     /// The `open` on the PATH of this Mac's tabs (HD-176); nil — the system's.
     @ObservationIgnored public var openShim: OpenShim?
     /// Claude's `.claude.json` (MCP); nil = from `CLAUDE_CONFIG_DIR` or home. DEBUG runs pin it (main.swift).

@@ -66,7 +66,10 @@ enum PageTarget: Equatable {
         webView.uiDelegate = self
         webView.autoresizingMask = [.width, .height]
         webView.underPageBackgroundColor = Theme.bg0
-        webView.onFocus = { [weak self] in self?.focused() }
+        webView.onFocus = { [weak self] in
+            self?.app.quietPages.remove(leafId)  // a click
+            self?.focused()
+        }
         status.view = self
         setTarget(target)
         observers = [
@@ -108,8 +111,10 @@ enum PageTarget: Equatable {
 
     // MARK: For the pane
 
-    /// What takes the keyboard: the page, or this view while a notice covers it (⌘R works in both).
-    var keyView: NSView { notice == nil && attached ? webView : self }
+    /// What takes the keyboard: the page, or this view while a notice covers it or a program brought it up (⌘R works in both).
+    var keyView: NSView { notice == nil && attached && !quiet ? webView : self }
+    private var quiet: Bool { app.quietPages.contains(leafId) }
+    var pageHasKeyboard: Bool { (window?.firstResponder as? NSView)?.isDescendant(of: webView) == true }
     override var acceptsFirstResponder: Bool { true }
 
     override func becomeFirstResponder() -> Bool {
@@ -117,7 +122,13 @@ enum PageTarget: Equatable {
         return true
     }
 
-    override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(self) }
+    override func mouseDown(with event: NSEvent) {
+        app.quietPages.remove(leafId)
+        window?.makeFirstResponder(self)
+    }
+
+    /// Meant for the terminal the page replaced: dropped, Tab too — it would go on into the page.
+    override func keyDown(with event: NSEvent) { if !quiet { super.keyDown(with: event) } }
 
     /// Opened again: this page, fresh.
     func open(_ target: PageTarget) {
@@ -128,6 +139,7 @@ enum PageTarget: Equatable {
     func setVisible(_ visible: Bool) {
         guard shown != visible else { return }
         shown = visible
+        if !visible { app.quietPages.remove(leafId) }  // the next time it is the user who comes to it
         apply()
     }
 
@@ -177,6 +189,7 @@ enum PageTarget: Equatable {
         webView.uiDelegate = nil
         webView.setAllMediaPlaybackSuspended(true)
         webView.removeFromSuperview()
+        app.quietPages.remove(leafId)
         if app.pages[leafId] === status { app.pages[leafId] = nil }
     }
 
@@ -290,7 +303,7 @@ enum PageTarget: Equatable {
             addSubview(view)
             notice = view
         }
-        if focused { window?.makeFirstResponder(keyView) }
+        if focused { window?.giveKeyboard(to: keyView) }
         update()
     }
 
@@ -415,6 +428,17 @@ enum PageTarget: Equatable {
 final class PageWebView: WKWebView {
     var onFocus: (() -> Void)?
     private var clicked: TimeInterval?
+    fileprivate var given = false
+
+    /// WebKit makes the view first responder when a script calls `focus()`: the page would take the keyboard from a terminal.
+    /// Only a click on it and Hangar itself (`giveKeyboard`) may.
+    var mayTakeKeyboard: Bool {
+        if given { return true }
+        guard let event = NSApp?.currentEvent, [.leftMouseDown, .rightMouseDown, .otherMouseDown].contains(event.type), event.window === window else { return false }
+        return bounds.contains(convert(event.locationInWindow, from: nil))
+    }
+
+    override var acceptsFirstResponder: Bool { mayTakeKeyboard && super.acceptsFirstResponder }  // the Tab loop goes past it
 
     override func mouseUp(with event: NSEvent) {
         clicked = ProcessInfo.processInfo.systemUptime
@@ -427,6 +451,7 @@ final class PageWebView: WKWebView {
     }
 
     override func becomeFirstResponder() -> Bool {
+        guard mayTakeKeyboard else { return false }
         let took = super.becomeFirstResponder()
         if took { onFocus?() }
         return took
@@ -436,6 +461,26 @@ final class PageWebView: WKWebView {
     func takeClick() -> Bool {
         defer { clicked = nil }
         return clicked.map { ProcessInfo.processInfo.systemUptime - $0 < 2 } ?? false
+    }
+}
+
+/// The main window: a web view that asks for the keyboard is refused before the view that has it gives it up. That is a page,
+/// or Monaco under one: it focuses itself when the file's source is loaded, and would take the text typed meanwhile.
+final class HangarWindow: NSWindow {
+    override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+        if let page = responder as? PageWebView, page !== firstResponder, !page.mayTakeKeyboard { return false }
+        if let view = responder as? WKWebView, view !== firstResponder, (view.superview as? EditorPane)?.pageShown == true { return false }
+        return super.makeFirstResponder(responder)
+    }
+}
+
+extension NSWindow {
+    /// Hangar moves the keyboard to a pane's `keyView`, which may be a page.
+    func giveKeyboard(to view: NSView?) {
+        let page = view as? PageWebView
+        page?.given = true
+        makeFirstResponder(view)
+        page?.given = false
     }
 }
 

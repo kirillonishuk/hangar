@@ -311,6 +311,168 @@ private final class TinyServer: @unchecked Sendable {
         #expect(p.view.status.address == "page.html")
     }
 
+    // MARK: The keyboard
+
+    /// A chat of three panes that hold the keyboard and run nothing, on screen.
+    private func makeArea(_ w: PageWorld) -> (app: AppState, area: TerminalArea, window: NSWindow) {
+        let app = makeApp(w.root, w.base + "/state")
+        app.perform { s in
+            for tab in s.tasks[0].tabs { s.closeTab(taskId: s.tasks[0].id, tabId: tab.id) }
+            for _ in 0..<3 { s.addTab(taskId: s.tasks[0].id, kind: .choose) }
+        }
+        let window = HangarWindow(contentRect: NSRect(x: -3000, y: 0, width: 900, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let area = TerminalArea(app: app)
+        area.frame = window.contentView!.bounds
+        window.contentView!.addSubview(area)
+        window.orderBack(nil)
+        app.activate(tabId: app.state.tasks[0].tabs[0].id)
+        area.sync()
+        return (app, area, window)
+    }
+
+    private func open(_ app: AppState, _ page: String, _ leaf: UUID) async -> Bool {
+        if case .success = await app.respond(1, .pagesOpen(page: page, caller: leaf)).body { true } else { false }
+    }
+
+    /// Text, Tab and ↩, as typed for the terminal that was there.
+    private func type(_ window: NSWindow) {
+        for (code, c) in [(UInt16(7), "x"), (48, "\t"), (7, "x"), (36, "\r"), (49, " ")] {
+            for kind in [NSEvent.EventType.keyDown, .keyUp] {
+                window.sendEvent(NSEvent.keyEvent(with: kind, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: window.windowNumber, context: nil, characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code)!)
+            }
+        }
+    }
+
+    private static let greedy = """
+    <input id=i autofocus><a id=a href='https://example.com/'>a</a><script>window.keys=0;addEventListener('keydown',()=>keys++,true);
+    const grab=()=>{window.focus();document.getElementById('i').focus()};grab();setInterval(grab,50);window.up=1</script>
+    """
+
+    @Test func programsPageGetsNoKeys() async throws {
+        let w = try PageWorld()
+        defer { w.remove() }
+        try w.write(Self.greedy, "root/page.html")
+        let (app, area, window) = makeArea(w), tabs = app.state.tasks[0].tabs
+        defer { app.pages.values.forEach { $0.view?.tearDown() }; window.close() }
+        let caller = tabs[0].root.leaves[0].id
+        #expect((window.firstResponder as? LeafView)?.leafId == caller)
+        #expect(await open(app, w.root + "/page.html", caller))
+        area.sync()
+        let page = try #require(app.state.tasks[0].tabs.first { $0.id == app.state.tasks[0].activeTabId })
+        #expect(page.root.leaves[0].openFile == w.root + "/page.html")  // the caller's tab was on screen: its page is now
+        let view = try #require(app.pages[page.root.leaves[0].id]?.view)
+        view.openExternal = { Issue.record("opened \($0)") }
+        #expect(window.firstResponder === view)
+        type(window)  // still loading
+        #expect(await until(view, "window.up", "1"))
+        try await Task.sleep(for: .milliseconds(300))
+        type(window)
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(!view.pageHasKeyboard)
+        let pane = try #require(app.editorPane?(page.root.leaves[0].id))
+        #expect(await waitUntil { !pane.session.files.isEmpty })
+        #expect(window.firstResponder === view && pane.unsaved.isEmpty)  // nor the source under it
+        #expect(await js(view, "keys + document.getElementById('i').value") == "0")
+        // Nor from the views around it.
+        window.makeFirstResponder(nil)
+        type(window)
+        window.makeFirstResponder(view)
+        window.makeFirstResponder(view.debugWebView)
+        #expect(window.firstResponder === view && app.quietPages == [page.root.leaves[0].id])
+        #expect(await js(view, "keys + document.getElementById('i').value") == "0")
+        // None of it counted as the user's own key either.
+        _ = await js(view, "document.getElementById('a').click()")
+        #expect(await open(app, w.root + "/page.html", caller))  // again, from a tab in the background now
+        #expect(await until(view, "window.up", "1"))
+        #expect(!view.pageHasKeyboard)
+        // The user leaves and comes back: now it is their choice.
+        app.activate(tabId: tabs[1].id)
+        area.sync()
+        app.activate(tabId: page.id)
+        area.sync()
+        #expect(view.pageHasKeyboard)
+    }
+
+    @Test func clickGivesTheProgramsPageTheKeyboard() async throws {
+        let w = try PageWorld()
+        defer { w.remove() }
+        let (app, area, window) = makeArea(w)
+        defer { app.pages.values.forEach { $0.view?.tearDown() }; window.close() }
+        #expect(await open(app, w.root + "/other.html", app.state.tasks[0].tabs[0].root.leaves[0].id))
+        area.sync()
+        let view = try #require(app.pages.values.first?.view)
+        #expect(await waitUntil { view.debugWebView.url != nil && !view.debugWebView.isLoading })
+        #expect(!view.pageHasKeyboard)
+        let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
+        func click(_ kind: NSEvent.EventType) -> NSEvent {
+            NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                               context: nil, eventNumber: 1, clickCount: 1, pressure: 1)!
+        }
+        _ = NSApplication.shared
+        NSApp.postEvent(click(.leftMouseDown), atStart: true)
+        let down = try #require(NSApp.nextEvent(matching: .leftMouseDown, until: .distantPast, inMode: .default, dequeue: true))
+        window.sendEvent(down)  // the application's current event, as in its own loop
+        #expect(view.pageHasKeyboard && app.quietPages.isEmpty)
+        window.sendEvent(click(.leftMouseUp))
+    }
+
+    /// WebKit takes the keyboard for a script's `focus()`: not from a terminal beside the page, whoever opened it.
+    @Test func scriptTakesNoKeyboardFromTheNextPane() async throws {
+        let w = try PageWorld()
+        defer { w.remove() }
+        try w.write(Self.greedy, "root/page.html")
+        let (app, area, window) = makeArea(w), tab = app.state.tasks[0].tabs[0], leaf = tab.root.leaves[0].id
+        defer { app.pages.values.forEach { $0.view?.tearDown() }; window.close() }
+        app.openTerminalLink("page.html", leafId: leaf)
+        area.sync()
+        let page = try #require(app.pages.keys.first), view = try #require(app.pages[page]?.view)
+        #expect(view.pageHasKeyboard)  // the user's own open
+        app.perform { s in
+            let from = s.tasks[0].tabs.first { $0.root.leaf(id: page) != nil }!.id
+            _ = s.mergeTab(taskId: s.tasks[0].id, source: from, into: tab.id, at: leaf, edge: .right)
+        }
+        area.sync()
+        area.focus(leafId: leaf)
+        let typing = window.firstResponder
+        #expect((typing as? LeafView)?.leafId == leaf)
+        #expect(await until(view, "window.up", "1"))
+        _ = await js(view, "(window.focus(), document.getElementById('i').blur(), document.getElementById('i').focus())")
+        try await Task.sleep(for: .milliseconds(400))
+        #expect(window.firstResponder === typing)
+    }
+
+    /// The user types in tab B; the agent of tab A opens a page.
+    @Test func openFromABackgroundTabChangesNothingOnScreen() async throws {
+        let w = try PageWorld()
+        defer { w.remove() }
+        let (app, area, window) = makeArea(w), tabs = app.state.tasks[0].tabs
+        defer { app.pages.values.forEach { $0.view?.tearDown() }; window.close() }
+        app.activate(tabId: tabs[1].id)
+        area.sync()
+        let typing = window.firstResponder
+        #expect((typing as? LeafView)?.leafId == tabs[1].root.leaves[0].id)
+        for page in [w.root + "/other.html", w.root + "/other.html", "http://127.0.0.1:9/"] {
+            #expect(await open(app, page, tabs[0].root.leaves[0].id))
+            area.sync()
+            #expect(window.firstResponder === typing && app.state.tasks[0].activeTabId == tabs[1].id)
+        }
+        #expect(app.state.tasks[0].tabs.count == 5)
+        app.openDiff(path: "ok.js")
+        area.sync()
+        let diff = app.activeDiff
+        #expect(diff != nil)
+        #expect(await open(app, w.root + "/sub/in.html", tabs[1].root.leaves[0].id))
+        #expect(app.activeDiff == diff && app.state.tasks[0].activeTabId == tabs[1].id)
+        // Opened by the user, the page has the keyboard at once.
+        app.openTerminalLink("sub/in.html", leafId: tabs[1].root.leaves[0].id)
+        area.sync()
+        #expect(app.activeDiff == nil && app.quietPages.isEmpty)
+        #expect(app.state.tasks[0].tabs.first { $0.id == app.state.tasks[0].activeTabId }?.root.leaves[0].openFile == w.root + "/sub/in.html")
+        #expect(app.pages.values.contains { $0.view?.pageHasKeyboard == true })
+    }
+
     // MARK: Who may open what
 
     @Test func openFromATabStaysInItsChat() async throws {
@@ -324,7 +486,7 @@ private final class TinyServer: @unchecked Sendable {
         #expect(await open(w.root + "/other.html", caller))
         #expect(app.selectedTask?.id == app.state.tasks[0].id && app.state.tasks[0].tabs.count == 2)  // the user's chat is as it was
         #expect(app.state.tasks[1].tabs.count == 3 && app.state.tasks[1].tabs[1].root.leaves[0].openFile == w.root + "/other.html")
-        #expect(app.state.tasks[1].activeTabId == app.state.tasks[1].tabs[1].id)
+        #expect(app.state.tasks[1].activeTabId == other.activeTabId)  // nor is that chat's own tab switched
         #expect(await open(w.root + "/other.html", caller) && app.state.tasks[1].tabs.count == 3)  // reused
         #expect(await open("http://localhost:5173/", caller) && app.state.tasks[1].tabs.count == 4)
         for bad in [w.base + "/away.html", w.root + "/data.json", w.root + "/none.html", "other.html", "https://example.com/", "http://localhost.evil.com/", "hangar://x", "/bin/ls", "-a"] {

@@ -38,7 +38,7 @@ import Workspace
     /// An HTML file's page over Monaco (HD-176); kept, suspended, while the tab is hidden or shows «Код».
     private(set) var browser: BrowserView?
     /// The page is what the pane shows, not the code under it.
-    private var pageShown: Bool { browser?.isHidden == false }
+    var pageShown: Bool { browser?.isHidden == false }
 
     /// `page`: where its model goes first (a free one when it opens beside another editor).
     init(leafId: UUID, app: AppState, host: EditorHost, page: Int = 0) {
@@ -153,7 +153,7 @@ import Workspace
 
     func focusEditor() {
         if pageShown {
-            window?.makeFirstResponder(keyView)
+            window?.giveKeyboard(to: keyView)
             return
         }
         if let page = rendered?.view {  // the preview covers Monaco: typing and ⌘S must not reach its hidden buffer
@@ -372,7 +372,7 @@ import Workspace
             browser = view
         }
         browser?.setVisible(visible)
-        if monacoFocused { window?.makeFirstResponder(keyView) }
+        if monacoFocused { window?.giveKeyboard(to: keyView) }
         return true
     }
 

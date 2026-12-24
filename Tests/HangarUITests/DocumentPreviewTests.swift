@@ -85,20 +85,28 @@ import Workspace
     @Test func contentDecision() throws {
         let dir = try tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let file = dir.appendingPathComponent("f").path
-        func check(_ data: Data) throws -> Bool {
-            try data.write(to: URL(fileURLWithPath: file))
-            return DocumentPreview.hasDocumentContent(file)
+        func check(_ ext: String, _ data: Data) throws -> DocumentPreview.Bytes? {
+            let file = dir.appendingPathComponent("f." + ext)
+            try data.write(to: file)
+            return DocumentPreview.bytes(file.path)
         }
-        let docx = try document(.officeOpenXML)
-        for data in [docx, try document(.openDocument), try document(.docFormat), try document(.rtf), try pdf(),
-                     zip(["[Content_Types].xml", "xl/workbook.xml"]), zip(["[Content_Types].xml", "ppt/presentation.xml"]), zip(["Index/Document.iwa"])] {
-            #expect(try check(data))
+        let docx = try document(.officeOpenXML), doc = try document(.docFormat), rtf = try document(.rtf), pdf = try pdf()
+        let xlsx = zip(["[Content_Types].xml", "xl/workbook.xml"])
+        for (ext, data) in [("docx", docx), ("odt", try document(.openDocument)), ("doc", doc), ("xls", doc), ("ppt", doc), ("rtf", rtf), ("pdf", pdf),
+                            ("xlsx", xlsx), ("pptx", zip(["[Content_Types].xml", "ppt/presentation.xml"])), ("pages", zip(["Index/Document.iwa"]))] {
+            #expect(try check(ext, data) == .document, "\(ext)")
+        }
+        // Another format's bytes, or a format's first line before an archive.
+        let macros = zip(["[Content_Types].xml", "xl/workbook.xml", "xl/vbaProject.bin"])
+        for (ext, data) in [("docx", pdf), ("docx", rtf), ("docx", doc), ("pages", pdf), ("pdf", doc), ("pdf", xlsx), ("rtf", pdf), ("doc", pdf), ("doc", rtf),
+                            ("xlsx", Data("%PDF-1.4\n".utf8) + macros), ("xlsx", Data("{\\rtf1}".utf8) + macros), ("xls", Data("%PDF-1.4\n".utf8) + macros),
+                            ("docx", Data("#!/bin/sh\n".utf8) + docx)] {
+            #expect(try check(ext, data) == nil, "\(ext) \(data.prefix(8) as NSData)")
         }
         let machO = Data([0xCF, 0xFA, 0xED, 0xFE]) + Data(count: 100)
         for data in [Data(), docx.prefix(docx.count / 2), zip(["a.txt"]), zip(["META-INF/MANIFEST.MF", "Main.class"]), machO,
                      Data("#!/bin/sh\n%PDF-1.4".utf8), Data("%!PS".utf8), Data("bplist00".utf8)] {
-            #expect(try !check(Data(data)))
+            for ext in ["docx", "doc", "pdf", "rtf"] { #expect(try check(ext, Data(data)) == nil) }
         }
     }
 
@@ -152,11 +160,16 @@ import Workspace
         let file = dir.appendingPathComponent("a.docx")
         let plain = ["[Content_Types].xml", "word/document.xml"]
         try zip(plain).write(to: file)
-        #expect(!DocumentPreview.hasMacros(file.path) && DocumentPreview.openTarget(file.path) != nil)
+        #expect(DocumentPreview.bytes(file.path) == .document && DocumentPreview.openTarget(file.path) != nil)
         for part in ["word/vbaProject.bin", "xl/VBAPROJECT.BIN", "xl/macrosheets/sheet1.xml", "XL/MacroSheets/s.xml", "xl\\macrosheets\\s.xml"] {
             try zip([part] + plain).write(to: file)
-            #expect(DocumentPreview.hasDocumentContent(file.path) && DocumentPreview.hasMacros(file.path), "\(part)")
+            #expect(DocumentPreview.bytes(file.path) == .macros, "\(part)")
             #expect(DocumentPreview.openTarget(file.path) == nil, "\(part)")
+        }
+        for start in ["%PDF-1.4\n", "{\\rtf1}"] {
+            let workbook = dir.appendingPathComponent("report.xlsx")
+            try (Data(start.utf8) + zip(["[Content_Types].xml", "xl/workbook.xml", "xl/vbaProject.bin"])).write(to: workbook)
+            #expect(DocumentPreview.openTarget(workbook.path) == nil)
         }
         // A list that can't be read whole can't vouch for what's in it.
         try (zip([plain[0], "word/vbaProject.bin"]) + Data([0])).write(to: file)

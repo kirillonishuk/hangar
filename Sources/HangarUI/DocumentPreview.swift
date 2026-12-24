@@ -11,7 +11,7 @@ enum DocumentPreview {
     static let maxPDFBytes = 200 << 20
 
     /// A document by the name's type: office, iWork, OpenDocument, PDF, RTF. Formats with macros count as executable to
-    /// macOS and stay out; other composite types (web archive, epub, PostScript) fall at `hasDocumentContent`.
+    /// macOS and stay out; other composite types (web archive, epub, PostScript) fall at `bytes`.
     static func isDocumentType(_ path: String) -> Bool {
         guard let type = UTType(filenameExtension: (path as NSString).pathExtension) else { return false }
         if type.conforms(to: .rtf) { return true }
@@ -19,30 +19,33 @@ enum DocumentPreview {
             && !type.conforms(to: .executable) && !type.conforms(to: .archive)
     }
 
-    /// The bytes are a whole document of a known format, whatever the name says: a script, a program or a plain archive
-    /// named `.docx` isn't, nor is a file cut short. Off the main thread.
-    static func hasDocumentContent(_ path: String) -> Bool {
-        guard let head = try? EditorIO.header(path) else { return false }
-        if [Data("%PDF-".utf8), Data("{\\rtf".utf8), Data([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])].contains(where: head.starts) { return true }
-        guard let zip = ZipDirectory(path: path) else { return false }
+    /// Files kept in the old binary format: only these may be OLE.
+    private static let legacyOffice = ["com.microsoft.word.doc", "com.microsoft.excel.xls", "com.microsoft.powerpoint.ppt"].compactMap { UTType($0) }
+
+    enum Bytes { case document, macros }
+
+    /// The bytes are a whole document of the format its name promises; nil: they aren't — a script, a program or a plain
+    /// archive named `.docx`, a PDF's first line before a workbook, a file cut short. `macros`: VBA or Excel 4 macro sheets,
+    /// also under a macro-free name (an old .doc / .xls / .ppt can't be told: its app guards them). Off the main thread.
+    static func bytes(_ path: String) -> Bytes? {
+        guard let head = try? EditorIO.header(path), let type = UTType(filenameExtension: (path as NSString).pathExtension) else { return nil }
+        if type.conforms(to: .pdf) { return head.starts(with: Data("%PDF-".utf8)) ? .document : nil }
+        if type.conforms(to: .rtf) { return head.starts(with: Data("{\\rtf".utf8)) ? .document : nil }
+        if legacyOffice.contains(where: type.conforms), head.starts(with: Data([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])) { return .document }
+        guard head.starts(with: Data("PK\u{3}\u{4}".utf8)), let zip = ZipDirectory(path: path) else { return nil }
         func has(_ folder: String) -> Bool { zip.entries.contains { $0.name.hasPrefix(folder) } }
-        return zip.contains("[content_types].xml") && (has("word/") || has("xl/") || has("ppt/"))
+        guard zip.contains("[content_types].xml") && (has("word/") || has("xl/") || has("ppt/"))
             || zip.contains("meta-inf/manifest.xml") && zip.contains("content.xml")
-            || zip.contains("index/document.iwa") || zip.contains("index.zip")
+            || zip.contains("index/document.iwa") || zip.contains("index.zip") else { return nil }
+        return zip.entries.contains { $0.name.hasSuffix("vbaproject.bin") || $0.name.contains("xl/macrosheets/") } ? .macros : .document
     }
 
-    /// An office file with macros, also under a macro-free name (`.xlsx`): VBA or Excel 4 macro sheets.
-    static func hasMacros(_ path: String) -> Bool {
-        ZipDirectory(path: path)?.entries.contains { $0.name.hasSuffix("vbaproject.bin") || $0.name.contains("xl/macrosheets/") } == true
-    }
-
-    /// What «Открыть в приложении» opens: the file behind any symlink, when both its name and its bytes are a document's,
-    /// no macros
-    /// (an old .doc / .xls / .ppt can't be told: its app guards them), and its type's default app. The app is found by the type, never by the file: a file can carry its own «open with»,
-    /// and one swapped after this check still reaches a document app. nil → only Finder. Off the main thread.
+    /// What «Открыть в приложении» opens: the file behind any symlink, when both its name and its bytes are a document's
+    /// without macros, and its type's default app. The app is found by the type, never by the file: a file can carry its own
+    /// «open with», and one swapped after this check still reaches a document app. nil → only Finder. Off the main thread.
     static func openTarget(_ path: String) -> (file: URL, app: URL)? {
         let real = realPath(path)
-        guard isDocumentType(real), hasDocumentContent(real), !hasMacros(real), let type = UTType(filenameExtension: (real as NSString).pathExtension),
+        guard isDocumentType(real), bytes(real) == .document, let type = UTType(filenameExtension: (real as NSString).pathExtension),
               let app = NSWorkspace.shared.urlForApplication(toOpen: type) else { return nil }
         return (URL(fileURLWithPath: real), app)
     }
@@ -69,7 +72,7 @@ enum DocumentPreview {
     static func load(_ path: String) async -> Loaded? {
         await Task.detached(priority: .userInitiated) {
             let real = realPath(path)
-            guard isDocumentType(real), hasDocumentContent(real) else { return nil }
+            guard isDocumentType(real), bytes(real) != nil else { return nil }
             return Loaded(content: content(real), openable: openTarget(path) != nil)
         }.value
     }

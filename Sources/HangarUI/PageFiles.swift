@@ -84,14 +84,17 @@ func pageContentType(_ mime: String, head: Data) -> String {
 /// Serves one pane's files, read off the main thread in parts; only to a page of the pane that is itself such a file.
 @MainActor final class PageFiles: NSObject, WKURLSchemeHandler {
     let token = UUID().uuidString.lowercased()
-    /// The chat's folder; nil for a pane opened on a server.
+    /// The chat's folder, or the file's own (`PageScope`); nil for a pane opened on a server.
     var root: String?
+    /// The one file served when `root` is too broad to be the page's.
+    var only: String?
     private var live: Set<ObjectIdentifier> = []
     private static let chunk = 1 << 20
 
     func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
         let request = task.request
-        guard let url = request.url, let root, let path = pageFilePath(url, token: token), request.mainDocumentURL?.scheme == pageScheme else {
+        guard let url = request.url, let root, let path = pageFilePath(url, token: token), request.mainDocumentURL?.scheme == pageScheme,
+              only == nil || path == only else {
             return task.didFailWithError(URLError(.fileDoesNotExist))
         }
         let id = ObjectIdentifier(task), range = request.value(forHTTPHeaderField: "Range")
@@ -148,7 +151,8 @@ enum PageNavigation: Equatable {
 }
 
 /// `from`: the page shown now (nil — nothing yet); `own`: Hangar's own load, Back or Reload; `newWindow`: `target=_blank`, `window.open`.
-func pageNavigation(to url: URL, from: URL?, mainFrame: Bool, newWindow: Bool = false, own: Bool = false, token: String, root: String?) -> PageNavigation {
+func pageNavigation(to url: URL, from: URL?, mainFrame: Bool, newWindow: Bool = false, own: Bool = false, token: String, root: String?,
+                    only: String? = nil) -> PageNavigation {
     let scheme = url.scheme?.lowercased() ?? ""
     guard mainFrame || newWindow else {
         // Frames may show the web, as in any browser; never file://, `hangar://` or another app's scheme.
@@ -163,7 +167,7 @@ func pageNavigation(to url: URL, from: URL?, mainFrame: Bool, newWindow: Bool = 
     case pageScheme, "file":
         guard own || fromFile, let root else { return .block }  // a server's page never reaches the files
         let path = scheme == "file" ? pagePath(url.path, in: root) : pageFilePath(url, token: token)
-        guard let path else { return .block }
+        guard let path, only == nil || path == only else { return .block }
         guard LocalPage.isHTML(path) else { return .file(path) }
         if scheme == pageScheme { return newWindow ? .load(url) : .allow }
         return pageURL(token: token, path: path).map { .load($0) } ?? .block

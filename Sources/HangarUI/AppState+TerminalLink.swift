@@ -48,7 +48,15 @@ extension AppState {
             if !isDir, line == nil, let task, openPage(.file(root + "/" + relative), in: task, after: location(ofLeaf: leafId)?.tab, preview: true) { return }
             if !isDir { openInEditor(path: root + "/" + relative, line: line, column: column, preview: true) }
         case .system(let url): NSWorkspace.shared.open(url)
-        case .reveal(let url): NSWorkspace.shared.activateFileViewerSelecting([url])
+        case .reveal(let url, let line, let column):
+            // An HTML file elsewhere on this Mac: agents write pages to temporary folders (HD-176).
+            if let chat = localChat(ofLeaf: leafId), chat.id == task?.id, let page = outsidePage(url.path), !url.hasDirectoryPath {
+                if line == nil { openPage(.file(url.path), in: chat, after: location(ofLeaf: leafId)?.tab, preview: true) } else {
+                    openInEditor(path: page.folder + "/" + page.name, line: line, column: column, preview: true)
+                }
+                return
+            }
+            NSWorkspace.shared.activateFileViewerSelecting([url])
         // A server's file may well exist there: «not found» would be a guess.
         case .missing(let name): if local { toast?(L10n.terminalLinkMissing(shortLinkName(name))) }
         case .none: break
@@ -66,7 +74,7 @@ func shortLinkName(_ name: String) -> String {
 @MainActor func openTerminalLinkInSystem(_ text: String) {
     switch terminalLinkTarget(text, folders: [], root: nil) {
     case .system(let url): NSWorkspace.shared.open(url)
-    case .reveal(let url): NSWorkspace.shared.activateFileViewerSelecting([url])
+    case .reveal(let url, _, _): NSWorkspace.shared.activateFileViewerSelecting([url])
     case .tree, .missing, .none: break
     }
 }

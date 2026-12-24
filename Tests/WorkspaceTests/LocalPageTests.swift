@@ -66,6 +66,34 @@ import Testing
         #expect(pagePath(root + "/../out.html", in: root) == nil)
     }
 
+    @Test func outsidePagesHaveTheirOwnFolder() throws {
+        let made = FileManager.default.temporaryDirectory.appendingPathComponent("out \(UUID().uuidString)").path
+        try FileManager.default.createDirectory(atPath: made + "/a/b", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: made) }
+        for f in ["/a/p.html", "/a/b/q.html", "/a/x.env"] { try Data().write(to: URL(fileURLWithPath: made + f)) }
+        try FileManager.default.createSymbolicLink(atPath: made + "/a/b/to.html", withDestinationPath: "../p.html")
+        try FileManager.default.createSymbolicLink(atPath: made + "/a/env.html", withDestinationPath: "x.env")
+        let base = try #require(outsidePage(made + "/a/p.html")).folder.dropLast(2)  // spelled as the disk does
+        func page(_ path: String, broad: [String] = []) -> String? { outsidePage(made + path, broad: broad).map { "\($0.folder.dropFirst(base.count)) \($0.name) \($0.alone)" } }
+        #expect(page("/a/p.html") == "/a p.html false")
+        #expect(page("/a/b/to.html") == "/a p.html false")  // the real file's folder
+        #expect(page("/a/env.html") == nil && page("/a/x.env") == nil)
+        #expect(page("/a/gone.html") == "/a gone.html false")
+        #expect(page("/a/p.html", broad: [made + "/a"]) == "/a p.html true")
+        #expect(page("/a/p.html", broad: [made + "/a/b"]) == "/a p.html true")  // above a broad one
+        #expect(page("/a/b/q.html", broad: [made + "/a"]) == "/a/b q.html false")
+    }
+
+    @Test func broadFoldersAreFoundUnderAnyName() {
+        let broad = broadFolders(home: NSHomeDirectory())
+        for folder in ["/", "/tmp", "/private/tmp", "/var/tmp", NSTemporaryDirectory(), NSHomeDirectory(), NSHomeDirectory() + "/Downloads", NSHomeDirectory().uppercased(),
+                       "/Users", "/private", "/System/Volumes/Data"] where FileManager.default.fileExists(atPath: folder) {
+            #expect(isBroadFolder(folder, broad: broad), "\(folder)")
+        }
+        #expect(isBroadFolder("/no/such/folder", broad: []))
+        #expect(!isBroadFolder("/usr/bin", broad: broad))
+    }
+
     // MARK: Tabs
 
     private func state() -> (WorkspaceState, UUID) {

@@ -10,10 +10,11 @@ extension AppState {
         return task
     }
 
-    /// The page of an HTML file inside the chat's folder, links resolved; nil — it is shown as code only.
+    /// The page of an HTML file, links resolved: of the chat's folder when it is inside, else of its own; nil — not HTML.
     func pageTarget(file path: String, in task: HangarTask) -> PageTarget? {
-        guard LocalPage.isHTML(path), let root = inspectorRoot(of: task), let relative = pagePath(path, in: root) else { return nil }
-        return .file(root: root, path: relative)
+        guard LocalPage.isHTML(path) else { return nil }
+        if let root = inspectorRoot(of: task), let relative = pagePath(path, in: root) { return .file(root: root, path: relative) }
+        return outsidePage(path).map { .file(root: $0.folder, path: $0.name, scope: $0.alone ? .alone : .folder) }
     }
 
     /// Opens `page` in `task`, in its own tab — reused and reloaded if open — right after `after`'s; `focus`: who asked.
@@ -34,8 +35,8 @@ extension AppState {
         perform { s in
             switch target {
             case .server(let url): opened = s.openPageTab(taskId: task.id, url: url, after: after, focus: focus)
-            case .file(let root, let path):
-                opened = s.openFileTab(taskId: task.id, path: root + "/" + path, line: nil, column: nil, preview: preview, page: true, after: after,
+            case .file(let root, let path, _):
+                opened = s.openFileTab(taskId: task.id, path: (root == "/" ? "" : root) + "/" + path, line: nil, column: nil, preview: preview, page: true, after: after,
                                        focus: focus)
             }
             guard focus != .take, let opened, let now = s.tasks.first(where: { $0.id == task.id }), s.selectedTaskId == task.id,
@@ -47,7 +48,7 @@ extension AppState {
         return true
     }
 
-    /// `open` in a tab (HD-176). Trust boundary: any program of this user can ask, so the page is checked anew against the chat.
+    /// `open` in a tab (HD-176). Trust boundary: any program of this user can ask, so the page is checked anew.
     func openPage(fromControl text: String, caller: UUID) -> ControlError? {
         guard let task = localChat(ofLeaf: caller) else { return ControlError(code: .notFound, message: "no local chat for the calling pane") }
         // Only the tab the user is in may give way to its page; elsewhere the user works on something else, a diff included.

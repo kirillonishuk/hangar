@@ -1,9 +1,9 @@
 import Foundation
 
-/// The only pages Hangar shows itself (HD-176): HTML files of the chat's folder and servers on this Mac.
+/// The only pages Hangar shows itself (HD-176): HTML files and servers on this Mac.
 /// Everything else belongs to the default browser.
 public enum LocalPage: Equatable, Sendable {
-    /// An HTML file, absolute; the app still checks that it is inside the chat's folder.
+    /// An HTML file, absolute.
     case file(String)
     case server(URL)
 
@@ -88,4 +88,46 @@ public func pagePath(_ path: String, in root: String) -> String? {
     let real = URL(fileURLWithPath: path).resolvingSymlinksInPath().path, realRoot = URL(fileURLWithPath: root).resolvingSymlinksInPath().path
     guard let resolved = relativePath(real, in: realRoot) else { return nil }
     return relativePath(path, in: root) ?? resolved
+}
+
+/// An HTML file outside the chat's folder (HD-176): the real file and its own folder, the only one its page may load from.
+/// `alone`: that folder is a place for everything, not the page's, and only the file itself is served. Nil — really not HTML.
+public func outsidePage(_ path: String, broad: [String] = broadFolders()) -> (folder: String, name: String, alone: Bool)? {
+    func real(_ path: String) -> String? {
+        guard let p = realpath(path, nil) else { return nil }
+        defer { free(p) }
+        return String(cString: p)
+    }
+    // Deleted: its folder still tells where it was.
+    let file = real(path) ?? real((path as NSString).deletingLastPathComponent).map { ($0 as NSString).appendingPathComponent((path as NSString).lastPathComponent) } ?? path
+    guard file.hasPrefix("/"), LocalPage.isHTML(file) else { return nil }
+    let folder = (file as NSString).deletingLastPathComponent
+    return (folder, (file as NSString).lastPathComponent, isBroadFolder(folder, broad: broad))
+}
+
+/// Home, its Desktop, Documents and Downloads, and the temporary folders.
+public func broadFolders(home: String = NSHomeDirectory()) -> [String] {
+    [home] + ["Desktop", "Documents", "Downloads"].map { home + "/" + $0 } + ["/tmp", "/var/tmp", NSTemporaryDirectory()]
+}
+
+/// One of `broad`, a folder above one, or the top of a volume. By file id: a path has many spellings (`/tmp`, letter case, firmlinks).
+func isBroadFolder(_ folder: String, broad: [String]) -> Bool {
+    func id(_ path: String) -> [UInt64]? {
+        var st = stat()
+        return stat(path, &st) == 0 ? [UInt64(UInt32(bitPattern: st.st_dev)), UInt64(st.st_ino)] : nil
+    }
+    guard let own = id(folder), let above = id(folder + "/..") else { return true }  // unreadable: the least
+    if own == above || own[0] != above[0] { return true }  // `/`, a mounted volume
+    // The disk itself is reached by two paths, `/` and its data volume.
+    if own == id("/System/Volumes/Data") { return true }
+    return broad.contains { path in
+        guard let real = realpath(path, nil) else { return false }  // Foundation would drop `/private`
+        defer { free(real) }
+        var up = String(cString: real)
+        while true {
+            if id(up) == own { return true }
+            if up == "/" || up.isEmpty { return false }
+            up = (up as NSString).deletingLastPathComponent
+        }
+    }
 }

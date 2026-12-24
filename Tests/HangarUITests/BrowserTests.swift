@@ -43,6 +43,16 @@ import Workspace
         #expect(go("file:///etc/b.html") == .block)
     }
 
+    /// A page alone in a broad folder leads to no other file there.
+    @Test func alonePageGoesNowhereElse() {
+        func go(_ to: String, new: Bool = false) -> PageNavigation {
+            pageNavigation(to: URL(string: to)!, from: URL(string: "hangar-page://t0k/a.html"), mainFrame: true, newWindow: new, token: "t0k", root: "/tmp", only: "a.html")
+        }
+        #expect(go("hangar-page://t0k/a.html") == .allow)
+        for bad in ["hangar-page://t0k/b.html", "hangar-page://t0k/notes.md", "file:///tmp/b.html"] { #expect(go(bad) == .block && go(bad, new: true) == .block, "\(bad)") }
+        #expect(go("https://example.com/") == .external(URL(string: "https://example.com/")!))
+    }
+
     @Test func frames() {
         for ok in ["hangar-page://t0k/f.html", "https://example.com/", "http://localhost:3/", "about:srcdoc", "data:text/html,x", "blob:null/x"] {
             #expect(go(ok, main: false) == .allow, "\(ok)")
@@ -87,13 +97,14 @@ struct PageWorld {
     init() throws {
         try FileManager.default.createDirectory(atPath: root + "/sub", withIntermediateDirectories: true)
         try FileManager.default.createDirectory(atPath: base + "/away", withIntermediateDirectories: true)
-        for (path, text) in ["root/ok.js": "window.okjs = 1", "root/mod.js": "export const m = 1", "root/a.css": "body{color:rgb(1,2,3)}", "root/.env": "ENV_KEY=\"s3cret\"",
+        for (path, text) in ["away/page.html": "<link rel=stylesheet href=a.css><script src=out.js></script><script src=../out.js></script><script src=in.js></script><script>window.up=1</script>",
+                             "away/a.css": "body{color:rgb(1,2,3)}", "root/ok.js": "window.okjs = 1", "root/mod.js": "export const m = 1", "root/a.css": "body{color:rgb(1,2,3)}", "root/.env": "ENV_KEY=\"s3cret\"",
                              "root/data.json": "{\"secret\":1}", "root/t.ts": "TS_KEY=\"s3cret\"", "root/asjs.html": "HTML_KEY=\"s3cret\"", "root/other.html": "<p>secret", "root/sub/in.html": "<p>in",
                              "root/a.svg": "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'><rect width='9' height='9'/></svg>",
                              "away/out.js": "OUT_KEY=\"s3cret\"", "away/out.svg": "<svg xmlns='http://www.w3.org/2000/svg' width='9' height='9'/>", "out.js": "OUT_KEY=\"s3cret\""] {
             try write(text + (path.hasSuffix("in.html") ? "\n" : ""), path)
         }
-        for (link, to) in ["link.js": "../away/out.js", "link.svg": "../away/out.svg", "dir": "../away", "envlink.js": ".env"] {
+        for (link, to) in ["link.js": "../away/out.js", "link.svg": "../away/out.svg", "dir": "../away", "envlink.js": ".env", "../away/in.js": "../root/ok.js"] {
             try FileManager.default.createSymbolicLink(atPath: root + "/" + link, withDestinationPath: to)
         }
         mkfifo(root + "/fifo.js", 0o600)
@@ -311,6 +322,41 @@ private final class TinyServer: @unchecked Sendable {
         #expect(p.view.status.address == "page.html")
     }
 
+    // MARK: Files elsewhere on the disk
+
+    /// A page an agent wrote next to nothing of the project: its own folder is all it has.
+    @Test func outsidePageLoadsFromItsOwnFolder() async throws {
+        let w = try PageWorld()
+        defer { w.remove() }
+        let app = makeApp(w.root, w.base + "/state"), file = w.base + "/away/page.html"
+        let target = try #require(app.pageTarget(file: file, in: app.state.tasks[0]))
+        #expect(target == .file(root: realPath(w.base + "/away"), path: "page.html", scope: .folder))
+        let p = pane(app, target)
+        defer { p.view.tearDown(); p.window.close() }
+        #expect(await until(p.view, "window.up", "1"))
+        #expect(await js(p.view, "getComputedStyle(document.body).color") == "rgb(1, 2, 3)")
+        #expect(await js(p.view, "typeof OUT_KEY + typeof okjs") == "stringundefined")  // its own script; a link out of the folder, no
+        #expect(p.view.status.file == realPath(file) && p.view.status.address.hasSuffix("/away/page.html"))
+        try FileManager.default.removeItem(atPath: file)
+        #expect(await waitUntil { p.view.debugState.contains("notice=true") })
+        try w.write("<script>window.up=2</script>", "away/page.html")
+        #expect(await until(p.view, "window.up", "2"))
+    }
+
+    @Test func pageInABroadFolderIsAlone() async throws {
+        let w = try PageWorld()
+        defer { w.remove() }
+        let app = makeApp(w.root, w.base + "/state")
+        let temp = NSTemporaryDirectory() + "hangar-page-\(UUID().uuidString).html"
+        try "<script>window.up=1</script>".write(toFile: temp, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(atPath: temp) }
+        guard case .file(_, _, .alone)? = app.pageTarget(file: temp, in: app.state.tasks[0]) else { Issue.record("not alone"); return }
+        let p = pane(app, .file(root: w.base + "/away", path: "page.html", scope: .alone))
+        defer { p.view.tearDown(); p.window.close() }
+        #expect(await until(p.view, "window.up", "1"))
+        #expect(await js(p.view, "typeof OUT_KEY + getComputedStyle(document.body).color") == "undefinedrgb(0, 0, 0)")
+    }
+
     // MARK: The chat moves to another copy
 
     /// «Сделать чатом этой копии»: the page and its source are the new copy's; unsaved text goes along and asks before it is saved there.
@@ -520,11 +566,13 @@ private final class TinyServer: @unchecked Sendable {
         #expect(app.state.tasks[1].activeTabId == other.activeTabId)  // nor is that chat's own tab switched
         #expect(await open(w.root + "/other.html", caller) && app.state.tasks[1].tabs.count == 3)  // reused
         #expect(await open("http://localhost:5173/", caller) && app.state.tasks[1].tabs.count == 4)
+        #expect(await open(w.base + "/away/page.html", caller) && app.state.tasks[1].tabs.count == 5)  // outside the chat's folder
+        #expect(app.state.tasks[1].tabs[1].root.leaves[0].openFile == realPath(w.base + "/away/page.html"))
         for bad in [w.base + "/away.html", w.root + "/data.json", w.root + "/none.html", "other.html", "https://example.com/", "http://localhost.evil.com/", "hangar://x", "/bin/ls", "-a"] {
             #expect(await !open(bad, caller), "\(bad)")
         }
         #expect(await !open(w.root + "/other.html", UUID()))
-        #expect(app.state.tasks[1].tabs.count == 4)
+        #expect(app.state.tasks[1].tabs.count == 5)
     }
 
     @Test func serversChatIsAnotherMachine() async throws {
@@ -555,6 +603,12 @@ private final class TinyServer: @unchecked Sendable {
         #expect(app.state.tasks[0].tabs[1].root.leaves[0].openFile == w.root + "/sub/in.html" && !app.state.tasks[0].tabs[1].root.leaves[0].asCode)
         app.openTerminalLink("sub/in.html:1", leafId: leaf)  // a line: its source
         #expect(app.state.tasks[0].tabs[1].root.leaves[0].asCode && app.state.tasks[0].tabs.count == 4)
+        app.openTerminalLink("../away/page.html", leafId: leaf)
+        let away = realPath(w.base + "/away/page.html")
+        func shown() -> Leaf? { app.state.tasks[0].tabs.first { $0.id == app.state.tasks[0].activeTabId }?.root.leaves[0] }
+        #expect(shown()?.openFile == away && shown()?.asCode == false)
+        app.openTerminalLink("../away/page.html:1", leafId: leaf)
+        #expect(shown()?.openFile == away && shown()?.asCode == true)
     }
 
     /// The page opens, and Files show where it is, as for any other file.

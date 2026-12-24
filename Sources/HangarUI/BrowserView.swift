@@ -5,17 +5,26 @@ import Workspace
 
 /// What a browser pane shows (HD-176).
 enum PageTarget: Equatable {
-    /// An HTML file: `path` in the chat's folder `root`.
-    case file(root: String, path: String)
+    /// An HTML file: `path` in `root`, the folder it may load from.
+    case file(root: String, path: String, scope: PageScope = .chat)
     case server(URL)
+}
+
+enum PageScope: Equatable {
+    /// `root` is the chat's folder.
+    case chat
+    /// A file elsewhere on the disk: `root` is its own folder.
+    case folder
+    /// That folder holds unrelated things (home, Downloads, /tmp…): nothing but the file itself.
+    case alone
 }
 
 /// The header's view of a pane's page.
 @MainActor @Observable final class PageStatus {
-    /// The file's path in the chat's folder, or `localhost:5173/about`.
+    /// The file's path in the chat's folder, its whole path elsewhere, or `localhost:5173/about`.
     var address = ""
     var canGoBack = false
-    /// The chat's HTML file on screen (absolute); nil on a server's page.
+    /// The HTML file on screen (absolute); nil on a server's page.
     var file: String?
     @ObservationIgnored weak var view: BrowserView?
 }
@@ -226,7 +235,7 @@ enum PageTarget: Equatable {
 
     private var home: URL? {
         switch target {
-        case .file(_, let path): pageURL(token: files.token, path: path)
+        case .file(_, let path, _): pageURL(token: files.token, path: path)
         case .server(let url): url
         }
     }
@@ -236,7 +245,10 @@ enum PageTarget: Equatable {
 
     private func setTarget(_ target: PageTarget) {
         self.target = target
-        if case .file(let root, _) = target { files.root = root }
+        if case .file(let root, let path, let scope) = target {
+            files.root = root
+            files.only = scope == .alone ? path : nil
+        }
         wanted = home
         update()
     }
@@ -265,14 +277,18 @@ enum PageTarget: Equatable {
     /// Absolute path of a page address of this pane.
     private func filePath(_ url: URL?) -> String? {
         guard let url, let root = files.root, let path = pageFilePath(url, token: files.token) else { return nil }
-        return root + "/" + path
+        return (root == "/" ? "" : root) + "/" + path
     }
 
     private func update() {
         let url = current
         status.canGoBack = webView.canGoBack || (notice != nil && committed != nil && wanted != committed)
         status.file = filePath(url)
-        status.address = url.map { pageFilePath($0, token: files.token) ?? LocalPage.label($0) } ?? ""
+        if case .file(_, _, let scope) = target, scope != .chat, let file = status.file {
+            status.address = (file as NSString).abbreviatingWithTildeInPath
+        } else {
+            status.address = url.map { pageFilePath($0, token: files.token) ?? LocalPage.label($0) } ?? ""
+        }
     }
 
     private func focused() {
@@ -348,7 +364,7 @@ enum PageTarget: Equatable {
         let main = action.targetFrame?.isMainFrame == true
         let own = main && (url == ownLoad || action.navigationType == .backForward || action.navigationType == .reload)
         let decision = pageNavigation(to: url, from: committed, mainFrame: main, newWindow: action.targetFrame == nil, own: own,
-                                      token: files.token, root: files.root)
+                                      token: files.token, root: files.root, only: files.only)
         if main, decision == .allow { wanted = url }
         return follow(decision) ? .allow : .cancel
     }
@@ -408,7 +424,7 @@ enum PageTarget: Equatable {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction,
                  windowFeatures: WKWindowFeatures) -> WKWebView? {
         if let url = action.request.url {
-            _ = follow(pageNavigation(to: url, from: committed, mainFrame: true, newWindow: true, token: files.token, root: files.root))
+            _ = follow(pageNavigation(to: url, from: committed, mainFrame: true, newWindow: true, token: files.token, root: files.root, only: files.only))
         }
         return nil
     }

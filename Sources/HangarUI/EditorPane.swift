@@ -263,7 +263,7 @@ import Workspace
                 guard current() else { return }
                 let isDocument = DocumentPreview.isDocumentType(realPath(path))
                 switch read {
-                case .text: self.load()  // rewritten as text
+                case .text(let text, _) where !DocumentPreview.isNotText(text, path: realPath(path)): self.load()  // rewritten as text
                 case .tooLarge where !isDocument && !head.contains(0): showTooLarge(path)
                 default: showDocument(path, stamp: stamp, isDocument ? .unshowable : .binary)
                 }
@@ -306,6 +306,9 @@ import Workspace
             guard let self else { return }
             app.focused(leafId: leafId)
             onFocus?()
+        }
+        view.onFailed = { [weak self] in
+            if let self { app.editorOpenable.remove(leafId) }
         }
         addSubview(view)  // over the web view, as the image
         document = (path, stamp, view)

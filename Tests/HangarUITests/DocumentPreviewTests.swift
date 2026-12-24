@@ -73,7 +73,7 @@ import Workspace
     }
 
     @Test func typeDecision() {
-        for name in ["a.docx", "a.DOC", "a.xlsx", "a.xls", "a.pptx", "a.ppt", "a.rtf", "a.odt", "a.pages", "a.numbers", "a.key", "Тайм - коды.pdf"] {
+        for name in ["a.docx", "a.DOC", "a.xlsx", "a.xls", "a.pptx", "a.ppt", "a.pps", "a.pot", "a.dot", "a.rtf", "a.odt", "a.pages", "a.numbers", "a.key", "Тайм - коды.pdf"] {
             #expect(DocumentPreview.isDocumentType("/r/" + name), "\(name)")
         }
         for name in ["a.app", "a.command", "a.terminal", "a.webloc", "a.url", "a.fileloc", "a.shortcut", "a.workflow", "a.sh", "a.py", "a.scpt",
@@ -92,7 +92,7 @@ import Workspace
         }
         let docx = try document(.officeOpenXML), doc = try document(.docFormat), rtf = try document(.rtf), pdf = try pdf()
         let xlsx = zip(["[Content_Types].xml", "xl/workbook.xml"])
-        for (ext, data) in [("docx", docx), ("odt", try document(.openDocument)), ("doc", doc), ("xls", doc), ("ppt", doc), ("rtf", rtf), ("pdf", pdf),
+        for (ext, data) in [("docx", docx), ("odt", try document(.openDocument)), ("doc", doc), ("dot", doc), ("xls", doc), ("ppt", doc), ("pps", doc), ("pot", doc), ("rtf", rtf), ("pdf", pdf),
                             ("xlsx", xlsx), ("pptx", zip(["[Content_Types].xml", "ppt/presentation.xml"])), ("pages", zip(["Index/Document.iwa"]))] {
             #expect(try check(ext, data) == .document, "\(ext)")
         }
@@ -103,8 +103,8 @@ import Workspace
                             ("docx", Data("#!/bin/sh\n".utf8) + docx)] {
             #expect(try check(ext, data) == nil, "\(ext) \(data.prefix(8) as NSData)")
         }
-        let machO = Data([0xCF, 0xFA, 0xED, 0xFE]) + Data(count: 100)
-        for data in [Data(), docx.prefix(docx.count / 2), zip(["a.txt"]), zip(["META-INF/MANIFEST.MF", "Main.class"]), machO,
+        let machO = Data([0xCF, 0xFA, 0xED, 0xFE]) + Data(count: 100), ole = Data([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])
+        for data in [Data(), ole, ole + Data(repeating: 0x41, count: 9000), doc.prefix(512), doc.prefix(512) + Data(count: 40_000), docx.prefix(docx.count / 2), zip(["a.txt"]), zip(["META-INF/MANIFEST.MF", "Main.class"]), machO,
                      Data("#!/bin/sh\n%PDF-1.4".utf8), Data("%!PS".utf8), Data("bplist00".utf8)] {
             for ext in ["docx", "doc", "pdf", "rtf"] { #expect(try check(ext, Data(data)) == nil) }
         }
@@ -373,9 +373,18 @@ import Workspace
 
         let locked = dir.appendingPathComponent("locked.pdf")
         try pdf(password: "x").write(to: locked)
-        let (other, _, otherHost) = try open(locked, in: dir)
+        let (other, app, otherHost) = try open(locked, in: dir)
         defer { other.tearDown(); otherHost.tearDown() }
         #expect(await waitUntil { other.document?.view.notice != nil })
+        #expect(app.editorOpenable.contains(other.leafId))  // its app asks for the password
+
+        // A PDF by its first line only: damaged, and no app to offer.
+        let damaged = dir.appendingPathComponent("damaged.pdf")
+        try Data("%PDF-1.4\nnothing more".utf8).write(to: damaged)
+        let (third, thirdApp, thirdHost) = try open(damaged, in: dir)
+        defer { third.tearDown(); thirdHost.tearDown() }
+        #expect(await waitUntil { third.document?.view.notice != nil })
+        #expect(!thirdApp.editorOpenable.contains(third.leafId))
     }
 
     /// Damaged, a plain archive, a program: the centred notice, only «Открыть в Finder»; finished later → the document.
@@ -397,6 +406,20 @@ import Workspace
             #expect(await waitUntil { pane.media != nil && pane.document == nil && !app.editorOpenable.contains(pane.leafId) })
             try docx.write(to: file)
             #expect(await waitUntil { pane.media == nil && pane.document?.view.quickLook != nil })
+        }
+    }
+
+    /// An empty document isn't an empty text file to type in.
+    @Test func emptyDocumentShowsTheNotice() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for name in ["a.docx", "a.pdf"] {
+            let file = dir.appendingPathComponent(name)
+            try Data().write(to: file)
+            let (pane, app, host) = try open(file, in: dir)
+            defer { pane.tearDown(); host.tearDown() }
+            #expect(await waitUntil { pane.document?.view.notice != nil }, "\(name)")
+            #expect(pane.session.files[file.path]?.refused == true && !app.editorOpenable.contains(pane.leafId), "\(name)")
         }
     }
 

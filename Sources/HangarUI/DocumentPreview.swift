@@ -20,7 +20,10 @@ enum DocumentPreview {
     }
 
     /// Files kept in the old binary format: only these may be OLE.
-    private static let legacyOffice = ["com.microsoft.word.doc", "com.microsoft.excel.xls", "com.microsoft.powerpoint.ppt"].compactMap { UTType($0) }
+    private static let legacyOffice = [
+        "com.microsoft.word.doc", "com.microsoft.word.dot", "com.microsoft.excel.xls",
+        "com.microsoft.powerpoint.ppt", "com.microsoft.powerpoint.pps", "com.microsoft.powerpoint.pot",
+    ].compactMap { UTType($0) }
 
     enum Bytes { case document, macros }
 
@@ -31,13 +34,26 @@ enum DocumentPreview {
         guard let head = try? EditorIO.header(path), let type = UTType(filenameExtension: (path as NSString).pathExtension) else { return nil }
         if type.conforms(to: .pdf) { return head.starts(with: Data("%PDF-".utf8)) ? .document : nil }
         if type.conforms(to: .rtf) { return head.starts(with: Data("{\\rtf".utf8)) ? .document : nil }
-        if legacyOffice.contains(where: type.conforms), head.starts(with: Data([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])) { return .document }
+        if legacyOffice.contains(where: type.conforms), isOLE(path, head: head) { return .document }
         guard head.starts(with: Data("PK\u{3}\u{4}".utf8)), let zip = ZipDirectory(path: path) else { return nil }
         func has(_ folder: String) -> Bool { zip.entries.contains { $0.name.hasPrefix(folder) } }
         guard zip.contains("[content_types].xml") && (has("word/") || has("xl/") || has("ppt/"))
             || zip.contains("meta-inf/manifest.xml") && zip.contains("content.xml")
             || zip.contains("index/document.iwa") || zip.contains("index.zip") else { return nil }
         return zip.entries.contains { $0.name.hasSuffix("vbaproject.bin") || $0.name.contains("xl/macrosheets/") } ? .macros : .document
+    }
+
+    /// An OLE file whose directory of streams is where its header says: Quick Look shows a damaged one as a blank sheet and
+    /// reports nothing.
+    private static func isOLE(_ path: String, head: Data) -> Bool {
+        let head = [UInt8](head)
+        guard head.count >= 512, head.starts(with: [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1]), head[28] == 0xFE, head[29] == 0xFF,
+              head[30] == 9 || head[30] == 12, head[31] == 0 else { return false }
+        let sector = (48..<52).reversed().reduce(UInt64(0)) { $0 << 8 | UInt64(head[$1]) }
+        guard let file = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else { return false }
+        defer { try? file.close() }
+        guard (try? file.seek(toOffset: (sector + 1) << UInt64(head[30]))) != nil, let entry = try? file.read(upToCount: 128) else { return false }
+        return entry.count == 128 && entry.starts(with: Data("Root Entry".utf16.flatMap { [UInt8($0), 0] }))
     }
 
     /// What «Открыть в приложении» opens: the file behind any symlink, when both its name and its bytes are a document's
@@ -48,6 +64,11 @@ enum DocumentPreview {
         guard isDocumentType(real), bytes(real) == .document, let type = UTType(filenameExtension: (real as NSString).pathExtension),
               let app = NSWorkspace.shared.urlForApplication(toOpen: type) else { return nil }
         return (URL(fileURLWithPath: real), app)
+    }
+
+    /// Text that is no text file under a document's name: an all-ASCII PDF, or nothing at all (never an empty editor).
+    static func isNotText(_ text: String, path: String) -> Bool {
+        isDocumentType(path) && (text.isEmpty || text.hasPrefix("%PDF-"))
     }
 
     /// The only links a shown document may open, on a click.
@@ -73,11 +94,14 @@ enum DocumentPreview {
         await Task.detached(priority: .userInitiated) {
             let real = realPath(path)
             guard isDocumentType(real), bytes(real) != nil else { return nil }
-            return Loaded(content: content(real), openable: openTarget(path) != nil)
+            let (content, locked) = content(real)
+            // Its app would show a damaged file no better; a locked PDF it asks the password for.
+            if case .unshowable = content, !locked { return Loaded(content: content, openable: false) }
+            return Loaded(content: content, openable: openTarget(path) != nil)
         }.value
     }
 
-    private static func content(_ path: String) -> Content {
+    private static func content(_ path: String) -> (Content, locked: Bool) {
         let url = URL(fileURLWithPath: path)
         let data: Data?
         if UTType(filenameExtension: url.pathExtension)?.conforms(to: .pdf) == true {
@@ -87,10 +111,11 @@ enum DocumentPreview {
             // iWork's own preview: Quick Look would show it in another process, which gets the clicks past this app.
             data = zip.stored(preview, maxBytes: maxPDFBytes)
         } else {
-            return .quickLook(url)
+            return (.quickLook(url), false)
         }
-        guard let data, let document = PDFDocument(data: data), !document.isLocked, document.pageCount > 0 else { return .unshowable }
-        return .pdf(document)
+        guard let data, let document = PDFDocument(data: data) else { return (.unshowable, false) }
+        if document.isLocked { return (.unshowable, true) }
+        return (document.pageCount > 0 ? .pdf(document) : .unshowable, false)
     }
 
     /// A file Quick Look can't read has no thumbnail either (one it can read may have none, too).
@@ -125,6 +150,8 @@ enum DocumentPreview {
     private(set) var notice: NSView?
     private var pending: Place?
     private var check: Task<Void, Never>?
+    /// Quick Look turned out unable to show the document.
+    var onFailed: (() -> Void)?
     var onFocus: (() -> Void)?
 
     init(app: AppState, path: String, content: DocumentPreview.Content, place: Place?) {
@@ -320,6 +347,7 @@ enum DocumentPreview {
     }
 
     private func failed() {
+        onFailed?()
         let focused = (window?.firstResponder as? NSView)?.isDescendant(of: self) == true
         stop()
         showNotice(L10n.editorDocumentUnshowable)

@@ -57,7 +57,7 @@ import Foundation
             // A document of this Mac is shown over the page (HD-177): no «binary file» flash while it loads.
             let document = io.isLocal && DocumentPreview.isDocumentType(realPath(path))
             switch try await io.read(path, limits.refuse) {
-            case .text(let text, _) where document && text.hasPrefix("%PDF-"): notText = true  // a PDF may be all ASCII
+            case .text(let text, _) where document && DocumentPreview.isNotText(text, path: realPath(path)): notText = true
             case .text(let text, let stamp):
                 let large = text.utf8.count > limits.editable
                 // Go to definition lands in node_modules (or site-packages, the Go / Cargo caches): shown, never edited by accident.

@@ -714,7 +714,6 @@ import Workspace
             window.contentView!.addSubview(area)
             window.contentView!.addSubview(list)
             w.app.didChange = { [area] in area.sync() }
-            w.app.treeHasKeyboard = { [weak self] in self.map { $0.inside($0.list) } == true }
             area.sync()
             window.orderBack(nil)
         }
@@ -810,6 +809,28 @@ extension ExplorerFlowTests {
             try #require(await waitUntil { p.area.shownEditor?.session.files[w.root + "/n.ts"]?.refused == false })
             try await Task.sleep(for: .seconds(1))  // Monaco's own focus call comes after the text
             #expect(p.window.firstResponder === clicked, "\(String(describing: p.window.firstResponder))")
+        }
+
+        /// The user went to a terminal while a slow delete ran: the closed tab didn't have the keyboard, so the next one doesn't get it.
+        @Test func aSlowDeleteLeavesTheKeyboardWhereTheUserWent() async throws {
+            let w = try await World(["a.ts", "b.ts"])
+            defer { w.close() }
+            let p = Panes(w), elsewhere = NSTextView(frame: NSRect(x: 0, y: 0, width: 50, height: 20)), go = DispatchSemaphore(value: 0)
+            defer { p.window.close() }
+            p.window.contentView!.addSubview(elsewhere)
+            w.app.openTreeFile("b.ts", double: true)
+            w.app.openTreeFile("a.ts", double: true)
+            try #require(await waitUntil { p.area.shownEditor?.session.files[w.root + "/a.ts"]?.refused == false })
+            let trash = w.app.fileTrash
+            w.app.fileTrash = { path in go.wait(); return try trash(path) }
+            w.app.requestDelete(["a.ts"])
+            try #require(await waitUntil { p.inside(p.list) })
+            try await Task.sleep(for: .seconds(1))
+            p.window.makeFirstResponder(elsewhere)
+            go.signal()
+            await w.done()
+            try await Task.sleep(for: .seconds(1))
+            #expect(w.files == ["b.ts"] && p.window.firstResponder === elsewhere, "\(w.files) \(String(describing: p.window.firstResponder))")
         }
 
         /// A player and a document (HD-174, HD-177) as the tab of a file worked on in the tree: a click leaves the keyboard

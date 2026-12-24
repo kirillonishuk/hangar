@@ -64,6 +64,9 @@ import Workspace
     /// What takes the keyboard: a player or a document covers Monaco.
     var keyView: NSView { media?.view.keyView ?? document?.view.keyView ?? richText?.view.keyView ?? webView }
 
+    /// The keyboard is in this tab: Monaco or a preview over it.
+    var hasKeyboard: Bool { visible && (window?.firstResponder as? NSView)?.isDescendant(of: self) == true }
+
     /// The tab is closed: its model, language document and watcher go.
     func tearDown() {
         generation += 1  // a preview still loading must not appear in a closed tab

@@ -282,7 +282,7 @@ extension AppState {
                 if explorer.edit == edit { explorer.edit = nil }
             case .success(let r):
                 // Asked now, not at the start: the user may have gone to a terminal meanwhile.
-                for leaf in editorLeaves(r.removed, root, disk) { closeLeaf(leaf.id, keepKeyboard: treeHasKeyboard?() == true) }
+                for leaf in editorLeaves(r.removed, root, disk) { closeLeaf(leaf.id, keepKeyboard: editorPane?(leaf.id)?.hasKeyboard != true) }
                 await followEditors(r.moves, root, disk)  // before saves go on: a late ⌘S would write the old path anew
                 panes.forEach { $0.releaseSaves() }
                 let id = r.steps.isEmpty ? nil : explorer.remember(r.steps, root: root)

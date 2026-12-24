@@ -127,8 +127,6 @@ enum EmptyProjectRow: Hashable {
     var editorOpenable: Set<UUID> = []
     /// The tab being shown right now doesn't take the keyboard from where it is (`openInEditor(focus: false)`).
     @ObservationIgnored private(set) var tabKeepsKeyboardOut = false
-    /// The keyboard is in the «Файлы» tree (or its name field); set by the window.
-    @ObservationIgnored var treeHasKeyboard: (() -> Bool)?
     /// Moves an existing file tab's cursor (a line and column) and focuses it; set by `TerminalArea`.
     @ObservationIgnored var onOpenInEditor: ((UUID, String, Int?, Int?) -> Void)?
     /// Esc in an inspector list: the keyboard goes back to the active terminal (HD-161).

@@ -386,7 +386,6 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         }
         column.terminalArea.onAddProject = { [weak self] in self?.chooseProjectKind() }
         column.terminalArea.onNewTask = { [weak self] in self?.presentNewTask(projectId: nil) }
-        app.treeHasKeyboard = { [weak self] in self?.treeHasKeyboard == true }
         app.onIntegrationAsk = { [weak self] in self?.presentIntegrationAsk() }
         app.editActions = { [weak self] id in self?.presentProjectSettings(id) }
         app.actionFailed = { [weak self] title, details in self?.showError(title, details) }

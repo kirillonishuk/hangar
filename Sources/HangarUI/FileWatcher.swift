@@ -99,12 +99,11 @@ func diskPath(_ path: String) -> String {
     defer { close(fd) }
     var buffer = [UInt8](repeating: 0, count: Int(MAXPATHLEN)), item = stat()
     guard fcntl(fd, F_GETPATH, &buffer) == 0, fstat(fd, &item) == 0 else { return path }
-    let found = String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self), name = (path as NSString).lastPathComponent
-    // The kernel may name another hard link of the file: then the folder's spelling is enough.
-    if item.st_nlink > 1, item.st_mode & S_IFMT != S_IFDIR, (found as NSString).lastPathComponent.compare(name, options: .caseInsensitive) != .orderedSame {
-        return realPath((path as NSString).deletingLastPathComponent) + "/" + name
-    }
-    return found
+    let found = String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
+    guard item.st_nlink > 1, item.st_mode & S_IFMT != S_IFDIR else { return found }
+    // The kernel may name another hard link of the file, even one of the same name elsewhere: then the folder's spelling is enough.
+    let here = realPath((path as NSString).deletingLastPathComponent) + "/" + (path as NSString).lastPathComponent
+    return found.compare(here, options: .caseInsensitive) == .orderedSame ? found : here
 }
 
 /// Absolute real paths of git-ignored entries, from the last tree load; read by the FSEvents queue.

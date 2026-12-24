@@ -469,6 +469,10 @@ import Workspace
         #expect(link(dir + "/Sub/README.md", dir + "/Sub/hard.md") == 0 && symlink("README.md", dir + "/Sub/Link.md") == 0)
         #expect(diskPath(dir + "/Sub/README.md") == dir + "/Sub/README.md" && diskPath(dir + "/Sub/hard.md") == dir + "/Sub/hard.md")
         #expect(diskPath(dir + "/Sub/Link.md") == dir + "/Sub/Link.md" && diskPath(dir + "/none") == dir + "/none")
+        // Links of one name in two folders: whichever the kernel saw last, each path is its own.
+        try FileManager.default.createDirectory(atPath: dir + "/Other", withIntermediateDirectories: true)
+        #expect(link(dir + "/Sub/README.md", dir + "/Other/README.md") == 0)
+        for folder in ["Sub", "Other", "Sub"] { #expect(diskPath(dir + "/" + folder + "/README.md") == dir + "/" + folder + "/README.md") }
         guard FileManager.default.fileExists(atPath: dir + "/sub") else { return }  // a case-sensitive disk
         #expect(diskPath(dir + "/sub/readme.MD") == dir + "/Sub/README.md" && diskPath(dir + "/sub/link.md") == dir + "/Sub/Link.md")
     }

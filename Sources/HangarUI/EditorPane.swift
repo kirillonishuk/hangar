@@ -154,7 +154,7 @@ import Workspace
         // An unsaved buffer that couldn't be read stays as it is rather than reloading from disk without it (its save then
         // finds the old path gone and asks).
         if !lost, host.holds(self) {
-            host.page(page).send(.close(path: ""), doc: leafId)
+            host.closeModel(of: self, page: page)
             load()
         }
         if let next = wanted {

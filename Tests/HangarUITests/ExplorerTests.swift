@@ -608,6 +608,29 @@ import Workspace
         #expect(app.inspector.explorer.edit == nil && !app.perform(.paste, repeated: false) && !app.perform(.rename, repeated: false))
     }
 
+    /// The tab on screen shows its file again after a rename, not an empty editor.
+    @Test func renamedFileStaysOnScreen() async throws {
+        let w = try await World(["a.ts"])
+        defer { w.close() }
+        w.app.openInEditor(path: w.root + "/a.ts", line: nil)
+        let leaf = try #require(w.app.state.tasks[0].tabs.first?.root.leaves.first?.id)
+        let host = EditorHost(minimap: false, appearance: EditorAppearance(w.app.config))
+        defer { host.tearDown() }
+        let pane = EditorPane(leafId: leaf, app: w.app, host: host)
+        defer { pane.tearDown() }
+        w.app.editorPane = { $0 == leaf ? pane : nil }
+        host.show(pane, page: 0)
+        func shows(_ name: String) async -> Bool {
+            let js = "return monaco.editor.getEditors().map((e) => e.getModel()).filter((m) => m).map((m) => m.uri.path + '|' + m.getValue()).join()"
+            let text = try? await host.page(0).webView.callAsyncJavaScript(js, contentWorld: .page) as? String
+            return text?.hasSuffix("/" + name + "|text of a.ts") == true
+        }
+        try #require(await waitUntil { await shows("a.ts") })
+        w.app.beginRename("a.ts")
+        await w.commit("b.ts")
+        #expect(await waitUntil(polls: 500) { await shows("b.ts") })
+    }
+
     /// An unsaved buffer goes with its renamed file: the text stays, still unsaved, and is saved to the new path.
     @Test func unsavedBufferFollowsItsFile() async throws {
         let w = try await World(["a.ts"])
@@ -788,14 +811,14 @@ extension ExplorerFlowTests {
             w.app.moveFiles(["c.ts"], to: "to")
             #expect(try await settled(p.list) && w.files == ["to/c.ts"])
             // From the row's menu with the keyboard in a pane: the tree has it afterwards.
-            func toPane() throws {
+            func toPane() async throws {
                 p.area.focusActiveLeaf()
-                try #require(p.inside(p.area))
+                try #require(try await settled(p.area))  // SwiftUI learns a moment later that the list lost the keyboard
             }
-            try toPane()
+            try await toPane()
             w.app.requestDelete(["to/c.ts"])
             #expect(try await settled(p.list) && w.files.isEmpty)
-            try toPane()
+            try await toPane()
             let undo = try #require(w.undo)
             undo()
             #expect(try await settled(p.area) && w.read("to/c.ts") != nil)

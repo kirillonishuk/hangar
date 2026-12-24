@@ -89,6 +89,13 @@ func assignPages(visible: [(leaf: UUID, page: Int?)], count: Int) -> [UUID: Int]
         page(i).revealAfterPaint()
     }
 
+    /// The pane's model goes before it reopens under another path (HD-175). The page forgets its shown tab with it: told
+    /// again, or the new model would stay behind an empty editor.
+    func closeModel(of pane: EditorPane, page i: Int) {
+        page(i).send(.close(path: ""), doc: pane.leafId)
+        if shown[i] == pane.leafId { page(i).send(.activate(path: "", line: nil, column: nil), doc: pane.leafId) }
+    }
+
     func setMinimap(_ on: Bool) {
         guard on != minimap else { return }
         minimap = on

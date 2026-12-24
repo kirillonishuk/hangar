@@ -30,12 +30,34 @@ public struct FileMove: Equatable, Sendable {
     public init(from: String, to: String) { self.from = from; self.to = to }
 }
 
+/// The item right after its move, to know it again.
+public struct MovedItem: Equatable, Sendable {
+    var id: ItemID?
+    var at = timespec()
+
+    init(_ item: stat?) {
+        id = item?.id
+        clock_gettime(CLOCK_REALTIME, &at)
+    }
+
+    /// The same item, or one written anew in its place: editors and agents save through a new file. An older item was put
+    /// there instead of ours.
+    /// shortcut: one made after our move and then moved there looks like a save; tell them apart if it ever matters.
+    func isSame(_ item: stat?) -> Bool {
+        guard let item, let id else { return false }
+        let born = item.st_birthtimespec
+        return item.id == id || (born.tv_sec, born.tv_nsec) >= (at.tv_sec, at.tv_nsec)
+    }
+
+    public static func == (a: Self, b: Self) -> Bool { a.id == b.id && a.at.tv_sec == b.at.tv_sec && a.at.tv_nsec == b.at.tv_nsec }
+}
+
 /// What an operation did, in order; `undo` walks it backwards.
 public enum FileOpStep: Equatable, Sendable {
     case madeFolder(String)
     /// A new or copied item and its fingerprint right after.
     case made(String, print: Int)
-    case moved(FileMove)
+    case moved(FileMove, MovedItem)
     case trashed(String, at: String)
 }
 
@@ -119,7 +141,7 @@ public struct FileOps: Sendable {
         guard Array(target.utf8) != Array(path.utf8) else { return r }
         try moveItem(full(path), full(target))
         r.moves = [FileMove(from: path, to: target)]
-        r.steps = [.moved(r.moves[0])]
+        r.steps = [.moved(r.moves[0], MovedItem(info(full(target))))]
         return r
     }
 
@@ -158,8 +180,9 @@ public struct FileOps: Sendable {
                     r.steps.append(.trashed(there, at: replaced))
                     r.removed.append(there)
                 }
-                if let there = info(full(m.to)) { placed.insert(there.id) }
-                r.steps.append(.moved(m))
+                let moved = info(full(m.to))
+                if let moved { placed.insert(moved.id) }
+                r.steps.append(.moved(m, MovedItem(moved)))
                 r.moves.append(m)
                 r.paths.append(m.to)
             }
@@ -244,7 +267,7 @@ public struct FileOps: Sendable {
     }
 
     /// Takes `steps` back, last first. Everything is checked before anything is touched: what was made must be as it was
-    /// left (then it goes to the Trash), a moved or deleted item's old place must be free. Stopped half-way: `left`.
+    /// left (then it goes to the Trash), a moved item must still be that item (edited is fine), a moved or deleted item's old place must be free. Stopped half-way: `left`.
     public func undo(_ steps: [FileOpStep]) throws(FileOpError) -> FileOpResult {
         var freed = Set<ItemID>()  // by identity: an old name may be another spelling of one that goes
         for (i, step) in steps.reversed().enumerated() {
@@ -259,8 +282,9 @@ public struct FileOps: Sendable {
                 try checkSource(path)
                 guard fingerprint(path) == print else { throw .changedSince(lastName(path)) }
                 freed.formUnion(id(path))
-            case .moved(let m):
+            case .moved(let m, let item):
                 try checkSource(m.to)
+                guard item.isSame(info(full(m.to))) else { throw .changedSince(lastName(m.to)) }
                 try checkFree(m.from, freed, unless: m.to)
                 freed.formUnion(id(m.to))
             case .trashed(let path, let at):
@@ -299,7 +323,8 @@ public struct FileOps: Sendable {
             guard fingerprint(path) == print else { throw .changedSince(lastName(path)) }  // written while the later steps went back
             _ = try trash(path)
             r.removed.append(path)
-        case .moved(let m):
+        case .moved(let m, let item):
+            guard item.isSame(info(full(m.to))) else { throw .changedSince(lastName(m.to)) }
             try moveItem(full(m.to), full(m.from))
             r.moves.append(FileMove(from: m.to, to: m.from))
             r.paths.append(m.from)
@@ -483,7 +508,7 @@ public struct FileOps: Sendable {
     private func errnoText() -> String { String(cString: strerror(errno)) }
 }
 
-private struct ItemID: Hashable { var device: dev_t, inode: ino_t }
+struct ItemID: Hashable, Sendable { var device: dev_t, inode: ino_t }
 
 private extension stat {
     var id: ItemID { ItemID(device: st_dev, inode: st_ino) }

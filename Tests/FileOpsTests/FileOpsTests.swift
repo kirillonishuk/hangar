@@ -303,6 +303,23 @@ private final class Fixture {
         #expect(rest.error == nil && rest.left.isEmpty && f.all == ["a.txt", "b.txt", "c.txt", "to", "to/z.txt"])
     }
 
+    /// `dir/a.txt` is another file by now: it isn't moved to `a.txt`'s old place. Saved or edited is still the same.
+    @Test func undoOfAMoveKnowsItsFile() throws {
+        let f = try Fixture(["a.txt", "b/a.txt", "dir/x", "c.txt"])
+        let first = try f.ops.move(["a.txt"], to: "dir")
+        let second = try f.ops.move(["b/a.txt"], to: "dir", replacing: ["a.txt"])
+        for item in try FileManager.default.contentsOfDirectory(atPath: f.bin) { try FileManager.default.removeItem(atPath: f.bin + "/" + item) }
+        #expect(throws: FileOpError.missing("a.txt")) { try f.ops.undo(second.steps) }
+        #expect(throws: FileOpError.changedSince("a.txt")) { try f.ops.undo(first.steps) }
+        #expect(f.read("dir/a.txt") == "text of b/a.txt" && f.read("a.txt") == nil)
+        let edited = try f.ops.move(["c.txt"], to: "dir")
+        try f.write("dir/c.txt", "in place")
+        try "saved".write(toFile: f.root + "/dir/tmp", atomically: false, encoding: .utf8)
+        #expect(rename(f.root + "/dir/tmp", f.root + "/dir/c.txt") == 0)
+        _ = try f.ops.undo(edited.steps)
+        #expect(f.read("c.txt") == "saved")
+    }
+
     @Test func undoKeepsWhatWasWrittenSince() throws {
         let f = try Fixture(["d/x.txt"])
         let file = try f.ops.create("n.txt", in: "", isDir: false)

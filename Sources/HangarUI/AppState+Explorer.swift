@@ -187,7 +187,7 @@ extension AppState {
         for step in entry.steps {
             switch step {
             case .made(let path, _), .madeFolder(let path): made.append(path)
-            case .moved(let m): moved.append(m.to)
+            case .moved(let m, _): moved.append(m.to)
             case .trashed: break
             }
         }

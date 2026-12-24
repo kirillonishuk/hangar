@@ -175,11 +175,17 @@ import Workspace
     /// Clicks stay off Quick Look's text view (it follows links of any scheme); a web view gets them, its scroller too.
     @Test func quickLookClicks() {
         let scroll = NSTextView.scrollableTextView()
-        let text = scroll.documentView!, web = NSView()
+        let text = scroll.documentView!, web = WKWebView(), inWeb = NSView(), scroller = NSScroller(), unknown = NSView()
+        web.addSubview(inWeb)
+        scroll.addSubview(scroller)
         #expect(!DocumentPreviewView.reachesQuickLook(text, event: .leftMouseDown, control: false))
         #expect(!DocumentPreviewView.reachesQuickLook(text, event: .leftMouseUp, control: false))
         #expect(DocumentPreviewView.reachesQuickLook(text, event: .scrollWheel, control: false))
-        #expect(DocumentPreviewView.reachesQuickLook(scroll, event: .leftMouseDown, control: false))
+        #expect(DocumentPreviewView.reachesQuickLook(scroller, event: .leftMouseDown, control: false))
+        #expect(DocumentPreviewView.reachesQuickLook(inWeb, event: .leftMouseDown, control: false))
+        #expect(!DocumentPreviewView.reachesQuickLook(unknown, event: .leftMouseDown, control: false))
+        #expect(!DocumentPreviewView.reachesQuickLook(unknown, event: .leftMouseUp, control: false))
+        #expect(DocumentPreviewView.reachesQuickLook(unknown, event: .scrollWheel, control: false))
         #expect(DocumentPreviewView.reachesQuickLook(web, event: .leftMouseDown, control: false))
         #expect(!DocumentPreviewView.reachesQuickLook(web, event: .leftMouseDown, control: true))
         #expect(!DocumentPreviewView.reachesQuickLook(web, event: .rightMouseDown, control: false))
@@ -206,6 +212,62 @@ import Workspace
         #expect(await waitUntil { pane.document?.view.quickLook != nil })
         pane.tearDown()
         #expect(pane.document == nil && !app.editorImage.contains(pane.leafId) && !app.editorOpenable.contains(pane.leafId))
+    }
+
+    /// iWork's own PDF preview is shown by PDFKit, never by Quick Look's other process; one that can't be read → the notice.
+    @Test func iWorkPreviewStaysInTheApp() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for ext in ["pages", "numbers", "key"] {
+            let file = dir.appendingPathComponent("Смета.\(ext)")
+            let files = [("Index/Document.iwa", Data([1])), ("QuickLook/Preview.pdf", try pdf(pages: 3))]
+            try zip(files).write(to: file)
+            let (pane, _, host) = try open(file, in: dir)
+            defer { pane.tearDown(); host.tearDown() }
+            try #require(await waitUntil { pane.document != nil })
+            #expect(pane.document?.view.pdf?.document?.pageCount == 3 && pane.document?.view.quickLook == nil)
+            try zip(files, method: 8).write(to: file)
+            #expect(await waitUntil { pane.document?.view.notice != nil })
+        }
+    }
+
+    /// Whatever Quick Look hosts from another process is taken down.
+    @Test func shownByQuickLook() throws {
+        let view = NSView()
+        #expect(DocumentPreviewView.shown(in: view) == .icon)
+        view.addSubview(NSProgressIndicator())
+        #expect(DocumentPreviewView.shown(in: view) == .loading)
+        view.addSubview(NSScrollView())
+        #expect(DocumentPreviewView.shown(in: view) == .document)
+        let remote = try #require(NSClassFromString("NSRemoteView") as? NSView.Type)
+        view.addSubview(remote.init(frame: .zero))
+        #expect(DocumentPreviewView.shown(in: view) == .foreign)
+    }
+
+    /// The scrolling keys work in Quick Look's text view (odt), which doesn't take them itself.
+    @Test func textScrollsByKeys() async throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("a.odt")
+        try document(.openDocument).write(to: file)
+        let (pane, _, host) = try open(file, in: dir)
+        defer { pane.tearDown(); host.tearDown() }
+        func scroll(_ view: NSView) -> NSScrollView? { view as? NSScrollView ?? view.subviews.lazy.compactMap(scroll).first }
+        try #require(await waitUntil { pane.document?.view.quickLook.flatMap(scroll)?.documentView.map { $0.frame.height > 600 } == true })
+        let view = try #require(pane.document?.view), clip = try #require(view.quickLook.flatMap(scroll)?.contentView)
+        #expect(view.keyView === view)
+        func press(_ code: UInt16) throws -> CGFloat {
+            view.keyDown(with: try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+                                                             context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: code)))
+            return clip.bounds.origin.y
+        }
+        let top = clip.bounds.origin.y, line = try press(125)
+        #expect(line > top)
+        let page = try press(121)
+        #expect(page > line)
+        #expect(try press(116) < page)
+        #expect(try press(119) > page || page == clip.bounds.origin.y)
+        #expect(try press(115) <= top)
     }
 
     /// PDF: released when hidden or closed; a rewrite and a return keep the place.

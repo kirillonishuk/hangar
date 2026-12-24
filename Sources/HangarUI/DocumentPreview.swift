@@ -76,14 +76,21 @@ enum DocumentPreview {
 
     private static func content(_ path: String) -> Content {
         let url = URL(fileURLWithPath: path)
-        guard UTType(filenameExtension: url.pathExtension)?.conforms(to: .pdf) == true else { return .quickLook(url) }
-        let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.intValue ?? 0
-        guard size <= maxPDFBytes, let data = try? Data(contentsOf: url), let document = PDFDocument(data: data),
-              !document.isLocked, document.pageCount > 0 else { return .unshowable }
+        let data: Data?
+        if UTType(filenameExtension: url.pathExtension)?.conforms(to: .pdf) == true {
+            let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.intValue ?? 0
+            data = size <= maxPDFBytes ? try? Data(contentsOf: url) : nil
+        } else if let zip = ZipDirectory(path: path), let preview = zip.entries.first(where: { $0.name == "quicklook/preview.pdf" }) {
+            // iWork's own preview: Quick Look would show it in another process, which gets the clicks past this app.
+            data = zip.stored(preview, maxBytes: maxPDFBytes)
+        } else {
+            return .quickLook(url)
+        }
+        guard let data, let document = PDFDocument(data: data), !document.isLocked, document.pageCount > 0 else { return .unshowable }
         return .pdf(document)
     }
 
-    /// Quick Look has no error callback; a file it can't read has no thumbnail either (one it can read may have none, too).
+    /// A file Quick Look can't read has no thumbnail either (one it can read may have none, too).
     static func hasThumbnail(_ url: URL) async -> Bool {
         let side = Theme.Icon.toolbar
         nonisolated(unsafe) let request = QLThumbnailGenerator.Request(fileAt: url, size: CGSize(width: side, height: side), scale: 1, representationTypes: .thumbnail)
@@ -145,6 +152,26 @@ enum DocumentPreview {
 
     override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(keyView) }
 
+    /// Quick Look's text view (odt, rtf) doesn't take the keyboard: the scrolling keys work from here.
+    override func keyDown(with event: NSEvent) {
+        guard let scroll = quickLook.flatMap({ Self.find(in: $0) { $0 is NSScrollView } }) as? NSScrollView, let document = scroll.documentView,
+              event.modifierFlags.isDisjoint(with: [.command, .option, .control]) else { return super.keyDown(with: event) }
+        let clip = scroll.contentView, page = clip.bounds.height - scroll.verticalPageScroll
+        var y = clip.bounds.origin.y
+        switch event.keyCode {
+        case 125: y += Theme.Height.rowList  // ↓
+        case 126: y -= Theme.Height.rowList  // ↑
+        case 121: y += page  // Page Down
+        case 116: y -= page  // Page Up
+        case 49: y += event.modifierFlags.contains(.shift) ? -page : page  // Space
+        case 115: y = 0  // Home
+        case 119: y = document.frame.maxY  // End
+        default: return super.keyDown(with: event)
+        }
+        clip.scroll(to: clip.constrainBoundsRect(NSRect(origin: CGPoint(x: clip.bounds.origin.x, y: y), size: clip.bounds.size)).origin)
+        scroll.reflectScrolledClipView(clip)
+    }
+
     override func hitTest(_ point: NSPoint) -> NSView? {
         guard let hit = super.hitTest(point) else { return nil }
         guard let event = NSApp?.currentEvent else { return hit }
@@ -154,20 +181,36 @@ enum DocumentPreview {
         return Self.reachesQuickLook(hit, event: event.type, control: event.modifierFlags.contains(.control)) ? hit : self
     }
 
-    /// Quick Look opens only web links of office files, but its text view (odt, rtf) follows a link of any scheme: clicks
-    /// don't get there (its text can't be selected anyway). Nor is there a context menu with «Open Link».
+    /// Clicks reach only what is known to be safe: the web view of office files (it opens nothing but web links) and
+    /// scrollers. Quick Look's text view (odt, rtf) follows a link of any scheme, and there is no context menu, which has
+    /// «Open Link». The wheel always scrolls.
     static func reachesQuickLook(_ hit: NSView, event: NSEvent.EventType, control: Bool) -> Bool {
         switch event {
-        case .rightMouseDown, .rightMouseUp: return false
+        case .rightMouseDown, .rightMouseUp, .rightMouseDragged, .otherMouseDown, .otherMouseUp, .otherMouseDragged: return false
         case .leftMouseDown, .leftMouseUp, .leftMouseDragged:
             var view: NSView? = hit
             while let v = view {
-                if v is NSTextView { return false }
+                if v is WKWebView || v is NSScroller { return !control }
                 view = v.superview
             }
-            return !control
+            return false
         default: return true
         }
+    }
+
+    /// What Quick Look shows by now, told by its views: it reports nothing itself.
+    enum Shown {
+        case document, loading
+        /// Hosted from another process: its clicks go there past `hitTest`, so where its links lead can't be controlled.
+        case foreign
+        /// A picture of the file, or just its type's icon.
+        case icon
+    }
+
+    static func shown(in view: NSView) -> Shown {
+        if let remote = NSClassFromString("NSRemoteView"), find(in: view, { $0.isKind(of: remote) }) != nil { return .foreign }
+        if find(in: view, { $0 is WKWebView || $0 is NSScrollView }) != nil { return .document }
+        return find(in: view) { $0 is NSProgressIndicator } != nil ? .loading : .icon
     }
 
     override func viewDidMoveToWindow() {
@@ -231,16 +274,33 @@ enum DocumentPreview {
         view.previewItem = url as NSURL
         quickLook = view
         check = Task { [weak self] in
-            guard await !DocumentPreview.hasThumbnail(url) else { return }
-            // Maybe unreadable: Quick Look then stays at the type's bare icon. Still loading → its spinner; look again later.
-            for delay in [1, 2, 4, 8, 16] {
+            // Ends once the document is up, at most 2 s apart while Quick Look's spinner turns.
+            var delay = 0.1, waited = 0.0
+            while true {
                 try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled, let quickLook = self?.quickLook else { return }
-                if Self.find(in: quickLook, { $0 is WKWebView || $0 is NSScrollView }) != nil { return }
-                if Self.find(in: quickLook, { $0 is NSProgressIndicator }) == nil { break }
+                waited += delay
+                switch Self.shown(in: quickLook) {
+                case .document: self?.appeared(); return
+                case .foreign: self?.failed(); return
+                case .loading: break
+                case .icon where waited > 1:
+                    // Unreadable, unless the picture is all there is: then the file has a thumbnail.
+                    if await !DocumentPreview.hasThumbnail(url), !Task.isCancelled { self?.failed() }
+                    return
+                case .icon: break
+                }
+                delay = min(delay * 1.5, 2)
             }
-            self?.failed()
         }
+    }
+
+    /// The keys go to the document now, unless the user is elsewhere.
+    private func appeared() {
+        if let quickLook, let web = Self.find(in: quickLook, { $0 is WKWebView }) as? WKWebView {
+            web.evaluateJavaScript("document.querySelector('iframe')?.focus()")  // a workbook's sheet scrolls, not the page of tabs
+        }
+        if window?.firstResponder === self { window?.makeFirstResponder(keyView) }
     }
 
     private func failed() {

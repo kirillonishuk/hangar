@@ -87,7 +87,7 @@ import Workspace
         session = makeSession(io: session.io, limits: session.limits)
         let leaf = app.editorLeaf(leafId)
         // A player of the same file goes on through a move to the other page; an image is shown again by the new session.
-        if (media?.path ?? document?.path) != leaf?.openFile || leaf?.openFile == nil { removeImage() }
+        if image != nil || imagePath != leaf?.openFile { removeImage() }
         guard let leaf, let path = leaf.openFile else { return }
         let cursor = leaf.editorFileList.first { $0.path == path }
         if let moved, moved.path == path {
@@ -99,7 +99,7 @@ import Workspace
         Task {
             await session.open(path: path, line: cursor?.line, column: cursor?.column)
             guard gen == generation else { return }
-            if media != nil || document != nil {
+            if imagePath != nil {
                 if session.files[path]?.refused == false { removeImage() } else { showPreview(path) }  // text now, or gone
             }
             restartWatcher()

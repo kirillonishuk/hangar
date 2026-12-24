@@ -1094,7 +1094,7 @@ extension ExplorerFlowTests.Keyboard {
             let pane = panes[name]!
             #expect(await waitUntil {
                 switch name {
-                case "p.html": pane.browser?.status.file == realPath(copy + "/p.html") && shows(p) { $0.pageShown }
+                case "p.html": pane.browser?.status.file.map(realPath) == realPath(copy + "/p.html") && shows(p) { $0.pageShown }
                 case "d.pdf": pane.document?.path == copy + "/d.pdf" && shows(p) { $0.document != nil }
                 case "m.wav": shows(p) { $0.media?.path == copy + "/m.wav" }
                 default: pane.unsaved == [copy + "/t.ts"]

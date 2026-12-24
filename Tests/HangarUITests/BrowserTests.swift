@@ -382,7 +382,7 @@ private final class TinyServer: @unchecked Sendable {
         app.editorsFollow(app.state.tasks[0].id)
         area.sync()
         #expect(await until(view, "document.getElementById('a')?.textContent", "new"))
-        #expect(view.status.file == realPath(w.base + "/copy/page.html"))
+        #expect(view.status.file.map(realPath) == realPath(w.base + "/copy/page.html"))
         #expect(await waitUntil { pane.session.files[w.base + "/copy/page.html"]?.conflict == true })
         #expect(pane.unsaved == [w.base + "/copy/page.html"])
         #expect(await pane.host.page(pane.page).text(of: id.uuidString)?.contains("UNSAVED") == true)

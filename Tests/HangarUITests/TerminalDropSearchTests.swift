@@ -43,6 +43,17 @@ import Testing
         #expect(TerminalSurfaceView.pasteText(empty) == nil)
     }
 
+    /// ⌘-press on one link, release on another: not a click on either (HD-173).
+    @Test func releaseMustBeOnThePressedLink() {
+        let cell = NSSize(width: 8, height: 17)
+        func hit(_ text: String?, _ x: CGFloat, _ y: CGFloat) -> LinkHit { LinkHit(text: text, at: NSPoint(x: x, y: y)) }
+        #expect(hit("a.md", 0, 0).isSame(as: hit("a.md", 60, 0), cell: cell))
+        #expect(!hit("a.md", 0, 0).isSame(as: hit("b.md", 0, 0), cell: cell))  // scrolled under a still pointer
+        #expect(hit(nil, 0, 0).isSame(as: hit(nil, 5, 9), cell: cell))
+        #expect(!hit(nil, 0, 0).isSame(as: hit(nil, 0, 20), cell: cell))
+        #expect(!hit("a.md", 0, 0).isSame(as: hit(nil, 0, 0), cell: cell))
+    }
+
     @Test func findCounter() {
         #expect(terminalFindCounter(needle: "", selected: 1, total: 5) == nil)
         #expect(terminalFindCounter(needle: "ab", selected: nil, total: nil) == nil)

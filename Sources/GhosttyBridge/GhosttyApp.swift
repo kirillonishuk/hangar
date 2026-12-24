@@ -277,6 +277,10 @@ public enum GhosttyError: Error { case initFailed, appCreateFailed }
             event = .childExited  // returning true stops Ghostty printing "Process exited" into the terminal
         case GHOSTTY_ACTION_MOUSE_SHAPE:
             event = .mouseShape(action.action.mouse_shape)
+        case GHOSTTY_ACTION_MOUSE_OVER_LINK:
+            let l = action.action.mouse_over_link
+            guard let p = l.url else { return false }
+            event = .overLink(String(decoding: UnsafeRawBufferPointer(start: p, count: Int(l.len)), as: UTF8.self))
         case GHOSTTY_ACTION_MOUSE_VISIBILITY:
             event = .mouseVisible(action.action.mouse_visibility == GHOSTTY_MOUSE_VISIBLE)
         case GHOSTTY_ACTION_CELL_SIZE:

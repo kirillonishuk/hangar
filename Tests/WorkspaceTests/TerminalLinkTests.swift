@@ -88,6 +88,27 @@ import Testing
         #expect(checkoutRoot(of: f.base + "/outside") == nil)
     }
 
+    /// A hook's `cwd` is untrusted: `/..` once kept the walk up going for ever.
+    @Test(.timeLimit(.minutes(1))) func checkoutRootEndsAtTheTop() {
+        final class NoFiles: FileManager, @unchecked Sendable { override func fileExists(atPath path: String) -> Bool { false } }
+        for folder in ["/..", "/a/../..", "/../..", "/", "/a/b"] { #expect(checkoutRoot(of: folder, fileManager: NoFiles()) == nil) }
+    }
+
+    /// `[f](docs/a.md#usage)`: the heading is dropped only when no file has that name.
+    @Test func markdownHeadings() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(atPath: f.base) }
+        let plain = TerminalLinkTarget.tree(relative: "Sources/a b.swift", isDir: false, line: nil, column: nil)
+        #expect(target("Sources/a b.swift#usage", f) == plain)
+        #expect(target("Sources/a%20b.swift#%D0%B0", f) == plain)
+        #expect(target("Sources/none.md#usage", f) == .missing(name: "none.md#usage"))
+        #expect(target("#usage", f) == .missing(name: "#usage"))
+        try Data("x".utf8).write(to: URL(fileURLWithPath: f.root + "/Sources/a b.swift#usage"))
+        // The real name wins, wherever among the folders it is.
+        #expect(terminalLinkTarget("a b.swift#usage", folders: [f.base + "/outside", f.root + "/Sources"], root: f.root)
+                == .tree(relative: "Sources/a b.swift#usage", isDir: false, line: nil, column: nil))
+    }
+
     @Test func lineAndColumn() throws {
         let f = try fixture()
         defer { try? FileManager.default.removeItem(atPath: f.base) }

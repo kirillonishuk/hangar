@@ -485,6 +485,7 @@ private final class TinyServer: @unchecked Sendable {
         let view = try #require(app.pages.values.first?.view)
         #expect(await waitUntil { view.debugWebView.url != nil && !view.debugWebView.isLoading })
         #expect(!view.pageHasKeyboard)
+        area.layoutSubtreeIfNeeded()  // an offscreen window may not have been laid out yet
         let point = view.convert(NSPoint(x: view.bounds.midX, y: view.bounds.midY), to: nil)
         func click(_ kind: NSEvent.EventType) -> NSEvent {
             NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,

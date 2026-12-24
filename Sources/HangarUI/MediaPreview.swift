@@ -147,8 +147,8 @@ enum MediaPreview {
         observers = [
             // Damage past the header shows only once the item is read.
             item.observe(\.status) { [weak self] item, _ in
-                guard item.status == .failed else { return }
-                DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.failed() } }
+                let failed = item.status == .failed
+                DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { if failed { self?.failed() } else { self?.playerView?.keepKeyboard() } } }
             },
             item.observe(\.presentationSize, options: .initial) { [weak cover] item, _ in
                 let size = item.presentationSize
@@ -205,6 +205,18 @@ final class MediaBackdrop: NSView {
 
 final class MediaPlayerView: AVPlayerView {
     var onFocus: (() -> Void)?
+    private var tookKeyboard = false
+
+    override func becomeFirstResponder() -> Bool {
+        tookKeyboard = true
+        return super.becomeFirstResponder()
+    }
+
+    /// AVKit rebuilds its controls once the file is read: the one with the keyboard goes, and the keys with it, to the window.
+    func keepKeyboard() {
+        guard tookKeyboard, let window, window.firstResponder === window else { return }
+        window.makeFirstResponder(self)
+    }
 
     override func mouseDown(with event: NSEvent) {
         window?.makeFirstResponder(self)

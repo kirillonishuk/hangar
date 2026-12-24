@@ -3,6 +3,7 @@ import Exec
 import FileOps
 import Foundation
 import Git
+import PDFKit
 import SwiftUI
 import Testing
 @testable import HangarUI
@@ -719,6 +720,48 @@ import Workspace
 }
 
 extension ExplorerFlowTests {
+    private func wav() -> Data {
+        func le<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
+        let rate: UInt32 = 8000, bytes = rate * 60 * 2
+        var out = Data("RIFF".utf8)
+        out += le(36 + bytes)
+        out += Data("WAVEfmt ".utf8)
+        out += le(UInt32(16))
+        for v: UInt16 in [1, 1] { out += le(v) }
+        for v in [rate, rate * 2] { out += le(v) }
+        for v: UInt16 in [2, 16] { out += le(v) }
+        out += Data("data".utf8)
+        return out + le(bytes) + Data(count: Int(bytes))
+    }
+
+    private func pdf() throws -> Data {
+        let data = NSMutableData()
+        var box = CGRect(x: 0, y: 0, width: 300, height: 400)
+        let consumer = try #require(CGDataConsumer(data: data))
+        let context = try #require(CGContext(consumer: consumer, mediaBox: &box, nil))
+        for _ in 0..<6 { context.beginPDFPage(nil); context.endPDFPage() }
+        context.closePDF()
+        return data as Data
+    }
+
+    /// ⌘-click on a printed folder (HD-173): it opens in the tree though git doesn't list it (empty), and stays the chat's.
+    @Test func linkedFolderIsShownAndKept() async throws {
+        let w = try await World(["a.ts"]), other = try await World(["x.ts"])
+        defer { w.close(); other.close() }
+        try FileManager.default.createDirectory(atPath: w.root + "/new/deep/er", withIntermediateDirectories: true)
+        await w.model.reload(.all)
+        w.app.perform { $0.addTab(taskId: w.task, kind: .shell) }
+        let leaf = try #require(w.app.state.tasks[0].tabs.first?.root.leaves.first?.id)
+        w.app.openTerminalLink("new/deep", leafId: leaf)
+        #expect(w.model.expanded == ["new", "new/deep"] && w.model.cursor == "new/deep")
+        #expect(await waitUntil { w.listed("new/deep/er") })
+        w.model.show(taskId: UUID(), root: other.root, baseBranch: { nil })
+        await w.model.settled()
+        w.model.show(taskId: w.task, root: w.root, baseBranch: { nil })
+        await w.model.settled()
+        #expect(w.model.expanded == ["new", "new/deep"] && w.model.cursor == "new/deep")
+    }
+
     /// Where the keyboard is. One after another: SwiftUI has one focus for the app, and each of these windows claims to be key.
     @MainActor @Suite(.serialized) struct Keyboard {
         /// One click on a file while the keyboard is in a pane (then: in the tree, then in a diff): the file opens beside,
@@ -746,6 +789,66 @@ extension ExplorerFlowTests {
                 w.app.cancelEdit(.rename(name))
                 #expect(await waitUntil { inside(list) && !(window.firstResponder is NSTextView) })
             }
+        }
+
+        /// A player and a document (HD-174, HD-177) as the tab of a file worked on in the tree: a click leaves the keyboard
+        /// there, a double click gives it to the preview; renamed — shown again under the new name; deleted — released.
+        @Test func previewsFollowTheTree() async throws {
+            let w = try await World(["a.wav", "b.pdf"]), tests = ExplorerFlowTests()
+            defer { w.close() }
+            try tests.wav().write(to: URL(fileURLWithPath: w.root + "/a.wav"))
+            try tests.pdf().write(to: URL(fileURLWithPath: w.root + "/b.pdf"))
+            await w.model.reload(.all)
+            let p = Panes(w)
+            defer { p.window.close() }
+            func path(_ name: String) -> String { w.root + "/" + name }
+            func inPreview() -> Bool {
+                guard let pane = p.area.shownEditor, pane.keyView !== pane.webView else { return false }
+                return (p.window.firstResponder as? NSView)?.isDescendant(of: pane.keyView) == true
+            }
+            func settled() async throws { await w.done(); try await Task.sleep(for: .milliseconds(300)) }
+
+            w.app.openTreeFile("a.wav", double: false)
+            try #require(await waitUntil { p.area.shownEditor?.media?.view.playerView != nil })
+            try await settled()
+            #expect(p.inside(p.list))
+            let player = try #require(p.area.shownEditor?.media?.view.playerView?.player)
+            player.isMuted = true
+            player.play()
+            w.app.beginRename("a.wav")
+            await w.commit("c.wav")
+            try #require(await waitUntil { p.area.shownEditor?.media?.path == path("c.wav") && p.area.shownEditor?.media?.view.playerView != nil })
+            try await settled()
+            #expect(player.rate == 0 && player.currentItem == nil && p.inside(p.list))
+            // «Вернуть» with the keyboard in the player: it goes on to the player of the old name.
+            w.app.openTreeFile("c.wav", double: true)
+            #expect(await waitUntil { inPreview() })
+            w.app.undoFiles(w.model.explorer.undoEntry(nil, root: w.root)?.id, root: w.root)
+            try #require(await waitUntil { p.area.shownEditor?.media?.path == path("a.wav") && p.area.shownEditor?.media?.view.playerView != nil })
+            try await settled()
+            #expect(inPreview(), "\(String(describing: p.window.firstResponder))")
+            let last = try #require(p.area.shownEditor?.media?.view.playerView?.player)
+            w.app.requestDelete(["a.wav"])
+            try await settled()
+            #expect(last.currentItem == nil && w.files.isEmpty && p.inside(p.list))
+
+            w.app.openTreeFile("b.pdf", double: false)
+            try #require(await waitUntil { p.area.shownEditor?.document?.view.pdf?.document?.pageCount == 6 })
+            try await settled()
+            #expect(p.inside(p.list))
+            let view = try #require(p.area.shownEditor?.document?.view.pdf), third = try #require(view.document?.page(at: 3))
+            view.layoutDocumentView()
+            view.go(to: PDFDestination(page: third, at: CGPoint(x: 0, y: 400)))
+            let page = p.area.shownEditor?.document?.view.place?.page
+            #expect((page ?? 0) > 0)
+            w.app.beginRename("b.pdf")
+            await w.commit("d.pdf")
+            try #require(await waitUntil { p.area.shownEditor?.document?.path == path("d.pdf") })
+            try await settled()
+            #expect(p.area.shownEditor?.document?.view.place?.page == page && p.inside(p.list))
+            w.app.requestDelete(["d.pdf"])
+            try await settled()
+            #expect(view.document == nil && w.files.isEmpty && p.inside(p.list))
         }
 
         /// The field selects the name before the extension however late it gets the keyboard: from the tree (F2) and from a

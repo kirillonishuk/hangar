@@ -92,7 +92,12 @@ import Workspace
         session = makeSession(io: session.io, limits: session.limits)
         let leaf = app.editorLeaf(leafId)
         // A player of the same file goes on through a move to the other page; an image is shown again by the new session.
-        if image != nil || imagePath != leaf?.openFile { removeImage() }
+        if image != nil || imagePath != leaf?.openFile {
+            // Its file was renamed (HD-175): the keyboard waits in Monaco for the preview of the new path.
+            let focused = keyView !== webView && (window?.firstResponder as? NSView)?.isDescendant(of: keyView) == true
+            removeImage()
+            if focused { window?.makeFirstResponder(webView) }
+        }
         guard let leaf, let path = leaf.openFile else { return }
         let cursor = leaf.editorFileList.first { $0.path == path }
         // The buffer goes to the leaf's path of now: the file may have been renamed meanwhile (HD-175).
@@ -175,7 +180,9 @@ import Workspace
         // finds the old path gone and asks).
         if !lost, host.holds(self) {
             host.closeModel(of: self, page: page)
+            let was = imagePath
             load()
+            if let was, documentPlace?.path == was { documentPlace?.path = path }  // a PDF stays where it was scrolled to
         }
         if let next = wanted {
             wanted = nil

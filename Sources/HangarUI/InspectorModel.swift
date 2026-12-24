@@ -289,11 +289,13 @@ struct RefreshParts: OptionSet, Sendable {
 
     /// A terminal link (HD-171): its folders open and its row takes the cursor (scrolled to); a folder opens too.
     func reveal(_ path: String, isDir: Bool) {
-        var parts = path.split(separator: "/").dropLast(isDir ? 0 : 1)
+        var parts = path.split(separator: "/").dropLast(isDir ? 0 : 1), folders: Set<String> = []
         while !parts.isEmpty {
-            expanded.insert(parts.joined(separator: "/"))
+            folders.insert(parts.joined(separator: "/"))
             parts.removeLast()
         }
+        expanded.formUnion(folders)
+        findEmptyFolders(folders)  // together: an empty folder is found once its parent is
         cursor = path
         revealRequest += 1
         if !isGit { refresh(.tree) }

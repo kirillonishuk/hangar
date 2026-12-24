@@ -150,6 +150,15 @@ enum DocumentPreview {
     private(set) var notice: NSView?
     private var pending: Place?
     private var check: Task<Void, Never>?
+    private var probe: Task<Void, Never>?
+    private var thumbnail: Bool?
+    /// Over Quick Look until it shows the document: a blank pane, then a spinner, never its bare file icon.
+    private(set) var cover: LoadingCover?
+    private var loading: NSKeyValueObservation?
+    /// A page's own width when it is wider than the pane; nil until it once was, or for a workbook (it scrolls).
+    private var pageWidth: CGFloat?
+    private var measuredWidth: CGFloat = 0
+    private var wheel = SlideWheel()
     /// Quick Look turned out unable to show the document.
     var onFailed: (() -> Void)?
     var onFocus: (() -> Void)?
@@ -172,7 +181,8 @@ enum DocumentPreview {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     /// What takes the keys (arrows, ⌘C): the document, else this view (off the Monaco under it).
-    var keyView: NSView { pdf ?? quickLook.flatMap { Self.find(in: $0) { $0 is WKWebView } } ?? self }
+    var keyView: NSView { pdf ?? web ?? self }
+    private var web: WKWebView? { quickLook.flatMap { Self.find(in: $0) { $0 is WKWebView } } as? WKWebView }
     override var acceptsFirstResponder: Bool { true }
 
     var place: Place? {
@@ -182,8 +192,39 @@ enum DocumentPreview {
 
     override func mouseDown(with event: NSEvent) { window?.makeFirstResponder(keyView) }
 
-    /// Quick Look's text view (odt, rtf) doesn't take the keyboard: the scrolling keys work from here.
+    /// The slide shown, from 0; nil: not slides. Quick Look shows one at a time and leaves the turning to its panel.
+    /// shortcut: `CurrentPage` is what `displayState` holds, not a documented key; gone → slides stay at the first one.
+    static func slide(in view: NSView?) -> Int? { ((view as? QLPreviewView)?.displayState as? [String: Any])?["CurrentPage"] as? Int }
+
+    /// Past the last slide Quick Look stays where it is.
+    @discardableResult private func turn(to slide: Int) -> Bool {
+        guard slide >= 0 else { return false }
+        quickLook?.displayState = ["CurrentPage": slide]
+        return Self.slide(in: quickLook) == slide
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        guard cover == nil, let slide = Self.slide(in: quickLook) else { return super.scrollWheel(with: event) }
+        let step = wheel.step(delta: event.scrollingDeltaY, precise: event.hasPreciseScrollingDeltas, began: event.phase == .began,
+                              momentum: event.momentumPhase != [], at: event.timestamp)
+        if step != 0 { turn(to: slide + step) }
+    }
+
+    /// Slides turn by the keys from here, and Quick Look's text view (odt, rtf) doesn't take the keyboard: it scrolls from here, too.
     override func keyDown(with event: NSEvent) {
+        if cover == nil, let slide = Self.slide(in: quickLook), event.modifierFlags.isDisjoint(with: [.command, .option, .control]) {
+            switch event.keyCode {
+            case 125, 124, 121: turn(to: slide + 1)  // ↓ → Page Down
+            case 126, 123, 116: turn(to: slide - 1)  // ↑ ← Page Up
+            case 49: turn(to: event.modifierFlags.contains(.shift) ? slide - 1 : slide + 1)  // Space
+            case 115: turn(to: 0)  // Home
+            case 119:  // End: the count isn't told
+                var last = slide
+                while turn(to: last + 1) { last += 1 }
+            default: super.keyDown(with: event)
+            }
+            return
+        }
         guard let scroll = quickLook.flatMap({ Self.find(in: $0) { $0 is NSScrollView } }) as? NSScrollView, let document = scroll.documentView,
               event.modifierFlags.isDisjoint(with: [.command, .option, .control]) else { return super.keyDown(with: event) }
         let clip = scroll.contentView, page = clip.bounds.height - scroll.verticalPageScroll
@@ -208,6 +249,7 @@ enum DocumentPreview {
         // The document's own views take the click and tell nobody.
         if event.type == .leftMouseDown { DispatchQueue.main.async { [weak self] in self?.onFocus?() } }
         guard let quickLook, hit.isDescendant(of: quickLook) else { return hit }
+        if event.type == .scrollWheel, Self.slide(in: quickLook) != nil { return self }
         return Self.reachesQuickLook(hit, event: event.type, control: event.modifierFlags.contains(.control)) ? hit : self
     }
 
@@ -239,7 +281,7 @@ enum DocumentPreview {
 
     static func shown(in view: NSView) -> Shown {
         if let remote = NSClassFromString("NSRemoteView"), find(in: view, { $0.isKind(of: remote) }) != nil { return .foreign }
-        if find(in: view, { $0 is WKWebView || $0 is NSScrollView }) != nil { return .document }
+        if slide(in: view) != nil || find(in: view, { $0 is WKWebView || $0 is NSScrollView }) != nil { return .document }
         return find(in: view) { $0 is NSProgressIndicator } != nil ? .loading : .icon
     }
 
@@ -252,6 +294,7 @@ enum DocumentPreview {
 
     override func layout() {
         super.layout()
+        if bounds.width != measuredWidth { fitPage() }
         guard let pdf, let place = pending, pdf.bounds.height > 0 else { return }
         pending = nil
         pdf.layoutDocumentView()
@@ -262,6 +305,10 @@ enum DocumentPreview {
     func stop() {
         check?.cancel()
         check = nil
+        probe?.cancel()
+        probe = nil
+        loading = nil
+        uncover()
         file = nil
         quickLook?.close()
         quickLook?.removeFromSuperview()
@@ -300,20 +347,35 @@ enum DocumentPreview {
     private func showQuickLook(_ url: URL) {
         guard let view = QLPreviewView(frame: bounds, style: .normal) else { return showNotice(L10n.editorDocumentUnshowable) }
         view.shouldCloseWithWindow = false  // `stop()` closes it, once
+        // A document is black on white: in the dark look its text view (odt, rtf) turns grey under colours made for paper.
+        view.appearance = NSAppearance(named: .aqua)
         add(view)
         view.previewItem = url as NSURL
         quickLook = view
+        let cover = LoadingCover()
+        add(cover)
+        self.cover = cover
         check = Task { [weak self] in
             let start = ContinuousClock.now
-            var delay = 0.1, thumbnail: Bool?
+            var delay = 0.1
             while true {
                 try? await Task.sleep(for: .seconds(delay))
-                guard !Task.isCancelled, let quickLook = self?.quickLook else { return }
-                switch Self.next(Self.shown(in: quickLook), waited: ContinuousClock.now - start, thumbnail: thumbnail) {
+                guard !Task.isCancelled, let self, let quickLook else { return }
+                let waited = ContinuousClock.now - start
+                if waited > .seconds(0.5) { cover.spin() }
+                switch Self.next(Self.shown(in: quickLook), waited: waited, thumbnail: thumbnail) {
                 case .wait: break
-                case .askThumbnail: thumbnail = await DocumentPreview.hasThumbnail(url)
-                case .appeared: self?.appeared(); return
-                case .fail: self?.failed(); return
+                case .askThumbnail:
+                    if probe == nil {
+                        // Aside: a slow one must not hold up the looking.
+                        probe = Task { [weak self] in
+                            let found = await DocumentPreview.hasThumbnail(url)
+                            if !Task.isCancelled { self?.thumbnail = found }
+                        }
+                    }
+                case .picture: uncover()
+                case .appeared: appeared(); return
+                case .fail: failed(); return
                 case .stop: return
                 }
                 delay = min(delay * 1.5, 2)
@@ -321,30 +383,67 @@ enum DocumentPreview {
         }
     }
 
-    enum Next { case wait, askThumbnail, appeared, fail, stop }
+    enum Next { case wait, askThumbnail, picture, appeared, fail, stop }
 
-    /// The icon alone may be a slow document, a damaged one, or (with a thumbnail) all there is to show: ten seconds decide
-    /// on damage, a minute ends the looking. The spinner is waited for as long as it turns.
+    /// The icon alone may be a slow document, a damaged one, or (with a thumbnail) a picture that is all there is to show:
+    /// two seconds for the picture, ten decide on damage, a minute ends the looking. The spinner is waited for as long as it turns.
     static func next(_ shown: Shown, waited: Duration, thumbnail: Bool?) -> Next {
         switch shown {
         case .document: return .appeared
         case .foreign: return .fail
         case .loading: return .wait
         case .icon:
-            if waited < .seconds(10) { return .wait }
-            guard let thumbnail else { return .askThumbnail }
-            if !thumbnail { return .fail }
-            return waited < .seconds(60) ? .wait : .stop
+            if waited < .seconds(2) { return .wait }
+            guard let thumbnail else { return waited < .seconds(60) ? .askThumbnail : .fail }
+            if !thumbnail { return waited < .seconds(10) ? .wait : .fail }
+            return waited < .seconds(60) ? .picture : .stop
         }
     }
 
     /// The keys go to the document now, unless the user is elsewhere.
     private func appeared() {
-        if let quickLook, let web = Self.find(in: quickLook, { $0 is WKWebView }) as? WKWebView {
-            web.evaluateJavaScript("document.querySelector('iframe')?.focus()")  // a workbook's sheet scrolls, not the page of tabs
+        uncover()
+        loading = web?.observe(\.isLoading, options: .initial) { [weak self] _, _ in
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.pageLoaded() } }
         }
         if window?.firstResponder === self { window?.makeFirstResponder(keyView) }
     }
+
+    private func uncover() {
+        cover?.removeFromSuperview()
+        cover = nil
+    }
+
+    /// The web view is there before its page. A workbook is a page of tabs around the sheet's frame: the keys go to the
+    /// sheet, also after another one is chosen.
+    private func pageLoaded() {
+        guard let web, !web.isLoading, web.url != nil else { return }
+        web.evaluateJavaScript("""
+            (() => {
+              const sheet = document.querySelector('iframe');
+              if (!sheet || sheet.dataset.focused) return;
+              sheet.dataset.focused = '1';
+              sheet.addEventListener('load', () => sheet.focus());
+              sheet.focus();
+            })()
+            """, in: nil, in: .defaultClient)
+        fitPage()
+    }
+
+    /// A page wider than the pane shrinks to it, to a half at most; from there, and in a workbook, it scrolls sideways.
+    private func fitPage() {
+        guard cover == nil, let web, !web.isLoading, web.url != nil, bounds.width > 0,
+              UTType(filenameExtension: (realPath(path) as NSString).pathExtension)?.conforms(to: .spreadsheet) != true else { return }
+        measuredWidth = bounds.width
+        if let pageWidth { web.pageZoom = Self.zoom(page: pageWidth, pane: bounds.width); return }
+        web.evaluateJavaScript("[document.documentElement.scrollWidth, document.documentElement.clientWidth]", in: nil, in: .defaultClient) { [weak self] result in
+            guard let self, let widths = (try? result.get()) as? [Double], widths.count == 2, widths[0] > widths[1], pageWidth == nil else { return }
+            pageWidth = widths[0]
+            fitPage()
+        }
+    }
+
+    static func zoom(page: CGFloat, pane: CGFloat) -> CGFloat { min(1, max(0.5, pane / page)) }
 
     private func failed() {
         onFailed?()
@@ -366,6 +465,51 @@ enum DocumentPreview {
         if match(view) { return view }
         for sub in view.subviews { if let found = find(in: sub, match) { return found } }
         return nil
+    }
+}
+
+/// The theme's background, and a spinner once asked; takes the mouse, so nothing under it is clicked unseen.
+final class LoadingCover: NSView {
+    private let spinner = NSProgressIndicator()
+
+    init() {
+        super.init(frame: .zero)
+        let backdrop = MediaBackdrop()
+        backdrop.autoresizingMask = [.width, .height]
+        addSubview(backdrop)
+        spinner.style = .spinning
+        spinner.controlSize = .small
+        spinner.isDisplayedWhenStopped = false
+        spinner.sizeToFit()
+        spinner.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
+        addSubview(spinner)
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    func spin() { spinner.startAnimation(nil) }
+}
+
+/// The wheel over slides: one slide per trackpad swipe, or per notch of a mouse wheel.
+struct SlideWheel {
+    private var sum: CGFloat = 0
+    private var turned = false
+    private var last: TimeInterval = -1
+
+    /// 1: the next slide, -1: the previous one, 0: stay.
+    mutating func step(delta: CGFloat, precise: Bool, began: Bool, momentum: Bool, at time: TimeInterval) -> Int {
+        guard !momentum else { return 0 }
+        guard precise else {
+            // One notch may come as several events.
+            guard delta != 0, time - last > 0.15 else { return 0 }
+            last = time
+            return delta < 0 ? 1 : -1
+        }
+        if began { sum = 0; turned = false }
+        sum += delta
+        guard !turned, abs(sum) > 30 else { return 0 }
+        turned = true
+        return sum < 0 ? 1 : -1
     }
 }
 

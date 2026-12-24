@@ -282,15 +282,34 @@ import Workspace
         func next(_ shown: DocumentPreviewView.Shown, _ seconds: Double, _ thumbnail: Bool? = nil) -> DocumentPreviewView.Next {
             DocumentPreviewView.next(shown, waited: .seconds(seconds), thumbnail: thumbnail)
         }
-        for seconds in [0.1, 1.6, 9] { #expect(next(.icon, seconds) == .wait) }  // slow, not damaged
-        #expect(next(.icon, 11) == .askThumbnail)
-        #expect(next(.icon, 11, false) == .fail)
-        #expect(next(.icon, 11, true) == .wait && next(.icon, 61, true) == .stop)
+        for seconds in [0.1, 1.6] { #expect(next(.icon, seconds) == .wait) }  // slow, not damaged
+        #expect(next(.icon, 3) == .askThumbnail && next(.icon, 61) == .fail)
+        #expect(next(.icon, 9, false) == .wait && next(.icon, 11, false) == .fail)
+        #expect(next(.icon, 3, true) == .picture && next(.icon, 61, true) == .stop)
         for seconds in [0.1, 1.6, 30, 90] {
             #expect(next(.document, seconds, true) == .appeared && next(.document, seconds, false) == .appeared)
             #expect(next(.foreign, seconds, true) == .fail)
             #expect(next(.loading, seconds, false) == .wait)
         }
+    }
+
+    @Test func wheelTurnsSlides() {
+        var swipe = SlideWheel()
+        #expect(swipe.step(delta: -10, precise: true, began: true, momentum: false, at: 0) == 0)
+        #expect(swipe.step(delta: -30, precise: true, began: false, momentum: false, at: 0.1) == 1)
+        #expect(swipe.step(delta: -200, precise: true, began: false, momentum: false, at: 0.2) == 0)  // the same swipe
+        #expect(swipe.step(delta: -200, precise: true, began: false, momentum: true, at: 0.3) == 0)
+        #expect(swipe.step(delta: 40, precise: true, began: true, momentum: false, at: 1) == -1)
+        var notches = SlideWheel()
+        #expect(notches.step(delta: -1, precise: false, began: false, momentum: false, at: 5) == 1)
+        #expect(notches.step(delta: -3, precise: false, began: false, momentum: false, at: 5.05) == 0)
+        #expect(notches.step(delta: 1, precise: false, began: false, momentum: false, at: 6) == -1)
+    }
+
+    @Test func pageFitsTheNarrowPane() {
+        #expect(DocumentPreviewView.zoom(page: 600, pane: 900) == 1)
+        #expect(DocumentPreviewView.zoom(page: 600, pane: 450) == 0.75)
+        #expect(DocumentPreviewView.zoom(page: 6000, pane: 450) == 0.5)  // scrolls sideways
     }
 
     /// The scrolling keys work in Quick Look's text view (odt), which doesn't take them itself.

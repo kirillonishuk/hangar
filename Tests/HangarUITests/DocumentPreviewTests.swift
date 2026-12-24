@@ -37,19 +37,22 @@ import Workspace
         return data as Data
     }
 
-    /// A stored zip with these names (empty files): enough for the list at its end.
-    private func zip(_ names: [String]) -> Data {
+    /// A zip with these files, uncompressed (`method` only marks them otherwise).
+    private func zip(_ files: [(name: String, data: Data)], method: UInt16 = 0) -> Data {
         func le<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
         var out = Data(), list = Data()
-        for name in names {
+        for (name, data) in files {
             let n = Data(name.utf8), offset = UInt32(out.count)
-            out += Data("PK\u{3}\u{4}".utf8) + Data(count: 22) + le(UInt16(n.count)) + le(UInt16(0)) + n
-            list += Data("PK\u{1}\u{2}".utf8) + Data(count: 24) + le(UInt16(n.count)) + Data(count: 12) + le(offset) + n
+            let info = le(method) + Data(count: 8) + le(UInt32(data.count)) + le(UInt32(data.count)) + le(UInt16(n.count)) + le(UInt16(0))
+            out += Data("PK\u{3}\u{4}".utf8) + Data(count: 4) + info + n + data
+            list += Data("PK\u{1}\u{2}".utf8) + Data(count: 6) + info + Data(count: 10) + le(offset) + n
         }
         let start = UInt32(out.count)
-        return out + list + Data("PK\u{5}\u{6}".utf8) + Data(count: 4) + le(UInt16(names.count)) + le(UInt16(names.count))
+        return out + list + Data("PK\u{5}\u{6}".utf8) + Data(count: 4) + le(UInt16(files.count)) + le(UInt16(files.count))
             + le(UInt32(list.count)) + le(start) + le(UInt16(0))
     }
+
+    private func zip(_ names: [String]) -> Data { zip(names.map { ($0, Data()) }) }
 
     /// An editor pane with `file` open, in a window that is never shown (Quick Look needs one).
     private func open(_ file: URL, in dir: URL) throws -> (pane: EditorPane, app: AppState, host: EditorHost) {
@@ -140,6 +143,24 @@ import Workspace
         let fifo = dir.appendingPathComponent("m.pdf").path
         try #require(mkfifo(fifo, 0o600) == 0)
         #expect(DocumentPreview.openTarget(fifo) == nil)
+    }
+
+    /// A macro file under a macro-free name is shown, but never handed to its app.
+    @Test func macrosAreNotOpened() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("a.docx")
+        let plain = ["[Content_Types].xml", "word/document.xml"]
+        try zip(plain).write(to: file)
+        #expect(!DocumentPreview.hasMacros(file.path) && DocumentPreview.openTarget(file.path) != nil)
+        for part in ["word/vbaProject.bin", "xl/VBAPROJECT.BIN", "xl/macrosheets/sheet1.xml", "XL/MacroSheets/s.xml", "xl\\macrosheets\\s.xml"] {
+            try zip([part] + plain).write(to: file)
+            #expect(DocumentPreview.hasDocumentContent(file.path) && DocumentPreview.hasMacros(file.path), "\(part)")
+            #expect(DocumentPreview.openTarget(file.path) == nil, "\(part)")
+        }
+        // A list that can't be read whole can't vouch for what's in it.
+        try (zip([plain[0], "word/vbaProject.bin"]) + Data([0])).write(to: file)
+        #expect(DocumentPreview.openTarget(file.path) == nil)
     }
 
     @Test func linkDecision() throws {

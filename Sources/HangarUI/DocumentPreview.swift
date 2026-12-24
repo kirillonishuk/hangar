@@ -24,21 +24,25 @@ enum DocumentPreview {
     static func hasDocumentContent(_ path: String) -> Bool {
         guard let head = try? EditorIO.header(path) else { return false }
         if [Data("%PDF-".utf8), Data("{\\rtf".utf8), Data([0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1])].contains(where: head.starts) { return true }
-        guard head.starts(with: Data("PK\u{3}\u{4}".utf8)), let tail = try? EditorIO.tail(path) else { return false }
-        // A zip lists its files at the end.
-        func has(_ name: String) -> Bool { tail.range(of: Data(name.utf8)) != nil }
-        guard has("PK\u{5}\u{6}") else { return false }
-        return has("[Content_Types].xml") && (has("word/") || has("xl/") || has("ppt/"))
-            || has("META-INF/manifest.xml") && has("content.xml")
-            || has("Index/Document.iwa") || has("Index.zip")
+        guard let zip = ZipDirectory(path: path) else { return false }
+        func has(_ folder: String) -> Bool { zip.entries.contains { $0.name.hasPrefix(folder) } }
+        return zip.contains("[content_types].xml") && (has("word/") || has("xl/") || has("ppt/"))
+            || zip.contains("meta-inf/manifest.xml") && zip.contains("content.xml")
+            || zip.contains("index/document.iwa") || zip.contains("index.zip")
+    }
+
+    /// An office file with macros, also under a macro-free name (`.xlsx`): VBA or Excel 4 macro sheets.
+    static func hasMacros(_ path: String) -> Bool {
+        ZipDirectory(path: path)?.entries.contains { $0.name.hasSuffix("vbaproject.bin") || $0.name.contains("xl/macrosheets/") } == true
     }
 
     /// What «Открыть в приложении» opens: the file behind any symlink, when both its name and its bytes are a document's,
-    /// and its type's default app. The app is found by the type, never by the file: a file can carry its own «open with»,
+    /// no macros
+    /// (an old .doc / .xls / .ppt can't be told: its app guards them), and its type's default app. The app is found by the type, never by the file: a file can carry its own «open with»,
     /// and one swapped after this check still reaches a document app. nil → only Finder. Off the main thread.
     static func openTarget(_ path: String) -> (file: URL, app: URL)? {
         let real = realPath(path)
-        guard isDocumentType(real), hasDocumentContent(real), let type = UTType(filenameExtension: (real as NSString).pathExtension),
+        guard isDocumentType(real), hasDocumentContent(real), !hasMacros(real), let type = UTType(filenameExtension: (real as NSString).pathExtension),
               let app = NSWorkspace.shared.urlForApplication(toOpen: type) else { return nil }
         return (URL(fileURLWithPath: real), app)
     }

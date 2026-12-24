@@ -9,6 +9,13 @@ extension MainWindowController {
         let page = column.terminalArea.debugMonaco
         switch command {
         case "edjs": page?.run(arg)  // edjs <script>: run in the shown page (type, find, …)
+        // The page on screen (HD-176): pagejs <script>, pageback, pagefocus, pagestate <file>.
+        case "pagejs": shownPage?.debugWebView.evaluateJavaScript(arg)
+        case "pageback": shownPage?.goBack()
+        case "pagefocus": if let view = shownPage?.keyView { window?.makeFirstResponder(view) }
+        case "pagestate":
+            let all = app.pages.values.compactMap { $0.view?.debugState }.sorted().joined(separator: "\n")
+            try? "\(all)\nchat=\(app.selectedTask?.name ?? "") tabs=\(app.state.tasks.map { "\($0.name):\($0.tabs.count)" })".write(toFile: arg, atomically: true, encoding: .utf8)
         case "edfind":
             // edfind <text>: the find widget open with that text.
             let q = (try? JSONSerialization.data(withJSONObject: [arg])).map { String(decoding: $0, as: UTF8.self) } ?? "[\"\"]"
@@ -77,5 +84,7 @@ extension MainWindowController {
             }
         }
     }
+
+    private var shownPage: BrowserView? { app.pages.values.compactMap(\.view).first { $0.window != nil && $0.debugWebView.superview != nil } }
 }
 #endif

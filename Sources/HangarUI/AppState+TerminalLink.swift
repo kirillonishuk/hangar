@@ -28,6 +28,11 @@ extension AppState {
     /// (agents print paths from there too, and the main checkout has a file of the same name), then in the tab's start folder, then in the chat's;
     /// found nowhere — a toast (HD-173).
     func openTerminalLink(_ text: String, leafId: UUID) {
+        // A server on this Mac, printed by a chat on this Mac: its page here (HD-176); from a server's chat it is another machine.
+        if let chat = localChat(ofLeaf: leafId), case .server(let url)? = LocalPage(text.trimmingCharacters(in: .whitespacesAndNewlines), cwd: nil) {
+            openPage(.server(url), in: chat, after: location(ofLeaf: leafId)?.tab)
+            return
+        }
         let task = selectedTask.flatMap { t in location(ofLeaf: leafId)?.task == t.id ? t : nil }
         // A remote chat's paths are on its server: only web links make sense locally.
         let local = task.flatMap { project($0.projectId) }?.host == nil && task.map { !isHostShellTask($0.id) } ?? false
@@ -37,6 +42,8 @@ extension AppState {
         switch terminalLinkTarget(text, folders: folders, root: root) {
         case .tree(let relative, let isDir, let line, let column):
             guard let root else { return }
+            // An HTML file opens as the page (HD-176); a line means its source.
+            if !isDir, line == nil, let task, openPage(.file(root + "/" + relative), in: task, after: location(ofLeaf: leafId)?.tab, preview: true) { return }
             showInspector(.files)  // shows the task's tree first: a reveal before it would be reset by the load
             if inspector.shownTaskId == task?.id, inspector.root == root { inspector.reveal(relative, isDir: isDir) }
             // One Files click: the reused preview tab.

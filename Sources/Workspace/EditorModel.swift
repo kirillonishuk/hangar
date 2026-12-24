@@ -55,13 +55,16 @@ extension WorkspaceState {
     }
 
     /// Opens `path` in the task: its own tab if open (a line moves the cursor; a non-preview open pins it), else the
-    /// task's preview tab with this file (`preview`), else a new tab right after the active one. The tab becomes active.
+    /// task's preview tab with this file (`preview`), else a new tab right after `after` (the active one). The tab becomes active.
+    /// An HTML file (HD-176) shows its source at a line, its page when asked for (`page`), else as the last one was left.
     @discardableResult
-    public mutating func openFileTab(taskId: UUID, path: String, line: Int?, column: Int?, preview: Bool) -> (tab: UUID, leaf: UUID)? {
+    public mutating func openFileTab(taskId: UUID, path: String, line: Int?, column: Int?, preview: Bool, page: Bool = false,
+                                     after: UUID? = nil) -> (tab: UUID, leaf: UUID)? {
         guard let i = tasks.firstIndex(where: { $0.id == taskId }) else { return nil }
         if let found = fileTab(taskId: taskId, path: path) {
             if let line { setEditorCursor(leafId: found.leaf, path: path, line: line, column: column ?? 1) }
             if !preview { pinTab(taskId: taskId, tabId: found.tab) }
+            if LocalPage.isHTML(path), page || line != nil { updateEditor(found.leaf) { $0.asCode = !page } }
             if let t = tasks[i].tabs.firstIndex(where: { $0.id == found.tab }) { tasks[i].tabs[t].focusedLeafId = found.leaf }
             tasks[i].activeTabId = found.tab
             return found
@@ -69,6 +72,7 @@ extension WorkspaceState {
         let leaf = Leaf(kind: .editor, cwd: cwd(for: tasks[i]), openFile: path, openLine: line)
         var editor = leaf
         editor.editorFiles = [EditorFile(path: path, line: line ?? 1, column: column ?? 1)]
+        if LocalPage.isHTML(path) { editor.asCode = !page && (line != nil || htmlAsCode) }
         if preview, let t = tasks[i].tabs.firstIndex(where: { $0.preview }) {
             // A new leaf: the replaced file's buffer and view go with the old one.
             tasks[i].tabs[t].root = .leaf(editor)
@@ -78,10 +82,38 @@ extension WorkspaceState {
         }
         var tab = Tab(title: LeafKind.editor.rawValue, root: .leaf(editor), focusedLeafId: editor.id)
         tab.preview = preview
-        let after = tasks[i].tabs.firstIndex { $0.id == tasks[i].activeTabId }.map { $0 + 1 } ?? tasks[i].tabs.count
-        tasks[i].tabs.insert(tab, at: after)
-        tasks[i].activeTabId = tab.id
+        insertTab(tab, task: i, after: after)
         return (tab.id, editor.id)
+    }
+
+    /// Opens a local server's page: the tab opened with that address, else a new one right after `after` (the active one).
+    /// The tab becomes the chat's active one.
+    @discardableResult
+    public mutating func openPageTab(taskId: UUID, url: URL, after: UUID? = nil) -> (tab: UUID, leaf: UUID)? {
+        guard let i = tasks.firstIndex(where: { $0.id == taskId }) else { return nil }
+        for (t, tab) in tasks[i].tabs.enumerated() {
+            guard let leaf = tab.root.leaves.first(where: { $0.kind == .browser && $0.url == url }) else { continue }
+            tasks[i].tabs[t].focusedLeafId = leaf.id
+            tasks[i].activeTabId = tab.id
+            return (tab.id, leaf.id)
+        }
+        var leaf = Leaf(kind: .browser, cwd: cwd(for: tasks[i]))
+        leaf.url = url
+        let tab = Tab(title: LeafKind.browser.rawValue, root: .leaf(leaf), focusedLeafId: leaf.id)
+        insertTab(tab, task: i, after: after)
+        return (tab.id, leaf.id)
+    }
+
+    private mutating func insertTab(_ tab: Tab, task i: Int, after: UUID?) {
+        let anchor = tasks[i].tabs.firstIndex { $0.id == after } ?? tasks[i].tabs.firstIndex { $0.id == tasks[i].activeTabId }
+        tasks[i].tabs.insert(tab, at: anchor.map { $0 + 1 } ?? tasks[i].tabs.count)
+        tasks[i].activeTabId = tab.id
+    }
+
+    /// «Код · Просмотр» in an HTML file's header: this tab, and how the next HTML file opens.
+    public mutating func setHTMLAsCode(leafId: UUID, _ on: Bool) {
+        htmlAsCode = on
+        updateEditor(leafId) { $0.asCode = on }
     }
 
     /// A preview tab becomes a normal one (edited, double-clicked, opened for real).

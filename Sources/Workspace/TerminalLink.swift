@@ -85,7 +85,7 @@ private func webLink(_ raw: String, scheme: String) -> TerminalLinkTarget {
 }
 
 /// `path` from `root` when strictly inside it (the root itself is not), also through symlinks (`/tmp` → `/private/tmp`).
-private func relativePath(_ path: String, in root: String) -> String? {
+func relativePath(_ path: String, in root: String) -> String? {
     func inside(_ p: String, _ r: String) -> String? {
         let r = r.hasSuffix("/") ? String(r.dropLast()) : r
         return p.hasPrefix(r + "/") && p.count > r.count + 1 ? String(p.dropFirst(r.count + 1)) : nil

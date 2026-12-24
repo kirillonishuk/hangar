@@ -35,6 +35,10 @@ import Workspace
     /// «Просмотр» (HD-151): the rendered file over the page, and the stamp of the disk file it shows. Monaco stays
     /// underneath with its buffer, so «Код» brings back unsaved edits; the page shows the saved file.
     private var rendered: (path: String, stamp: FileStamp?, view: RenderedHostingView)?
+    /// An HTML file's page over Monaco (HD-176); kept, suspended, while the tab is hidden or shows «Код».
+    private(set) var browser: BrowserView?
+    /// The page is what the pane shows, not the code under it.
+    private var pageShown: Bool { browser?.isHidden == false }
 
     /// `page`: where its model goes first (a free one when it opens beside another editor).
     init(leafId: UUID, app: AppState, host: EditorHost, page: Int = 0) {
@@ -53,7 +57,7 @@ import Workspace
 
     var webView: NSView { host.page(page).webView }
     /// What takes the keyboard: a player covers Monaco.
-    var keyView: NSView { media?.view.keyView ?? webView }
+    var keyView: NSView { browser.flatMap { pageShown ? $0.keyView : nil } ?? media?.view.keyView ?? webView }
 
     /// The tab is closed: its model, language document and watcher go.
     func tearDown() {
@@ -63,6 +67,8 @@ import Workspace
         watcher = nil
         removeImage()
         removeRendered()
+        browser?.tearDown()
+        browser = nil
         host.unregister(self)
         app.editorDirty.remove(leafId)
         app.editorLanguage[leafId] = nil
@@ -146,6 +152,10 @@ import Workspace
     }
 
     func focusEditor() {
+        if pageShown {
+            window?.makeFirstResponder(keyView)
+            return
+        }
         if let page = rendered?.view {  // the preview covers Monaco: typing and ⌘S must not reach its hidden buffer
             window?.makeFirstResponder(page)
             return
@@ -264,7 +274,7 @@ import Workspace
             app.focused(leafId: leafId)
             onFocus?()
         }
-        addSubview(view)  // over the web view, as the image
+        addSubview(view, positioned: .below, relativeTo: browser)  // over the web view, as the image
         media = (path, stamp, view)
         app.editorImage.insert(leafId)
         if focused { window?.makeFirstResponder(view.keyView) }
@@ -294,13 +304,14 @@ import Workspace
             app.focused(leafId: leafId)
             onFocus?()
         }
-        addSubview(view)  // over the web view (`EditorHost.show` keeps that one at the bottom)
+        addSubview(view, positioned: .below, relativeTo: browser)  // over the web view (`EditorHost.show` keeps that one at the bottom)
         image = (path, stamp, view)
         app.editorImage.insert(leafId)
     }
 
     /// Shows, refreshes or removes the rendered file per «Код · Просмотр» (called on every sync, open, show and disk event).
     func syncRendered() {
+        if syncPage() { return removeRendered() }
         guard visible, app.state.renderPreview, session.io.isLocal, let leaf = app.editorLeaf(leafId), let path = leaf.openFile,
               RenderKind(path: path) != nil, image == nil else { removeRendered(); return }
         let io = session.io, gen = generation
@@ -333,6 +344,36 @@ import Workspace
                 app.editorRendered.insert(leafId)
             }
         }
+    }
+
+    /// An HTML file of the chat's folder shows as the page itself (HD-176), unless this tab is on «Код». True: it does.
+    private func syncPage() -> Bool {
+        guard let leaf = app.editorLeaf(leafId), let path = leaf.openFile, !leaf.asCode, let task = app.localChat(ofLeaf: leafId),
+              let target = app.pageTarget(file: path, in: task) else {
+            if pageShown, let browser {
+                let focused = (window?.firstResponder as? NSView)?.isDescendant(of: browser) == true
+                browser.setVisible(false)
+                browser.isHidden = true
+                app.pages[leafId] = nil
+                if focused { focusEditor() }  // back to «Код»: Monaco gets the keys again
+            }
+            return false
+        }
+        let monacoFocused = (window?.firstResponder as? NSView)?.isDescendant(of: webView) == true
+        if let browser {
+            browser.isHidden = false
+            if app.pages[leafId] !== browser.status { app.pages[leafId] = browser.status }
+        } else {
+            let view = BrowserView(app: app, leafId: leafId, target: target)
+            view.frame = bounds
+            view.autoresizingMask = [.width, .height]
+            view.onFocus = { [weak self] in self?.onFocus?() }
+            addSubview(view)  // over the web view, as the image
+            browser = view
+        }
+        browser?.setVisible(visible)
+        if monacoFocused { window?.makeFirstResponder(keyView) }
+        return true
     }
 
     private func removeRendered() {

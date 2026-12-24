@@ -225,6 +225,10 @@ extension AppState {
             case .failure(let e): return fail(e)
             }
 
+        case let .pagesOpen(page, caller):
+            if let error = openPage(fromControl: page, caller: caller) { return fail(error) }
+            return .ok(id, [String: String]())
+
         case let .linksCreate(kind, ref):
             switch linkTarget(kind, ref) {
             case .success(let target): return .ok(id, LinkResult(url: target.link.url.absoluteString))
@@ -425,6 +429,7 @@ extension AppState {
         case .codex: .codex
         case .editor: .editor
         case .shell: .shell
+        case .browser: .editor // shortcut: the wire has no page kind; add one when an agent needs to tell them apart
         case .choose: .shell // shortcut: CLI has no chooser kind; add one when CLI gets splits (spec §8)
         }
     }

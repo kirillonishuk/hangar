@@ -91,7 +91,7 @@ struct KindChoiceButtons: View {
         case .claude: "Claude"
         case .codex: "Codex"
         case .editor: L10n.editor
-        case .shell, .choose: L10n.terminalTab
+        case .shell, .choose, .browser: L10n.terminalTab
         }
     }
 }

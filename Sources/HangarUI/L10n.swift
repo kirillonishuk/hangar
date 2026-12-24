@@ -147,6 +147,7 @@ import Workspace
         case archiveToggleHelp, showFiles, hostsMenuHelp, refreshLimitsHelp, claudeLimitsHint, claudeLimitsHintHelp, codexLimitsFailed
         case worktreeRootHint, worktreeCopy, worktreeCopyHelp, setupCommand, setupCommandHelp, setupCommandSuggested, afterCreate, afterCreateSuggestedHelp, copyingEntry, copyFailed
         case connectToHost, connectHostTitle, openTerminal, closeTerminal, hostTerminal, plainSSHHint
+        case pageTitle, pageBack, pageReload, pageOpenInBrowser, pagePreviewHelp, pageUnreachable, pageWaiting, pageExternal, pageDownload, pageCrashed
         case editorLargeReadOnly, editorTooLarge, editorBinary, editorMediaUnplayable, editorSpecialFile, editorMissing, editorReadFailed, editorSaveFailed
         case editorConflict, editorReload, editorKeepMine, editorUnsavedTitle, editorUnsavedInfo, editorDontSave
         case diffInline, diffSideBySide, editorMinimap, editorUnsavedQuit
@@ -909,6 +910,16 @@ import Workspace
     static var editorSpecialFile: String { s(.editorSpecialFile) }
     static var editorBinary: String { s(.editorBinary) }
     static var editorMediaUnplayable: String { s(.editorMediaUnplayable) }
+    static var pageTitle: String { s(.pageTitle) }
+    static var pageBack: String { s(.pageBack) }
+    static var pageReload: String { s(.pageReload) }
+    static var pageOpenInBrowser: String { s(.pageOpenInBrowser) }
+    static var pagePreviewHelp: String { s(.pagePreviewHelp) }
+    static func pageUnreachable(_ a: String) -> String { f(.pageUnreachable, a) }
+    static func pageWaiting(_ a: String) -> String { f(.pageWaiting, a) }
+    static func pageExternal(_ a: String) -> String { f(.pageExternal, a) }
+    static var pageCrashed: String { s(.pageCrashed) }
+    static var pageDownload: String { s(.pageDownload) }
     static var editorMissing: String { s(.editorMissing) }
     static func editorReadFailed(_ message: String) -> String { f(.editorReadFailed, message) }
     static func editorSaveFailed(_ message: String) -> String { f(.editorSaveFailed, message) }

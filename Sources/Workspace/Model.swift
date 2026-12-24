@@ -93,7 +93,8 @@ public enum TaskMode: Codable, Equatable, Sendable {
 public enum Axis: String, Codable, Equatable, Sendable { case horizontal, vertical }
 
 /// `choose` is a pane that runs nothing yet: the user picks its kind. It is never saved (`prunedChoosers`).
-public enum LeafKind: String, Codable, Equatable, Sendable { case claude, codex, editor, shell, choose }
+/// `browser` shows a page of a server on this Mac (HD-176); HTML files stay `editor` leaves.
+public enum LeafKind: String, Codable, Equatable, Sendable { case claude, codex, editor, shell, choose, browser }
 
 /// The side of a pane a dragged/new pane is inserted at.
 public enum SplitEdge: String, Codable, Equatable, Sendable {
@@ -120,6 +121,10 @@ public struct Leaf: Codable, Identifiable, Equatable, Sendable {
     public var relinkedFrom: String?
     /// A project action's shell (HD-133): the action's name; its command is looked up again at every run.
     public var action: String?
+    /// A browser pane's address (HD-176), as opened: following links in it changes nothing here.
+    public var url: URL?
+    /// An HTML file's «Код · Просмотр» in this tab (HD-176): true — the source.
+    public var asCode = false
 
     /// `openLine`: the new editor's cursor line in `openFile`.
     public init(id: UUID = UUID(), kind: LeafKind, cwd: String, agentSessionId: String? = nil,
@@ -132,7 +137,7 @@ public struct Leaf: Codable, Identifiable, Equatable, Sendable {
         if kind == .editor, let openFile { editorFiles = [EditorFile(path: openFile, line: openLine ?? 1, column: 1)] }
     }
 
-    private enum CodingKeys: String, CodingKey { case id, kind, cwd, agentSessionId, openFile, editorFiles, openLine, customTitle, relinkedFrom, action }
+    private enum CodingKeys: String, CodingKey { case id, kind, cwd, agentSessionId, openFile, editorFiles, openLine, customTitle, relinkedFrom, action, url, asCode }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -144,9 +149,12 @@ public struct Leaf: Codable, Identifiable, Equatable, Sendable {
                   openLine: try c.decodeIfPresent(Int.self, forKey: .openLine))
         if let files = try c.decodeIfPresent([EditorFile].self, forKey: .editorFiles) { editorFiles = files }
         // An editor pane is named by its file: a name from a version that allowed renaming it is dropped.
-        if kind != .editor { customTitle = try c.decodeIfPresent(String.self, forKey: .customTitle) }
+        if kind != .editor, kind != .browser { customTitle = try c.decodeIfPresent(String.self, forKey: .customTitle) }
         relinkedFrom = try c.decodeIfPresent(String.self, forKey: .relinkedFrom)
         if kind == .shell { action = try c.decodeIfPresent(String.self, forKey: .action) }
+        // state.json is editable: only a local address is ever loaded.
+        if kind == .browser { url = try c.decodeIfPresent(URL.self, forKey: .url).flatMap(LocalPage.serverURL) }
+        asCode = try c.decodeIfPresent(Bool.self, forKey: .asCode) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -160,6 +168,8 @@ public struct Leaf: Codable, Identifiable, Equatable, Sendable {
         try c.encodeIfPresent(customTitle, forKey: .customTitle)
         try c.encodeIfPresent(relinkedFrom, forKey: .relinkedFrom)
         try c.encodeIfPresent(action, forKey: .action)
+        try c.encodeIfPresent(url, forKey: .url)
+        if asCode { try c.encode(true, forKey: .asCode) }
     }
 }
 
@@ -249,7 +259,7 @@ public struct Tab: Codable, Identifiable, Equatable, Sendable {
                   customTitle: try c.decodeIfPresent(String.self, forKey: .customTitle))
         preview = try c.decodeIfPresent(Bool.self, forKey: .preview) ?? false
         // A file tab is named by its file (as its pane): an old rename is dropped.
-        if case .leaf(let leaf) = root, leaf.kind == .editor { customTitle = nil }
+        if case .leaf(let leaf) = root, leaf.kind == .editor || leaf.kind == .browser { customTitle = nil }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -406,6 +416,8 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     public var editorMinimap: Bool = false
     /// «Код · Просмотр» of HTML / Markdown / SVG files: rendered in the diff and the editor (HD-151; off by default).
     public var renderPreview: Bool = false
+    /// The last «Код · Просмотр» choice in an HTML file's tab: how the next HTML file opens (HD-176; the page by default).
+    public var htmlAsCode: Bool = false
     /// «Новый чат» opens with «Задание для …» unfolded: it was left so last time (HD-164).
     public var newChatPromptOpen: Bool = false
 
@@ -426,7 +438,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case projects, tasks, selectedTaskId, inspectorVisible, sidebarWidth, sidebarCollapsed, inspectorWidth, hostShells
-        case attentionOnly, diffInline, diffWrap, editorMinimap, renderPreview, freeChats, chatOnly, newChatPromptOpen
+        case attentionOnly, diffInline, diffWrap, editorMinimap, renderPreview, htmlAsCode, freeChats, chatOnly, newChatPromptOpen
     }
 
     /// Keys added after the first release decode with defaults so older state.json files still load.
@@ -445,6 +457,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         diffWrap = try c.decodeIfPresent(Bool.self, forKey: .diffWrap) ?? false
         editorMinimap = try c.decodeIfPresent(Bool.self, forKey: .editorMinimap) ?? false
         renderPreview = try c.decodeIfPresent(Bool.self, forKey: .renderPreview) ?? false
+        htmlAsCode = try c.decodeIfPresent(Bool.self, forKey: .htmlAsCode) ?? false
         newChatPromptOpen = try c.decodeIfPresent(Bool.self, forKey: .newChatPromptOpen) ?? false
         freeChats = try c.decodeIfPresent([FreeChat].self, forKey: .freeChats) ?? []
         chatOnly = try c.decodeIfPresent(Bool.self, forKey: .chatOnly) ?? false

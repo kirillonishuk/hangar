@@ -215,6 +215,23 @@ func runMCP(readOnly: Bool) -> Int32 {
     }
 }
 
+/// This CLI under the name `open` (`<state dir>/bin/open`, first on the PATH of Hangar's own tabs, HD-176): a lone HTML file
+/// or local address goes to the app; anything else, and any refusal or doubt, is /usr/bin/open with the same arguments.
+func runOpen(_ args: [String]) -> Never {
+    let env = ProcessInfo.processInfo.environment
+    if inHangar(env), let socket = env["HANGAR_SOCKET"], let caller = env["HANGAR_LEAF_ID"].flatMap(UUID.init(uuidString:)),
+       let page = openShimPage(args, cwd: FileManager.default.currentDirectoryPath) {
+        let target = switch page { case .file(let path): path; case .server(let url): url.absoluteString }
+        if case .success = ControlClient.request(.pagesOpen(page: target, caller: caller), to: socket, timeout: 3) { exit(0) }
+    }
+    // The raw argv, not Swift's copy: arguments that are not UTF-8 stay as they were.
+    execv("/usr/bin/open", CommandLine.unsafeArgv)
+    perror("open")
+    exit(126)
+}
+
+if (CommandLine.arguments.first as NSString?)?.lastPathComponent == "open" { runOpen(Array(CommandLine.arguments.dropFirst())) }
+
 let argv = Array(CommandLine.arguments.dropFirst())
 switch argv.first {
 case "event": exit(runEvent(Array(argv.dropFirst())))

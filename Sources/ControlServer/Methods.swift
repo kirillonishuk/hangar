@@ -49,11 +49,15 @@ public enum ControlMethod: String, CaseIterable, Sendable {
     case tasksSpawn = "tasks.spawn", tasksWait = "tasks.wait"
     case actionsList = "actions.list", actionsRun = "actions.run"
     case tasksNote = "tasks.note", tabsWait = "tabs.wait"
+    case pagesOpen = "pages.open"
 
     /// MCP tool name: `tasks.*` methods are `sessions_*` since the rename (HD-073); the socket method stays.
     public var toolName: String { legacyToolName.replacingOccurrences(of: "tasks_", with: "sessions_") }
     /// Pre-rename tool name: still callable over MCP, never listed.
     public var legacyToolName: String { rawValue.replacingOccurrences(of: ".", with: "_") }
+
+    /// Offered over MCP; `pages.open` only serves the `open` of Hangar's own tabs (HD-176).
+    public var isTool: Bool { self != .pagesOpen }
 
     /// Exposed by `hangar mcp --read-only`: listings and screen reads, nothing that changes Hangar or types into a terminal.
     public var readOnly: Bool { [.projectsList, .tasksList, .tabsRead, .doctor, .tasksWait, .actionsList, .tabsWait].contains(self) }
@@ -89,6 +93,7 @@ public enum ControlMethod: String, CaseIterable, Sendable {
         case .actionsRun: "Run a project action in a session's folder in its own tab (like the Run button). With restart on (the default), a running copy is interrupted (Ctrl-C) and started again in the same tab; else another tab opens. An action from .hangar/actions.json whose command the user has not approved in Hangar is refused: they run it once from the app first."
         case .tasksNote: "Set a short progress note on the calling chat (or session), e.g. \"Task 3/7 · review round 2\": shown in Hangar's sidebar tooltip and toolbar, and as note in sessions_list / sessions_wait. One line, up to \(Self.maxNoteChars) characters; an empty note clears it. It stays until replaced or cleared."
         case .tabsWait: "Wait until a tab's agent has finished its turn (idle), asks for input (waiting), or either (any, default); or until timeout. Event-driven. Returns status (idle, done, waiting, failed, limit, exited, closed, or still-running when the timeout passed: call again) and the agent's last message when known (capped at ~1500 characters). After tabs_send, pass next: true so the state before your message does not count. Full output: tabs_read."
+        case .pagesOpen: "Show an HTML file of the calling chat's folder, or a page of a server on this Mac, in a tab next to the caller's."
         case .linksCreate: "Get a hangar:// link to a session, a tab, a project, an SSH host or a project's Sessions view. Clicking it in Hangar only selects and shows it; nothing runs."
         }
     }
@@ -193,6 +198,11 @@ public enum ControlMethod: String, CaseIterable, Sendable {
                 ParamSpec(name: "timeout", type: .int(1...Self.waitMaxSeconds), required: false,
                           summary: "Seconds to wait at most (default \(Self.waitDefaultSeconds); \(Self.waitCodexSeconds) under Codex)."),
             ]
+        case .pagesOpen:
+            return [
+                ParamSpec(name: "page", type: .string(maxBytes: 4096), required: true, summary: "Absolute path of an HTML file, or a localhost http(s) address."),
+                ParamSpec(name: "caller", type: .string(maxBytes: 36), required: true, summary: "The calling pane (HANGAR_LEAF_ID)."),
+            ]
         case .linksCreate:
             return [
                 ParamSpec(name: "kind", type: .oneOf(LinkKind.allCases.map(\.rawValue)), required: true, summary: "What the link points at: task (a session), tab, project, host, sessions (a project's Sessions view)."),
@@ -228,6 +238,8 @@ public enum ControlCall: Equatable, Sendable {
     case tasksNote(task: String?, note: String?)
     /// `next`: the current settled state does not count, only the next turn end.
     case tabsWait(tab: String, for: TabWaitFor, next: Bool = false, timeout: Int)
+    /// `page`: checked by the app against the caller's chat, like everything from the socket.
+    case pagesOpen(page: String, caller: UUID)
 
     public static let defaultLines = 100
 
@@ -251,6 +263,7 @@ public enum ControlCall: Equatable, Sendable {
         case .actionsRun: .actionsRun
         case .tasksNote: .tasksNote
         case .tabsWait: .tabsWait
+        case .pagesOpen: .pagesOpen
         }
     }
 
@@ -302,6 +315,7 @@ public enum ControlCall: Equatable, Sendable {
             p = ["tab": tab, "timeout": timeout]
             if waitFor != .any { p["for"] = waitFor.rawValue }
             if next { p["next"] = true }
+        case let .pagesOpen(page, caller): p = ["page": page, "caller": caller.uuidString]
         }
         return (try? JSONSerialization.data(withJSONObject: p, options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data("{}".utf8)
     }
@@ -452,6 +466,9 @@ public enum ControlCall: Equatable, Sendable {
             return .actionsRun(task: task, name: name)
         case .tasksNote:
             return .tasksNote(task: v.strings["task"], note: noteText(v.strings["note"]!))
+        case .pagesOpen:
+            guard let caller = UUID(uuidString: v.strings["caller"]!) else { throw bad("\"caller\" must be a pane id") }
+            return .pagesOpen(page: v.strings["page"]!, caller: caller)
         case .tabsWait:
             return .tabsWait(tab: v.strings["tab"]!, for: v.strings["for"].flatMap(TabWaitFor.init(rawValue:)) ?? .any,
                              next: v.bools["next"] ?? false, timeout: v.ints["timeout"] ?? ControlMethod.waitDefaultSeconds)

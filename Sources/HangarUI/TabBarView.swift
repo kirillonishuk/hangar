@@ -80,7 +80,7 @@ enum TabStrip {
 
     /// A file tab keeps its name whole: one named by its first pane's file (split or not, HD-163), not renamed.
     static func keepsWhole(_ tab: Workspace.Tab) -> Bool {
-        tab.root.leaves.first?.kind == .editor && tab.customTitle == nil
+        [.editor, .browser].contains(tab.root.leaves.first?.kind) && tab.customTitle == nil
     }
 
     static func content(_ widths: [CGFloat]) -> CGFloat {

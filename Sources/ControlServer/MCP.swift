@@ -24,7 +24,7 @@ public struct MCPSession {
         self.call = call
     }
 
-    private var methods: [ControlMethod] { ControlMethod.allCases.filter { !readOnly || $0.readOnly } }
+    private var methods: [ControlMethod] { ControlMethod.allCases.filter { $0.isTool && (!readOnly || $0.readOnly) } }
 
     /// The reply without a trailing newline (JSON has none inside); nil for notifications.
     public mutating func handle(_ line: Data) -> Data? {
@@ -57,7 +57,7 @@ public struct MCPSession {
             return Self.result(id, ["tools": Self.tools(methods)])
         case "tools/call":
             guard let name = params["name"] as? String,
-                  let m = ControlMethod.allCases.first(where: { $0.toolName == name || $0.legacyToolName == name }) else {
+                  let m = ControlMethod.allCases.first(where: { $0.isTool && ($0.toolName == name || $0.legacyToolName == name) }) else {
                 return Self.error(id, -32602, "unknown tool \"\(((params["name"] as? String) ?? "").prefix(64))\"")
             }
             guard methods.contains(m) else {

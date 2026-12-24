@@ -251,6 +251,7 @@ private struct ExplorerNameField: View {
     let isDir: Bool
     @State private var text: String
     @State private var done = false
+    @State private var stemSelected = false
     @State private var anchor = MenuAnchor()
     @FocusState private var focused: Bool
 
@@ -281,12 +282,15 @@ private struct ExplorerNameField: View {
         }
         .onAppear {
             // A turn later: the list may still be giving the keyboard away.
-            DispatchQueue.main.async {
-                focused = true
-                DispatchQueue.main.async {
-                    (anchor.view?.window?.firstResponder as? NSTextView)?.setSelectedRange(NSRange(location: 0, length: renameSelection(name, isDir: isDir)))
-                }
-            }
+            DispatchQueue.main.async { focused = true }
+        }
+        // SwiftUI hands the keyboard over when it likes (after a menu — a turn later than after F2), and AppKit then
+        // selects the whole text: that moment, once, narrows it to the name.
+        .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { note in
+            guard !stemSelected, !name.isEmpty, let editor = note.object as? NSTextView, editor.isFieldEditor, editor.window === anchor.view?.window,
+                  editor.string == name, editor.selectedRange().length == (name as NSString).length else { return }
+            stemSelected = true
+            DispatchQueue.main.async { editor.setSelectedRange(NSRange(location: 0, length: renameSelection(name, isDir: isDir))) }
         }
         .onChange(of: focused) { _, isFocused in if !isFocused { DispatchQueue.main.async { if !focused { finish(save: problem == nil, left: true) } } } }
         // Scrolled away or the tree went: nothing is done to the disk unasked.

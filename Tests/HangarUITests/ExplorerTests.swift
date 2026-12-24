@@ -579,6 +579,13 @@ import Workspace
         override var isKeyWindow: Bool { true }
         override var isMainWindow: Bool { true }
         override var canBecomeKey: Bool { true }
+        /// A text field gets the keyboard some turns after it was asked for, as after a menu.
+        var lateFields = false
+        override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
+            guard lateFields, let field = responder as? NSTextField else { return super.makeFirstResponder(responder) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { _ = super.makeFirstResponder(field) }
+            return true
+        }
     }
 
     /// The panes and the tree in a key window, the keyboard in the shown pane.
@@ -628,6 +635,24 @@ import Workspace
             #expect(await waitUntil { (window.firstResponder as? NSTextView)?.string == name })
             w.app.cancelEdit(.rename(name))
             #expect(await waitUntil { inside(list) && !(window.firstResponder is NSTextView) })
+        }
+    }
+
+    /// The field selects the name before the extension however late it gets the keyboard: from the tree (F2) and from a
+    /// pane (the row's menu).
+    @Test func renameSelectsTheStem() async throws {
+        let w = try await World(["main.swift", "d/x.ts"])
+        defer { w.close() }
+        let p = Panes(w)
+        defer { p.window.close() }
+        for (path, stem, fromTree) in [("main.swift", 4, true), ("d", 1, true), ("main.swift", 4, false)] {
+            p.window.lateFields = !fromTree
+            if fromTree { w.model.requestListFocus(.files) } else { p.area.focusActiveLeaf() }
+            try #require(await waitUntil { p.inside(fromTree ? p.list : p.area) })
+            w.app.beginRename(path)
+            #expect(await waitUntil(polls: 200) { (p.window.firstResponder as? NSTextView)?.selectedRange() == NSRange(location: 0, length: stem) }, "\(path)")
+            w.app.cancelEdit(.rename(path))
+            #expect(await waitUntil { p.inside(p.list) && !(p.window.firstResponder is NSTextView) })
         }
     }
 

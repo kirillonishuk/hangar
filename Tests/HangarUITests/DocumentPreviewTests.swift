@@ -440,6 +440,11 @@ import Workspace
         #expect(app.editorRendered.contains(pane.leafId) && !app.editorImage.contains(pane.leafId))
         #expect(pane.session.files[file.path]?.refused == false)  // the source is loaded under it
 
+        // Monaco under it takes the focus on opening: the keys go back to the document.
+        pane.window?.makeFirstResponder(pane.webView)
+        pane.handle(.focus)
+        #expect(pane.window?.firstResponder === pane.richText?.view)
+
         app.perform { $0.richTextSource = true }
         pane.syncRendered()
         #expect(pane.richText == nil && !app.editorRendered.contains(pane.leafId) && !app.editorOpenable.contains(pane.leafId))

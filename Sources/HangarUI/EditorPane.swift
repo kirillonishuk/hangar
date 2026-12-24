@@ -182,6 +182,8 @@ import Workspace
     func handle(_ m: BridgeMessage) {
         switch m {
         case .focus:
+            // Monaco focuses itself on opening a file: under a preview the keys must not reach its buffer.
+            if rendered != nil || richText != nil { focusEditor() }
             app.focused(leafId: leafId)
             onFocus?()
             if !session.io.isLocal { Task { await session.checkDisk() } }

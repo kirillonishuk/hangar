@@ -53,7 +53,7 @@ enum DocumentPreview {
         guard let file = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else { return false }
         defer { try? file.close() }
         guard (try? file.seek(toOffset: (sector + 1) << UInt64(head[30]))) != nil, let entry = try? file.read(upToCount: 128) else { return false }
-        return entry.count == 128 && entry.starts(with: Data("Root Entry".utf16.flatMap { [UInt8($0), 0] }))
+        return entry.count == 128 && [UInt8](entry)[66] == 5  // the root storage; its name varies ("Root Entry", "R" from Mac Excel)
     }
 
     /// What «Открыть в приложении» opens: the file behind any symlink, when both its name and its bytes are a document's

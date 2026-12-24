@@ -96,6 +96,11 @@ import Workspace
                             ("xlsx", xlsx), ("pptx", zip(["[Content_Types].xml", "ppt/presentation.xml"])), ("pages", zip(["Index/Document.iwa"]))] {
             #expect(try check(ext, data) == .document, "\(ext)")
         }
+        // Mac Excel names the root storage "R", not "Root Entry".
+        var macExcel = doc
+        let root = try #require(macExcel.range(of: Data("Root Entry".utf16.flatMap { [UInt8($0), 0] }))).lowerBound
+        macExcel.replaceSubrange(root..<root + 20, with: [0, 0x52] + Data(count: 18))
+        #expect(try check("xls", macExcel) == .document)
         // Another format's bytes, or a format's first line before an archive.
         let macros = zip(["[Content_Types].xml", "xl/workbook.xml", "xl/vbaProject.bin"])
         for (ext, data) in [("docx", pdf), ("docx", rtf), ("docx", doc), ("pages", pdf), ("pdf", doc), ("pdf", xlsx), ("rtf", pdf), ("doc", pdf), ("doc", rtf),

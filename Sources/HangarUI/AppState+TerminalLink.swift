@@ -44,7 +44,7 @@ extension AppState {
         case .system(let url): NSWorkspace.shared.open(url)
         case .reveal(let url): NSWorkspace.shared.activateFileViewerSelecting([url])
         // A server's file may well exist there: «not found» would be a guess.
-        case .missing(let name): if local { toast?(L10n.terminalLinkMissing(shortLinkName(name))) }
+        case .missing(let name): if local { showToast?(L10n.terminalLinkMissing(shortLinkName(name))) }
         case .none: break
         }
     }

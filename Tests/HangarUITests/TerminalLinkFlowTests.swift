@@ -113,7 +113,7 @@ import Workspace
         let f = try make()
         defer { try? FileManager.default.removeItem(atPath: f.base) }
         var toasts: [String] = []
-        f.app.toast = { toasts.append($0) }
+        f.app.showToast = { toasts.append($0) }
         hook(f.app, 0, .prompt, cwd: f.copy, pid: 7)
         f.app.exited(leafId: leaf(f.app, 0), code: 1)
         f.app.openTerminalLink(Self.doc, leafId: leaf(f.app, 0))
@@ -127,7 +127,7 @@ import Workspace
         let f = try make()
         defer { try? FileManager.default.removeItem(atPath: f.base) }
         var toasts: [String] = []
-        f.app.toast = { toasts.append($0) }
+        f.app.showToast = { toasts.append($0) }
         f.app.openTerminalLink("src/nope.swift:3", leafId: leaf(f.app, 0))
         #expect(toasts == [L10n.terminalLinkMissing("nope.swift")])
         f.app.openTerminalLink("smb://server/share", leafId: leaf(f.app, 0))

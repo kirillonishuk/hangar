@@ -33,8 +33,6 @@ struct InspectorView: View {
                     GitPanelView(app: app)
                 } else if model.segment == .search {
                     SearchPanel(app: app)
-                } else if app.selectedTask.map(app.state.isFreeChatTask) == true {
-                    FilesList(app: app, model: model).modifier(FreeChatDrop(app: app))
                 } else {
                     FilesList(app: app, model: model)
                 }
@@ -137,18 +135,18 @@ enum FileMenuItem: Equatable, CaseIterable {
                                               help: local ? nil : L10n.revertRemote) { app.requestRevert(relative) })]
 }
 
-@MainActor private func remoteHost(_ app: AppState) -> String? {
+@MainActor func remoteHost(_ app: AppState) -> String? {
     app.selectedTask.flatMap { app.project($0.projectId)?.host }
 }
 
-/// A row's file to drag out (HD-159): only this Mac's files (a server path means nothing to Finder or a local shell).
-@MainActor private func dragFile(_ app: AppState, relative: String) -> URL? {
-    guard remoteHost(app) == nil, let root = app.inspector.root else { return nil }
-    return URL(fileURLWithPath: root + "/" + relative)
+/// Rows' files to drag out (HD-159): only this Mac's files (a server path means nothing to Finder or a local shell).
+@MainActor func dragFiles(_ app: AppState, _ relative: [String]) -> [URL] {
+    guard remoteHost(app) == nil, let root = app.inspector.root else { return [] }
+    return relative.map { URL(fileURLWithPath: root + "/" + $0) }
 }
 
 /// A one-line `text3` remark above a list (missing base, truncation, git error, no task).
-private func notice(_ text: String) -> some View {
+@MainActor func notice(_ text: String) -> some View {
     Text(text)
         .font(Theme.Typography.caption.font())
         .foregroundStyle(Theme.ui.text3)
@@ -158,105 +156,10 @@ private func notice(_ text: String) -> some View {
         .padding(.vertical, Theme.fileRowPaddingV * 2)
 }
 
-private func changeBadge(_ change: FileChange?) -> some View {
+@MainActor func changeBadge(_ change: FileChange?) -> some View {
     Text(verbatim: change?.rawValue ?? "")
         .font(Theme.Typography.monoSmall.font(.semibold))
         .foregroundStyle(change.map(Theme.Diff.badge) ?? .clear)
-}
-
-private struct FilesList: View {
-    let app: AppState
-    let model: InspectorModel
-
-    var body: some View {
-        VStack(spacing: 0) {
-            if model.offline, let host = remoteHost(app) {
-                notice(L10n.hostOffline(host))
-            } else if model.remoteNoGit {
-                notice(L10n.remoteNoGit)
-            } else if let error = model.filesError ?? model.error {
-                notice(L10n.gitFailed(error))
-            }
-            if model.filesTruncated { notice(L10n.filesTruncated(FileListing.limit)) }
-            if let empty = model.emptyFilesNotice { EmptyNote(text: empty) }
-            ScrollViewReader { proxy in
-                ScrollView(.vertical) {
-                    LazyVStack(spacing: 0) {
-                        ForEach(visibleRows(model.tree, expanded: model.expanded)) { row in
-                            FileRow(row: row, change: model.badges[row.entry.path], selected: model.cursor == row.id, action: action(row), dragFile: dragFile(app, relative: row.entry.path))
-                                .popoverContextMenu { fileMenu(app: app, relative: row.entry.path, opens: !row.entry.isDir && row.entry.opensInEditor) }
-                        }
-                    }
-                    .padding(.vertical, Theme.fileRowPaddingV)
-                }
-                .listKeys(focusRequest: model.listFocus(.files), served: Bindable(model).listFocusServed, onKey: key, onEscape: { app.focusTerminal?() })
-                .onChange(of: model.cursor) { if let c = model.cursor { proxy.scrollTo(c) } }
-                // A terminal link's reveal (HD-171): the list may only now appear, or its rows load after the cursor was set.
-                .onAppear { if let c = model.cursor { proxy.scrollTo(c) } }
-                .onChange(of: model.revealRequest) { if let c = model.cursor { proxy.scrollTo(c) } }
-                .onChange(of: model.tree.count) { if model.revealRequest > 0, let c = model.cursor { proxy.scrollTo(c) } }
-            }
-        }
-    }
-
-    /// ↑↓ move the cursor, ←→ fold / unfold, ↩ opens the file (kept, not a preview) or folds the folder.
-    private func key(_ key: ListKey) {
-        let rows = visibleRows(model.tree, expanded: model.expanded)
-        switch listNav(treeNavRows(rows), cursor: model.cursor, key: key) {
-        case .select(let path): model.cursor = path
-        // The row's own click toggle (it knows how a row folds), so ←→ fold exactly what a click would.
-        case .expand(let path), .collapse(let path): if let row = rows.first(where: { $0.id == path }) { action(row)?() }
-        case .open(let path):
-            guard let root = model.root, rows.first(where: { $0.id == path })?.entry.opensInEditor == true else { return }
-            app.openInEditor(path: root + "/" + path, line: nil, preview: false)
-        case .none: break
-        }
-    }
-
-    /// Directories toggle; files open in the task's editor; a directory symlink does nothing.
-    private func action(_ row: TreeRow) -> (() -> Void)? {
-        let entry = row.entry
-        if entry.isDir {
-            // A compact row opens and closes all of its folders.
-            return { model.cursor = row.id; row.expanded ? row.chain.forEach(model.collapse) : row.chain.forEach(model.expand) }
-        }
-        guard entry.opensInEditor, let root = model.root else { return nil }
-        // One click previews (one reused tab), a double click keeps the tab (as in VS Code, HD-083).
-        return { model.cursor = entry.path; app.openInEditor(path: root + "/" + entry.path, line: nil, preview: (NSApp.currentEvent?.clickCount ?? 1) < 2) }
-    }
-}
-
-private struct FileRow: View {
-    let row: TreeRow
-    let change: FileChange?
-    let selected: Bool
-    let action: (() -> Void)?
-    let dragFile: URL?
-
-    var body: some View {
-        HoverRow(selected: selected, action: action, dragFile: dragFile) { _ in
-            HStack(spacing: Theme.railInset) {
-                // Files keep the chevron's slot, so names of one level line up.
-                if row.entry.isDir {
-                    IconView(icon: row.expanded ? .chevronDown : .chevronRight, size: Theme.Icon.inline)
-                } else {
-                    Color.clear.frame(width: Theme.Icon.inline, height: Theme.Icon.inline)
-                }
-                FileIconView(name: row.entry.name, isDir: row.entry.isDir || row.entry.isDirLink, expanded: row.expanded)
-                Text(row.name)
-                    .font(Theme.Typography.body.font())
-                    .foregroundStyle(Theme.ui.text1)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Spacer(minLength: Theme.railInset)
-                changeBadge(change)
-            }
-            .padding(.leading, Theme.rowPaddingH + CGFloat(row.depth) * Theme.treeIndent)
-            .padding(.trailing, Theme.rowPaddingH)
-            .padding(.vertical, Theme.fileRowPaddingV)
-        }
-        .help(row.entry.path)
-    }
 }
 
 private struct ChangesList: View {
@@ -283,7 +186,7 @@ private struct ChangesList: View {
                         let viewed = app.viewedChanges
                         ForEach(changes.files) { file in
                             ChangeRow(file: file, columns: columns, selected: file.path == (model.changesCursor ?? model.diffPath), viewed: viewed.contains(file.path),
-                                      dragFile: file.change == .deleted ? nil : dragFile(app, relative: file.path)) { model.changesCursor = file.path; app.openDiff(path: file.path) }
+                                      dragFiles: file.change == .deleted ? [] : dragFiles(app, [file.path])) { model.changesCursor = file.path; app.openDiff(path: file.path) }
                                 .popoverContextMenu { fileMenu(app: app, relative: file.path, opens: file.change != .deleted) + revertMenu(app: app, relative: file.path) }
                         }
                     }
@@ -361,13 +264,13 @@ private struct ChangeRow: View {
     let selected: Bool
     /// «Просмотрено» (HD-151): a check instead of the file icon, the row dimmed (not hidden).
     var viewed = false
-    var dragFile: URL?
+    var dragFiles: [URL] = []
     let action: () -> Void
 
     var body: some View {
         let name = (file.path as NSString).lastPathComponent
         let dir = (file.path as NSString).deletingLastPathComponent
-        HoverRow(selected: selected, action: action, dragFile: dragFile) { _ in
+        HoverRow(selected: selected, action: action, dragFiles: dragFiles) { _ in
             HStack(spacing: Theme.inlineGap) {
                 if viewed {
                     IconView(icon: .check, size: Theme.Icon.toolbar, tint: Theme.ui.text2)
@@ -455,37 +358,5 @@ struct FolderText: View {
             .truncationMode(.head)
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             .clipped()
-    }
-}
-
-/// «Файлы» of a chat without a project takes files from Finder (copies, never moves); the target shows the focus ring.
-private struct FreeChatDrop: ViewModifier {
-    let app: AppState
-    @State private var targeted = false
-
-    func body(content: Content) -> some View {
-        content
-            .overlay {
-                RoundedRectangle(cornerRadius: Theme.Radius.control)
-                    .strokeBorder(Theme.ui.accent, lineWidth: 1)
-                    .background(RoundedRectangle(cornerRadius: Theme.Radius.control)
-                        .strokeBorder(Theme.ui.accent.opacity(Theme.Opacity.ring), lineWidth: Theme.focusRing))
-                    .padding(Theme.Space.s2)
-                    .opacity(targeted ? 1 : 0)
-                    .allowsHitTesting(false)
-            }
-            .onDrop(of: [.fileURL], isTargeted: $targeted) { providers in
-                Task { @MainActor in
-                    var urls: [URL] = []
-                    for p in providers {
-                        let url: URL? = await withCheckedContinuation { c in
-                            _ = p.loadObject(ofClass: URL.self) { url, _ in c.resume(returning: url) }
-                        }
-                        if let url { urls.append(url) }
-                    }
-                    app.dropIntoChats(urls)
-                }
-                return true
-            }
     }
 }

@@ -96,4 +96,22 @@ import Testing
         let again = String(decoding: try JSONEncoder().encode(back), as: UTF8.self)
         #expect(!again.contains("openLine"))
     }
+
+    /// Editors and shells follow what was moved on this Mac (HD-175); a server's same path is another file.
+    @Test func movedFilesTakeTheirTabs() {
+        var s = WorkspaceState()
+        let here = s.addTask(projectId: s.addProject(name: "a", path: "/r"), name: "a")
+        let far = s.addTask(projectId: s.addRemoteProject(name: "b", host: "box", path: "/r"), name: "b")
+        for t in [here, far] {
+            s.addTab(taskId: t, kind: .editor, openFile: "/r/src/a.ts", openLine: 4)
+            s.addTab(taskId: t, kind: .editor, openFile: "/r/other.ts")
+        }
+        s.addTab(taskId: here, kind: .shell, cwd: "/r/src/lib")
+        let changed = s.moveFiles { $0.hasPrefix("/r/src/") ? "/r/lib/" + $0.dropFirst(7) : nil }
+        let leaves = s.tasks.map { $0.tabs.flatMap(\.root.leaves) }
+        #expect(leaves[0].map(\.openFile) == ["/r/lib/a.ts", "/r/other.ts", nil] && leaves[0][2].cwd == "/r/lib/lib")
+        #expect(leaves[0][0].editorFiles == [EditorFile(path: "/r/lib/a.ts", line: 4, column: 1)])
+        #expect(leaves[1].map(\.openFile) == ["/r/src/a.ts", "/r/other.ts"])
+        #expect(changed == [leaves[0][0].id])
+    }
 }

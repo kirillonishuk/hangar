@@ -184,6 +184,49 @@ import Testing
         #expect(read(path) == "mine\n")
     }
 
+    /// Renamed or deleted behind the editor: a save asks instead of bringing the old path back, and «Оставить мой» still can.
+    @Test func savingAFileGoneFromDiskAsksFirst() async throws {
+        let path = try write("a.txt", "one\n")
+        let (s, sink) = session()
+        await s.open(path: path, line: nil, column: nil)
+        await s.handle(.changed(file: path, dirty: true))
+        try FileManager.default.moveItem(atPath: path, toPath: dir + "/b.txt")
+        await s.handle(.save(file: path, text: "mine\n"))
+        #expect(read(path) == nil && s.isDirty(path) && sink.sent.last == .conflict(path: path, shown: true, gone: true))
+        // Put back as it was: nothing to ask about.
+        try FileManager.default.moveItem(atPath: dir + "/b.txt", toPath: path)
+        await s.checkDisk()
+        #expect(sink.sent.last == .conflict(path: path, shown: false))
+        // Something else in its place while the bar says «gone»: the usual question.
+        try FileManager.default.removeItem(atPath: path)
+        await s.handle(.save(file: path, text: "mine\n"))
+        _ = try write("a.txt", "theirs\n")
+        try touch(path)
+        await s.checkDisk()
+        #expect(sink.sent.last == .conflict(path: path, shown: true, gone: false))
+        try FileManager.default.removeItem(atPath: path)
+        await s.handle(.conflict(file: path, keepMine: true))
+        #expect(read(path) == nil)
+        await s.handle(.save(file: path, text: "mine\n"))
+        #expect(read(path) == "mine\n" && !s.isDirty(path))
+    }
+
+    /// ⌘S of an unchanged buffer hits the moment between a formatter's delete and write: the new text loads, saving works.
+    @Test func aFileGoneForAMomentReloadsWithoutTheBar() async throws {
+        let path = try write("a.txt", "one\n")
+        let (s, sink) = session()
+        await s.open(path: path, line: nil, column: nil)
+        try FileManager.default.removeItem(atPath: path)
+        await s.handle(.save(file: path, text: "one\n"))
+        #expect(sink.sent.last == .conflict(path: path, shown: true, gone: true))
+        _ = try write("a.txt", "two\n")
+        try touch(path)
+        await s.checkDisk()
+        #expect(sink.sent.suffix(2) == [.conflict(path: path, shown: false), .reload(path: path, text: "two\n")])
+        await s.handle(.save(file: path, text: "three\n"))
+        #expect(read(path) == "three\n")
+    }
+
     @Test func conflictReloadTakesDisk() async throws {
         let path = try write("a.txt", "one\n")
         let (s, sink) = session()

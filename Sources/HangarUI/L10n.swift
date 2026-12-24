@@ -148,10 +148,15 @@ import Workspace
         case worktreeRootHint, worktreeCopy, worktreeCopyHelp, setupCommand, setupCommandHelp, setupCommandSuggested, afterCreate, afterCreateSuggestedHelp, copyingEntry, copyFailed
         case connectToHost, connectHostTitle, openTerminal, closeTerminal, hostTerminal, plainSSHHint
         case editorLargeReadOnly, editorTooLarge, editorBinary, editorMediaUnplayable, editorDocumentUnshowable, editorOpenInApp, editorSpecialFile, editorMissing, editorReadFailed, editorSaveFailed
-        case editorConflict, editorReload, editorKeepMine, editorUnsavedTitle, editorUnsavedInfo, editorDontSave
+        case editorConflict, editorGone, editorReload, editorKeepMine, editorUnsavedTitle, editorUnsavedInfo, editorDontSave
         case diffInline, diffSideBySide, editorMinimap, editorUnsavedQuit
         case diffWrap, diffNewFile, diffDeletedFile, diffOneSide, diffInlineNarrow, diffNarrow
         case revertFile, revertTitle, revertInfoCounts, revertInfoEdits, revertInfoNew, revertInfoDeleted, revertInfoRenamed, revertButton, revertDone, revertUndo, revertRemote, revertUnsavedTitle, revertUnsavedInfo, revertFailed, revertUndoFailed, revertNotAFile, revertNothing, revertDiffHelp, revertUndoChanged, revertSnapshotKept, revertChangedMeanwhile
+        case explorerNewFile, explorerNewFolder, explorerCollapseAll, explorerTerminal, explorerDuplicate, explorerDelete, explorerItemsOne
+        case explorerItemsFew, explorerItemsMany, explorerDeleteTitle, explorerDeleteManyTitle, explorerDeleteInfo, explorerDeleteUnsaved, explorerDeleteButton
+        case explorerDeleted, explorerReplaceTitle, explorerReplaceManyTitle, explorerReplaceInfo, explorerReplaceButton, explorerDiffUnsaved, explorerHidden
+        case explorerErrEmpty, explorerErrName, explorerErrOutside, explorerErrProtected, explorerErrMissing, explorerErrNotFolder, explorerErrExists
+        case explorerErrSameNames, explorerErrIntoItself, explorerErrContains, explorerErrChanged, explorerErrStillInTrash, explorerErrSystem
         case editorMenuDefinition, editorMenuReferences, editorMenuRename, editorMenuFormat, editorMenuComment
         case editorMenuCut, editorMenuCopy, editorMenuPaste, editorMenuSendLines, sendPathToChat, sendToChatNoAgent, sendToChatRefused, sendToChatRefusedInfo
         case edCustom, edAsTheme, edHintTheme, edHintCustom, edHintCustomSame, edResetAll, edColors, edSyntax, edCreated, edAllReset, edReplaceTitle, edReplaceInfo, edReplace, edReset, edResetTo, edThemeColors, edSystemPalette, edHue, edLightness, edOpacity, edFontSection, edIndentSection, edViewSection, edFont, edSize, edLineHeight, edLigatures, edTabSize, edDetect, edWrap, edLineHighlight, edCursor, edBlink, edWhitespace, edBracketColors, edBracketGuides, edIndentGuides, edFormatOnSave, edSystemFont, edPt, edLineAuto, edAuto, edSmaller, edLarger, edWrapOff, edWrapOn, edLhNone, edLhGutter, edLhLine, edLhAll, edCursorLine, edCursorBlock, edCursorUnderline, edBlinkBlink, edBlinkSmooth, edBlinkSolid, edWsNone, edWsSelection, edWsAll, edGuidesNone, edGuidesActive, edGuidesAll, edDetectTip, edFormatTip, edLineHeightTip, edLigaturesTip, edcKeyword, edcControl, edcString, edcEscape, edcRegexp, edcComment, edcNumber, edcType, edcFunction, edcVariable, edcConstant, edcJsonKey, edcPunctuation, edcOperator, edcText, edcBackground, edcLine, edcSelection, edcFind, edcGutter, edcGutterActive, edcCursor, edcIndent, edcIndentActive, edcWhitespace, edcBrackets, edcBracket1, edcBracket2, edcBracket3, edcDiffAddedLine, edcDiffRemovedLine, edcDiffAddedText, edcDiffRemovedText, edsKeyword, edsControl, edsString, edsEscape, edsComment, edsNumber, edsType, edsFunction, edsVariable, edsConstant, edsJsonKey, edsPunctuation, edsOperator, edsText
@@ -915,6 +920,7 @@ import Workspace
     static func editorReadFailed(_ message: String) -> String { f(.editorReadFailed, message) }
     static func editorSaveFailed(_ message: String) -> String { f(.editorSaveFailed, message) }
     static var editorConflict: String { s(.editorConflict) }
+    static var editorGone: String { s(.editorGone) }
     static var editorReload: String { s(.editorReload) }
     static var editorKeepMine: String { s(.editorKeepMine) }
     static func editorUnsavedTitle(_ name: String) -> String { f(.editorUnsavedTitle, name) }
@@ -1324,4 +1330,41 @@ extension L10n {
     static var freeTimeNow: String { s(.freeTimeNow) }
     static func freeTimeMinutes(_ n: Int) -> String { f(.freeTimeMinutes, n) }
     static func freeTimeHours(_ n: Int) -> String { f(.freeTimeHours, n) }
+}
+
+// MARK: «Файлы»: file operations (HD-175)
+
+extension L10n {
+    static func explorerItems(_ n: Int) -> String { count(n, .explorerItemsOne, .explorerItemsFew, .explorerItemsMany) }
+    static var explorerNewFile: String { s(.explorerNewFile) }
+    static var explorerNewFolder: String { s(.explorerNewFolder) }
+    static var explorerCollapseAll: String { s(.explorerCollapseAll) }
+    static var explorerTerminal: String { s(.explorerTerminal) }
+    static var explorerDuplicate: String { s(.explorerDuplicate) }
+    static var explorerDelete: String { s(.explorerDelete) }
+    static func explorerDeleteTitle(_ a: String) -> String { f(.explorerDeleteTitle, a) }
+    static func explorerDeleteManyTitle(_ a: String) -> String { f(.explorerDeleteManyTitle, a) }
+    static var explorerDeleteInfo: String { s(.explorerDeleteInfo) }
+    static func explorerDeleteUnsaved(_ a: String) -> String { f(.explorerDeleteUnsaved, a) }
+    static var explorerDeleteButton: String { s(.explorerDeleteButton) }
+    static func explorerDeleted(_ a: String) -> String { f(.explorerDeleted, a) }
+    static func explorerReplaceTitle(_ a: String) -> String { f(.explorerReplaceTitle, a) }
+    static func explorerReplaceManyTitle(_ a: String) -> String { f(.explorerReplaceManyTitle, a) }
+    static func explorerReplaceInfo(_ a: String) -> String { f(.explorerReplaceInfo, a) }
+    static var explorerReplaceButton: String { s(.explorerReplaceButton) }
+    static func explorerDiffUnsaved(_ a: String) -> String { f(.explorerDiffUnsaved, a) }
+    static func explorerHidden(_ a: String) -> String { f(.explorerHidden, a) }
+    static var explorerErrEmpty: String { s(.explorerErrEmpty) }
+    static func explorerErrName(_ a: String) -> String { f(.explorerErrName, a) }
+    static func explorerErrOutside(_ a: String) -> String { f(.explorerErrOutside, a) }
+    static func explorerErrProtected(_ a: String) -> String { f(.explorerErrProtected, a) }
+    static func explorerErrMissing(_ a: String) -> String { f(.explorerErrMissing, a) }
+    static func explorerErrNotFolder(_ a: String) -> String { f(.explorerErrNotFolder, a) }
+    static func explorerErrExists(_ a: String) -> String { f(.explorerErrExists, a) }
+    static func explorerErrSameNames(_ a: String) -> String { f(.explorerErrSameNames, a) }
+    static func explorerErrIntoItself(_ a: String) -> String { f(.explorerErrIntoItself, a) }
+    static func explorerErrContains(_ a: String) -> String { f(.explorerErrContains, a) }
+    static func explorerErrChanged(_ a: String) -> String { f(.explorerErrChanged, a) }
+    static func explorerErrStillInTrash(_ a: String) -> String { f(.explorerErrStillInTrash, a) }
+    static func explorerErrSystem(_ a: String) -> String { f(.explorerErrSystem, a) }
 }

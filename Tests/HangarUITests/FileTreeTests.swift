@@ -58,12 +58,4 @@ import Testing
         plain.setChildren([.init(name: "f", path: "f", isDir: false)], of: "a/b")
         #expect(visibleRows(plain, expanded: ["a", "a/b"]).map(\.name) == ["a/b", "f"])
     }
-
-    @Test func autoExpand() {
-        #expect(autoExpanded(for: ["src/db/pool.ts", "x.ts"], fileCount: 10) == ["src", "src/db"])
-        #expect(autoExpanded(for: ["src/db/pool.ts", "x.ts"], fileCount: 60_000) == [])
-        // Only the first 50 paths count.
-        let many = (0..<60).map { "d\($0)/f.txt" }
-        #expect(autoExpanded(for: many, fileCount: 100).count == 50)
-    }
 }

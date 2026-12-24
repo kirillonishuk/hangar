@@ -2,6 +2,7 @@ import AgentStatus
 import AppKit
 import ControlServer
 import Exec
+import FileOps
 import GhosttyBridge
 import Git
 import History
@@ -124,6 +125,10 @@ enum EmptyProjectRow: Hashable {
     var editorImage: Set<UUID> = []
     /// File tabs whose document may be opened in its app: «Открыть в приложении» in the header (HD-177).
     var editorOpenable: Set<UUID> = []
+    /// The tab being shown right now doesn't take the keyboard from where it is (`openInEditor(focus: false)`).
+    @ObservationIgnored private(set) var tabKeepsKeyboardOut = false
+    /// The keyboard is in the «Файлы» tree (or its name field); set by the window.
+    @ObservationIgnored var treeHasKeyboard: (() -> Bool)?
     /// Moves an existing file tab's cursor (a line and column) and focuses it; set by `TerminalArea`.
     @ObservationIgnored var onOpenInEditor: ((UUID, String, Int?, Int?) -> Void)?
     /// Esc in an inspector list: the keyboard goes back to the active terminal (HD-161).
@@ -161,8 +166,13 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored var confirmDestructive: ((String, String, String, @escaping () -> Void) -> Void)?
     /// The toast with «Вернуть» (message, then on «Вернуть») — set by the window (HD-156).
     @ObservationIgnored var undoToast: ((String, @escaping () -> Void) -> Void)?
-    /// A plain toast — set by the window (HD-173).
-    @ObservationIgnored var toast: ((String) -> Void)?
+    /// A plain toast — set by the window (HD-173, HD-175).
+    @ObservationIgnored var showToast: ((String) -> Void)?
+    /// The editor pane of a file tab, if it was shown (set by `TerminalArea`): it follows its moved file (HD-175).
+    @ObservationIgnored var editorPane: ((UUID) -> EditorPane?)?
+    /// The Trash and the pasteboard of the «Файлы» tree (tests use their own).
+    @ObservationIgnored var fileTrash = FileOps.systemTrash
+    @ObservationIgnored var pasteboard = NSPasteboard.general
     /// Files / Changes of the visible task (stage 4).
     let inspector = InspectorModel()
     /// `+N −M` of the sidebar's session rows.
@@ -489,6 +499,7 @@ enum EmptyProjectRow: Hashable {
         if viewedFiles.keys.contains(where: { id in !state.tasks.contains { $0.id == id && !$0.archived } }) {
             viewedFiles = viewedFiles.filter { entry in state.tasks.contains { $0.id == entry.key && !$0.archived } }
         }
+        inspector.retainPlaces { id in state.tasks.contains { $0.id == id && !$0.archived } }
         // Another session getting selected (palette, a new or restored one) leaves «Сессии».
         if state.selectedTaskId != selectedBefore, state.selectedTaskId != nil { sessionsViewVisible = false }
         // A chat's copy may have been moved since it was last shown (HD-122).
@@ -498,10 +509,12 @@ enum EmptyProjectRow: Hashable {
         refreshSeen()
     }
 
-    /// What state.json gets: the state without setup leaves (their tab goes when it has nothing else).
+    /// What state.json gets: the state without setup leaves (their tab goes when it has nothing else), with the open folders
+    /// of the shown chats' trees — they go along with other saves (a chat switch, quit), a click in the tree writes nothing.
     var savedState: WorkspaceState {
-        guard !setupLeaves.isEmpty else { return state }
         var saved = state
+        saved.setOpenFolders(inspector.openFolders)
+        guard !setupLeaves.isEmpty else { return saved }
         for task in state.tasks {
             for tab in task.tabs {
                 for leaf in tab.root.leaves where setupLeaves.contains(leaf.id) { saved.closeLeaf(taskId: task.id, tabId: tab.id, leafId: leaf.id) }
@@ -858,14 +871,17 @@ enum EmptyProjectRow: Hashable {
 
     /// Files, Changes, ⌘P, diff ↩, links, Go to Definition: the file's own tab in the selected task (HD-083) — focused if
     /// open, else new (`preview`: a Files click, which reuses the task's preview tab). Without a selected task — nothing.
-    func openInEditor(path: String, line: Int?, column: Int? = nil, preview: Bool = false) {
+    /// `focus: false`: the keyboard stays where it is (a click in the tree, so F2 and ⌘⌫ still act on the row).
+    func openInEditor(path: String, line: Int?, column: Int? = nil, preview: Bool = false, focus: Bool = true) {
         guard let task = selectedTask else { return }
+        tabKeepsKeyboardOut = !focus
+        defer { tabKeepsKeyboardOut = false }
         deactivateDiff()  // the file's tab is shown instead
         var opened: (tab: UUID, leaf: UUID)?
         perform { opened = $0.openFileTab(taskId: task.id, path: path, line: line, column: column, preview: preview) }
         guard let opened else { return }
         activate(tabId: opened.tab)
-        onOpenInEditor?(opened.leaf, path, line, column)
+        if focus { onOpenInEditor?(opened.leaf, path, line, column) }
     }
 
     /// A file tab's buffer became dirty or clean: its dot; the first edit pins a preview tab.
@@ -947,8 +963,11 @@ enum EmptyProjectRow: Hashable {
         if let next = nextWorking(tasks.map(\.id), working: working, after: task.id), next != task.id { select(taskId: next) }
     }
 
-    func closeLeaf(_ leafId: UUID) {
+    /// `keepKeyboard`: the tab shown next doesn't take it (a file deleted in the tree, HD-175).
+    func closeLeaf(_ leafId: UUID, keepKeyboard: Bool = false) {
         guard let loc = location(ofLeaf: leafId) else { return }
+        tabKeepsKeyboardOut = keepKeyboard
+        defer { tabKeepsKeyboardOut = false }
         perform { $0.closeLeaf(taskId: loc.task, tabId: loc.tab, leafId: leafId) }
     }
 

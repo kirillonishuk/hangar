@@ -636,6 +636,7 @@ final class PaneFrameView: NSView {
             pane.focusEditor()
         }
         app.editorUnsaved = { [weak self] id in self?.leafViews[id]?.editor?.unsaved ?? [] }
+        app.editorPane = { [weak self] id in self?.leafViews[id]?.editor }
         app.onEditorAppearance = { [weak self] look in
             self?.editorHost?.setAppearance(look)
             self?.diffHosts.values.forEach { $0.editor.page.send(.appearance(look)) }
@@ -859,7 +860,7 @@ final class PaneFrameView: NSView {
             shownDiff = diffShown
             if diffShown {
                 window?.makeFirstResponder(diffHost)  // typed keys must not reach the hidden terminal
-            } else if let tab = active, let leaf = leafViews[tab.focusedLeafId] {
+            } else if !app.tabKeepsKeyboardOut, let tab = active, let leaf = leafViews[tab.focusedLeafId] {
                 window?.makeFirstResponder(leaf.keyView)
             }
         }

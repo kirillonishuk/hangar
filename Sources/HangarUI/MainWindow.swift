@@ -346,7 +346,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         column.sessions.rootView = SessionsHost(app: app, model: column.sessionsModel, ctx: ctx)
         // Undo selects the task again only if the archive left nothing selected (it was the selected one).
         app.branchModel.toast = { [weak self] in self?.column.archiveUndo.show(message: $0) }
-        app.toast = { [weak self] in self?.column.archiveUndo.show(message: $0) }
+        app.showToast = { [weak self] in self?.column.archiveUndo.show(message: $0) }
         app.undoToast = { [weak self] text, undo in self?.column.archiveUndo.show(message: text, undo: undo) }
         app.confirmDestructive = { [weak self] message, info, button, then in self?.confirm(message, info, button, then) }
         column.archiveUndo.onUndo = { [weak self] id in
@@ -386,6 +386,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         }
         column.terminalArea.onAddProject = { [weak self] in self?.chooseProjectKind() }
         column.terminalArea.onNewTask = { [weak self] in self?.presentNewTask(projectId: nil) }
+        app.treeHasKeyboard = { [weak self] in self?.treeHasKeyboard == true }
         app.onIntegrationAsk = { [weak self] in self?.presentIntegrationAsk() }
         app.editActions = { [weak self] id in self?.presentProjectSettings(id) }
         app.actionFailed = { [weak self] title, details in self?.showError(title, details) }
@@ -668,6 +669,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             }
             return true
         }
+        // The «Файлы» tree has the keyboard: F2, ⌘⌫, ⌘X/C/V, ⌘Z act on its rows (HD-175).
+        if !editingText, treeHasKeyboard,
+           let key = explorerKey(keyCode: event.keyCode, modifiers: event.modifierFlags), app.perform(key, repeated: event.isARepeat) {
+            app.hangarShortcutConsumed()
+            return true
+        }
         // ⌘F with the keyboard in a terminal (or its find bar): the terminal's find bar, before the Git tab (HD-159).
         if event.keyCode == 3, event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command,
            let leaf = terminalLeaf(of: window.firstResponder) {
@@ -771,6 +778,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     private func terminalLeaf(of responder: NSResponder?) -> LeafView? {
         guard let view = responder as? NSView else { return nil }
         return sequence(first: view, next: { $0.superview }).lazy.compactMap { $0 as? LeafView }.first { $0.surface != nil }
+    }
+
+    /// The «Файлы» tree has the keyboard, its inline name field included (HD-175).
+    private var treeHasKeyboard: Bool {
+        app.inspectorListShown(.files) && (window?.firstResponder as? NSView)?.isDescendant(of: inspectorItem.viewController.view) == true
     }
 
     /// Monaco's editor or diff has the keyboard (a view inside its WKWebView is the first responder).

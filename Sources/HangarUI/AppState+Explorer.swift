@@ -84,14 +84,14 @@ extension AppState {
     // MARK: Move, copy, delete
 
     /// A drop or a pasted cut. Taken names ask first; the replaced items go to the Trash.
-    func moveFiles(_ paths: [String], to folder: String) {
+    func moveFiles(_ paths: [String], to folder: String, done: @escaping (FileOpDone) -> Void = { _ in }) {
         guard let root = explorerRoot else { return }
         let taken: [String]
         do { taken = try fileOps(root).conflicts(moving: paths, to: folder) } catch { showToast?(fileErrorText(error)); return }
         let replaced = taken.map { joined(folder, $0) }
         guard !refusedByDiff(paths + replaced, root) else { return }
         let move = { [self] in
-            run(root, touching: paths + replaced) { try $0.move(paths, to: folder, replacing: Set(taken)) }
+            run(root, touching: paths + replaced) { try $0.move(paths, to: folder, replacing: Set(taken)) } done: { done($0) }
         }
         guard !taken.isEmpty else { move(); return }
         confirmDestructive?(taken.count == 1 ? L10n.explorerReplaceTitle(shortName(taken[0])) : L10n.explorerReplaceManyTitle(L10n.explorerItems(taken.count)),
@@ -159,8 +159,13 @@ extension AppState {
         guard !sources.isEmpty else { return }
         if sources.contains(root + "/" + folder) { folder = parentFolder(folder) }
         if let cut = explorer.cut, cut.root == root, cut.change == pasteboard.changeCount {
-            explorer.clearCut()
-            moveFiles(cut.paths.sorted(), to: folder)
+            moveFiles(cut.paths.sorted(), to: folder) { [self] r in
+                guard !r.moves.isEmpty, explorer.cut?.change == cut.change else { return }
+                // Stopped half-way: the rest is still cut. Otherwise the old paths go, unless something was copied since.
+                if r.error != nil { return explorer.setCut(cut.paths.filter { path in !r.moves.contains { $0.from == path } }, root: root, change: cut.change) }
+                explorer.clearCut()
+                if pasteboard.changeCount == cut.change { pasteboard.clearContents() }
+            }
         } else {
             copyFiles(sources, to: folder)
         }
@@ -245,6 +250,7 @@ extension AppState {
 
     struct FileOpDone {
         var paths: [String]
+        var moves: [FileMove]
         var error: FileOpError?
         /// Its undo entry; nil when nothing was done or it was an undo itself.
         var undo: UUID?
@@ -282,7 +288,7 @@ extension AppState {
                 await show(r, root)
                 if explorer.edit == edit { explorer.edit = nil }
                 if let error = r.error { showToast?(fileErrorText(error)) }
-                done(FileOpDone(paths: r.paths, error: r.error, undo: id))
+                done(FileOpDone(paths: r.paths, moves: r.moves, error: r.error, undo: id))
             }
         }
     }

@@ -295,6 +295,7 @@ import Workspace
         w.app.pasteFiles(into: "d")
         await w.done()
         #expect(w.read("d/a.ts") == "text of a.ts" && w.read("a.ts") == nil && w.model.explorer.cut == nil)
+        #expect(w.app.filePasteboard.isEmpty && !w.app.perform(.paste, repeated: false) && w.toasts.isEmpty)
         // Something else was copied since the cut (in Finder): that is pasted, the cut row stays.
         w.model.cursor = "d/a.ts"
         _ = w.app.perform(.cut, repeated: false)
@@ -303,6 +304,35 @@ import Workspace
         w.app.pasteFiles(into: "")
         await w.done()
         #expect(w.read("a 2 2.ts") != nil && w.read("d/a.ts") != nil)
+    }
+
+    /// Only a paste that worked spends the cut, and only our own files leave the pasteboard.
+    @Test func cutIsKeptUntilItIsPasted() async throws {
+        let w = try await World(["a.ts", "b.ts", "d/a.ts"])
+        defer { w.close() }
+        w.app.copyToPasteboard(["a.ts", "b.ts"], cut: true)
+        let confirm = w.app.confirmDestructive
+        w.app.confirmDestructive = { _, _, _, _ in }  // «Отмена»
+        w.app.pasteFiles(into: "d")
+        await w.done()
+        #expect(w.model.explorer.isCut("a.ts", root: w.root) && w.app.filePasteboard.count == 2)
+        w.app.confirmDestructive = confirm
+        // `b.ts` is taken half-way: `a.ts` moved, `b.ts` is still cut and goes with the next paste.
+        let trash = w.app.fileTrash
+        w.app.fileTrash = { [root = w.root] path in
+            try "agent".write(toFile: root + "/d/b.ts", atomically: false, encoding: .utf8)
+            return try trash(path)
+        }
+        w.app.pasteFiles(into: "d")
+        await w.done()
+        #expect(w.read("d/a.ts") == "text of a.ts" && w.model.explorer.cut?.paths == ["b.ts"])
+        try FileManager.default.removeItem(atPath: w.root + "/d/b.ts")
+        w.app.pasteFiles(into: "d")
+        // Copied elsewhere while the files move: that stays on the pasteboard.
+        w.app.pasteboard.clearContents()
+        w.app.pasteboard.setString("text", forType: .string)
+        await w.done()
+        #expect(w.read("d/b.ts") == "text of b.ts" && w.model.explorer.cut == nil && w.app.pasteboard.string(forType: .string) == "text")
     }
 
     @Test func undoKeepsUnsavedTyping() async throws {
@@ -632,7 +662,8 @@ import Workspace
             try await Task.sleep(for: .milliseconds(300))  // Monaco's own focus call comes after the text
             #expect(inside(list), "\(name): \(String(describing: window.firstResponder))")
             w.app.beginRename()
-            #expect(await waitUntil { (window.firstResponder as? NSTextView)?.string == name })
+            #expect(await waitUntil(polls: 500) { (window.firstResponder as? NSTextView)?.string == name },
+                    "\(name): \(String(describing: window.firstResponder)) \(String(describing: w.model.explorer.edit))")
             w.app.cancelEdit(.rename(name))
             #expect(await waitUntil { inside(list) && !(window.firstResponder is NSTextView) })
         }
@@ -650,7 +681,8 @@ import Workspace
             if fromTree { w.model.requestListFocus(.files) } else { p.area.focusActiveLeaf() }
             try #require(await waitUntil { p.inside(fromTree ? p.list : p.area) })
             w.app.beginRename(path)
-            #expect(await waitUntil(polls: 200) { (p.window.firstResponder as? NSTextView)?.selectedRange() == NSRange(location: 0, length: stem) }, "\(path)")
+            #expect(await waitUntil(polls: 200) { (p.window.firstResponder as? NSTextView)?.selectedRange() == NSRange(location: 0, length: stem) },
+                    "\(path) \(fromTree): \(String(describing: p.window.firstResponder)) \(String(describing: (p.window.firstResponder as? NSTextView)?.selectedRange())) \(String(describing: w.model.explorer.edit))")
             w.app.cancelEdit(.rename(path))
             #expect(await waitUntil { p.inside(p.list) && !(p.window.firstResponder is NSTextView) })
         }

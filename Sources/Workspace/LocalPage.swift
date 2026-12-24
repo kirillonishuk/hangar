@@ -110,7 +110,7 @@ public func broadFolders(home: String = NSHomeDirectory()) -> [String] {
     [home] + ["Desktop", "Documents", "Downloads"].map { home + "/" + $0 } + ["/tmp", "/var/tmp", NSTemporaryDirectory()]
 }
 
-/// One of `broad`, a folder above one, or the top of a volume. By file id: a path has many spellings (`/tmp`, letter case, firmlinks).
+/// One of `broad`, a folder above one, the top of a volume, or one that holds git checkouts (`~/Developer`). By file id: a path has many spellings (`/tmp`, letter case, firmlinks).
 func isBroadFolder(_ folder: String, broad: [String]) -> Bool {
     func id(_ path: String) -> [UInt64]? {
         var st = stat()
@@ -120,7 +120,7 @@ func isBroadFolder(_ folder: String, broad: [String]) -> Bool {
     if own == above || own[0] != above[0] { return true }  // `/`, a mounted volume
     // The disk itself is reached by two paths, `/` and its data volume.
     if own == id("/System/Volumes/Data") { return true }
-    return broad.contains { path in
+    if broad.contains(where: { path in
         guard let real = realpath(path, nil) else { return false }  // Foundation would drop `/private`
         defer { free(real) }
         var up = String(cString: real)
@@ -129,5 +129,7 @@ func isBroadFolder(_ folder: String, broad: [String]) -> Bool {
             if up == "/" || up.isEmpty { return false }
             up = (up as NSString).deletingLastPathComponent
         }
-    }
+    }) { return true }
+    // `.git` is a file in a worktree. `access`, not FileManager: the header asks on every redraw.
+    return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).contains { access("\(folder)/\($0)/.git", F_OK) == 0 }
 }

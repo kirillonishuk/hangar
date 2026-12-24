@@ -82,6 +82,12 @@ import Testing
         #expect(page("/a/p.html", broad: [made + "/a"]) == "/a p.html true")
         #expect(page("/a/p.html", broad: [made + "/a/b"]) == "/a p.html true")  // above a broad one
         #expect(page("/a/b/q.html", broad: [made + "/a"]) == "/a/b q.html false")
+        // A folder of checkouts, a worktree's `.git` file included; not the checkout itself, nor one further down.
+        try Data().write(to: URL(fileURLWithPath: made + "/a/b/.git"))
+        #expect(page("/a/p.html") == "/a p.html true" && page("/a/b/q.html") == "/a/b q.html false")
+        try FileManager.default.moveItem(atPath: made + "/a/b/.git", toPath: made + "/.git")
+        try FileManager.default.createDirectory(atPath: made + "/a/b/c/.git", withIntermediateDirectories: true)
+        #expect(page("/a/p.html") == "/a p.html false" && page("/a/b/q.html") == "/a/b q.html true")
     }
 
     @Test func broadFoldersAreFoundUnderAnyName() {

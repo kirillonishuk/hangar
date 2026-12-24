@@ -73,7 +73,7 @@ extension AppState {
         switch edit {
         case .create(let folder, let isDir):
             run(root, touching: [], fromTree: !left) { try $0.create(text, in: folder, isDir: isDir) } done: { [self] r in
-                if !isDir, let path = r.paths.first, inspector.root == root { openInEditor(path: root + "/" + path, line: nil) }
+                if !isDir, let path = r.paths.first, inspector.root == root { openInEditor(path: root + "/" + path, line: nil, focus: !left) }
             }
         case .rename(let path):
             guard !refusedByDiff([path], root) else { cancelEdit(edit, left: left); return }

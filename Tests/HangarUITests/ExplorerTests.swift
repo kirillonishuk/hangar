@@ -795,6 +795,23 @@ extension ExplorerFlowTests {
             }
         }
 
+        /// The name field left by a click elsewhere: the new file opens, the keyboard stays where the click put it.
+        @Test func aNameLeftByAClickKeepsTheKeyboardThere() async throws {
+            let w = try await World(["a.ts"])
+            defer { w.close() }
+            let p = Panes(w), clicked = NSTextView(frame: NSRect(x: 0, y: 0, width: 50, height: 20))
+            defer { p.window.close() }
+            p.window.contentView!.addSubview(clicked)
+            w.app.beginCreate(isDir: false, in: "")
+            let edit = try #require(w.model.explorer.edit)
+            p.window.makeFirstResponder(clicked)
+            w.app.commitEdit(edit, "n.ts", left: true)
+            await w.done()
+            try #require(await waitUntil { p.area.shownEditor?.session.files[w.root + "/n.ts"]?.refused == false })
+            try await Task.sleep(for: .seconds(1))  // Monaco's own focus call comes after the text
+            #expect(p.window.firstResponder === clicked, "\(String(describing: p.window.firstResponder))")
+        }
+
         /// A player and a document (HD-174, HD-177) as the tab of a file worked on in the tree: a click leaves the keyboard
         /// there, a double click gives it to the preview; renamed — shown again under the new name; deleted — released.
         @Test func previewsFollowTheTree() async throws {

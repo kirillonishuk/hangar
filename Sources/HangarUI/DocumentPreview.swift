@@ -484,8 +484,12 @@ final class LoadingCover: NSView {
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
         spinner.sizeToFit()
-        spinner.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
         addSubview(spinner)
+    }
+
+    override func layout() {
+        super.layout()
+        spinner.setFrameOrigin(NSPoint(x: (bounds.midX - spinner.frame.width / 2).rounded(), y: (bounds.midY - spinner.frame.height / 2).rounded()))
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }

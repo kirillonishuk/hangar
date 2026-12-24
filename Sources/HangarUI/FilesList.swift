@@ -271,6 +271,8 @@ private struct ExplorerNameField: View {
                 .focused($focused)
                 .onSubmit { if problem == nil { finish(save: true) } else { focused = true } }
                 .onExitCommand { finish(save: false) }
+                // The box can't grow over the icon beside it, so the usual side padding of a field is made up inside.
+                .padding(.horizontal, Theme.Input.paddingH - Theme.Input.inlinePaddingH)
                 .modifier(InputField(focused: true, invalid: problem != nil, inline: true))
                 .background(MenuAnchorView(anchor: anchor))
             if let problem {
@@ -313,7 +315,6 @@ private struct DropRing: View {
             .strokeBorder(Theme.ui.accent, lineWidth: 1)
             .background(RoundedRectangle(cornerRadius: Theme.Radius.control)
                 .strokeBorder(Theme.ui.accent.opacity(Theme.Opacity.ring), lineWidth: Theme.focusRing))
-            .padding(Theme.Space.s1)
             .opacity(shown ? 1 : 0)
             .allowsHitTesting(false)
     }

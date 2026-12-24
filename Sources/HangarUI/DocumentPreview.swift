@@ -277,24 +277,37 @@ enum DocumentPreview {
         view.previewItem = url as NSURL
         quickLook = view
         check = Task { [weak self] in
-            // Ends once the document is up, at most 2 s apart while Quick Look's spinner turns.
-            var delay = 0.1, waited = 0.0
+            let start = ContinuousClock.now
+            var delay = 0.1, thumbnail: Bool?
             while true {
                 try? await Task.sleep(for: .seconds(delay))
                 guard !Task.isCancelled, let quickLook = self?.quickLook else { return }
-                waited += delay
-                switch Self.shown(in: quickLook) {
-                case .document: self?.appeared(); return
-                case .foreign: self?.failed(); return
-                case .loading: break
-                case .icon where waited > 1:
-                    // Unreadable, unless the picture is all there is: then the file has a thumbnail.
-                    if await !DocumentPreview.hasThumbnail(url), !Task.isCancelled { self?.failed() }
-                    return
-                case .icon: break
+                switch Self.next(Self.shown(in: quickLook), waited: ContinuousClock.now - start, thumbnail: thumbnail) {
+                case .wait: break
+                case .askThumbnail: thumbnail = await DocumentPreview.hasThumbnail(url)
+                case .appeared: self?.appeared(); return
+                case .fail: self?.failed(); return
+                case .stop: return
                 }
                 delay = min(delay * 1.5, 2)
             }
+        }
+    }
+
+    enum Next { case wait, askThumbnail, appeared, fail, stop }
+
+    /// The icon alone may be a slow document, a damaged one, or (with a thumbnail) all there is to show: ten seconds decide
+    /// on damage, a minute ends the looking. The spinner is waited for as long as it turns.
+    static func next(_ shown: Shown, waited: Duration, thumbnail: Bool?) -> Next {
+        switch shown {
+        case .document: return .appeared
+        case .foreign: return .fail
+        case .loading: return .wait
+        case .icon:
+            if waited < .seconds(10) { return .wait }
+            guard let thumbnail else { return .askThumbnail }
+            if !thumbnail { return .fail }
+            return waited < .seconds(60) ? .wait : .stop
         }
     }
 

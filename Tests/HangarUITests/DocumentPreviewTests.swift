@@ -277,6 +277,22 @@ import Workspace
         #expect(DocumentPreviewView.shown(in: view) == .foreign)
     }
 
+    /// An icon isn't the end: a late document still gets the keys, a late foreign view is still taken down.
+    @Test func quickLookIsWatchedPastTheIcon() {
+        func next(_ shown: DocumentPreviewView.Shown, _ seconds: Double, _ thumbnail: Bool? = nil) -> DocumentPreviewView.Next {
+            DocumentPreviewView.next(shown, waited: .seconds(seconds), thumbnail: thumbnail)
+        }
+        for seconds in [0.1, 1.6, 9] { #expect(next(.icon, seconds) == .wait) }  // slow, not damaged
+        #expect(next(.icon, 11) == .askThumbnail)
+        #expect(next(.icon, 11, false) == .fail)
+        #expect(next(.icon, 11, true) == .wait && next(.icon, 61, true) == .stop)
+        for seconds in [0.1, 1.6, 30, 90] {
+            #expect(next(.document, seconds, true) == .appeared && next(.document, seconds, false) == .appeared)
+            #expect(next(.foreign, seconds, true) == .fail)
+            #expect(next(.loading, seconds, false) == .wait)
+        }
+    }
+
     /// The scrolling keys work in Quick Look's text view (odt), which doesn't take them itself.
     @Test func textScrollsByKeys() async throws {
         let dir = try tempDir()

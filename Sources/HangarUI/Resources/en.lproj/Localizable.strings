@@ -608,6 +608,7 @@
 "editorTooLarge" = "The file is too large for the editor (%@)";
 "editorSpecialFile" = "This isn’t a regular file (a device, pipe or socket): the editor can’t open it.";
 "editorBinary" = "Binary file — the editor doesn't open it";
+"editorMediaUnplayable" = "macOS can’t play this file: the format isn’t supported or the file is damaged";
 "editorMissing" = "File not found";
 "editorReadFailed" = "Couldn't read the file: %@";
 "editorSaveFailed" = "Couldn't save: %@";

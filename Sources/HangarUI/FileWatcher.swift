@@ -78,12 +78,17 @@ func watchPaths(root: String, gitDir: String?, commonDir: String? = nil, top: St
     return paths
 }
 
-/// The canonical path FSEvents reports (`/tmp` → `/private/tmp`); unchanged when it can't be resolved.
+/// The canonical path FSEvents reports (`/tmp` → `/private/tmp`); a missing file keeps its name in its resolved folder.
 /// Not `URL.resolvingSymlinksInPath`: it strips `/private` again.
 func realPath(_ path: String) -> String {
-    guard let p = realpath(path, nil) else { return path }
-    defer { free(p) }
-    return String(cString: p)
+    if let p = realpath(path, nil) {
+        defer { free(p) }
+        return String(cString: p)
+    }
+    // Missing (a deleted file that may come back): its folder resolves, so FSEvents' paths still match.
+    let parent = (path as NSString).deletingLastPathComponent
+    guard !parent.isEmpty, parent != path else { return path }
+    return (realPath(parent) as NSString).appendingPathComponent((path as NSString).lastPathComponent)
 }
 
 /// Absolute real paths of git-ignored entries, from the last tree load; read by the FSEvents queue.

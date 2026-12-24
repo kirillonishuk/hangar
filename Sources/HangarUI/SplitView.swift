@@ -133,7 +133,7 @@ final class PaneFrameView: NSView {
     /// An editor leaf holds Monaco instead of a terminal (HD-080).
     private(set) var editor: EditorPane?
     /// What takes the keyboard in this leaf; a chooser takes it itself.
-    var keyView: NSView? { surface ?? editor?.webView ?? (chooser != nil ? self : nil) }
+    var keyView: NSView? { surface ?? editor?.keyView ?? (chooser != nil ? self : nil) }
     /// Builds the spec of one launch; each relaunch asks again with `.relaunch(previous:exitCode:)`.
     private var make: ((LaunchContext) throws -> (LaunchSpec, LaunchMode))?
     private var mode: LaunchMode?
@@ -1142,6 +1142,7 @@ final class PaneFrameView: NSView {
             }
             let web = pane.host.page(pane.page).webView
             return "editor leaf=\(view.leafId.uuidString.prefix(8)) page=\(pane.page) ready=\(pane.host.page(pane.page).isReady) files=\(files) pane=\(pane.frame) web=\(web.superview === pane ? "in" : "out") \(web.frame) hidden=\(web.isHiddenOrHasHiddenAncestor)"
+                + (pane.media.map { m in " media=" + (m.view.playerView?.player.map { "rate=\($0.rate) at=\($0.currentTime().seconds) volume=\($0.volume)" } ?? "notice") } ?? "")
         }
     }
 

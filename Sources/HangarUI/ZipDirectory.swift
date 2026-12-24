@@ -25,7 +25,8 @@ struct ZipDirectory {
         guard size <= Self.maxDirectoryBytes, start + size == Int(length) - 22, let list = Self.read(file, at: start, count: size) else { return nil }
         var entries: [Entry] = [], at = 0
         while at < list.count {
-            guard at + 46 <= list.count, list[at..<at + 4] == Data("PK\u{1}\u{2}".utf8) else { return nil }
+            // No more than declared: a directory of nothing but tiny entries would take many times its size in memory.
+            guard entries.count < count, at + 46 <= list.count, list[at..<at + 4] == Data("PK\u{1}\u{2}".utf8) else { return nil }
             let nameEnd = at + 46 + Self.number(list, at + 28, 2)
             guard nameEnd <= list.count else { return nil }
             entries.append(Entry(name: String(decoding: list[at + 46..<nameEnd], as: UTF8.self).lowercased().replacingOccurrences(of: "\\", with: "/"),

@@ -163,6 +163,26 @@ import Workspace
         #expect(DocumentPreview.openTarget(file.path) == nil)
     }
 
+    /// 16 MB of tiny entries with one declared: refused at the second.
+    @Test func zipListLongerThanDeclared() throws {
+        let dir = try tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("a.docx")
+        func le(_ v: Int) -> Data { withUnsafeBytes(of: UInt32(v).littleEndian) { Data($0) } }
+        let entry = Data("PK\u{1}\u{2}".utf8) + Data(count: 42)
+        func write(_ entries: Int) throws {
+            var list = Data(capacity: entries * entry.count)
+            for _ in 0..<entries { list += entry }
+            try (list + Data("PK\u{5}\u{6}".utf8) + Data([0, 0, 0, 0, 1, 0, 1, 0]) + le(list.count) + le(0) + Data(count: 2)).write(to: file)
+        }
+        try write(1)
+        #expect(ZipDirectory(path: file.path)?.entries.count == 1)
+        for count in [2, (16 << 20) / 46] {
+            try write(count)
+            #expect(ZipDirectory(path: file.path) == nil, "\(count)")
+        }
+    }
+
     @Test func linkDecision() throws {
         for link in ["https://example.com/a", "HTTP://example.com", "mailto:a@example.com"] {
             #expect(DocumentPreview.opensLink(try #require(URL(string: link))), "\(link)")

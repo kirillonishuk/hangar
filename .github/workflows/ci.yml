@@ -122,12 +122,12 @@ jobs:
       # Parallel (swift-testing's default) instead of --no-parallel: a fraction of the time. One test target per process:
       # all targets in one process share a 3-thread cooperative pool on this runner, and the UI suites' blocking waits
       # starved the rest for over a minute. SERIAL suites hold production deadlines a loaded runner blows (language
-      # servers' 3 s stop, the doctor's 15 s login-shell probe): they run alone at the end. One retry per target absorbs
+      # servers' 3 s stop, the doctor's 15 s login-shell probe) or wait for the one keyboard focus (the file tree's): they run alone at the end. One retry per target absorbs
       # a cold-runner stall and shows as a warning.
       - name: Test
         if: github.event_name != 'push'
         run: |
-          SERIAL='TsLifecycleTests|LspLifecycleTests|DoctorChecksTests'
+          SERIAL='TsLifecycleTests|LspLifecycleTests|DoctorChecksTests|ExplorerFlowTests'
           for target in $(ls Tests | grep 'Tests$'); do
             echo "::group::$target"
             swift test --skip-build --disable-xctest --filter "^$target\." --skip "$SERIAL" || {

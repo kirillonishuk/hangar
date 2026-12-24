@@ -42,11 +42,10 @@ extension AppState {
         switch terminalLinkTarget(text, folders: folders, root: root) {
         case .tree(let relative, let isDir, let line, let column):
             guard let root else { return }
-            // An HTML file opens as the page (HD-176); a line means its source.
-            if !isDir, line == nil, let task, openPage(.file(root + "/" + relative), in: task, after: location(ofLeaf: leafId)?.tab, preview: true) { return }
             showInspector(.files)  // shows the task's tree first: a reveal before it would be reset by the load
             if inspector.shownTaskId == task?.id, inspector.root == root { inspector.reveal(relative, isDir: isDir) }
-            // One Files click: the reused preview tab.
+            // One Files click: the reused preview tab. An HTML file opens as the page (HD-176); a line means its source.
+            if !isDir, line == nil, let task, openPage(.file(root + "/" + relative), in: task, after: location(ofLeaf: leafId)?.tab, preview: true) { return }
             if !isDir { openInEditor(path: root + "/" + relative, line: line, column: column, preview: true) }
         case .system(let url): NSWorkspace.shared.open(url)
         case .reveal(let url): NSWorkspace.shared.activateFileViewerSelecting([url])

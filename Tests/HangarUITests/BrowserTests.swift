@@ -556,4 +556,18 @@ private final class TinyServer: @unchecked Sendable {
         app.openTerminalLink("sub/in.html:1", leafId: leaf)  // a line: its source
         #expect(app.state.tasks[0].tabs[1].root.leaves[0].asCode && app.state.tasks[0].tabs.count == 4)
     }
+
+    /// The page opens, and Files show where it is, as for any other file.
+    @Test func clickedPageIsRevealedInFiles() async throws {
+        let w = try PageWorld()
+        defer { w.remove() }
+        let app = makeApp(w.root, w.base + "/state"), task = app.state.tasks[0]
+        app.inspector.show(taskId: task.id, root: w.root, baseBranch: { nil })
+        #expect(await waitUntil { !visibleRows(app.inspector.tree, expanded: []).isEmpty })
+        app.inspector.segment = .search
+        app.openTerminalLink("sub/in.html", leafId: task.tabs[0].root.leaves[0].id)
+        #expect(app.inspector.segment == .files)
+        #expect(await waitUntil { app.inspector.cursor == "sub/in.html" && app.inspector.expanded.contains("sub") })
+        #expect(app.state.tasks[0].tabs[1].root.leaves[0].openFile == w.root + "/sub/in.html" && !app.state.tasks[0].tabs[1].root.leaves[0].asCode)
+    }
 }

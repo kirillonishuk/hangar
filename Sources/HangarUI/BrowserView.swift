@@ -480,7 +480,7 @@ final class PageWebView: WKWebView {
 }
 
 /// The main window: a web view that asks for the keyboard is refused before the view that has it gives it up. That is a page,
-/// or Monaco under one: it focuses itself when the file's source is loaded, and would take the text typed meanwhile.
+/// or Monaco under a page, a document or a player: it focuses itself when the file is loaded, and would take the keys meant for them.
 class HangarWindow: NSWindow {
     /// Where the mouse button goes down, while that event is handled.
     private(set) var click: NSPoint?
@@ -493,7 +493,7 @@ class HangarWindow: NSWindow {
 
     override func makeFirstResponder(_ responder: NSResponder?) -> Bool {
         if let page = responder as? PageWebView, page !== firstResponder, !page.mayTakeKeyboard { return false }
-        if let view = responder as? WKWebView, view !== firstResponder, (view.superview as? EditorPane)?.pageShown == true { return false }
+        if let view = responder as? WKWebView, view !== firstResponder, let pane = view.superview as? EditorPane, pane.keyView !== view { return false }
         return super.makeFirstResponder(responder)
     }
 }

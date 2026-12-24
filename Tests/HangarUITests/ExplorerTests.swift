@@ -1158,4 +1158,24 @@ extension ExplorerFlowTests.Keyboard {
             #expect(w.app.editorRendered.isEmpty && shows(p) { $0.keyView === $0.webView }, "\(name)")
         }
     }
+
+    /// HTML that isn't UTF-8 is a binary file to the editor: its notice comes after the page and stays under it, for «Код».
+    @Test func binaryNoticeStaysUnderThePage() async throws {
+        let w = try await ExplorerFlowTests.World(["cp.html", "u16.html"]), html = "<p id=a>Привет</p>"
+        defer { w.close() }
+        try #require(html.data(using: .windowsCP1251)).write(to: URL(fileURLWithPath: w.root + "/cp.html"))
+        try #require(html.data(using: .utf16)).write(to: URL(fileURLWithPath: w.root + "/u16.html"))
+        let p = ExplorerFlowTests.Panes(w), leaf = try shell(w)
+        defer { p.window.close() }
+        for name in ["cp.html", "u16.html"] {
+            w.app.openTerminalLink(name, leafId: leaf)
+            try #require(await waitUntil { p.area.shownEditor?.document?.path == w.root + "/" + name }, "\(name)")
+            let pane = try #require(p.area.shownEditor)
+            #expect(shows(p) { $0.pageShown }, "\(name): \(pane.subviews.map(\.className)) \(String(describing: p.window.firstResponder))")
+            w.app.setHTMLAsCode(try #require(w.app.editorLeaf(pane.leafId)), true)
+            #expect(await waitUntil(polls: 200) { !pane.pageShown && shows(p) { $0.document != nil } }, "\(name)")
+            w.app.setHTMLAsCode(try #require(w.app.editorLeaf(pane.leafId)), false)
+            #expect(await waitUntil(polls: 200) { shows(p) { $0.pageShown } }, "\(name)")
+        }
+    }
 }

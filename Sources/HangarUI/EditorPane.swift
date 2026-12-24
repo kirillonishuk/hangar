@@ -354,10 +354,10 @@ import Workspace
             app.focused(leafId: leafId)
             onFocus?()
         }
-        addSubview(view)  // over the web view, as the image
+        addPreview(view)
         media = (path, stamp, view)
         app.editorImage.insert(leafId)
-        if focused { window?.giveKeyboard(to: view.keyView) }
+        if focused { window?.giveKeyboard(to: keyView) }
         imagePath = path
         restartWatcher()
     }
@@ -373,10 +373,14 @@ import Workspace
         guard visible else { return }
         let view = documentView(path, content, place: documentPlace?.path == path ? documentPlace?.place : nil)
         document = (path, stamp, view)
-        if focused { window?.giveKeyboard(to: view.keyView) }
+        if focused { window?.giveKeyboard(to: keyView) }
     }
 
-    /// Placed over the web view, as the image.
+    /// Over Monaco (`EditorHost.show` keeps that one at the bottom), under a page: HTML that isn't UTF-8 has a notice for «Код».
+    private func addPreview(_ view: NSView) {
+        if let browser { addSubview(view, positioned: .below, relativeTo: browser) } else { addSubview(view) }
+    }
+
     private func documentView(_ path: String, _ content: DocumentPreview.Content, place: DocumentPreviewView.Place? = nil) -> DocumentPreviewView {
         let view = DocumentPreviewView(app: app, path: path, content: content, place: place)
         view.frame = bounds
@@ -389,7 +393,7 @@ import Workspace
         view.onFailed = { [weak self] in
             if let self { app.editorOpenable.remove(leafId) }
         }
-        addSubview(view)
+        addPreview(view)
         return view
     }
 
@@ -429,7 +433,7 @@ import Workspace
             app.focused(leafId: leafId)
             onFocus?()
         }
-        addSubview(view)  // over the web view (`EditorHost.show` keeps that one at the bottom)
+        addPreview(view)
         image = (path, stamp, view)
         app.editorImage.insert(leafId)
     }
@@ -519,7 +523,7 @@ import Workspace
             }
             return false
         }
-        let monacoFocused = (window?.firstResponder as? NSView)?.isDescendant(of: webView) == true
+        let focused = (window?.firstResponder as? NSView).map { $0.isDescendant(of: self) && browser.map($0.isDescendant(of:)) != true } == true  // Monaco or a notice
         if let browser {
             browser.isHidden = false
             if app.pages[leafId] !== browser.status { app.pages[leafId] = browser.status }
@@ -533,7 +537,7 @@ import Workspace
             browser = view
         }
         browser?.setVisible(visible)
-        if monacoFocused { window?.giveKeyboard(to: keyView) }
+        if focused { window?.giveKeyboard(to: keyView) }
         return true
     }
 

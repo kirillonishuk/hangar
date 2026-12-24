@@ -287,12 +287,21 @@ private struct ExplorerNameField: View {
             DispatchQueue.main.async { focused = true }
         }
         // SwiftUI hands the keyboard over when it likes (after a menu — a turn later than after F2), and AppKit then
-        // selects the whole text: that moment, once, narrows it to the name.
+        // selects the whole text: that moment narrows it to the name, once per time the field gets the keyboard, so ⌘A still
+        // selects everything.
         .onReceive(NotificationCenter.default.publisher(for: NSTextView.didChangeSelectionNotification)) { note in
             guard !stemSelected, !name.isEmpty, let editor = note.object as? NSTextView, editor.isFieldEditor, editor.window === anchor.view?.window,
                   editor.string == name, editor.selectedRange().length == (name as NSString).length else { return }
             stemSelected = true
-            DispatchQueue.main.async { editor.setSelectedRange(NSRange(location: 0, length: renameSelection(name, isDir: isDir))) }
+            DispatchQueue.main.async {
+                guard editor.string == name, editor.selectedRange().length == (name as NSString).length else { return }  // typed meanwhile
+                editor.setSelectedRange(NSRange(location: 0, length: renameSelection(name, isDir: isDir)))
+            }
+        }
+        // SwiftUI may ask for the keyboard twice: AppKit then ends the editing and selects the whole text again.
+        .onReceive(NotificationCenter.default.publisher(for: NSText.didEndEditingNotification)) { note in
+            guard let editor = note.object as? NSTextView, editor.isFieldEditor, editor.window === anchor.view?.window, editor.string == name else { return }
+            stemSelected = false
         }
         .onChange(of: focused) { _, isFocused in if !isFocused { DispatchQueue.main.async { if !focused { finish(save: problem == nil, left: true) } } } }
         // Scrolled away or the tree went: nothing is done to the disk unasked.

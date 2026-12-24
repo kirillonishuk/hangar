@@ -915,6 +915,27 @@ extension ExplorerFlowTests {
             }
         }
 
+        /// SwiftUI sometimes gives the field the keyboard twice: the stem is selected again, and ⌘A still selects everything.
+        @Test func renameSelectsTheStemAgain() async throws {
+            let w = try await World(["main.swift"])
+            defer { w.close() }
+            let p = Panes(w)
+            defer { p.window.close() }
+            func selected() -> NSRange? { (p.window.firstResponder as? NSTextView)?.selectedRange() }
+            w.model.requestListFocus(.files)
+            try #require(await waitUntil { p.inside(p.list) })
+            w.app.beginRename("main.swift")
+            let stem = NSRange(location: 0, length: 4), whole = NSRange(location: 0, length: 10)
+            try #require(await waitUntil { selected() == stem })
+            let field = try #require((p.window.firstResponder as? NSTextView)?.delegate as? NSTextField)
+            _ = p.window.makeFirstResponder(field)
+            #expect(selected() == whole)  // what AppKit does; narrowed a turn later
+            #expect(await waitUntil { selected() == stem }, "\(String(describing: selected()))")
+            (p.window.firstResponder as? NSTextView)?.selectAll(nil)
+            try await Task.sleep(for: .milliseconds(300))
+            #expect(selected() == whole)
+        }
+
         /// Closing the tab of what went away gives the keyboard to no pane, so the next ⌘Z is the tree's again. An undo from
         /// the toast leaves it in the pane it was in.
         @Test func operationsLeaveTheKeyboardAlone() async throws {

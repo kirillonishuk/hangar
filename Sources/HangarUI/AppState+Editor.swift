@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Workspace
 
 extension AppState {
@@ -30,6 +30,18 @@ extension AppState {
     func restartLanguage(leafId: UUID) {
         guard let path = editorLeaf(leafId)?.openFile else { return }
         languages.restart(path, host: remoteLeafHost(leafId))
+    }
+
+    /// «Открыть в приложении» (HD-177): checked again at the click; no longer a document → only shown in Finder.
+    func openDocumentInApp(leafId: UUID) {
+        guard remoteLeafHost(leafId) == nil, let path = editorLeaf(leafId)?.openFile else { return }
+        Task {
+            if let target = await Task.detached(operation: { DocumentPreview.openTarget(path) }).value {
+                _ = try? await NSWorkspace.shared.open([target.file], withApplicationAt: target.app, configuration: .init())
+            } else {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+            }
+        }
     }
 }
 

@@ -280,15 +280,17 @@ struct RenderedPreviewView: View {
     }
 }
 
-/// «Код · Просмотр» in the diff and editor headers (HD-151): one remembered choice for every HTML / Markdown / SVG file.
+/// «Код · Просмотр» in the diff and editor headers (HD-151): one remembered choice for every HTML / Markdown / SVG file,
+/// another for .rtf (HD-177).
 struct RenderSwitch: View {
     let app: AppState
+    var richText = false
 
     var body: some View {
-        Segmented(selection: app.state.renderPreview, options: [
+        Segmented(selection: richText ? !app.state.richTextSource : app.state.renderPreview, options: [
             SegmentOption(value: false, title: L10n.renderCode),
             SegmentOption(value: true, title: L10n.diffPreview, help: L10n.diffPreviewHelp),
-        ]) { on in app.perform { $0.renderPreview = on } }
+        ]) { on in app.perform { if richText { $0.richTextSource = !on } else { $0.renderPreview = on } } }
     }
 }
 

@@ -36,12 +36,14 @@ import Testing
         s.diffInline = true
         s.diffWrap = true
         s.renderPreview = true
+        s.richTextSource = true
         let back = try JSONDecoder().decode(WorkspaceState.self, from: JSONEncoder().encode(s))
         #expect(back == s)
         #expect(leaf(back).editorFiles == [EditorFile(path: "/repo/a.ts", line: 4, column: 8)])
         #expect(back.diffInline)
         #expect(back.diffWrap)
         #expect(back.renderPreview)
+        #expect(back.richTextSource)
     }
 
     /// A state without `diffInline` / `diffWrap` is side by side, unwrapped.
@@ -53,6 +55,7 @@ import Testing
         #expect(s.diffInline == false)
         #expect(s.diffWrap == false)
         #expect(s.renderPreview == false)
+        #expect(s.richTextSource == false)
         #expect(Leaf(kind: .editor, cwd: "/r").editorFileList == [])
     }
 

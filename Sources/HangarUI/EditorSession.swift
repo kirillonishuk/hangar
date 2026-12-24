@@ -28,7 +28,8 @@ import Foundation
     var onDirty: ((String, Bool) -> Void)?
     /// An editable text file is now in the page (path, text): the language server gets it.
     var onOpened: ((String, String) -> Void)?
-    /// A binary or too large file got its notice: the pane may show it as an image or play it instead (HD-142, HD-174).
+    /// A binary or too large file got its notice: the pane may show it as an image, a document or
+    /// play it instead (HD-142, HD-174, HD-177).
     var onNotText: ((String) -> Void)?
 
     init(io: EditorIO, limits: EditorLimits = EditorLimits(), send: @escaping (EditorCommand) -> Void) {
@@ -53,7 +54,10 @@ import Foundation
         var file = File(readOnly: true, refused: true)
         var notText = false
         do {
+            // A document of this Mac is shown over the page (HD-177): no «binary file» flash while it loads.
+            let document = io.isLocal && DocumentPreview.isDocumentType(realPath(path))
             switch try await io.read(path, limits.refuse) {
+            case .text(let text, _) where document && DocumentPreview.isNotText(text, path: realPath(path)): notText = true
             case .text(let text, let stamp):
                 let large = text.utf8.count > limits.editable
                 // Go to definition lands in node_modules (or site-packages, the Go / Cargo caches): shown, never edited by accident.
@@ -62,8 +66,8 @@ import Foundation
                 open.readOnly = large || dependency
                 open.notice = large ? L10n.editorLargeReadOnly : dependency ? L10n.editorDependencyReadOnly : nil
                 file = File(stamp: stamp, readOnly: large || dependency)
-            case .tooLarge(let size): open.notice = L10n.editorTooLarge(size); notText = true
-            case .binary: open.notice = L10n.editorBinary; notText = true
+            case .tooLarge(let size): open.notice = document ? nil : L10n.editorTooLarge(size); notText = true
+            case .binary: open.notice = document ? nil : L10n.editorBinary; notText = true
             case .special: open.notice = L10n.editorSpecialFile  // not to the image preview either: it would read it
             case .missing: open.notice = L10n.editorMissing
             }

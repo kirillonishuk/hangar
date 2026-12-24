@@ -147,7 +147,7 @@ import Workspace
         case archiveToggleHelp, showFiles, hostsMenuHelp, refreshLimitsHelp, claudeLimitsHint, claudeLimitsHintHelp, codexLimitsFailed
         case worktreeRootHint, worktreeCopy, worktreeCopyHelp, setupCommand, setupCommandHelp, setupCommandSuggested, afterCreate, afterCreateSuggestedHelp, copyingEntry, copyFailed
         case connectToHost, connectHostTitle, openTerminal, closeTerminal, hostTerminal, plainSSHHint
-        case editorLargeReadOnly, editorTooLarge, editorBinary, editorMediaUnplayable, editorSpecialFile, editorMissing, editorReadFailed, editorSaveFailed
+        case editorLargeReadOnly, editorTooLarge, editorBinary, editorMediaUnplayable, editorDocumentUnshowable, editorOpenInApp, editorSpecialFile, editorMissing, editorReadFailed, editorSaveFailed
         case editorConflict, editorReload, editorKeepMine, editorUnsavedTitle, editorUnsavedInfo, editorDontSave
         case diffInline, diffSideBySide, editorMinimap, editorUnsavedQuit
         case diffWrap, diffNewFile, diffDeletedFile, diffOneSide, diffInlineNarrow, diffNarrow
@@ -909,6 +909,8 @@ import Workspace
     static var editorSpecialFile: String { s(.editorSpecialFile) }
     static var editorBinary: String { s(.editorBinary) }
     static var editorMediaUnplayable: String { s(.editorMediaUnplayable) }
+    static var editorDocumentUnshowable: String { s(.editorDocumentUnshowable) }
+    static var editorOpenInApp: String { s(.editorOpenInApp) }
     static var editorMissing: String { s(.editorMissing) }
     static func editorReadFailed(_ message: String) -> String { f(.editorReadFailed, message) }
     static func editorSaveFailed(_ message: String) -> String { f(.editorSaveFailed, message) }

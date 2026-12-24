@@ -314,7 +314,8 @@ import Workspace
 
     private func releaseDocument() {
         guard let shown = document else { return }
-        documentPlace = shown.view.place.map { (shown.path, $0) }
+        // A notice (the file caught half-written) has no place: the last one stays.
+        if let place = shown.view.place { documentPlace = (shown.path, place) }
         shown.view.stop()
         shown.view.removeFromSuperview()
         document = nil

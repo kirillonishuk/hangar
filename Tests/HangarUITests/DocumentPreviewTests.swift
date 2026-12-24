@@ -226,8 +226,11 @@ import Workspace
             view.go(to: PDFDestination(page: page, at: CGPoint(x: 0, y: 400)))
         }
         #expect(first.place?.page == 2)
-        try pdf(pages: 6).write(to: file)
-        try #require(await waitUntil { pane.document.map { $0.view !== first } == true })  // by the watcher
+        let rewritten = try pdf(pages: 6)
+        try rewritten.prefix(20).write(to: file)  // in two steps: a notice in between
+        try #require(await waitUntil { pane.document?.view.notice != nil })  // by the watcher
+        try rewritten.write(to: file)
+        try #require(await waitUntil { pane.document?.view.pdf != nil })
         #expect(first.pdf == nil)
         #expect(await waitUntil { held == nil })
         let second = try #require(pane.document?.view)

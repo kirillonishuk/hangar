@@ -805,7 +805,7 @@ extension ExplorerFlowTests {
             try #require(await waitUntil { (p.window.firstResponder as? NSTextView)?.isDescendant(of: p.list) == true })
             (p.window.firstResponder as? NSTextView)?.insertText("n.ts", replacementRange: NSRange(location: NSNotFound, length: 0))
             try await Task.sleep(for: .seconds(1))  // SwiftUI learns the text and the focus later; no click is that fast
-            p.window.makeFirstResponder(clicked)
+            _ = p.window.makeFirstResponder(clicked)
             try #require(await waitUntil { p.area.shownEditor?.session.files[w.root + "/n.ts"]?.refused == false })
             try await Task.sleep(for: .seconds(1))  // Monaco's own focus call comes after the text
             #expect(p.window.firstResponder === clicked, "\(String(describing: p.window.firstResponder))")
@@ -829,7 +829,7 @@ extension ExplorerFlowTests {
             w.app.requestDelete(["a.ts"])
             try #require(await waitUntil { p.inside(p.list) })
             try await Task.sleep(for: .seconds(1))
-            p.window.makeFirstResponder(elsewhere)
+            _ = p.window.makeFirstResponder(elsewhere)
             go.signal()
             await w.done()
             try await Task.sleep(for: .seconds(1))

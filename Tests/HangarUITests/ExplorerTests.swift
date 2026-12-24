@@ -91,7 +91,7 @@ import Workspace
 
 /// Whole operations on temporary repositories, with a Trash and a pasteboard of their own.
 @MainActor @Suite struct ExplorerFlowTests {
-    @MainActor private final class World {
+    @MainActor fileprivate final class World {
         let repo: TempRepo
         let app: AppState
         let task: UUID
@@ -684,7 +684,7 @@ import Workspace
     }
 
     /// A window that is key without the app being in front, off the screen.
-    private final class KeyWindow: NSWindow {
+    fileprivate final class KeyWindow: HangarWindow {
         override var isKeyWindow: Bool { true }
         override var isMainWindow: Bool { true }
         override var canBecomeKey: Bool { true }
@@ -698,7 +698,7 @@ import Workspace
     }
 
     /// The panes and the tree in a key window, the keyboard in the shown pane.
-    @MainActor private final class Panes {
+    @MainActor fileprivate final class Panes {
         let window = KeyWindow(contentRect: NSRect(x: -3000, y: 0, width: 1000, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
         let area: TerminalArea
         let list: NSView
@@ -723,7 +723,7 @@ import Workspace
 }
 
 extension ExplorerFlowTests {
-    private func wav() -> Data {
+    fileprivate func wav() -> Data {
         func le<T: FixedWidthInteger>(_ v: T) -> Data { withUnsafeBytes(of: v.littleEndian) { Data($0) } }
         let rate: UInt32 = 8000, bytes = rate * 60 * 2
         var out = Data("RIFF".utf8)
@@ -737,7 +737,7 @@ extension ExplorerFlowTests {
         return out + le(bytes) + Data(count: Int(bytes))
     }
 
-    private func pdf() throws -> Data {
+    fileprivate func pdf() throws -> Data {
         let data = NSMutableData()
         var box = CGRect(x: 0, y: 0, width: 300, height: 400)
         let consumer = try #require(CGDataConsumer(data: data))
@@ -972,5 +972,169 @@ extension ExplorerFlowTests {
             undo()
             #expect(try await settled(p.area) && w.read("to/c.ts") != nil)
         }
+    }
+}
+
+/// Where the page (HD-176) meets the tree, the documents and the players.
+extension ExplorerFlowTests.Keyboard {
+    private func put(_ w: ExplorerFlowTests.World, _ name: String, in folder: String? = nil) throws {
+        let tests = ExplorerFlowTests()
+        let data: Data = switch (name as NSString).pathExtension {
+        case "wav": tests.wav()
+        case "pdf": try tests.pdf()
+        case "rtf": Data(#"{\rtf1\ansi text}"#.utf8)
+        case "html": Data("<p id=a>\(folder == nil ? "old" : "new")</p>".utf8)
+        default: Data("text of \(name)\n".utf8)
+        }
+        try data.write(to: URL(fileURLWithPath: (folder ?? w.root) + "/" + name))
+    }
+
+    /// The pane's top view is the one that takes the keys, and has them.
+    private func shows(_ p: ExplorerFlowTests.Panes, _ is: (EditorPane) -> Bool) -> Bool {
+        guard let pane = p.area.shownEditor, `is`(pane), let top = pane.subviews.last(where: { !$0.isHidden }) else { return false }
+        return pane.keyView.isDescendant(of: top) && p.inside(pane.keyView)
+    }
+
+    private func type(_ pane: EditorPane, _ text: String) async throws {
+        for _ in 0..<200 where pane.unsaved.isEmpty {  // Monaco gets the model a moment after the session has the file
+            pane.host.page(pane.page).run("(() => { const e = monaco.editor.getEditors().find(x => !x.getOption(monaco.editor.EditorOption.readOnly)); if (e?.getModel() && !e.getValue().includes('\(text)')) e.trigger('t', 'type', { text: '\(text)' }) })()")
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try #require(!pane.unsaved.isEmpty)
+    }
+
+    private func shell(_ w: ExplorerFlowTests.World) throws -> UUID { try #require(w.app.state.tasks[0].tabs.first?.root.leaves.first?.id) }
+
+    /// ⌘-click on each kind of file: its own view, over Monaco, with the keyboard. Outside the chat's folder only a page opens here.
+    @Test func eachLinkOpensInItsOwnView() async throws {
+        let names = ["p.html", "r.rtf", "d.pdf", "m.wav", "t.ts"], w = try await ExplorerFlowTests.World(names)
+        defer { w.close() }
+        let away = w.repo.root + "/away"
+        try FileManager.default.createDirectory(atPath: away, withIntermediateDirectories: true)
+        for name in names { try put(w, name); try put(w, name, in: away) }
+        let p = ExplorerFlowTests.Panes(w), leaf = try shell(w)
+        defer { p.window.close() }
+        let views: [String: (EditorPane) -> Bool] = [
+            "p.html": { $0.pageShown }, "r.rtf": { $0.keyView !== $0.webView && $0.document == nil && $0.media == nil && !$0.pageShown },
+            "d.pdf": { $0.document?.view.pdf != nil }, "m.wav": { $0.media?.view.playerView != nil }, "t.ts": { $0.keyView === $0.webView },
+        ]
+        for name in names {
+            w.app.openTerminalLink(name, leafId: leaf)
+            #expect(await waitUntil { w.app.editorLeaf(p.area.shownEditor?.leafId ?? leaf)?.openFile == w.root + "/" + name && shows(p, views[name]!) },
+                    "\(name): \(String(describing: p.window.firstResponder))")
+        }
+        for name in names.dropFirst() {
+            #expect(terminalLinkTarget(away + "/" + name, folders: [], root: w.root) == .reveal(URL(fileURLWithPath: away + "/" + name)), "\(name)")
+        }
+        w.app.openTerminalLink(away + "/p.html", leafId: leaf)
+        #expect(await waitUntil { p.area.shownEditor?.browser?.status.file == realPath(away + "/p.html") && shows(p) { $0.pageShown } })
+    }
+
+    /// A page with unsaved text in its «Код»: renamed, moved, taken back and deleted in the tree.
+    @Test func pageAndItsTextFollowTheTree() async throws {
+        let w = try await ExplorerFlowTests.World(["p.html", "sub/x.ts"])
+        defer { w.close() }
+        try put(w, "p.html")
+        let p = ExplorerFlowTests.Panes(w)
+        defer { p.window.close() }
+        w.app.openTreeFile("p.html", double: true)
+        try #require(await waitUntil { shows(p) { $0.pageShown && $0.session.files[w.root + "/p.html"] != nil } })
+        let pane = try #require(p.area.shownEditor), id = pane.leafId, page = try #require(pane.browser)
+        w.app.setHTMLAsCode(try #require(w.app.editorLeaf(id)), true)
+        try #require(await waitUntil { !pane.pageShown && p.inside(pane.webView) })
+        try await type(pane, "UNSAVED")
+        func follows(_ name: String) async throws {
+            await w.done()
+            #expect(await waitUntil { pane.unsaved == [w.root + "/" + name] && pane.session.files[w.root + "/" + name]?.conflict == false }, "\(name)")
+            #expect(await waitUntil { await pane.host.page(pane.page).text(of: id.uuidString)?.contains("UNSAVED") == true }, "\(name)")
+            w.app.setHTMLAsCode(try #require(w.app.editorLeaf(id)), false)
+            #expect(await waitUntil { pane.pageShown && page.status.file.map(realPath) == realPath(w.root + "/" + name) }, "\(name)")
+            #expect(await waitUntil { (try? await page.debugWebView.evaluateJavaScript("document.getElementById('a').textContent")) as? String == "old" }, "\(name)")
+            #expect(w.read(name)?.contains("UNSAVED") == false && w.files == [name])
+        }
+        w.app.beginRename("p.html")
+        await w.commit("q.html")
+        try await follows("q.html")  // shown as the page now: the next moves find it so
+        w.app.moveFiles(["q.html"], to: "sub")
+        try await follows("sub/q.html")
+        w.app.undoFiles(w.model.explorer.undoEntry(nil, root: w.root)?.id, root: w.root)
+        try await follows("q.html")
+        w.app.requestDelete(["q.html"])
+        await w.done()
+        #expect(await waitUntil { w.files.isEmpty && w.app.pages.isEmpty && page.debugWebView.superview == nil })
+        #expect(w.sheets.last?.info.contains("q.html") == true)  // the question names the unsaved file
+    }
+
+    /// The chat takes another copy with everything open: each tab shows that copy's file, unsaved text goes along.
+    @Test func openViewsFollowTheChat() async throws {
+        let names = ["t.ts", "p.html", "d.pdf", "m.wav"], w = try await ExplorerFlowTests.World(names)
+        defer { w.close() }
+        let copy = w.repo.root + "/copy"
+        try FileManager.default.createDirectory(atPath: copy, withIntermediateDirectories: true)
+        for name in names { try put(w, name); try put(w, name, in: copy) }
+        let p = ExplorerFlowTests.Panes(w)
+        defer { p.window.close() }
+        var panes: [String: EditorPane] = [:]
+        for name in names {
+            w.app.openTreeFile(name, double: true)
+            try #require(await waitUntil { p.area.shownEditor?.session.files[w.root + "/" + name] != nil })
+            panes[name] = p.area.shownEditor
+            if name == "t.ts" { try await type(p.area.shownEditor!, "UNSAVED") }
+        }
+        let text = panes["t.ts"]!, sound = panes["m.wav"]!
+        try #require(await waitUntil { sound.media?.view.playerView?.player != nil })
+        let player = try #require(sound.media?.view.playerView?.player)
+        player.isMuted = true
+        player.play()
+        w.app.perform { $0.adoptWorktree(taskId: w.task, path: copy, branch: "b", base: "main") }
+        w.app.editorsFollow(w.task)
+        #expect(await waitUntil { sound.media?.path == copy + "/m.wav" && player.currentItem == nil })  // the old copy's sound is gone
+        for name in names {
+            w.app.activate(tabId: try #require(w.app.location(ofLeaf: panes[name]!.leafId)?.tab))
+            let pane = panes[name]!
+            #expect(await waitUntil {
+                switch name {
+                case "p.html": pane.browser?.status.file == realPath(copy + "/p.html") && shows(p) { $0.pageShown }
+                case "d.pdf": pane.document?.path == copy + "/d.pdf" && shows(p) { $0.document != nil }
+                case "m.wav": shows(p) { $0.media?.path == copy + "/m.wav" }
+                default: pane.unsaved == [copy + "/t.ts"]
+                }
+            }, "\(name)")
+        }
+        #expect(await waitUntil { text.session.files[copy + "/t.ts"]?.conflict == true })  // another file there: the text asks first
+        #expect(try String(contentsOfFile: copy + "/t.ts", encoding: .utf8) == "text of t.ts\n" && w.read("t.ts") == "text of t.ts\n")
+    }
+
+    /// An agent runs `open` while the user types a name in the tree.
+    @Test func programsPageLeavesTheNameField() async throws {
+        let w = try await ExplorerFlowTests.World(["a.ts", "p.html"])
+        defer { w.close() }
+        try put(w, "p.html")
+        let p = ExplorerFlowTests.Panes(w), leaf = try shell(w)
+        defer { p.window.close() }
+        w.app.beginRename("a.ts")
+        try #require(await waitUntil { (p.window.firstResponder as? NSTextView)?.isDescendant(of: p.list) == true })
+        let field = try #require(p.window.firstResponder as? NSTextView)
+        field.insertText("new", replacementRange: NSRange(location: 0, length: 1))
+        try await Task.sleep(for: .seconds(1))  // SwiftUI learns the text later
+        guard case .success = await w.app.respond(1, .pagesOpen(page: w.root + "/p.html", caller: leaf)).body else { Issue.record("refused"); return }
+        try #require(await waitUntil { p.area.shownEditor?.pageShown == true && p.area.shownEditor?.browser?.debugWebView.isLoading == false })
+        try await Task.sleep(for: .seconds(1))  // Monaco's own focus call comes after the source
+        #expect(p.window.firstResponder === field && field.string == "new.ts" && w.model.explorer.edit == .rename("a.ts"))
+        #expect(w.app.quietPages == [p.area.shownEditor!.leafId])
+        await w.commit("new.ts")
+        #expect(w.read("new.ts") == "text of a.ts")
+    }
+
+    /// A new HTML file is there to be written: its source, not an empty page.
+    @Test func newHTMLFileOpensAsCode() async throws {
+        let w = try await ExplorerFlowTests.World(["a.ts"])
+        defer { w.close() }
+        let p = ExplorerFlowTests.Panes(w)
+        defer { p.window.close() }
+        w.app.beginCreate(isDir: false, in: "")
+        await w.commit("n.html")
+        #expect(await waitUntil { shows(p) { $0.keyView === $0.webView } && w.files == ["n.html"] })
+        #expect(w.app.pages.isEmpty && !w.app.state.htmlAsCode)
     }
 }

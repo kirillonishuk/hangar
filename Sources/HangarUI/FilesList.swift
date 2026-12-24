@@ -288,15 +288,15 @@ private struct ExplorerNameField: View {
                 }
             }
         }
-        .onChange(of: focused) { _, isFocused in if !isFocused { DispatchQueue.main.async { if !focused { finish(save: problem == nil) } } } }
+        .onChange(of: focused) { _, isFocused in if !isFocused { DispatchQueue.main.async { if !focused { finish(save: problem == nil, left: true) } } } }
         // Scrolled away or the tree went: nothing is done to the disk unasked.
         .onDisappear { finish(save: false) }
     }
 
-    private func finish(save: Bool) {
+    private func finish(save: Bool, left: Bool = false) {
         guard !done else { return }
         done = true
-        if save, !text.trimmingCharacters(in: .whitespaces).isEmpty, text != name { app.commitEdit(edit, text) } else { app.cancelEdit(edit) }
+        if save, !text.trimmingCharacters(in: .whitespaces).isEmpty, text != name { app.commitEdit(edit, text, left: left) } else { app.cancelEdit(edit, left: left) }
     }
 }
 

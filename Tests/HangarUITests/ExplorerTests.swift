@@ -581,25 +581,38 @@ import Workspace
         override var canBecomeKey: Bool { true }
     }
 
+    /// The panes and the tree in a key window, the keyboard in the shown pane.
+    @MainActor private final class Panes {
+        let window = KeyWindow(contentRect: NSRect(x: -3000, y: 0, width: 1000, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        let area: TerminalArea
+        let list: NSView
+
+        init(_ w: World) {
+            w.app.keepAwake = .inert()
+            w.app.perform { $0.addTab(taskId: w.task, kind: .choose) }
+            window.isReleasedWhenClosed = false
+            area = TerminalArea(app: w.app)
+            list = NSHostingView(rootView: FilesList(app: w.app, model: w.model))
+            area.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
+            list.frame = NSRect(x: 700, y: 0, width: 300, height: 600)
+            window.contentView!.addSubview(area)
+            window.contentView!.addSubview(list)
+            w.app.didChange = { [area] in area.sync() }
+            w.app.treeHasKeyboard = { [weak self] in self.map { $0.inside($0.list) } == true }
+            area.sync()
+            window.orderBack(nil)
+        }
+
+        func inside(_ view: NSView) -> Bool { (window.firstResponder as? NSView)?.isDescendant(of: view) == true }
+    }
+
     /// One click on a file while the keyboard is in a pane (then: in the tree, then in a diff): the file opens beside,
     /// Monaco loads it, and the keyboard is the tree's, so F2 names the row.
     @Test func oneClickThenF2() async throws {
         let w = try await World(["a.ts", "b.ts", "c.ts"])
         defer { w.close() }
-        w.app.keepAwake = .inert()
-        w.app.perform { $0.addTab(taskId: w.task, kind: .choose) }
-        let window = KeyWindow(contentRect: NSRect(x: -3000, y: 0, width: 1000, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let area = TerminalArea(app: w.app), list = NSHostingView(rootView: FilesList(app: w.app, model: w.model))
-        area.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
-        list.frame = NSRect(x: 700, y: 0, width: 300, height: 600)
-        window.contentView!.addSubview(area)
-        window.contentView!.addSubview(list)
-        w.app.didChange = { area.sync() }
-        area.sync()
-        window.orderBack(nil)
+        let p = Panes(w), window = p.window, area = p.area, list = p.list, inside = p.inside
         defer { window.close() }
-        func inside(_ view: NSView) -> Bool { (window.firstResponder as? NSView)?.isDescendant(of: view) == true }
         try #require(inside(area))
         for name in ["a.ts", "b.ts", "c.ts"] {
             if name == "c.ts" {
@@ -616,5 +629,62 @@ import Workspace
             w.app.cancelEdit(.rename(name))
             #expect(await waitUntil { inside(list) && !(window.firstResponder is NSTextView) })
         }
+    }
+
+    /// Closing the tab of what went away gives the keyboard to no pane, so the next ⌘Z is the tree's again. An undo from
+    /// the toast leaves it in the pane it was in.
+    @Test func operationsLeaveTheKeyboardAlone() async throws {
+        let w = try await World(["a.ts", "b.ts", "c.ts", "to/b.ts"])
+        defer { w.close() }
+        let p = Panes(w)
+        defer { p.window.close() }
+        /// Monaco and the list take the keyboard a moment later.
+        func settled(_ view: NSView) async throws -> Bool {
+            await w.done()
+            try await Task.sleep(for: .milliseconds(300))
+            return p.inside(view)
+        }
+        func open(_ path: String) async throws {
+            w.app.openTreeFile(path, double: false)
+            try #require(await waitUntil { p.area.shownEditor?.session.files[w.root + "/" + path]?.refused == false && p.inside(p.list) }, "\(path): \(w.files), \(String(describing: p.window.firstResponder))")
+        }
+        func toTree() async throws {
+            w.model.requestListFocus(.files)
+            try #require(await waitUntil { p.inside(p.list) })
+        }
+        try await open("a.ts")
+        #expect(w.app.perform(.delete, repeated: false))
+        #expect(try await settled(p.list) && w.files.isEmpty && w.read("a.ts") == nil)
+        #expect(w.app.perform(.undo, repeated: false))
+        #expect(try await settled(p.list) && w.read("a.ts") != nil)
+        // A new file opens with the keyboard in it; back in the tree, ⌘Z takes it away.
+        w.app.beginCreate(isDir: false, in: "")
+        await w.commit("n.ts")
+        #expect(try await settled(p.area) && w.files == ["n.ts"])
+        try await toTree()
+        w.app.undoFiles()
+        #expect(try await settled(p.list) && w.files.isEmpty && w.read("n.ts") == nil)
+        // Replaced, with an editor left to show; then moved.
+        try await open("c.ts")
+        w.app.openTreeFile("c.ts", double: true)
+        #expect(try await settled(p.area))
+        try await toTree()
+        try await open("to/b.ts")
+        w.app.moveFiles(["b.ts"], to: "to")
+        #expect(try await settled(p.list) && w.files == ["c.ts"] && w.read("to/b.ts") == "text of b.ts")
+        w.app.moveFiles(["c.ts"], to: "to")
+        #expect(try await settled(p.list) && w.files == ["to/c.ts"])
+        // From the row's menu with the keyboard in a pane: the tree has it afterwards.
+        func toPane() throws {
+            p.area.focusActiveLeaf()
+            try #require(p.inside(p.area))
+        }
+        try toPane()
+        w.app.requestDelete(["to/c.ts"])
+        #expect(try await settled(p.list) && w.files.isEmpty)
+        try toPane()
+        let undo = try #require(w.undo)
+        undo()
+        #expect(try await settled(p.area) && w.read("to/c.ts") != nil)
     }
 }

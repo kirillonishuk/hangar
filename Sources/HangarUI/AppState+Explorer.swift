@@ -61,23 +61,23 @@ extension AppState {
         return error.map(fileErrorText)
     }
 
-    func cancelEdit(_ edit: ExplorerModel.Edit) {
+    /// `left`: the field lost the keyboard to something else, which keeps it.
+    func cancelEdit(_ edit: ExplorerModel.Edit, left: Bool = false) {
         guard explorer.edit == edit else { return }
         explorer.edit = nil
-        inspector.requestListFocus(.files)
+        if !left { inspector.requestListFocus(.files) }
     }
 
-    func commitEdit(_ edit: ExplorerModel.Edit, _ text: String) {
+    func commitEdit(_ edit: ExplorerModel.Edit, _ text: String, left: Bool = false) {
         guard explorer.edit == edit, let root = explorerRoot else { explorer.edit = nil; return }
-        inspector.requestListFocus(.files)
         switch edit {
         case .create(let folder, let isDir):
-            run(root, touching: []) { try $0.create(text, in: folder, isDir: isDir) } done: { [self] r in
+            run(root, touching: [], fromTree: !left) { try $0.create(text, in: folder, isDir: isDir) } done: { [self] r in
                 if !isDir, let path = r.paths.first, inspector.root == root { openInEditor(path: root + "/" + path, line: nil) }
             }
         case .rename(let path):
-            guard !refusedByDiff([path], root) else { explorer.edit = nil; return }
-            run(root, touching: [path]) { try $0.rename(path, to: text) }
+            guard !refusedByDiff([path], root) else { cancelEdit(edit, left: left); return }
+            run(root, touching: [path], fromTree: !left) { try $0.rename(path, to: text) }
         }
     }
 
@@ -189,7 +189,7 @@ extension AppState {
         // Typed into the new file but not saved yet: as good as written.
         if let path = unsavedPaths(made, root).first { showToast?(L10n.explorerErrChanged(shortName(lastName(path)))); return }
         guard !refusedByDiff(made + moved, root) else { return }
-        run(root, touching: made + moved, undoing: entry.id) { try $0.undo(entry.steps) }
+        run(root, touching: made + moved, undoing: entry.id, fromTree: id == nil) { try $0.undo(entry.steps) }
     }
 
     // MARK: Terminal
@@ -251,11 +251,12 @@ extension AppState {
     }
 
     /// `touching`: what moves or goes away — its open editors save nothing until the tabs have followed. `undoing`: the
-    /// entry `op` takes back.
-    private func run(_ root: String, touching: [String], undoing: UUID? = nil,
+    /// entry `op` takes back. `fromTree`: a key, menu or drop in the tree, which has the keyboard from here on.
+    private func run(_ root: String, touching: [String], undoing: UUID? = nil, fromTree: Bool = true,
                      _ op: @escaping @Sendable (FileOps) throws -> FileOpResult, done: @escaping (FileOpDone) -> Void = { _ in }) {
         let ops = fileOps(root), before = explorer.running, edit = explorer.edit
         explorer.inFlight += 1
+        if fromTree { inspector.requestListFocus(.files) }
         explorer.running = Task {
             await before?.value
             let panes = editorLeaves(touching, root).compactMap { editorPane?($0.id) }
@@ -271,7 +272,8 @@ extension AppState {
                 showToast?(fileErrorText(error))
                 if explorer.edit == edit { explorer.edit = nil }
             case .success(let r):
-                for leaf in editorLeaves(r.removed, root) { closeLeaf(leaf.id) }
+                // Asked now, not at the start: the user may have gone to a terminal meanwhile.
+                for leaf in editorLeaves(r.removed, root) { closeLeaf(leaf.id, keepKeyboard: treeHasKeyboard?() == true) }
                 await followEditors(r.moves, root)  // before saves go on: a late ⌘S would write the old path anew
                 panes.forEach { $0.releaseSaves() }
                 let id = r.steps.isEmpty ? nil : explorer.remember(r.steps, root: root)

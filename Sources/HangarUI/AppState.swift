@@ -124,6 +124,8 @@ enum EmptyProjectRow: Hashable {
     var editorImage: Set<UUID> = []
     /// The tab being shown right now doesn't take the keyboard from where it is (`openInEditor(focus: false)`).
     @ObservationIgnored private(set) var tabKeepsKeyboardOut = false
+    /// The keyboard is in the «Файлы» tree (or its name field); set by the window.
+    @ObservationIgnored var treeHasKeyboard: (() -> Bool)?
     /// Moves an existing file tab's cursor (a line and column) and focuses it; set by `TerminalArea`.
     @ObservationIgnored var onOpenInEditor: ((UUID, String, Int?, Int?) -> Void)?
     /// Esc in an inspector list: the keyboard goes back to the active terminal (HD-161).
@@ -958,8 +960,11 @@ enum EmptyProjectRow: Hashable {
         if let next = nextWorking(tasks.map(\.id), working: working, after: task.id), next != task.id { select(taskId: next) }
     }
 
-    func closeLeaf(_ leafId: UUID) {
+    /// `keepKeyboard`: the tab shown next doesn't take it (a file deleted in the tree, HD-175).
+    func closeLeaf(_ leafId: UUID, keepKeyboard: Bool = false) {
         guard let loc = location(ofLeaf: leafId) else { return }
+        tabKeepsKeyboardOut = keepKeyboard
+        defer { tabKeepsKeyboardOut = false }
         perform { $0.closeLeaf(taskId: loc.task, tabId: loc.tab, leafId: leafId) }
     }
 

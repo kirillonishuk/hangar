@@ -468,12 +468,12 @@ import Workspace
         if focused { focusEditor() }
     }
 
-    /// Shows, refreshes or removes the rendered file per «Код · Просмотр» (called on every sync, open, show and disk event).
+    /// Shows, refreshes or removes the rendered file per «Код · Просмотр»; an HTML file has its page or its source (HD-176), never this one (called on every sync, open, show and disk event).
     func syncRendered() {
         syncRichText()  // first: an .rtf renamed to .html hands over to the page
         if syncPage() { return removeRendered() }
         guard visible, app.state.renderPreview, session.io.isLocal, let leaf = app.editorLeaf(leafId), let path = leaf.openFile,
-              RenderKind(path: path) != nil, image == nil, document == nil else { removeRendered(); return }
+              RenderKind(path: path) != nil, !LocalPage.isHTML(path), image == nil, document == nil else { removeRendered(); return }
         let io = session.io, gen = generation
         Task { [weak self] in
             let stamp = try? await io.stat(path)

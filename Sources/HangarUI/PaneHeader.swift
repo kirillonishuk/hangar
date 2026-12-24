@@ -164,8 +164,8 @@ private struct EditorHeaderItems: View {
                 Text(verbatim: language).foregroundStyle(Theme.ui.text3).padding(.horizontal, Theme.Space.s2)
             }
             if let path = leaf.openFile, previewEligible(path: path, isText: true, local: app.remoteLeafHost(leaf.id) == nil) {
-                if let task = app.localChat(ofLeaf: leaf.id), app.pageTarget(file: path, in: task) != nil {
-                    PageSwitch(app: app, leaf: leaf)
+                if LocalPage.isHTML(path) {
+                    if let task = app.localChat(ofLeaf: leaf.id), app.pageTarget(file: path, in: task) != nil { PageSwitch(app: app, leaf: leaf) }
                 } else {
                     RenderSwitch(app: app)
                 }

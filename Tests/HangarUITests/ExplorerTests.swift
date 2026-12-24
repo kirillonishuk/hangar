@@ -1137,4 +1137,25 @@ extension ExplorerFlowTests.Keyboard {
         #expect(await waitUntil { shows(p) { $0.keyView === $0.webView } && w.files == ["n.html"] })
         #expect(w.app.pages.isEmpty && !w.app.state.htmlAsCode)
     }
+
+    /// «Просмотр» chosen for a README (HD-151) lays nothing over an HTML file's or an .rtf's source: it can be read and edited.
+    @Test func sourceIsNotCoveredByTheOldPreview() async throws {
+        let w = try await ExplorerFlowTests.World(["p.html", "r.rtf", "README.md"])
+        defer { w.close() }
+        for name in ["p.html", "r.rtf"] { try put(w, name) }
+        w.app.perform { $0.renderPreview = true; $0.richTextSource = true }
+        let p = ExplorerFlowTests.Panes(w), leaf = try shell(w)
+        defer { p.window.close() }
+        w.app.openTerminalLink("README.md", leafId: leaf)
+        #expect(await waitUntil { w.app.editorRendered.count == 1 })  // as before
+        for name in ["p.html:1", "r.rtf"] {
+            w.app.openTerminalLink(name, leafId: leaf)
+            try #require(await waitUntil { w.app.editorLeaf(p.area.shownEditor?.leafId ?? leaf)?.openFile?.hasSuffix(name.split(separator: ":")[0]) == true && shows(p) { $0.keyView === $0.webView } }, "\(name)")
+            let pane = try #require(p.area.shownEditor)
+            try await type(pane, "UNSAVED")
+            pane.syncRendered()
+            try await Task.sleep(for: .milliseconds(500))
+            #expect(w.app.editorRendered.isEmpty && shows(p) { $0.keyView === $0.webView }, "\(name)")
+        }
+    }
 }

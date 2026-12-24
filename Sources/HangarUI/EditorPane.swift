@@ -221,7 +221,8 @@ import Workspace
         switch m {
         case .focus:
             // Monaco focuses itself on opening a file: under a preview the keys must not reach its buffer.
-            if rendered != nil || richText != nil { focusEditor() }
+            // Late (the keyboard has gone to a terminal or the tree meanwhile): it stays there.
+            if rendered != nil || richText != nil, (window?.firstResponder as? NSView)?.isDescendant(of: webView) == true { focusEditor() }
             app.focused(leafId: leafId)
             onFocus?()
             if !session.io.isLocal { Task { await session.checkDisk() } }

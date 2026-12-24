@@ -449,6 +449,13 @@ import Workspace
         pane.window?.makeFirstResponder(pane.webView)
         pane.handle(.focus)
         #expect(pane.window?.firstResponder === pane.richText?.view)
+        // The same message, late: the keyboard is elsewhere by now and stays there.
+        let window = try #require(pane.window), terminal = NSTextView()
+        pane.addSubview(terminal)
+        window.makeFirstResponder(terminal)
+        pane.handle(.focus)
+        #expect(window.firstResponder === terminal)
+        terminal.removeFromSuperview()
 
         app.perform { $0.richTextSource = true }
         pane.syncRendered()

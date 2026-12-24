@@ -207,19 +207,7 @@ public struct FileOps: Sendable {
         var r = FileOpResult()
         do throws(FileOpError) {
             for source in sources {
-                var target = ""
-                // Under a hidden name first: the tree never shows half a copy, and a failed one leaves nothing.
-                let temp = full(joined(folder, ".hangar-copy-" + UUID().uuidString))
-                do {
-                    try FileManager.default.copyItem(atPath: source, toPath: temp)
-                    while true {
-                        target = joined(folder, freeName(lastName(source), isDir: info(source)?.isDir == true) { exists(joined(folder, $0)) })
-                        do { try moveItem(temp, full(target)); break } catch FileOpError.exists where exists(target) {}  // taken meanwhile: the next name
-                    }
-                } catch {
-                    try? FileManager.default.removeItem(atPath: temp)
-                    throw (error as? FileOpError) ?? .system(error.localizedDescription)
-                }
+                let target = try copyOne(source, to: folder)
                 r.steps.append(.made(target, print: fingerprint(target)))
                 r.paths.append(target)
             }
@@ -228,6 +216,24 @@ public struct FileOps: Sendable {
             r.error = error
         }
         return r
+    }
+
+    /// One item under a free name there. Under a hidden name first: the tree never shows half a copy, and a failed one leaves nothing.
+    private func copyOne(_ source: String, to folder: String) throws(FileOpError) -> String {
+        let temp = full(joined(folder, ".hangar-copy-" + UUID().uuidString))
+        defer { try? FileManager.default.removeItem(atPath: temp) }  // nothing is there after the move
+        do { try FileManager.default.copyItem(atPath: source, toPath: temp) } catch { throw .system(error.localizedDescription) }
+        let isDir = info(source)?.isDir == true
+        while true {
+            let target = joined(folder, freeName(lastName(source), isDir: isDir) { exists(joined(folder, $0)) })
+            // No `catch FileOpError.exists where …`: Swift 6.3 crashes on a pattern catch over a typed error.
+            do throws(FileOpError) {
+                try moveItem(temp, full(target))
+                return target
+            } catch {
+                guard case .exists = error, exists(target) else { throw error }  // taken meanwhile: the next name
+            }
+        }
     }
 
     /// Copies next to the originals.

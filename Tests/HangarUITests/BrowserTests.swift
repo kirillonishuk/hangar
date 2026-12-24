@@ -311,6 +311,37 @@ private final class TinyServer: @unchecked Sendable {
         #expect(p.view.status.address == "page.html")
     }
 
+    // MARK: The chat moves to another copy
+
+    /// «Сделать чатом этой копии»: the page and its source are the new copy's; unsaved text goes along and asks before it is saved there.
+    @Test func pageAndSourceFollowTheChat() async throws {
+        let w = try PageWorld()
+        defer { w.remove() }
+        try FileManager.default.createDirectory(atPath: w.base + "/copy", withIntermediateDirectories: true)
+        try w.write("<p id=a>old</p>", "root/page.html")
+        try w.write("<p id=a>new</p>", "copy/page.html")
+        let (app, area, window) = makeArea(w), leaf = app.state.tasks[0].tabs[0].root.leaves[0].id
+        defer { app.pages.values.forEach { $0.view?.tearDown() }; window.close() }
+        app.openTerminalLink("page.html", leafId: leaf)
+        area.sync()
+        let id = try #require(app.pages.keys.first), view = try #require(app.pages[id]?.view), pane = try #require(app.editorPane?(id))
+        #expect(await until(view, "document.getElementById('a')?.textContent", "old"))
+        #expect(await waitUntil { pane.session.files[w.root + "/page.html"] != nil })
+        pane.host.page(pane.page).run("(() => { const e = monaco.editor.getEditors().find(x => !x.getOption(monaco.editor.EditorOption.readOnly)); e.trigger('t', 'type', { text: 'UNSAVED' }) })()")
+        #expect(await waitUntil { !pane.unsaved.isEmpty })
+        app.perform { $0.adoptWorktree(taskId: $0.tasks[0].id, path: w.base + "/copy", branch: "b", base: "main") }
+        app.editorsFollow(app.state.tasks[0].id)
+        area.sync()
+        #expect(await until(view, "document.getElementById('a')?.textContent", "new"))
+        #expect(view.status.file == realPath(w.base + "/copy/page.html"))
+        #expect(await waitUntil { pane.session.files[w.base + "/copy/page.html"]?.conflict == true })
+        #expect(pane.unsaved == [w.base + "/copy/page.html"])
+        #expect(await pane.host.page(pane.page).text(of: id.uuidString)?.contains("UNSAVED") == true)
+        app.setHTMLAsCode(try #require(app.editorLeaf(id)), true)  // «Код»: this tab, not another one of the old file
+        #expect(app.editorLeaf(id)?.openFile == w.base + "/copy/page.html" && app.state.tasks[0].tabs.count == 4)
+        for copy in ["root", "copy"] { #expect(try String(contentsOfFile: w.base + "/\(copy)/page.html", encoding: .utf8).contains("UNSAVED") == false) }
+    }
+
     // MARK: The keyboard
 
     /// A chat of three panes that hold the keyboard and run nothing, on screen.

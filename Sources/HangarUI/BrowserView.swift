@@ -29,7 +29,7 @@ enum PageTarget: Equatable {
     private let webView: PageWebView
     private let files = PageFiles()
     let status = PageStatus()
-    private var target: PageTarget
+    private(set) var target: PageTarget
     /// The page asked for last: what «Повторить» loads again, also when it never came.
     private var wanted: URL?
     /// The page on screen; nil until the first one comes.

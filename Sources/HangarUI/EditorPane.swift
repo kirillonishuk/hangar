@@ -11,7 +11,8 @@ import Workspace
     /// The host's page holding this pane's model; two panes on screen at once are on different pages.
     private(set) var page: Int
     /// A move between pages in flight, and where the latest sync wants the pane.
-    private var moving = false
+    private var moving = false { didSet { if !moving { moveEnds.forEach { $0.resume() }; moveEnds = [] } } }
+    private var moveEnds: [CheckedContinuation<Void, Never>] = []
     private var wanted: Int?
     /// Bumped with each new session: output of a replaced one (a load still reading, a save finishing) is dropped.
     private var generation = 0
@@ -92,9 +93,12 @@ import Workspace
         if media == nil || media?.path != leaf?.openFile { removeImage() }
         guard let leaf, let path = leaf.openFile else { return }
         let cursor = leaf.editorFileList.first { $0.path == path }
-        if let moved, moved.path == path {
+        // The buffer goes to the leaf's path of now: the chat's folder may have changed meanwhile (HD-134).
+        if let moved {
             session.adopt(path: path, text: moved.text, file: .carried(moved.file, latest: latest), line: cursor?.line, column: cursor?.column)
             restartWatcher()
+            syncRendered()
+            if moved.path != path { Task { await session.checkDisk() } }  // another copy of the file: an unsaved buffer asks before it replaces that one
             return
         }
         let gen = generation
@@ -120,8 +124,8 @@ import Workspace
         let from = page, old = host.page(from)
         page = target
         host.beginMove(self, from: from)
-        let path = app.editorLeaf(leafId)?.openFile
-        if let path, let file = session.files[path], file.dirty {
+        // By the session's path: the leaf's may be new already, its buffer not reopened under it yet.
+        if let (path, file) = session.files.first(where: { $0.value.dirty }) {
             guard let text = await old.text(of: leafId.uuidString) else {
                 // The unsaved buffer couldn't be read: it stays on its page rather than reloading from disk without it.
                 page = from
@@ -139,6 +143,28 @@ import Workspace
         moving = false
         guard host.holds(self) else { carried = nil; return }  // closed while its buffer was read
         if host.page(page).isReady { load() } else { app.languages.closedAll(owner: leafId) }  // else its `.ready` loads
+        if let next = wanted {
+            wanted = nil
+            await rehome(to: next)
+        }
+    }
+
+    /// The leaf's file has a new path: the model reopens under it — an unsaved buffer as it is, a clean one from disk.
+    func fileMoved() async {
+        while moving { await withCheckedContinuation { moveEnds.append($0) } }
+        // A page not ready yet loads the leaf's path of then.
+        guard host.holds(self), host.page(page).isReady, let path = app.editorLeaf(leafId)?.openFile, session.files[path] == nil else { return }
+        moving = true
+        var lost = false
+        if let (old, file) = session.files.first(where: { $0.value.dirty }) {
+            if let text = await host.page(page).text(of: leafId.uuidString) { carried = (old, text, file) } else { lost = true }
+        }
+        moving = false
+        // An unsaved buffer that couldn't be read stays as it is rather than reloading from disk without it.
+        if !lost, host.holds(self) {
+            host.page(page).send(.close(path: ""), doc: leafId)
+            load()
+        }
         if let next = wanted {
             wanted = nil
             await rehome(to: next)
@@ -363,6 +389,7 @@ import Workspace
         if let browser {
             browser.isHidden = false
             if app.pages[leafId] !== browser.status { app.pages[leafId] = browser.status }
+            if browser.target != target { browser.open(target) }  // the chat moved to another copy (HD-134)
         } else {
             let view = BrowserView(app: app, leafId: leafId, target: target)
             view.frame = bounds

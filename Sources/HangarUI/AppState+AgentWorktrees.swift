@@ -90,6 +90,7 @@ extension AppState {
             base = project.lastBaseBranch ?? worktreeLists[project.id]?.first?.branch ?? branch
         }
         perform { $0.adoptWorktree(taskId: id, path: entry.path, branch: branch, base: base) }
+        editorsFollow(id)
         worktreePlaces[id] = .inPlace
         agentElsewhere[id] = nil
         branchModel.forget(id)

@@ -421,6 +421,57 @@ import Workspace
         #expect(w.files.isEmpty && w.read("to/readme.md") == "text of readme.md")
     }
 
+    /// Tabs opened under another spelling (a link in a terminal) are the same files: the question names the unsaved one,
+    /// replaced and deleted close, moved follow. A saved buffer must never land in the file that took the name.
+    @Test func tabsOfAnotherSpellingAreTheSameFile() async throws {
+        let w = try await World(["readme.md", "to/README.md", "Dir/a.ts", "Dir/b.ts"])
+        defer { w.close() }
+        guard w.read("to/readme.md") != nil else {
+            // A case-sensitive disk: two files, and only the deleted one's tab closes.
+            try "x".write(toFile: w.root + "/README.md", atomically: false, encoding: .utf8)
+            for name in ["readme.md", "README.md"] { w.app.openInEditor(path: w.root + "/" + name, line: nil) }
+            w.app.requestDelete(["README.md"])
+            await w.done()
+            #expect(w.files == ["readme.md"] && w.read("readme.md") == "text of readme.md")
+            return
+        }
+        w.app.openInEditor(path: w.root + "/TO/readme.md", line: nil)
+        w.app.openInEditor(path: w.root + "/README.MD", line: nil)
+        w.app.editorUnsaved = { [root = w.root, app = w.app] id in
+            app.state.tasks[0].tabs.flatMap(\.root.leaves).contains { $0.id == id && $0.openFile == root + "/TO/readme.md" } ? [root + "/TO/readme.md"] : []
+        }
+        w.app.moveFiles(["readme.md"], to: "to")
+        await w.done()
+        #expect(w.sheets.count == 1 && w.sheets[0].info.components(separatedBy: "readme.md").count == 2)
+        #expect(w.files.count == 1 && w.files[0].hasSuffix("to/readme.md") && w.read("to/readme.md") == "text of readme.md")
+        w.app.editorUnsaved = { [root = w.root] _ in [root + "/dir/A.ts"] }
+        w.app.openInEditor(path: w.root + "/dir/A.ts", line: nil)
+        w.app.beginRename("Dir")
+        await w.commit("Lib")
+        #expect(w.files.last?.hasSuffix("Lib/a.ts") == true)
+        w.app.requestDelete(["to", "Lib"])
+        await w.done()
+        #expect(w.sheets.last?.info.contains("A.ts") == true && w.files.isEmpty)
+        // The diff's unsaved text too.
+        try "x".write(toFile: w.root + "/Notes.md", atomically: false, encoding: .utf8)
+        w.app.diffUnsavedPaths = { [root = w.root] in [root + "/notes.md"] }
+        w.app.requestDelete(["Notes.md"])
+        await w.done()
+        #expect(w.read("Notes.md") == "x" && w.toasts.last?.contains("notes.md") == true)
+    }
+
+    @Test func diskPathIsTheDirectoryEntry() throws {
+        let dir = realPath(NSTemporaryDirectory()) + "/hg-disk-" + UUID().uuidString
+        try FileManager.default.createDirectory(atPath: dir + "/Sub", withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        try "x".write(toFile: dir + "/Sub/README.md", atomically: false, encoding: .utf8)
+        #expect(link(dir + "/Sub/README.md", dir + "/Sub/hard.md") == 0 && symlink("README.md", dir + "/Sub/Link.md") == 0)
+        #expect(diskPath(dir + "/Sub/README.md") == dir + "/Sub/README.md" && diskPath(dir + "/Sub/hard.md") == dir + "/Sub/hard.md")
+        #expect(diskPath(dir + "/Sub/Link.md") == dir + "/Sub/Link.md" && diskPath(dir + "/none") == dir + "/none")
+        guard FileManager.default.fileExists(atPath: dir + "/sub") else { return }  // a case-sensitive disk
+        #expect(diskPath(dir + "/sub/readme.MD") == dir + "/Sub/README.md" && diskPath(dir + "/sub/link.md") == dir + "/Sub/Link.md")
+    }
+
     /// ⌘Z while an operation runs: the key is the tree's but takes nothing back; a toast's «Вернуть» waits for its turn.
     @Test func undoWaitsForTheOperationInFlight() async throws {
         let w = try await World(["a.ts", "b.ts", "c.ts"])
@@ -642,106 +693,112 @@ import Workspace
 
         func inside(_ view: NSView) -> Bool { (window.firstResponder as? NSView)?.isDescendant(of: view) == true }
     }
+}
 
-    /// One click on a file while the keyboard is in a pane (then: in the tree, then in a diff): the file opens beside,
-    /// Monaco loads it, and the keyboard is the tree's, so F2 names the row.
-    @Test func oneClickThenF2() async throws {
-        let w = try await World(["a.ts", "b.ts", "c.ts"])
-        defer { w.close() }
-        let p = Panes(w), window = p.window, area = p.area, list = p.list, inside = p.inside
-        defer { window.close() }
-        try #require(inside(area))
-        for name in ["a.ts", "b.ts", "c.ts"] {
-            if name == "c.ts" {
-                w.app.openDiff(path: "a.ts")
-                try #require(await waitUntil { w.app.activeDiff != nil && inside(area) })
+extension ExplorerFlowTests {
+    /// Where the keyboard is. One after another: SwiftUI has one focus for the app, and each of these windows claims to be key.
+    @MainActor @Suite(.serialized) struct Keyboard {
+        /// One click on a file while the keyboard is in a pane (then: in the tree, then in a diff): the file opens beside,
+        /// Monaco loads it, and the keyboard is the tree's, so F2 names the row.
+        @Test func oneClickThenF2() async throws {
+            let w = try await World(["a.ts", "b.ts", "c.ts"])
+            defer { w.close() }
+            let p = Panes(w), window = p.window, area = p.area, list = p.list, inside = p.inside
+            defer { window.close() }
+            try #require(inside(area))
+            for name in ["a.ts", "b.ts", "c.ts"] {
+                if name == "c.ts" {
+                    w.app.openDiff(path: "a.ts")
+                    try #require(await waitUntil { w.app.activeDiff != nil && inside(area) })
+                    try await Task.sleep(for: .milliseconds(300))  // SwiftUI learns a moment later that the list lost the keyboard
+                }
+                w.app.openTreeFile(name, double: false)  // what a click runs: SwiftUI takes no mouse events in a test process
+                #expect(w.app.activeDiff == nil)
+                try #require(await waitUntil { area.shownEditor?.session.files[w.root + "/" + name]?.refused == false })
+                try await Task.sleep(for: .milliseconds(300))  // Monaco's own focus call comes after the text
+                #expect(inside(list), "\(name): \(String(describing: window.firstResponder))")
+                w.app.beginRename()
+                #expect(await waitUntil(polls: 500) { (window.firstResponder as? NSTextView)?.string == name },
+                        "\(name): \(String(describing: window.firstResponder)) \(String(describing: w.model.explorer.edit))")
+                w.app.cancelEdit(.rename(name))
+                #expect(await waitUntil { inside(list) && !(window.firstResponder is NSTextView) })
             }
-            w.app.openTreeFile(name, double: false)  // what a click runs: SwiftUI takes no mouse events in a test process
-            #expect(w.app.activeDiff == nil)
-            try #require(await waitUntil { area.shownEditor?.session.files[w.root + "/" + name]?.refused == false })
-            try await Task.sleep(for: .milliseconds(300))  // Monaco's own focus call comes after the text
-            #expect(inside(list), "\(name): \(String(describing: window.firstResponder))")
-            w.app.beginRename()
-            #expect(await waitUntil(polls: 500) { (window.firstResponder as? NSTextView)?.string == name },
-                    "\(name): \(String(describing: window.firstResponder)) \(String(describing: w.model.explorer.edit))")
-            w.app.cancelEdit(.rename(name))
-            #expect(await waitUntil { inside(list) && !(window.firstResponder is NSTextView) })
         }
-    }
 
-    /// The field selects the name before the extension however late it gets the keyboard: from the tree (F2) and from a
-    /// pane (the row's menu).
-    @Test func renameSelectsTheStem() async throws {
-        let w = try await World(["main.swift", "d/x.ts"])
-        defer { w.close() }
-        let p = Panes(w)
-        defer { p.window.close() }
-        for (path, stem, fromTree) in [("main.swift", 4, true), ("d", 1, true), ("main.swift", 4, false)] {
-            p.window.lateFields = !fromTree
-            if fromTree { w.model.requestListFocus(.files) } else { p.area.focusActiveLeaf() }
-            try #require(await waitUntil { p.inside(fromTree ? p.list : p.area) })
-            w.app.beginRename(path)
-            #expect(await waitUntil(polls: 200) { (p.window.firstResponder as? NSTextView)?.selectedRange() == NSRange(location: 0, length: stem) },
-                    "\(path) \(fromTree): \(String(describing: p.window.firstResponder)) \(String(describing: (p.window.firstResponder as? NSTextView)?.selectedRange())) \(String(describing: w.model.explorer.edit))")
-            w.app.cancelEdit(.rename(path))
-            #expect(await waitUntil { p.inside(p.list) && !(p.window.firstResponder is NSTextView) })
+        /// The field selects the name before the extension however late it gets the keyboard: from the tree (F2) and from a
+        /// pane (the row's menu).
+        @Test func renameSelectsTheStem() async throws {
+            let w = try await World(["main.swift", "d/x.ts"])
+            defer { w.close() }
+            let p = Panes(w)
+            defer { p.window.close() }
+            for (path, stem, fromTree) in [("main.swift", 4, true), ("d", 1, true), ("main.swift", 4, false)] {
+                p.window.lateFields = !fromTree
+                if fromTree { w.model.requestListFocus(.files) } else { p.area.focusActiveLeaf() }
+                try #require(await waitUntil { p.inside(fromTree ? p.list : p.area) })
+                w.app.beginRename(path)
+                #expect(await waitUntil(polls: 200) { (p.window.firstResponder as? NSTextView)?.selectedRange() == NSRange(location: 0, length: stem) },
+                        "\(path) \(fromTree): \(String(describing: p.window.firstResponder)) \(String(describing: (p.window.firstResponder as? NSTextView)?.selectedRange())) \(String(describing: w.model.explorer.edit))")
+                w.app.cancelEdit(.rename(path))
+                #expect(await waitUntil { p.inside(p.list) && !(p.window.firstResponder is NSTextView) })
+            }
         }
-    }
 
-    /// Closing the tab of what went away gives the keyboard to no pane, so the next ⌘Z is the tree's again. An undo from
-    /// the toast leaves it in the pane it was in.
-    @Test func operationsLeaveTheKeyboardAlone() async throws {
-        let w = try await World(["a.ts", "b.ts", "c.ts", "to/b.ts"])
-        defer { w.close() }
-        let p = Panes(w)
-        defer { p.window.close() }
-        /// Monaco and the list take the keyboard a moment later.
-        func settled(_ view: NSView) async throws -> Bool {
-            await w.done()
-            try await Task.sleep(for: .milliseconds(300))
-            return p.inside(view)
+        /// Closing the tab of what went away gives the keyboard to no pane, so the next ⌘Z is the tree's again. An undo from
+        /// the toast leaves it in the pane it was in.
+        @Test func operationsLeaveTheKeyboardAlone() async throws {
+            let w = try await World(["a.ts", "b.ts", "c.ts", "to/b.ts"])
+            defer { w.close() }
+            let p = Panes(w)
+            defer { p.window.close() }
+            /// Monaco and the list take the keyboard a moment later.
+            func settled(_ view: NSView) async throws -> Bool {
+                await w.done()
+                try await Task.sleep(for: .milliseconds(300))
+                return p.inside(view)
+            }
+            func open(_ path: String) async throws {
+                w.app.openTreeFile(path, double: false)
+                try #require(await waitUntil { p.area.shownEditor?.session.files[w.root + "/" + path]?.refused == false && p.inside(p.list) }, "\(path): \(w.files), \(String(describing: p.window.firstResponder))")
+            }
+            func toTree() async throws {
+                w.model.requestListFocus(.files)
+                try #require(await waitUntil { p.inside(p.list) })
+            }
+            try await open("a.ts")
+            #expect(w.app.perform(.delete, repeated: false))
+            #expect(try await settled(p.list) && w.files.isEmpty && w.read("a.ts") == nil)
+            #expect(w.app.perform(.undo, repeated: false))
+            #expect(try await settled(p.list) && w.read("a.ts") != nil)
+            // A new file opens with the keyboard in it; back in the tree, ⌘Z takes it away.
+            w.app.beginCreate(isDir: false, in: "")
+            await w.commit("n.ts")
+            #expect(try await settled(p.area) && w.files == ["n.ts"])
+            try await toTree()
+            w.app.undoFiles()
+            #expect(try await settled(p.list) && w.files.isEmpty && w.read("n.ts") == nil)
+            // Replaced, with an editor left to show; then moved.
+            try await open("c.ts")
+            w.app.openTreeFile("c.ts", double: true)
+            #expect(try await settled(p.area))
+            try await toTree()
+            try await open("to/b.ts")
+            w.app.moveFiles(["b.ts"], to: "to")
+            #expect(try await settled(p.list) && w.files == ["c.ts"] && w.read("to/b.ts") == "text of b.ts")
+            w.app.moveFiles(["c.ts"], to: "to")
+            #expect(try await settled(p.list) && w.files == ["to/c.ts"])
+            // From the row's menu with the keyboard in a pane: the tree has it afterwards.
+            func toPane() throws {
+                p.area.focusActiveLeaf()
+                try #require(p.inside(p.area))
+            }
+            try toPane()
+            w.app.requestDelete(["to/c.ts"])
+            #expect(try await settled(p.list) && w.files.isEmpty)
+            try toPane()
+            let undo = try #require(w.undo)
+            undo()
+            #expect(try await settled(p.area) && w.read("to/c.ts") != nil)
         }
-        func open(_ path: String) async throws {
-            w.app.openTreeFile(path, double: false)
-            try #require(await waitUntil { p.area.shownEditor?.session.files[w.root + "/" + path]?.refused == false && p.inside(p.list) }, "\(path): \(w.files), \(String(describing: p.window.firstResponder))")
-        }
-        func toTree() async throws {
-            w.model.requestListFocus(.files)
-            try #require(await waitUntil { p.inside(p.list) })
-        }
-        try await open("a.ts")
-        #expect(w.app.perform(.delete, repeated: false))
-        #expect(try await settled(p.list) && w.files.isEmpty && w.read("a.ts") == nil)
-        #expect(w.app.perform(.undo, repeated: false))
-        #expect(try await settled(p.list) && w.read("a.ts") != nil)
-        // A new file opens with the keyboard in it; back in the tree, ⌘Z takes it away.
-        w.app.beginCreate(isDir: false, in: "")
-        await w.commit("n.ts")
-        #expect(try await settled(p.area) && w.files == ["n.ts"])
-        try await toTree()
-        w.app.undoFiles()
-        #expect(try await settled(p.list) && w.files.isEmpty && w.read("n.ts") == nil)
-        // Replaced, with an editor left to show; then moved.
-        try await open("c.ts")
-        w.app.openTreeFile("c.ts", double: true)
-        #expect(try await settled(p.area))
-        try await toTree()
-        try await open("to/b.ts")
-        w.app.moveFiles(["b.ts"], to: "to")
-        #expect(try await settled(p.list) && w.files == ["c.ts"] && w.read("to/b.ts") == "text of b.ts")
-        w.app.moveFiles(["c.ts"], to: "to")
-        #expect(try await settled(p.list) && w.files == ["to/c.ts"])
-        // From the row's menu with the keyboard in a pane: the tree has it afterwards.
-        func toPane() throws {
-            p.area.focusActiveLeaf()
-            try #require(p.inside(p.area))
-        }
-        try toPane()
-        w.app.requestDelete(["to/c.ts"])
-        #expect(try await settled(p.list) && w.files.isEmpty)
-        try toPane()
-        let undo = try #require(w.undo)
-        undo()
-        #expect(try await settled(p.area) && w.read("to/c.ts") != nil)
     }
 }

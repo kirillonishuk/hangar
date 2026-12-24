@@ -267,6 +267,9 @@ extension AppState {
             await before?.value
             let panes = editorLeaves(touching, root).compactMap { editorPane?($0.id) }
             for pane in panes { await pane.holdSaves() }
+            // Afterwards the old names are gone, or another file's.
+            let onDisk = Dictionary((localEditors.flatMap(\.editorFileList).map(\.path) + touching.map { root + "/" + $0 }).map { ($0, diskPath($0)) }) { a, _ in a }
+            let disk = { onDisk[$0] ?? $0 }
             let result = await Task.detached(priority: .userInitiated) { () -> Result<FileOpResult, FileOpError> in
                 do { return .success(try op(ops)) } catch { return .failure(error as? FileOpError ?? .system(error.localizedDescription)) }
             }.value
@@ -279,8 +282,8 @@ extension AppState {
                 if explorer.edit == edit { explorer.edit = nil }
             case .success(let r):
                 // Asked now, not at the start: the user may have gone to a terminal meanwhile.
-                for leaf in editorLeaves(r.removed, root) { closeLeaf(leaf.id, keepKeyboard: treeHasKeyboard?() == true) }
-                await followEditors(r.moves, root)  // before saves go on: a late ⌘S would write the old path anew
+                for leaf in editorLeaves(r.removed, root, disk) { closeLeaf(leaf.id, keepKeyboard: treeHasKeyboard?() == true) }
+                await followEditors(r.moves, root, disk)  // before saves go on: a late ⌘S would write the old path anew
                 panes.forEach { $0.releaseSaves() }
                 let id = r.steps.isEmpty ? nil : explorer.remember(r.steps, root: root)
                 if let undoing { explorer.tookBack(undoing, root: root, left: r.error.map(mayClear) == false ? [] : r.left) }
@@ -322,34 +325,45 @@ extension AppState {
 
     // MARK: Open editors
 
-    /// Both spellings a tab may hold: as the project's path and resolved (a terminal link, a language server).
-    private func fullPaths(_ path: String, _ root: String) -> [String] { Set([root, realPath(root)]).map { $0 + "/" + path } }
+    /// Every spelling a tab may hold: as the project's path, resolved (a terminal link, a language server), as on the disk.
+    private func fullPaths(_ path: String, _ root: String, _ disk: (String) -> String) -> Set<String> {
+        [root + "/" + path, realPath(root) + "/" + path, disk(root + "/" + path)]
+    }
 
-    /// Editor leaves of this Mac's chats whose file is one of `paths` or inside it.
-    private func editorLeaves(_ paths: [String], _ root: String) -> [Leaf] {
-        let full = paths.flatMap { fullPaths($0, root) }
-        guard !full.isEmpty else { return [] }
-        return state.tasks.filter { project($0.projectId)?.host == nil }.flatMap(\.tabs).flatMap(\.root.leaves).filter { leaf in
-            leaf.kind == .editor && leaf.openFile.map { file in full.contains { isInside(file, $0) } } == true
-        }
+    /// `file` is one of `places` or inside it, also under another spelling (`readme.md` for `README.md`).
+    private func isAt(_ file: String, _ places: Set<String>, _ disk: (String) -> String) -> Bool {
+        places.contains { isInside(file, $0) } || { file in places.contains { isInside(file, $0) } }(disk(file))
+    }
+
+    private var localEditors: [Leaf] {
+        state.tasks.filter { project($0.projectId)?.host == nil }.flatMap(\.tabs).flatMap(\.root.leaves).filter { $0.kind == .editor }
+    }
+
+    /// Editor leaves of this Mac's chats whose file is one of `paths` or inside it. `disk`: how the disk spells a path.
+    private func editorLeaves(_ paths: [String], _ root: String, _ disk: (String) -> String = diskPath) -> [Leaf] {
+        let places = Set(paths.flatMap { fullPaths($0, root, disk) })
+        guard !places.isEmpty else { return [] }
+        return localEditors.filter { leaf in leaf.openFile.map { isAt($0, places, disk) } == true }
     }
 
     private func unsavedPaths(_ paths: [String], _ root: String) -> [String] {
         editorLeaves(paths, root).flatMap { editorUnsaved?($0.id) ?? [] }
     }
 
-    private func followEditors(_ moves: [FileMove], _ root: String) async {
+    private func followEditors(_ moves: [FileMove], _ root: String, _ disk: @escaping (String) -> String) async {
         guard !moves.isEmpty else { return }
-        let full = moves.flatMap { m in Set([root, realPath(root)]).map { FileMove(from: $0 + "/" + m.from, to: $0 + "/" + m.to) } }
+        let real = realPath(root)
+        let full = moves.flatMap { m in Set([root, real]).map { FileMove(from: $0 + "/" + m.from, to: $0 + "/" + m.to) } }
+        let onDisk = moves.map { FileMove(from: disk(root + "/" + $0.from), to: real + "/" + $0.to) }
         var leaves: [UUID] = []
-        perform { s in leaves = s.moveFiles { path in full.lazy.compactMap { followed(path, $0) }.first } }
+        perform { s in leaves = s.moveFiles { path in full.lazy.compactMap { followed(path, $0) }.first ?? onDisk.lazy.compactMap { followed(disk(path), $0) }.first } }
         for id in leaves { await editorPane?(id)?.fileMoved() }
     }
 
     /// The diff tab's page can't be handed another path: its unsaved edits are saved or dropped first (as for a revert, HD-156).
     private func refusedByDiff(_ paths: [String], _ root: String) -> Bool {
-        let full = paths.flatMap { fullPaths($0, root) }
-        guard let path = (diffUnsavedPaths?() ?? []).first(where: { p in full.contains { isInside(p, $0) } }) else { return false }
+        let places = Set(paths.flatMap { fullPaths($0, root, diskPath) })
+        guard let path = (diffUnsavedPaths?() ?? []).first(where: { isAt($0, places, diskPath) }) else { return false }
         showToast?(L10n.explorerDiffUnsaved(shortName(lastName(path))))
         return true
     }

@@ -357,6 +357,26 @@ private final class TinyServer: @unchecked Sendable {
         #expect(await js(p.view, "typeof OUT_KEY + getComputedStyle(document.body).color") == "undefinedrgb(0, 0, 0)")
     }
 
+    /// A checkout cloned beside an open page: the answer is kept while the page is shown, and looked up again when it loads.
+    @Test func broadFolderIsLookedAtOnEachLoad() async throws {
+        let w = try PageWorld()
+        defer { w.remove() }
+        let (app, area, window) = makeArea(w), leaf = app.state.tasks[0].tabs[0].root.leaves[0].id
+        defer { app.pages.values.forEach { $0.view?.tearDown() }; window.close() }
+        app.openTerminalLink("../away/page.html", leafId: leaf)
+        area.sync()
+        let view = try #require(app.pages.values.first?.view)
+        #expect(await until(view, "getComputedStyle(document.body).color", "rgb(1, 2, 3)"))
+        try FileManager.default.createDirectory(atPath: w.base + "/away/clone/.git", withIntermediateDirectories: true)
+        area.sync()
+        guard case .file(_, _, .folder) = view.target else { Issue.record("reloaded by a sync"); return }
+        view.reload()
+        guard case .file(_, _, .alone) = view.target else { Issue.record("stale"); return }
+        area.sync()  // the kept answer is the new one
+        guard case .file(_, _, .alone) = view.target else { Issue.record("went back"); return }
+        #expect(await until(view, "getComputedStyle(document.body).color", "rgb(0, 0, 0)"))
+    }
+
     // MARK: The chat moves to another copy
 
     /// «Сделать чатом этой копии»: the page and its source are the new copy's; unsaved text goes along and asks before it is saved there.

@@ -513,7 +513,7 @@ import Workspace
     /// An HTML file of the chat's folder shows as the page itself (HD-176), unless this tab is on «Код». True: it does.
     private func syncPage() -> Bool {
         guard let leaf = app.editorLeaf(leafId), let path = leaf.openFile, !leaf.asCode, let task = app.localChat(ofLeaf: leafId),
-              let target = app.pageTarget(file: path, in: task) else {
+              let target = app.pageTarget(file: path, in: task, loading: !pageShown) else {
             if pageShown, let browser {
                 let focused = (window?.firstResponder as? NSView)?.isDescendant(of: browser) == true
                 browser.setVisible(false)

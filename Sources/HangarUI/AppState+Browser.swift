@@ -11,10 +11,16 @@ extension AppState {
     }
 
     /// The page of an HTML file, links resolved: of the chat's folder when it is inside, else of its own; nil — not HTML.
-    func pageTarget(file path: String, in task: HangarTask) -> PageTarget? {
+    /// `loading`: about to load, so its folder is looked at anew.
+    func pageTarget(file path: String, in task: HangarTask, loading: Bool = false) -> PageTarget? {
         guard LocalPage.isHTML(path) else { return nil }
         if let root = inspectorRoot(of: task), let relative = pagePath(path, in: root) { return .file(root: root, path: relative) }
-        return outsidePage(path).map { .file(root: $0.folder, path: $0.name, scope: $0.alone ? .alone : .folder) }
+        return outsidePage(path, isBroad: { [self] folder in
+            if !loading, let known = broadPageFolders[folder] { return known }
+            let broad = isBroadFolder(folder)
+            broadPageFolders[folder] = broad
+            return broad
+        }).map { .file(root: $0.folder, path: $0.name, scope: $0.alone ? .alone : .folder) }
     }
 
     /// Opens `page` in `task`, in its own tab — reused and reloaded if open — right after `after`'s; `focus`: who asked.
@@ -28,7 +34,7 @@ extension AppState {
             guard let url = LocalPage.serverURL(url) else { return false }
             target = .server(url)
         case .file(let path):
-            guard let file = pageTarget(file: path, in: task) else { return false }
+            guard let file = pageTarget(file: path, in: task, loading: true) else { return false }
             target = file
         }
         if focus == .take, task.id == selectedTask?.id { deactivateDiff() }

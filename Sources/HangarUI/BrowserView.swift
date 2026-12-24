@@ -218,6 +218,9 @@ enum PageScope: Equatable {
     /// ⌘R and ↻; also «Повторить».
     func reload() {
         guard attached else { pending = true; return }
+        // The page's folder may have become a broad one since.
+        if case .file(let root, let path, let scope) = target, scope != .chat, let task = app.localChat(ofLeaf: leafId),
+           let now = app.pageTarget(file: root + "/" + path, in: task, loading: true), now != target { return open(now) }
         if notice != nil || committed == nil { load(wanted ?? home) } else { webView.reload() }
     }
 

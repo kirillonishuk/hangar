@@ -237,6 +237,8 @@ enum EmptyProjectRow: Hashable {
     var pages: [UUID: PageStatus] = [:]
     /// Pages a program put on screen (HD-176): no keys reach them until the user clicks one, goes to its pane or comes back to its tab.
     @ObservationIgnored var quietPages: Set<UUID> = []
+    /// Whether a page's folder outside the chat's is a broad one, as of its last load: the header and every sync ask, and the answer lists the folder.
+    @ObservationIgnored var broadPageFolders: [String: Bool] = [:]
     /// `now` for limits and limit-red dots: advanced on app activation, popover open, ↻ and new data — no ticking clock.
     var usageClock = Date()
     var limitsPopoverShown = false

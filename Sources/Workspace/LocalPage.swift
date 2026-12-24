@@ -92,7 +92,7 @@ public func pagePath(_ path: String, in root: String) -> String? {
 
 /// An HTML file outside the chat's folder (HD-176): the real file and its own folder, the only one its page may load from.
 /// `alone`: that folder is a place for everything, not the page's, and only the file itself is served. Nil — really not HTML.
-public func outsidePage(_ path: String, broad: [String] = broadFolders()) -> (folder: String, name: String, alone: Bool)? {
+public func outsidePage(_ path: String, broad: [String] = broadFolders(), isBroad: ((String) -> Bool)? = nil) -> (folder: String, name: String, alone: Bool)? {
     func real(_ path: String) -> String? {
         guard let p = realpath(path, nil) else { return nil }
         defer { free(p) }
@@ -102,7 +102,7 @@ public func outsidePage(_ path: String, broad: [String] = broadFolders()) -> (fo
     let file = real(path) ?? real((path as NSString).deletingLastPathComponent).map { ($0 as NSString).appendingPathComponent((path as NSString).lastPathComponent) } ?? path
     guard file.hasPrefix("/"), LocalPage.isHTML(file) else { return nil }
     let folder = (file as NSString).deletingLastPathComponent
-    return (folder, (file as NSString).lastPathComponent, isBroadFolder(folder, broad: broad))
+    return (folder, (file as NSString).lastPathComponent, isBroad?(folder) ?? isBroadFolder(folder, broad: broad))
 }
 
 /// Home, its Desktop, Documents and Downloads, and the temporary folders.
@@ -111,7 +111,7 @@ public func broadFolders(home: String = NSHomeDirectory()) -> [String] {
 }
 
 /// One of `broad`, a folder above one, the top of a volume, or one that holds git checkouts (`~/Developer`). By file id: a path has many spellings (`/tmp`, letter case, firmlinks).
-func isBroadFolder(_ folder: String, broad: [String]) -> Bool {
+public func isBroadFolder(_ folder: String, broad: [String] = broadFolders()) -> Bool {
     func id(_ path: String) -> [UInt64]? {
         var st = stat()
         return stat(path, &st) == 0 ? [UInt64(UInt32(bitPattern: st.st_dev)), UInt64(st.st_ino)] : nil
@@ -130,6 +130,6 @@ func isBroadFolder(_ folder: String, broad: [String]) -> Bool {
             up = (up as NSString).deletingLastPathComponent
         }
     }) { return true }
-    // `.git` is a file in a worktree. `access`, not FileManager: the header asks on every redraw.
+    // `.git` is a file in a worktree.
     return ((try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []).contains { access("\(folder)/\($0)/.git", F_OK) == 0 }
 }

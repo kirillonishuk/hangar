@@ -44,6 +44,10 @@ import Workspace
     /// «Просмотр» (HD-151): the rendered file over the page, and the stamp of the disk file it shows. Monaco stays
     /// underneath with its buffer, so «Код» brings back unsaved edits; the page shows the saved file.
     private var rendered: (path: String, stamp: FileStamp?, view: RenderedHostingView)?
+    /// An HTML file's page over Monaco (HD-176); kept, suspended, while the tab is hidden or shows «Код».
+    private(set) var browser: BrowserView?
+    /// The page is what the pane shows, not the code under it.
+    var pageShown: Bool { browser?.isHidden == false }
 
     /// `page`: where its model goes first (a free one when it opens beside another editor).
     init(leafId: UUID, app: AppState, host: EditorHost, page: Int = 0) {
@@ -61,10 +65,13 @@ import Workspace
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     var webView: NSView { host.page(page).webView }
-    /// What takes the keyboard: a player or a document covers Monaco.
-    var keyView: NSView { media?.view.keyView ?? document?.view.keyView ?? richText?.view.keyView ?? webView }
+    /// What takes the keyboard: a page, a player or a document covers Monaco.
+    var keyView: NSView {
+        if pageShown, let browser { return browser.keyView }
+        return media?.view.keyView ?? document?.view.keyView ?? richText?.view.keyView ?? webView
+    }
 
-    /// The keyboard is in this tab: Monaco or a preview over it.
+    /// The keyboard is in this tab: Monaco or what covers it.
     var hasKeyboard: Bool { visible && (window?.firstResponder as? NSView)?.isDescendant(of: self) == true }
 
     /// The tab is closed: its model, language document and watcher go.
@@ -75,6 +82,8 @@ import Workspace
         watcher = nil
         removeImage()
         removeRendered()
+        browser?.tearDown()
+        browser = nil
         host.unregister(self)
         app.editorDirty.remove(leafId)
         app.editorLanguage[leafId] = nil
@@ -103,11 +112,12 @@ import Workspace
         }
         guard let leaf, let path = leaf.openFile else { return }
         let cursor = leaf.editorFileList.first { $0.path == path }
-        // The buffer goes to the leaf's path of now: the file may have been renamed meanwhile (HD-175).
+        // The buffer goes to the leaf's path of now: the file may have been renamed (HD-175), or the chat's folder changed (HD-134).
         if let moved {
             session.adopt(path: path, text: moved.text, file: .carried(moved.file, latest: latest), line: cursor?.line, column: cursor?.column)
             restartWatcher()
             syncRendered()
+            if moved.path != path { Task { await session.checkDisk() } }  // another copy of the file: an unsaved buffer asks before it replaces that one
             return
         }
         let gen = generation
@@ -200,12 +210,16 @@ import Workspace
     }
 
     func focusEditor() {
+        if pageShown {
+            window?.giveKeyboard(to: keyView)
+            return
+        }
         if let page = rendered?.view {  // the preview covers Monaco: typing and ⌘S must not reach its hidden buffer
             window?.makeFirstResponder(page)
             return
         }
         if media != nil || document != nil || richText != nil {
-            window?.makeFirstResponder(keyView)
+            window?.giveKeyboard(to: keyView)
             return
         }
         window?.makeFirstResponder(webView)
@@ -232,7 +246,7 @@ import Workspace
         case .focus:
             // Monaco focuses itself on opening a file: under a preview the keys must not reach its buffer.
             // Late (the keyboard has gone to a terminal or the tree meanwhile): it stays there.
-            if rendered != nil || richText != nil, (window?.firstResponder as? NSView)?.isDescendant(of: webView) == true { focusEditor() }
+            if rendered != nil || keyView !== webView, (window?.firstResponder as? NSView)?.isDescendant(of: webView) == true { focusEditor() }
             app.focused(leafId: leafId)
             onFocus?()
             if !session.io.isLocal { Task { await session.checkDisk() } }
@@ -343,7 +357,7 @@ import Workspace
         addSubview(view)  // over the web view, as the image
         media = (path, stamp, view)
         app.editorImage.insert(leafId)
-        if focused { window?.makeFirstResponder(view.keyView) }
+        if focused { window?.giveKeyboard(to: view.keyView) }
         imagePath = path
         restartWatcher()
     }
@@ -359,7 +373,7 @@ import Workspace
         guard visible else { return }
         let view = documentView(path, content, place: documentPlace?.path == path ? documentPlace?.place : nil)
         document = (path, stamp, view)
-        if focused { window?.makeFirstResponder(view.keyView) }
+        if focused { window?.giveKeyboard(to: view.keyView) }
     }
 
     /// Placed over the web view, as the image.
@@ -439,7 +453,7 @@ import Workspace
             richText = (path, stamp, view)
             app.editorRendered.insert(leafId)
             if loaded.openable { app.editorOpenable.insert(leafId) }
-            if focused { window?.makeFirstResponder(view.keyView) }
+            if focused { window?.giveKeyboard(to: view.keyView) }
         }
     }
 
@@ -456,7 +470,8 @@ import Workspace
 
     /// Shows, refreshes or removes the rendered file per «Код · Просмотр» (called on every sync, open, show and disk event).
     func syncRendered() {
-        syncRichText()
+        syncRichText()  // first: an .rtf renamed to .html hands over to the page
+        if syncPage() { return removeRendered() }
         guard visible, app.state.renderPreview, session.io.isLocal, let leaf = app.editorLeaf(leafId), let path = leaf.openFile,
               RenderKind(path: path) != nil, image == nil, document == nil else { removeRendered(); return }
         let io = session.io, gen = generation
@@ -489,6 +504,37 @@ import Workspace
                 app.editorRendered.insert(leafId)
             }
         }
+    }
+
+    /// An HTML file of the chat's folder shows as the page itself (HD-176), unless this tab is on «Код». True: it does.
+    private func syncPage() -> Bool {
+        guard let leaf = app.editorLeaf(leafId), let path = leaf.openFile, !leaf.asCode, let task = app.localChat(ofLeaf: leafId),
+              let target = app.pageTarget(file: path, in: task) else {
+            if pageShown, let browser {
+                let focused = (window?.firstResponder as? NSView)?.isDescendant(of: browser) == true
+                browser.setVisible(false)
+                browser.isHidden = true
+                app.pages[leafId] = nil
+                if focused { focusEditor() }  // back to «Код»: Monaco gets the keys again
+            }
+            return false
+        }
+        let monacoFocused = (window?.firstResponder as? NSView)?.isDescendant(of: webView) == true
+        if let browser {
+            browser.isHidden = false
+            if app.pages[leafId] !== browser.status { app.pages[leafId] = browser.status }
+            if browser.target != target { browser.open(target) }  // the chat moved to another copy (HD-134)
+        } else {
+            let view = BrowserView(app: app, leafId: leafId, target: target)
+            view.frame = bounds
+            view.autoresizingMask = [.width, .height]
+            view.onFocus = { [weak self] in self?.onFocus?() }
+            addSubview(view)  // over the web view, as the image
+            browser = view
+        }
+        browser?.setVisible(visible)
+        if monacoFocused { window?.giveKeyboard(to: keyView) }
+        return true
     }
 
     private func removeRendered() {

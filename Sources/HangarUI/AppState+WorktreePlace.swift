@@ -104,9 +104,16 @@ extension AppState {
     func relinkWorktree(_ id: UUID) {
         guard case .moved(let path) = worktreePlaces[id] else { return }
         perform { $0.relinkWorktree(taskId: id, to: path) }
+        editorsFollow(id)
         worktreePlaces[id] = .inPlace
         refreshHead(taskId: id)
         didChange?()
+    }
+
+    /// The chat's folder is another one: its open editors reopen their files there, unsaved text included.
+    func editorsFollow(_ id: UUID) {
+        let leaves = state.tasks.first { $0.id == id }?.tabs.flatMap(\.root.leaves).filter { $0.kind == .editor }.map(\.id) ?? []
+        Task { for leaf in leaves { await editorPane?(leaf)?.fileMoved() } }
     }
 }
 

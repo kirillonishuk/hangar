@@ -233,6 +233,10 @@ enum EmptyProjectRow: Hashable {
     var viewedFiles: [UUID: [String: String]] = [:]
     /// Editor panes showing a rendered HTML / Markdown / SVG file over Monaco (HD-151): no minimap switch then.
     var editorRendered: Set<UUID> = []
+    /// Panes showing a local page (HD-176), by leaf: their header is the page's.
+    var pages: [UUID: PageStatus] = [:]
+    /// Pages a program put on screen (HD-176): no keys reach them until the user clicks one, goes to its pane or comes back to its tab.
+    @ObservationIgnored var quietPages: Set<UUID> = []
     /// `now` for limits and limit-red dots: advanced on app activation, popover open, ↻ and new data — no ticking clock.
     var usageClock = Date()
     var limitsPopoverShown = false
@@ -361,6 +365,8 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored public var integrationCLI: String?
     /// The `hangar` every claude tab's own hooks call (`--settings`, HD-119), whatever the integration; nil — no such hooks.
     @ObservationIgnored public var tabHookCLI: String?
+    /// The `open` on the PATH of this Mac's tabs (HD-176); nil — the system's.
+    @ObservationIgnored public var openShim: OpenShim?
     /// Claude's `.claude.json` (MCP); nil = from `CLAUDE_CONFIG_DIR` or home. DEBUG runs pin it (main.swift).
     @ObservationIgnored public var claudeJSONURL: URL?
     @ObservationIgnored var integrationPathsCache: (claude: URL, codex: URL, claudeJSON: URL)?
@@ -570,12 +576,14 @@ enum EmptyProjectRow: Hashable {
         case .editor: L10n.editor
         case .shell: (userShell as NSString).lastPathComponent
         case .choose: L10n.paneNew
+        case .browser: L10n.pageTitle
         }
     }
 
     /// A file tab is its file's name (HD-083; «Editor» without one); others go by their terminal title.
     func title(of leaf: Leaf) -> String {
         if leaf.kind == .editor { return leaf.openFile.map { ($0 as NSString).lastPathComponent } ?? defaultTitle(.editor) }
+        if leaf.kind == .browser { return leaf.url.map(LocalPage.label) ?? defaultTitle(.browser) }
         if let action = leaf.action { return action }
         return leafTitles[leaf.id] ?? defaultTitle(leaf.kind)
     }
@@ -583,16 +591,17 @@ enum EmptyProjectRow: Hashable {
     /// A pane's header: its own name, else its terminal / file title.
     func paneTitle(_ leaf: Leaf) -> String { leaf.customTitle ?? title(of: leaf) }
 
-    /// A file tab and an editor pane are named by their file: neither can be renamed (double click, menu, F2).
+    /// A file tab and an editor pane are named by their file, a page by its address: none can be renamed (double click, menu, F2).
     func renameable(_ target: ActionTarget) -> Bool {
         switch target {
         case .task, .project: return true
         case .tab(let task, let tab):
             guard let tab = state.tasks.first(where: { $0.id == task })?.tabs.first(where: { $0.id == tab }) else { return true }
-            if case .leaf(let leaf) = tab.root, leaf.kind == .editor { return false }
+            if case .leaf(let leaf) = tab.root, leaf.kind == .editor || leaf.kind == .browser { return false }
             return true
         case .leaf(_, _, let leaf):
-            return state.tasks.lazy.flatMap(\.tabs).compactMap { $0.root.leaf(id: leaf) }.first?.kind != .editor
+            let kind = state.tasks.lazy.flatMap(\.tabs).compactMap { $0.root.leaf(id: leaf) }.first?.kind
+            return kind != .editor && kind != .browser
         }
     }
 
@@ -690,7 +699,7 @@ enum EmptyProjectRow: Hashable {
         }
         let spec = try launchSpec(for: leaf, tabId: tabId, config: config, socketPath: socketPath,
                                   userShell: userShell, restoring: mode.restoring, initialPrompt: mode.initialPrompt, port: port,
-                                  hookCLI: tabHookCLI)
+                                  hookCLI: tabHookCLI, open: openShim)
         return (spec, mode)
     }
 
@@ -1002,7 +1011,7 @@ enum EmptyProjectRow: Hashable {
 
     /// A chooser's button or ↩: the pane starts `kind`. The editor needs a file: it goes through `chooseEditor`.
     func chooseKind(_ leafId: UUID, _ kind: LeafKind) {
-        guard kind != .editor else { return }
+        guard kind != .editor, kind != .browser else { return }
         perform { $0.chooseKind(leafId: leafId, kind: kind) }
     }
 

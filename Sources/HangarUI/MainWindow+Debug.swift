@@ -175,7 +175,7 @@ extension MainWindowController {
         case "projectSettings":  // projectSettings [project index], the first project without one
             let n = Int(arg) ?? 0
             if app.state.projects.indices.contains(n) { ctx.projectSettings(app.state.projects[n].id) }
-        case "tab": LeafKind(rawValue: arg).flatMap { $0 == .choose ? nil : $0 }.map(app.addTab)
+        case "tab": LeafKind(rawValue: arg).flatMap { $0 == .choose || $0 == .browser ? nil : $0 }.map(app.addTab)
         // choose <kind>: the focused chooser pane's button; continue <n>: row n of «Продолжить» (chooser or empty session).
         case "choose":
             guard let leaf = column.terminalArea.focusedLeaf, leaf.chooser != nil, let kind = LeafKind(rawValue: arg) else { return }
@@ -460,8 +460,10 @@ extension MainWindowController {
             for m in (f.count > 1 ? f[1] : "").split(separator: ",") {
                 mods.insert(["cmd": .command, "shift": .shift, "opt": .option, "ctrl": .control][String(m)] ?? [])
             }
-            column.terminalArea.debugFocus(0)
-            column.terminalArea.focusedLeaf?.surface?.debugFocus()
+            if f.last != "page" {  // keyEquiv 15 cmd page: the focus stays in the page (HD-176)
+                column.terminalArea.debugFocus(0)
+                column.terminalArea.focusedLeaf?.surface?.debugFocus()
+            }
             let chars = [12: "q", 13: "w"][Int(code)] ?? ""
             guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
                                            windowNumber: window.windowNumber, context: nil, characters: chars,

@@ -611,6 +611,16 @@
 "editorMediaUnplayable" = "macOS can’t play this file: the format isn’t supported or the file is damaged";
 "editorDocumentUnshowable" = "macOS can’t show this document: the file is damaged, password-protected or not supported";
 "editorOpenInApp" = "Open in App";
+"pageTitle" = "Page";
+"pageBack" = "Back";
+"pageReload" = "Reload";
+"pageOpenInBrowser" = "Open in Browser";
+"pagePreviewHelp" = "Show the page itself";
+"pageUnreachable" = "%@ is not responding. Start the server and try again";
+"pageWaiting" = "Waiting for %@…";
+"pageExternal" = "The page leads to %@, and Hangar shows only local pages";
+"pageDownload" = "This is a file to download, not a page — open it in the browser";
+"pageCrashed" = "The page stopped";
 "editorMissing" = "File not found";
 "editorReadFailed" = "Couldn't read the file: %@";
 "editorSaveFailed" = "Couldn't save: %@";

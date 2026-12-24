@@ -7,8 +7,8 @@ public enum TerminalLinkTarget: Equatable, Sendable {
     /// An http(s) or mailto link: opened by the system.
     case system(URL)
     /// An existing file or folder outside the root: only selected in Finder, never opened (an `.app` or `.command`
-    /// printed by the program must not launch on a click).
-    case reveal(URL)
+    /// printed by the program must not launch on a click). The line is for an HTML file, which Hangar shows itself (HD-176).
+    case reveal(URL, line: Int? = nil, column: Int? = nil)
     /// A path that exists in none of the folders: its last component, for the notice (HD-173).
     case missing(name: String)
     /// Nothing to resolve: an empty or unparsable link, a scheme that is not opened.
@@ -62,7 +62,7 @@ public func terminalLinkTarget(_ text: String, folders: [String], root: String?,
     if let root, let relative = relativePath(path, in: root) {
         return .tree(relative: relative, isDir: isDir.boolValue, line: line, column: column)
     }
-    return .reveal(URL(fileURLWithPath: path))
+    return .reveal(URL(fileURLWithPath: path), line: line, column: column)
 }
 
 /// The top of the git checkout `folder` is in: the nearest folder up with a `.git` (a file in a worktree); nil — none.
@@ -85,7 +85,7 @@ private func webLink(_ raw: String, scheme: String) -> TerminalLinkTarget {
 }
 
 /// `path` from `root` when strictly inside it (the root itself is not), also through symlinks (`/tmp` → `/private/tmp`).
-private func relativePath(_ path: String, in root: String) -> String? {
+func relativePath(_ path: String, in root: String) -> String? {
     func inside(_ p: String, _ r: String) -> String? {
         let r = r.hasSuffix("/") ? String(r.dropLast()) : r
         return p.hasPrefix(r + "/") && p.count > r.count + 1 ? String(p.dropFirst(r.count + 1)) : nil

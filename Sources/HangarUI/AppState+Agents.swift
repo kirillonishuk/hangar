@@ -86,7 +86,7 @@ extension AppState {
         switch signal {
         case .bell, .desktopNotification:
             let hostBell = leaf.kind == .shell && config.sshTerminalBell && hostShellHost(ofLeaf: leaf.id) != nil
-            if (leaf.kind == .shell || leaf.kind == .editor) && !hostBell { return }
+            if (leaf.kind == .shell || leaf.kind == .editor || leaf.kind == .browser) && !hostBell { return }
         default: break
         }
         apply(signal, leaf: leaf)

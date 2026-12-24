@@ -3,6 +3,7 @@ import Git
 import SwiftUI
 import UniformTypeIdentifiers
 import WebKit
+import Workspace
 
 /// Files the diff tab's «Просмотр» renders (HD-151), by extension.
 enum RenderKind: Equatable {
@@ -291,6 +292,19 @@ struct RenderSwitch: View {
             SegmentOption(value: false, title: L10n.renderCode),
             SegmentOption(value: true, title: L10n.diffPreview, help: L10n.diffPreviewHelp),
         ]) { on in app.perform { if richText { $0.richTextSource = !on } else { $0.renderPreview = on } } }
+    }
+}
+
+/// «Код · Просмотр» of an HTML file's tab (HD-176): the page itself, with its scripts; remembered for the next HTML file.
+struct PageSwitch: View {
+    let app: AppState
+    let leaf: Leaf
+
+    var body: some View {
+        Segmented(selection: !leaf.asCode, options: [
+            SegmentOption(value: false, title: L10n.renderCode),
+            SegmentOption(value: true, title: L10n.diffPreview, help: L10n.pagePreviewHelp),
+        ]) { on in app.setHTMLAsCode(leaf, !on) }
     }
 }
 

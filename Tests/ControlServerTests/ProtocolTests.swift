@@ -110,6 +110,14 @@ private let leaf = "11111111-2222-4333-8444-555555555555"
         #expect(e.code == .badParams, sourceLocation: sourceLocation)
     }
 
+    @Test func pagesOpenNeedsAPageAndAPane() {
+        badParams("pages.open", #"{"page":"/tmp/a.html"}"#)
+        badParams("pages.open", #"{"page":"","caller":"\#(UUID())"}"#)
+        badParams("pages.open", #"{"page":"/tmp/a.html","caller":"x"}"#)
+        badParams("pages.open", #"{"page":"/tmp/a.html","caller":"\#(UUID())","app":"Terminal"}"#)
+        #expect(!ControlMethod.pagesOpen.isTool)
+    }
+
     @Test func requestRoundTrip() {
         let calls: [ControlCall] = [
             .projectsList, .projectsAdd(path: "/tmp/p"), .projectsAdd(path: "~/app", host: "dev"), .tasksList(project: nil), .tasksList(project: "app"),
@@ -125,6 +133,7 @@ private let leaf = "11111111-2222-4333-8444-555555555555"
             .actionsList(task: "t1"), .actionsRun(task: "leaf1", name: "Dev server"),
             .tasksNote(task: "leaf1", note: "Task 3/7"), .tasksNote(task: nil, note: nil),
             .tabsWait(tab: "ab12", for: .any, timeout: 110), .tabsWait(tab: "ab12", for: .idle, timeout: 5), .tabsWait(tab: "ab12", for: .waiting, next: true, timeout: 7),
+            .pagesOpen(page: "/tmp/a.html", caller: UUID()),
         ]
         #expect(Set(calls.map(\.method)) == Set(ControlMethod.allCases))
         for call in calls {

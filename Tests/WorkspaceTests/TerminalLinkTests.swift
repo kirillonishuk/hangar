@@ -129,7 +129,7 @@ import Testing
         let f = try fixture()
         defer { try? FileManager.default.removeItem(atPath: f.base) }
         #expect(target("~/notes.md", f) == .reveal(URL(fileURLWithPath: f.base + "/home/notes.md")))
-        #expect(target("../outside/x.txt:4", f) == .reveal(URL(fileURLWithPath: f.base + "/outside/x.txt")))
+        #expect(target("../outside/x.txt:4", f) == .reveal(URL(fileURLWithPath: f.base + "/outside/x.txt"), line: 4))
         // The root itself is not a tree row; a sibling whose name starts with the root's is outside.
         #expect(target(f.root, f) == .reveal(URL(fileURLWithPath: f.root)))
         try FileManager.default.createDirectory(atPath: f.root + "-copy", withIntermediateDirectories: true)
@@ -151,7 +151,7 @@ import Testing
         }
         #expect(target(app, f) == .reveal(URL(fileURLWithPath: app)))
         #expect(target("../outside/run.command", f) == .reveal(URL(fileURLWithPath: command)))
-        #expect(target(tool + ":1", f) == .reveal(URL(fileURLWithPath: tool)))
+        #expect(target(tool + ":1", f) == .reveal(URL(fileURLWithPath: tool), line: 1))
         #expect(target(URL(fileURLWithPath: command).absoluteString, f) == .reveal(URL(fileURLWithPath: command)))
         #expect(target(URL(fileURLWithPath: app).absoluteString, f) == .reveal(URL(fileURLWithPath: app)))
     }

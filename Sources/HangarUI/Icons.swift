@@ -19,6 +19,7 @@ enum Icon: CaseIterable {
     case play, stop
     case wrap
     case newFile, newFolder, collapseAll
+    case web
     case claude, codex
 
     /// The strokes in the mockup's 16×16 SVG space (y down); copied from its `<symbol id="g-…">` path data.
@@ -149,6 +150,9 @@ enum Icon: CaseIterable {
         case .hourglass:
             [.line(p(3.75, 2.25), p(12.25, 2.25)), .line(p(3.75, 13.75), p(12.25, 13.75)),
              .shape(p(5, 2.25), p(11, 2.25), p(8, 8)), .shape(p(8, 8), p(11, 13.75), p(5, 13.75))]
+        case .web:  // a localhost page's tab (HD-176): a globe
+            [.circle(p(8, 8), 6.25), .line(p(1.75, 8), p(14.25, 8)),
+             .curve(p(8, 1.75), p(4.5, 5), p(4.5, 11), p(8, 14.25)), .curve(p(8, 1.75), p(11.5, 5), p(11.5, 11), p(8, 14.25))]
         case .claude, .codex: []  // brand logos
         }
     }
@@ -177,6 +181,7 @@ enum Icon: CaseIterable {
         case .editor: .editor
         case .shell: .shell
         case .choose: .add
+        case .browser: .web
         }
     }
 

@@ -10,7 +10,12 @@ import Observation
     }
 
     /// The row being named; stays until the tree shows the result (no flash of the old name).
-    var edit: Edit?
+    var edit: Edit? {
+        didSet { if edit != nil, edit != oldValue { edits += 1 } }
+    }
+    /// The name field's identity, one per edit: on macOS 26 the lazy list gives a row's next field the state of its last one
+    /// (finished: ↩ and Esc did nothing).
+    private(set) var edits = 0
     /// Cut rows (dimmed); a paste moves them while the pasteboard still holds what the cut put there.
     private(set) var cut: (root: String, paths: Set<String>, change: Int)?
     /// The folder a drag would land in ("" — the root), and the row that said so (a late exit of another row is ignored).

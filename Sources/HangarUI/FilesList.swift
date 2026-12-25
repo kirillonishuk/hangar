@@ -71,14 +71,14 @@ struct FilesList: View {
                 switch item {
                 case .field(let depth, let isDir):
                     if let edit = explorer.edit {
-                        FileRowLabel(depth: depth, icon: (isDir ? "" : "new", isDir), expanded: isDir ? false : nil) { ExplorerNameField(app: app, edit: edit, name: "", isDir: isDir) }
+                        FileRowLabel(depth: depth, icon: (isDir ? "" : "new", isDir), expanded: isDir ? false : nil) { ExplorerNameField(app: app, edit: edit, name: "", isDir: isDir).id(explorer.edits) }
                     }
                 case .row(let row):
                     if let edit = explorer.edit, edit == .rename(row.id) {
                         FileRowLabel(row: row) {
                             HStack(spacing: 0) {
                                 if row.chain.count > 1 { Text(row.name.dropLast(row.entry.name.count)).foregroundStyle(Theme.ui.text2) }
-                                ExplorerNameField(app: app, edit: edit, name: row.entry.name, isDir: row.entry.isDir)
+                                ExplorerNameField(app: app, edit: edit, name: row.entry.name, isDir: row.entry.isDir).id(explorer.edits)
                             }
                         }
                     } else {

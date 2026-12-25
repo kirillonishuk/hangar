@@ -936,6 +936,41 @@ extension ExplorerFlowTests {
             #expect(selected() == whole)
         }
 
+        /// The same row named again after Esc, a new file after a dropped one: a fresh field each time, and ↩ saves it.
+        @Test func aSecondFieldInTheSameRowIsFresh() async throws {
+            let w = try await World(["main.swift"])
+            defer { w.close() }
+            let p = Panes(w)
+            defer { p.window.close() }
+            func editor() -> NSTextView? { p.inside(p.list) ? p.window.firstResponder as? NSTextView : nil }
+            func enter(_ text: String, _ key: Selector) async throws {
+                let field = try #require(editor())
+                field.insertText(text, replacementRange: NSRange(location: 0, length: (field.string as NSString).length))
+                try await Task.sleep(for: .seconds(1))  // SwiftUI learns the text later
+                field.doCommand(by: key)
+            }
+            let esc = #selector(NSResponder.cancelOperation(_:)), enterKey = #selector(NSResponder.insertNewline(_:))
+            for (key, text) in [(esc, "dropped.swift"), (enterKey, "new.swift")] {
+                w.app.beginRename("main.swift")
+                try #require(await waitUntil { editor()?.selectedRange() == NSRange(location: 0, length: 4) }, "\(text): \(String(describing: editor()))")
+                #expect(editor()?.string == "main.swift")
+                try await enter(text, key)
+                #expect(await waitUntil { w.model.explorer.edit == nil && editor() == nil }, "\(text)")
+                await w.done()
+            }
+            #expect(w.read("new.swift") == "text of main.swift" && w.read("main.swift") == nil && w.read("dropped.swift") == nil)
+            for (key, text) in [(esc, "dropped.ts"), (enterKey, "new.ts")] {
+                w.app.beginCreate(isDir: false, in: "")
+                try #require(await waitUntil { editor() != nil }, "\(text)")
+                #expect(editor()?.string == "")
+                try await enter(text, key)
+                #expect(await waitUntil { w.model.explorer.edit == nil }, "\(text)")
+                await w.done()
+                try #require(await waitUntil { editor() == nil }, "\(text)")
+            }
+            #expect(w.read("new.ts") != nil && w.read("dropped.ts") == nil)
+        }
+
         /// Closing the tab of what went away gives the keyboard to no pane, so the next ⌘Z is the tree's again. An undo from
         /// the toast leaves it in the pane it was in.
         @Test func operationsLeaveTheKeyboardAlone() async throws {

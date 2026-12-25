@@ -78,12 +78,32 @@ func watchPaths(root: String, gitDir: String?, commonDir: String? = nil, top: St
     return paths
 }
 
-/// The canonical path FSEvents reports (`/tmp` → `/private/tmp`); unchanged when it can't be resolved.
+/// The canonical path FSEvents reports (`/tmp` → `/private/tmp`); a missing file keeps its name in its resolved folder.
 /// Not `URL.resolvingSymlinksInPath`: it strips `/private` again.
 func realPath(_ path: String) -> String {
-    guard let p = realpath(path, nil) else { return path }
-    defer { free(p) }
-    return String(cString: p)
+    if let p = realpath(path, nil) {
+        defer { free(p) }
+        return String(cString: p)
+    }
+    // Missing (a deleted file that may come back): its folder resolves, so FSEvents' paths still match.
+    let parent = (path as NSString).deletingLastPathComponent
+    guard !parent.isEmpty, parent != path else { return path }
+    return (realPath(parent) as NSString).appendingPathComponent((path as NSString).lastPathComponent)
+}
+
+/// `path` as the disk spells it, a symlink itself not followed: one file opened as `readme.md` and as `README.md` gives one
+/// path, two files of a case-sensitive disk give two. As it is when nothing is there.
+func diskPath(_ path: String) -> String {
+    let fd = open(path, O_EVTONLY | O_SYMLINK | O_NONBLOCK | O_CLOEXEC)
+    guard fd >= 0 else { return path }
+    defer { close(fd) }
+    var buffer = [UInt8](repeating: 0, count: Int(MAXPATHLEN)), item = stat()
+    guard fcntl(fd, F_GETPATH, &buffer) == 0, fstat(fd, &item) == 0 else { return path }
+    let found = String(decoding: buffer.prefix { $0 != 0 }, as: UTF8.self)
+    guard item.st_nlink > 1, item.st_mode & S_IFMT != S_IFDIR else { return found }
+    // The kernel may name another hard link of the file, even one of the same name elsewhere: then the folder's spelling is enough.
+    let here = realPath((path as NSString).deletingLastPathComponent) + "/" + (path as NSString).lastPathComponent
+    return found.compare(here, options: .caseInsensitive) == .orderedSame ? found : here
 }
 
 /// Absolute real paths of git-ignored entries, from the last tree load; read by the FSEvents queue.

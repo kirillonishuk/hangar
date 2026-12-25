@@ -175,7 +175,7 @@ extension MainWindowController {
         case "projectSettings":  // projectSettings [project index], the first project without one
             let n = Int(arg) ?? 0
             if app.state.projects.indices.contains(n) { ctx.projectSettings(app.state.projects[n].id) }
-        case "tab": LeafKind(rawValue: arg).flatMap { $0 == .choose ? nil : $0 }.map(app.addTab)
+        case "tab": LeafKind(rawValue: arg).flatMap { $0 == .choose || $0 == .browser ? nil : $0 }.map(app.addTab)
         // choose <kind>: the focused chooser pane's button; continue <n>: row n of «Продолжить» (chooser or empty session).
         case "choose":
             guard let leaf = column.terminalArea.focusedLeaf, leaf.chooser != nil, let kind = LeafKind(rawValue: arg) else { return }
@@ -460,8 +460,10 @@ extension MainWindowController {
             for m in (f.count > 1 ? f[1] : "").split(separator: ",") {
                 mods.insert(["cmd": .command, "shift": .shift, "opt": .option, "ctrl": .control][String(m)] ?? [])
             }
-            column.terminalArea.debugFocus(0)
-            column.terminalArea.focusedLeaf?.surface?.debugFocus()
+            if f.last != "page" {  // keyEquiv 15 cmd page: the focus stays in the page (HD-176)
+                column.terminalArea.debugFocus(0)
+                column.terminalArea.focusedLeaf?.surface?.debugFocus()
+            }
             let chars = [12: "q", 13: "w"][Int(code)] ?? ""
             guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
                                            windowNumber: window.windowNumber, context: nil, characters: chars,
@@ -492,9 +494,9 @@ extension MainWindowController {
             let item = all.first { $0.title == f[1] }
             uiLog.info("menuItem \(arg, privacy: .public): found=\(item != nil) enabled=\(item?.isEnabled ?? false)")
             if let item, let owner = item.menu, let i = owner.items.firstIndex(of: item) { owner.performActionForItem(at: i) }
-        case "listKey":  // listKey up|down|left|right|enter|esc: a plain key through the window's key routing (focus as it is)
+        case "listKey":  // listKey up|down|left|right|enter|esc|space: a plain key through the window's key routing (focus as it is)
             let keys: [String: (UInt16, Int)] = ["up": (126, NSUpArrowFunctionKey), "down": (125, NSDownArrowFunctionKey), "left": (123, NSLeftArrowFunctionKey),
-                                                 "right": (124, NSRightArrowFunctionKey), "enter": (36, 13), "esc": (53, 27)]
+                                                 "right": (124, NSRightArrowFunctionKey), "enter": (36, 13), "esc": (53, 27), "space": (49, 32)]
             guard let window, let (code, ch) = keys[arg], let scalar = Unicode.Scalar(ch) else { return }
             let chars = String(Character(scalar))
             let mods: NSEvent.ModifierFlags = code >= 123 ? [.function, .numericPad] : []
@@ -875,6 +877,7 @@ extension MainWindowController {
             default: break
             }
             uiLog.info("inspector visible=\(self.app.state.inspectorVisible) width=\(self.inspectorItem.viewController.view.frame.width) state=\(self.app.state.inspectorWidth) occlusion=\(self.window?.occlusionState.contains(.visible) ?? false) git=\(m.isGit) root=\(m.root ?? "-", privacy: .public) rows=\(visibleRows(m.tree, expanded: m.expanded).map(\.id), privacy: .public) changes=\(m.changes?.files.map(\.path) ?? [], privacy: .public) mode=\(String(describing: m.changes?.mode), privacy: .public) base=\(m.baseName ?? "-", privacy: .public) error=\(m.error ?? "-", privacy: .public) diffPath=\(m.diffPath ?? "-", privacy: .public) diff=\(Self.describe(m.diff), privacy: .public) diffTab=\(self.app.selectedTask.flatMap { self.app.diffTabs[$0.id] }.map { "\($0.path) active=\($0.active) row=\(self.app.activeDiffSelection.map(String.init) ?? "-")" } ?? "-", privacy: .public) rows=\(self.app.activeDiffContent.rows.count) open=\(self.app.activeDiff.flatMap { _ in openTarget(rows: self.app.activeDiffContent.rows, selected: self.app.activeDiffSelection) }.map(String.init) ?? "-", privacy: .public) responder=\(self.window?.firstResponder.map { String(describing: type(of: $0)) } ?? "-", privacy: .public)")
+        case "tree": explorerDebug(arg)  // tree …: file operations of «Файлы» (HD-175)
         case "palette":  // palette open|commands|close|type <query>|up|down|enter|snap <png>; state goes to the log
             let f = arg.split(separator: " ", maxSplits: 1).map(String.init)
             let rest = f.count > 1 ? f[1] : ""

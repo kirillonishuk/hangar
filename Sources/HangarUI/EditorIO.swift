@@ -45,6 +45,14 @@ struct EditorIO: Sendable {
         return String(data: data, encoding: .utf8)
     }
 
+    /// The first 8 KB of a file on this Mac; a device, FIFO or socket (which could block) is refused.
+    static func header(_ path: String) throws -> Data {
+        if isSpecialFile(path) { throw EditorIOError(description: "not a regular file") }
+        let file = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+        defer { try? file.close() }
+        return try file.read(upToCount: 8192) ?? Data()
+    }
+
     static let local = EditorIO(
         isLocal: true,
         read: { path, maxBytes in
@@ -52,6 +60,7 @@ struct EditorIO: Sendable {
             if isSpecialFile(path) { return .special }
             guard let stamp = localStamp(path) else { return .missing }
             if stamp.size > maxBytes { return .tooLarge(stamp.size) }
+            if try header(path).contains(0) { return .binary }  // a video or an archive isn't read whole to say so
             let data = try Data(contentsOf: URL(fileURLWithPath: path))
             guard let text = decodeText(data) else { return .binary }
             return .text(text, stamp)

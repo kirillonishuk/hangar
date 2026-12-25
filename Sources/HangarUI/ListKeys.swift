@@ -55,14 +55,16 @@ func treeNavRows(_ rows: [TreeRow]) -> [NavRow<String>] {
 extension View {
     /// The list takes the keyboard on `focusRequest` (⌥⌘1 / ⌥⌘2 / ↓ from the search field) or a click; Esc hands it back.
     /// `served` remembers the request taken, so one made before the list exists is taken when it appears.
-    func listKeys(focusRequest: Int, served: Binding<Int>, onKey: @escaping (ListKey) -> Void, onEscape: @escaping () -> Void) -> some View {
-        modifier(ListKeysModifier(focusRequest: focusRequest, served: served, onKey: onKey, onEscape: onEscape))
+    /// `editing`: an inline field inside the list has the keyboard; SwiftUI offers its keys to the list first.
+    func listKeys(focusRequest: Int, served: Binding<Int>, editing: Bool = false, onKey: @escaping (ListKey) -> Void, onEscape: @escaping () -> Void) -> some View {
+        modifier(ListKeysModifier(focusRequest: focusRequest, served: served, editing: editing, onKey: onKey, onEscape: onEscape))
     }
 }
 
 private struct ListKeysModifier: ViewModifier {
     let focusRequest: Int
     @Binding var served: Int
+    let editing: Bool
     let onKey: (ListKey) -> Void
     let onEscape: () -> Void
     @FocusState private var focused: Bool
@@ -73,7 +75,7 @@ private struct ListKeysModifier: ViewModifier {
             .focusEffectDisabled()
             .focused($focused)
             .onKeyPress(keys: [.upArrow, .downArrow, .leftArrow, .rightArrow, .return]) { press in
-                guard press.modifiers.intersection([.command, .option, .control, .shift]).isEmpty else { return .ignored }
+                guard !editing, press.modifiers.intersection([.command, .option, .control, .shift]).isEmpty else { return .ignored }
                 let key: ListKey = switch press.key {
                 case .upArrow: .up
                 case .downArrow: .down

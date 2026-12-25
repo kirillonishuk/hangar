@@ -31,13 +31,14 @@ private final class TempDir {
     }
 }
 
+@MainActor private final class Flag { var on = false }
 @MainActor private final class CallLog { var calls: [ControlCall] = [] }
 
 private struct Result { var status: Int32; var out: Data; var err: Data; var seconds: Double }
 
-private func run(_ args: [String], env: [String: String], stdin: Data?) throws -> Result {
+private func run(_ args: [String], env: [String: String], stdin: Data?, executable: URL = binary) throws -> Result {
     let p = Process()
-    p.executableURL = binary
+    p.executableURL = executable
     p.arguments = args
     // The fake apps answer on the main actor, which other suites hold for longer than the CLI's 10 s default.
     p.environment = ["PATH": "/usr/bin:/bin", "HANGAR_MIN_TIMEOUT": "\(offMainBound)"].merging(env) { $1 }
@@ -157,6 +158,49 @@ private let statusFixture = Data("""
         try await Task.sleep(for: .milliseconds(200))
         #expect(inbox.messages.count == 4)
         for case let .event(m) in inbox.messages { #expect(m.kind == .stop) }
+    }
+
+    // MARK: `open` (HD-176)
+
+    /// Everything that reaches /usr/bin/open here names a file that does not exist: it only prints an error.
+    @Test @MainActor func openHandsOnlyLocalPagesToTheApp() async throws {
+        let dir = TempDir(), log = CallLog()
+        let page = dir.path + "/page.html", open = dir.path + "/open", leaf = UUID(), tab = UUID()
+        try "<p>".write(toFile: page, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(atPath: open, withDestinationPath: binary.path)
+        let refuse = Flag()
+        let s = ControlServer(path: dir.socket, handler: { _ in }, onRequest: { id, call in
+            log.calls.append(call)
+            guard refuse.on else { return .ok(id, [String: String]()) }
+            try? FileManager.default.removeItem(atPath: page)  // or /usr/bin/open would really open it
+            return ControlResponse(id: id, body: .failure(ControlError(code: .badParams, message: "no")))
+        })
+        try s.start()
+        defer { s.stop() }
+        let env = ["HANGAR_SOCKET": dir.socket, "HANGAR_LEAF_ID": leaf.uuidString, "HANGAR_TAB_ID": tab.uuidString]
+        func call(_ args: [String], _ env: [String: String]) async throws -> Result {
+            try await onThread { Swift.Result { try run(args, env: env, stdin: nil, executable: URL(fileURLWithPath: open)) } }.get()
+        }
+        func system(_ args: [String]) async throws -> Result {
+            try await onThread { Swift.Result { try run(args, env: env, stdin: nil, executable: URL(fileURLWithPath: "/usr/bin/open")) } }.get()
+        }
+
+        let shown = try await call([page], env)
+        #expect(shown.status == 0 && shown.out.isEmpty && shown.err.isEmpty)
+        #expect(try await call(["http://0.0.0.0:5173"], env).status == 0)
+        #expect(log.calls == [.pagesOpen(page: URL(fileURLWithPath: page).standardized.path, caller: leaf), .pagesOpen(page: "http://localhost:5173/", caller: leaf)])
+
+        // The system's own answer and status, and nothing asked of the app.
+        let missing = dir.path + "/no such.txt"
+        for args in [[missing], [dir.path + "/no.html"], ["-R", dir.path + "/no.html"], [missing, dir.path + "/no.html"], ["-t", missing]] {
+            let mine = try await call(args, env), theirs = try await system(args)
+            #expect(mine.status != 0 && mine.status == theirs.status && mine.err == theirs.err && mine.out == theirs.out, "\(args)")
+        }
+        #expect(log.calls.count == 2)
+
+        refuse.on = true  // the app says no: /usr/bin/open gets it
+        let refused = try await call([page], env)
+        #expect(log.calls.count == 3 && refused.status != 0 && String(decoding: refused.err, as: UTF8.self).contains(page))
     }
 
     @Test @MainActor func codexNotifyChainsOriginal() async throws {

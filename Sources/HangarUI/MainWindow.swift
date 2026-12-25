@@ -284,7 +284,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         column = TaskColumnController(app: app)
         TerminalSurfaceView.clipboardPromptText = L10n.clipboardPromptText
 
-        let window = NSWindow(
+        let window = HangarWindow(
             contentRect: NSRect(origin: .zero, size: Theme.windowSize),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
@@ -346,6 +346,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         column.sessions.rootView = SessionsHost(app: app, model: column.sessionsModel, ctx: ctx)
         // Undo selects the task again only if the archive left nothing selected (it was the selected one).
         app.branchModel.toast = { [weak self] in self?.column.archiveUndo.show(message: $0) }
+        app.showToast = { [weak self] in self?.column.archiveUndo.show(message: $0) }
         app.undoToast = { [weak self] text, undo in self?.column.archiveUndo.show(message: text, undo: undo) }
         app.confirmDestructive = { [weak self] message, info, button, then in self?.confirm(message, info, button, then) }
         column.archiveUndo.onUndo = { [weak self] id in
@@ -655,6 +656,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             app.hideSessionsView()
             return true
         }
+        // ⌘R with a page focused reloads it, not the project's action (HD-176).
+        if event.keyCode == 15, event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command, let page = focusedPage {
+            app.hangarShortcutConsumed()
+            if !event.isARepeat { page.reload() }
+            return true
+        }
         // Monaco has the keyboard: the keys both want (⌘D, ⌘F, ⌘W, ⌥⌘←/→ …) by the editor policy (DESIGN.md, HD-080).
         let focus = webFocus
         if let key = editorKeyRoute(keyCode: event.keyCode, modifiers: event.modifierFlags, focus: focus) {
@@ -665,6 +672,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             case .prevDiffFile: app.diffNeighbour(-1)
             case .nextDiffFile: app.diffNeighbour(1)
             }
+            return true
+        }
+        // The «Файлы» tree has the keyboard: F2, ⌘⌫, ⌘X/C/V, ⌘Z act on its rows (HD-175).
+        if !editingText, treeHasKeyboard,
+           let key = explorerKey(keyCode: event.keyCode, modifiers: event.modifierFlags), app.perform(key, repeated: event.isARepeat) {
+            app.hangarShortcutConsumed()
             return true
         }
         // ⌘F with the keyboard in a terminal (or its find bar): the terminal's find bar, before the Git tab (HD-159).
@@ -772,12 +785,23 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         return sequence(first: view, next: { $0.superview }).lazy.compactMap { $0 as? LeafView }.first { $0.surface != nil }
     }
 
+    /// The «Файлы» tree has the keyboard, its inline name field included (HD-175).
+    private var treeHasKeyboard: Bool {
+        app.inspectorListShown(.files) && (window?.firstResponder as? NSView)?.isDescendant(of: inspectorItem.viewController.view) == true
+    }
+
     /// Monaco's editor or diff has the keyboard (a view inside its WKWebView is the first responder).
     private var webFocus: WebFocus {
         guard let view = window?.firstResponder as? NSView else { return .none }
         let chain = Array(sequence(first: view, next: { $0.superview }))
-        guard chain.contains(where: { $0 is WKWebView }) else { return .none }
+        // A local page is not Monaco: Hangar's own shortcuts work in it.
+        guard chain.contains(where: { $0 is WKWebView }), !chain.contains(where: { $0 is BrowserView }) else { return .none }
         return chain.contains { $0 is DiffHostView } ? .diff : .editor
+    }
+
+    private var focusedPage: BrowserView? {
+        guard let view = window?.firstResponder as? NSView else { return nil }
+        return sequence(first: view, next: { $0.superview }).lazy.compactMap { $0 as? BrowserView }.first
     }
 
     private var firstResponderKind: FirstResponderKind {

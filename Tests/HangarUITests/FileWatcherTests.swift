@@ -131,6 +131,8 @@ import TestSupport
     @Test func realPathResolvesPrivate() {
         #expect(realPath("/tmp") == "/private/tmp")
         #expect(realPath("/nonexistent-hangar-x") == "/nonexistent-hangar-x")
+        #expect(realPath("/tmp/nonexistent-hangar-x/a.mp4") == "/private/tmp/nonexistent-hangar-x/a.mp4")
+        #expect(realPath("nonexistent-hangar-x") == "nonexistent-hangar-x")
     }
 
     @Test func watchPathsForWorktree() {

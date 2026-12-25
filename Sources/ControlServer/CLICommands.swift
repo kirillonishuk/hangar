@@ -320,6 +320,7 @@ public func formatHuman(_ call: ControlCall, result: Data) -> String {
         }
     case .tasksNote:
         text = (try? d.decode(NoteResult.self, from: result)).map { $0.note == nil ? "note cleared" : "note set" }
+    case .pagesOpen: text = ""
     case .tabsWait:
         text = (try? d.decode(TabWaitResult.self, from: result)).map { r in
             r.status + (r.message.map { "\n    " + $0.replacingOccurrences(of: "\n", with: "\n    ") } ?? "")

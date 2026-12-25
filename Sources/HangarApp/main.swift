@@ -68,6 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                            usageSnapshot: usageSnapshot)
         app.integrationCLI = hangarCLIPath(bundle: .main)
         app.tabHookCLI = app.integrationCLI
+        app.openShim = OpenShim.install(in: stateDir, cli: app.tabHookCLI)
         app.holdIntegrationUntilLaunch()  // restored agent tabs wait for `integrateAtLaunch`'s migration
         Task { await app.sweepTombstones(host: nil) }  // an archive cut short by the last quit
         #if DEBUG
@@ -82,6 +83,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let cli = env["HANGAR_DEBUG_CLI"] { app.integrationCLI = cli }
         // The tabs' own hooks call the `hangar` built next to this app.
         app.tabHookCLI = Bundle.main.executableURL.map { $0.deletingLastPathComponent().appendingPathComponent("hangar").path }
+        app.openShim = OpenShim.install(in: stateDir, cli: app.tabHookCLI)
         if let ssh = env["HANGAR_SSH"] { app.sshPath = ssh }  // verification runs never dial real hosts
         app.autoUpgradeRemote = env["HANGAR_SSH"] != nil  // a real server's files are never written by a debug run
         if let config = env["HANGAR_SSH_CONFIG"] { app.sshConfigPath = config }  // a fixture instead of ~/.ssh/config

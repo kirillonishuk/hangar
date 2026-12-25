@@ -24,21 +24,26 @@ public enum LaunchError: Error, Equatable {
 /// so the command is wrapped to emit OSC 133 C/D with the real exit code (decisions HD-026, HD-027).
 /// `-l -i` is needed so PATH matches the user's terminal (~/.local/bin is set in ~/.zshrc).
 /// `hookCLI`: this app's `hangar`, for the hooks every claude tab gets on its command line (HD-119); nil — none.
+/// `open`: Hangar's own `open` for the tab's PATH (HD-176).
 public func launchSpec(for leaf: Leaf, tabId: UUID, config: HangarConfig, socketPath: String,
                        userShell: String, restoring: Bool, initialPrompt: String?, port: Int? = nil,
-                       hookCLI: String? = nil) throws -> LaunchSpec {
+                       hookCLI: String? = nil, open: OpenShim? = nil) throws -> LaunchSpec {
     var isDir: ObjCBool = false
     guard FileManager.default.fileExists(atPath: leaf.cwd, isDirectory: &isDir), isDir.boolValue else {
         throw LaunchError.missingCwd(leaf.cwd)
     }
     let isZsh = (userShell as NSString).lastPathComponent == "zsh"
-    let userShellQuoted = (isZsh ? ghosttyZshIntegration : "") + shellQuote(userShell)
+    let userShellQuoted = (isZsh ? ghosttyZshIntegration + (open?.zshPrefix ?? "") : "") + shellQuote(userShell)
     let shell = shellQuote(posixShell(userShell))
     let inner = agentCommand(for: leaf, agent: { config.agentCommands[$0] ?? $0.rawValue },
                              shell: userShellQuoted, restoring: restoring, initialPrompt: initialPrompt,
                              hookCLI: hookCLI.map(shellQuote))
-    let script = inner + #"; c=$?; printf "\e]133;C\a\e]133;D;%d\a" $c; exit $c"#
+    // An empty OSC 7 drops Ghostty's idea of the folder: it would itself resolve a clicked relative path against the tab's
+    // start folder, while the agent may have moved on (HD-173). A shell keeps it: its own OSC 7 follows `cd`.
+    let forgetPwd = leaf.kind == .claude || leaf.kind == .codex ? #"printf "\e]7;\a"; "# : ""
+    let script = (open == nil ? "" : OpenShim.exportPath) + forgetPwd + inner + #"; c=$?; printf "\e]133;C\a\e]133;D;%d\a" $c; exit $c"#
     var env = ["HANGAR_TAB_ID": tabId.uuidString, "HANGAR_LEAF_ID": leaf.id.uuidString, "HANGAR_SOCKET": socketPath]
+    env["HANGAR_OPEN_DIR"] = open?.bin
     env["HANGAR_PORT"] = port.map(String.init)  // the task's port (HD-060)
     return LaunchSpec(command: "\(shell) -l -i -c \(shellQuote(script))", cwd: leaf.cwd, env: env)
 }
@@ -81,8 +86,8 @@ public func agentCommand(for leaf: Leaf, agent: (LeafKind) -> String, shell: Str
         // shell, so an `exit` in it still reaches the exit-code wrapper; `-i` keeps the user's functions and aliases.
         guard let script = initialPrompt, !script.isEmpty else { return "\(shell) -l -i" }
         return "\(shell) -i -c \(shellQuote(script))"
-    case .editor, .choose:
-        // The editor is Monaco (HD-081) and a chooser runs nothing; neither launches a terminal, a shell if one ever does.
+    case .editor, .choose, .browser:
+        // The editor is Monaco (HD-081), a page is a web view (HD-176) and a chooser runs nothing; none launches a terminal, a shell if one ever does.
         return "\(shell) -l -i"
     case .claude:
         let claude = agent(.claude) + (hookCLI.map { " --settings " + shellQuote(tabAgentSettings(hookCLI: $0)) } ?? "")

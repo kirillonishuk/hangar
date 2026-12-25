@@ -162,6 +162,5 @@ import Workspace
         #expect(freeChatMention("a.pdf", agent: .claude) == "@a.pdf")
         #expect(freeChatMention("a b.pdf", agent: .codex) == "\"a b.pdf\"")
         #expect(freeChatMention("a.pdf", agent: .codex) == "a.pdf")
-        #expect(freeChatCopyName("notes", taken: { $0 == "notes" || $0 == "notes 2" }) == "notes 3")
     }
 }

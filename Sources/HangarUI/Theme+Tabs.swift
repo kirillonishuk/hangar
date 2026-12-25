@@ -9,6 +9,8 @@ extension Theme {
 
     /// Toast (§3.15): shown 5 s; level-1 shadow `0 8 24 .4` (SwiftUI's radius is half the CSS blur).
     public static let toastDuration: TimeInterval = 5
+    /// A drag held over a closed folder of the tree opens it (HD-175).
+    public static let dropOpensFolderDelay: TimeInterval = 0.5
     public static let toastShadow = (opacity: 0.4, radius: CGFloat(12), y: CGFloat(8))
     /// 16 above the chat area's bottom: the hosting view's margin for the shadow is counted in.
     public static let toastBottom: CGFloat = Space.s4 - toastShadow.radius

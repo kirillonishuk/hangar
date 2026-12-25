@@ -9,6 +9,9 @@ import Workspace
     let cwd = NSTemporaryDirectory()
     let wrapper = #"; c=$?; printf "\e]133;C\a\e]133;D;%d\a" $c; exit $c"#
 
+    /// Agent tabs only (HD-173).
+    let forgetPwd = #"printf "\e]7;\a"; "#
+
     func spec(_ leaf: Leaf, config: HangarConfig = HangarConfig(), restoring: Bool = false,
               prompt: String? = nil, shell: String = "/bin/zsh", hookCLI: String? = nil) throws -> LaunchSpec {
         try launchSpec(for: leaf, tabId: tab, config: config, socketPath: "/tmp/h.sock",
@@ -29,7 +32,8 @@ import Workspace
     func inner(_ s: LaunchSpec) throws -> String {
         let full = try script(s)
         #expect(full.hasSuffix(wrapper))
-        return String(full.dropLast(wrapper.count))
+        let line = String(full.dropLast(wrapper.count))
+        return line.hasPrefix(forgetPwd) ? String(line.dropFirst(forgetPwd.count)) : line
     }
 
     func sh(_ cmd: String) throws -> (out: String, status: Int32) {
@@ -48,10 +52,18 @@ import Workspace
     @Test func launchUsesLoginShell() throws {
         let s = try spec(leaf(.claude))
         // Backslashes sit outside the single quotes (shellQuote, fish-safe).
-        #expect(s.command == #"/bin/zsh -l -i -c 'claude; c=$?; printf "'\\'e]133;C'\\'a'\\'e]133;D;%d'\\'a" $c; exit $c'"#)
+        #expect(s.command == #"/bin/zsh -l -i -c 'printf "'\\'e]7;'\\'a"; claude; c=$?; printf "'\\'e]133;C'\\'a'\\'e]133;D;%d'\\'a" $c; exit $c'"#)
         #expect(s.cwd == cwd)
         #expect(try inner(spec(leaf(.shell))) == ghosttyZshIntegration + "/bin/zsh -l -i")
         #expect(try inner(s) == "claude")
+    }
+
+    /// Ghostty must hand over an agent's relative path as printed, not resolved against the tab's start folder (HD-173);
+    /// a shell's folder is its own OSC 7's.
+    @Test func agentTabsDropGhosttysFolder() throws {
+        for kind in [LeafKind.claude, .codex] { #expect(try script(spec(leaf(kind))).hasPrefix(forgetPwd + kind.rawValue)) }
+        #expect(try !script(spec(leaf(.shell))).contains("]7;"))
+        #expect(try sh("/bin/zsh -f -c " + shellQuote(forgetPwd)).out == "\u{1B}]7;\u{07}")
     }
 
     /// The tab's shell is the account's login shell, as in Ghostty.app and login(1); `$SHELL` is the launcher's (HD-071).

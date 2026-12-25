@@ -30,12 +30,12 @@ extension Theme {
     public static let sidebarFooterHeight: CGFloat = 44
 
     /// `PopoverMenu` (spec §3.12): 256 wide (a run-action list 320, a branch list 440), padding 6, items `row.list` 24;
-    /// a long list scrolls past 12 items.
+    /// a long list scrolls past 16 items (the file row's menu, the longest, fits; HD-175).
     public static let menuWidth: CGFloat = 256
     public static let menuWidthWide: CGFloat = 320
     public static let menuWidthBranch: CGFloat = 440
     public static let menuPadding: CGFloat = 6
-    public static let menuListMaxRows = 12
+    public static let menuListMaxRows = 16
     /// The menu opens this far below its button (left edges aligned).
     public static let menuAnchorGap: CGFloat = Space.s1
 }

@@ -7,15 +7,18 @@ public enum TerminalLinkTarget: Equatable, Sendable {
     /// An http(s) or mailto link: opened by the system.
     case system(URL)
     /// An existing file or folder outside the root: only selected in Finder, never opened (an `.app` or `.command`
-    /// printed by the program must not launch on a click).
-    case reveal(URL)
-    /// A path that does not exist (or an unparsable link): nothing happens.
+    /// printed by the program must not launch on a click). The line is for an HTML file, which Hangar shows itself (HD-176).
+    case reveal(URL, line: Int? = nil, column: Int? = nil)
+    /// A path that exists in none of the folders: its last component, for the notice (HD-173).
+    case missing(name: String)
+    /// Nothing to resolve: an empty or unparsable link, a scheme that is not opened.
     case none
 }
 
-/// `text` is untrusted terminal output: nothing it names is ever launched, only shown. A path may be `file://`-prefixed, `~`-based, relative to `cwd`, and end in
-/// `:line[:column]`; `root` is the session's folder (nil — no tree, files go to the system).
-public func terminalLinkTarget(_ text: String, cwd: String?, root: String?, home: String = NSHomeDirectory(),
+/// `text` is untrusted terminal output: nothing it names is ever launched, only shown. A path may be `file://`-prefixed, `~`-based or relative, and end in
+/// `:line[:column]` or `#L<line>` (agents' markdown links, which may also be percent-encoded); a relative one is looked up in `folders` in order, then in `root`: the first existing wins (HD-173).
+/// `root` is the session's folder (nil — no tree, files go to the system).
+public func terminalLinkTarget(_ text: String, folders: [String], root: String?, home: String = NSHomeDirectory(),
                                fileManager: FileManager = .default) -> TerminalLinkTarget {
     var s = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !s.isEmpty, !s.contains("\0") else { return .none }
@@ -23,6 +26,9 @@ public func terminalLinkTarget(_ text: String, cwd: String?, root: String?, home
     if let m = s.firstMatch(of: /:(\d{1,9})(?::(\d{1,9}))?$/) {
         line = Int(m.1)
         column = m.2.flatMap { Int($0) }
+        s.removeSubrange(m.range)
+    } else if let m = s.firstMatch(of: /#L(\d{1,9})(?:-L?\d{1,9})?$/) {
+        line = Int(m.1)
         s.removeSubrange(m.range)
     }
     if let scheme = s.firstMatch(of: /^([A-Za-z][A-Za-z0-9+.\-]*):/)?.1.lowercased(), line == nil || scheme == "file" {
@@ -39,18 +45,36 @@ public func terminalLinkTarget(_ text: String, cwd: String?, root: String?, home
         return webLink(raw, scheme: raw.prefix { $0 != ":" }.lowercased())
     }
     if s == "~" { s = home } else if s.hasPrefix("~/") { s = home + s.dropFirst(1) }
-    if !s.hasPrefix("/") {
-        guard let base = cwd ?? root else { return .none }
-        s = base + "/" + s
+    // As written first: a name may really contain `%20` or `#`. Last, without a markdown link's `#heading`.
+    func decoded(_ s: String) -> String? { s.removingPercentEncoding.flatMap { $0 == s || $0.contains("\0") ? nil : $0 } }
+    func spellings(_ s: String) -> [String] { [s] + [decoded(s)].compactMap { $0 } }
+    let noAnchor = s.lastIndex(of: "#").map { String(s[..<$0]) }.flatMap { $0.isEmpty ? nil : $0 }
+    let bases = s.hasPrefix("/") ? [""] : (folders + [root].compactMap { $0 }).map { $0 + "/" }
+    let candidates = [s, noAnchor].compactMap { $0 }.flatMap { s in bases.flatMap { base in spellings(s).map { base + $0 } } }.map {
+        var path = URL(fileURLWithPath: $0).standardized.path
+        while path.count > 1, path.hasSuffix("/") { path.removeLast() }
+        return path
     }
-    var path = URL(fileURLWithPath: s).standardized.path
-    while path.count > 1, path.hasSuffix("/") { path.removeLast() }
     var isDir: ObjCBool = false
-    guard fileManager.fileExists(atPath: path, isDirectory: &isDir) else { return .none }
+    guard let path = candidates.first(where: { fileManager.fileExists(atPath: $0, isDirectory: &isDir) }) else {
+        return .missing(name: ((decoded(s) ?? s) as NSString).lastPathComponent)
+    }
     if let root, let relative = relativePath(path, in: root) {
         return .tree(relative: relative, isDir: isDir.boolValue, line: line, column: column)
     }
-    return .reveal(URL(fileURLWithPath: path))
+    return .reveal(URL(fileURLWithPath: path), line: line, column: column)
+}
+
+/// The top of the git checkout `folder` is in: the nearest folder up with a `.git` (a file in a worktree); nil — none.
+public func checkoutRoot(of folder: String, fileManager: FileManager = .default) -> String? {
+    // By NSString: `/..` (a hook's `cwd` may be that) never gets shorter through URL's deleteLastPathComponent.
+    var path = URL(fileURLWithPath: folder).standardized.path
+    while true {
+        if fileManager.fileExists(atPath: (path as NSString).appendingPathComponent(".git")) { return path }
+        let parent = (path as NSString).deletingLastPathComponent
+        if parent == path { return nil }
+        path = parent
+    }
 }
 
 /// Only schemes that open a browser or a mail draft: other handlers (app schemes, `smb`, `vnc`…) are untrusted output's reach.
@@ -61,7 +85,7 @@ private func webLink(_ raw: String, scheme: String) -> TerminalLinkTarget {
 }
 
 /// `path` from `root` when strictly inside it (the root itself is not), also through symlinks (`/tmp` → `/private/tmp`).
-private func relativePath(_ path: String, in root: String) -> String? {
+func relativePath(_ path: String, in root: String) -> String? {
     func inside(_ p: String, _ r: String) -> String? {
         let r = r.hasSuffix("/") ? String(r.dropLast()) : r
         return p.hasPrefix(r + "/") && p.count > r.count + 1 ? String(p.dropFirst(r.count + 1)) : nil

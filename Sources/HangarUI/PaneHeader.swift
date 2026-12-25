@@ -43,9 +43,11 @@ struct PaneHeader: View {
         if app.debugHover == target { hovered = true }  // snapshots can't hover
         #endif
         let shown = split && (hovered || focused) && !renaming
+        let page = app.pages[leaf.id]  // «Назад», ↻ and the address instead of the icon and the path (HD-176)
         return HStack(spacing: 0) {
+            if let page { PageHeaderLeading(page: page) }
             HStack(spacing: 0) {
-                IconView(icon: .of(leaf), size: Theme.Icon.inline, tint: focused ? Theme.ui.text2 : Theme.ui.text3).padding(.trailing, Theme.Space.iconGap)
+                if page == nil { IconView(icon: .of(leaf), size: Theme.Icon.inline, tint: focused ? Theme.ui.text2 : Theme.ui.text3).padding(.trailing, Theme.Space.iconGap) }
                 // As tabs (`showsDot`): agents always, other panes only while something is going on.
                 if state != .idle || leaf.kind == .claude || leaf.kind == .codex {
                     StatusDot(state: state, seen: app.doneSeen([leaf])).padding(.trailing, Theme.Space.iconGap).help(app.statusText(state, leaves: [leaf]))
@@ -55,13 +57,16 @@ struct PaneHeader: View {
                     Spacer(minLength: Theme.rowEndGap)
                 } else {
                     let title = leaf.kind == .editor ? leaf.openFile.map { app.pathInChat($0, taskId: taskId) } : nil
-                    Text(verbatim: title ?? app.paneTitle(leaf)).lineLimit(1).truncationMode(.head)
+                    Text(verbatim: page?.address ?? title ?? app.paneTitle(leaf)).lineLimit(1).truncationMode(.head)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
             .contentShape(Rectangle())
             // Only this part drags (never the ⇱/× buttons), and not while renaming (the field keeps its own mouse).
             .simultaneousGesture(moveGesture, including: renaming || !split ? .subviews : .all)
+            if let page {
+                PaneHeaderButton(icon: .openExternal, help: L10n.pageOpenInBrowser) { page.view?.openInBrowser() }.padding(.leading, Theme.rowEndGap)
+            }
             if leaf.kind == .editor { EditorHeaderItems(app: app, leaf: leaf) }
             if split { HStack(spacing: Theme.paneHeaderButtonGap) {
                 PaneHeaderButton(icon: .popOut, help: L10n.detachPane) { Action.detachPane.perform(target, ctx()) }
@@ -118,7 +123,7 @@ extension PaneHeader {
 }
 
 /// «⇱» / «×» of a pane header: a small icon with its own hover background (as a tab's `×`).
-private struct PaneHeaderButton: View {
+struct PaneHeaderButton: View {
     let icon: Icon
     let help: String
     let action: () -> Void
@@ -143,7 +148,9 @@ private struct EditorHeaderItems: View {
 
     var body: some View {
         HStack(spacing: Theme.Space.s1) {
-            if let lang = app.editorLanguage[leaf.id] {
+            if app.pages[leaf.id] != nil {
+                // The page is on screen, not its source: no language server.
+            } else if let lang = app.editorLanguage[leaf.id] {
                 Button { app.restartLanguage(leafId: leaf.id) } label: {
                     HStack(spacing: Theme.Space.iconGap) {
                         Text(verbatim: lang.text)
@@ -157,9 +164,20 @@ private struct EditorHeaderItems: View {
                 Text(verbatim: language).foregroundStyle(Theme.ui.text3).padding(.horizontal, Theme.Space.s2)
             }
             if let path = leaf.openFile, previewEligible(path: path, isText: true, local: app.remoteLeafHost(leaf.id) == nil) {
-                RenderSwitch(app: app)
+                if LocalPage.isHTML(path) {
+                    if let task = app.localChat(ofLeaf: leaf.id), app.pageTarget(file: path, in: task) != nil { PageSwitch(app: app, leaf: leaf) }
+                } else {
+                    RenderSwitch(app: app)
+                }
+            } else if let path = leaf.openFile, DocumentPreview.isRichText(path), app.remoteLeafHost(leaf.id) == nil, !app.editorImage.contains(leaf.id) {
+                RenderSwitch(app: app, richText: true)
             }
-            if !app.editorImage.contains(leaf.id), !app.editorRendered.contains(leaf.id) {
+            if app.editorOpenable.contains(leaf.id) {
+                Button(L10n.editorOpenInApp) { app.openDocumentInApp(leafId: leaf.id) }
+                    .buttonStyle(.hangar(.plain, .small))
+                    .help(L10n.editorOpenInApp)
+            }
+            if !app.editorImage.contains(leaf.id), !app.editorRendered.contains(leaf.id), app.pages[leaf.id] == nil {
                 let minimap = app.state.editorMinimap
                 Button(L10n.editorMinimap) { app.perform { $0.editorMinimap.toggle() } }
                     .buttonStyle(ChipStyle(on: minimap))

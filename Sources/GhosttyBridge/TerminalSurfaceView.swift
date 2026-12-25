@@ -60,6 +60,10 @@ public struct ClipboardPromptText: Sendable {
     var keyTextAccumulator: [String]?
     var lastPerformKeyEvent: TimeInterval?
     var suppressNextLeftMouseUp = false
+    /// The link of a ⌘-press while the program tracks the mouse: kept from the program, opened on release.
+    var capturedLink: LinkHit?
+    /// Non-nil while a click asks Ghostty whether a link is there.
+    var linkProbe: LinkProbe?
     var focused = false
     /// AXValue (whole screen text) for a moment: dictation apps query it many times per focus change.
     var accessibilityTextCache: (text: String, at: TimeInterval)?
@@ -67,7 +71,7 @@ public struct ClipboardPromptText: Sendable {
     enum Event {
         case title(String), bell, notification(title: String, body: String)
         case commandFinished(Int16), childExited
-        case mouseShape(ghostty_action_mouse_shape_e), mouseVisible(Bool)
+        case mouseShape(ghostty_action_mouse_shape_e), mouseVisible(Bool), overLink(String)
         case cellSize(width: UInt32, height: UInt32), openURL(String)
         case pwd(String)
         case search(SearchEvent)
@@ -280,8 +284,10 @@ public struct ClipboardPromptText: Sendable {
             ghosttyLog.info("child exited, code=\(code)")
             onChildExit?(code)
         case .mouseShape(let shape):
+            if shape == GHOSTTY_MOUSE_SHAPE_POINTER { linkProbe?.found = true }
             cursor = Self.cursor(for: shape)
             window?.invalidateCursorRects(for: self)
+        case .overLink(let text): linkProbe?.text = text
         case .mouseVisible(let v):
             NSCursor.setHiddenUntilMouseMoves(!v)
         case .cellSize(let w, let h):

@@ -132,8 +132,10 @@ final class PaneFrameView: NSView {
     private(set) var surface: TerminalSurfaceView?
     /// An editor leaf holds Monaco instead of a terminal (HD-080).
     private(set) var editor: EditorPane?
+    /// A localhost tab holds its page (HD-176).
+    private(set) var browser: BrowserView?
     /// What takes the keyboard in this leaf; a chooser takes it itself.
-    var keyView: NSView? { surface ?? editor?.webView ?? (chooser != nil ? self : nil) }
+    var keyView: NSView? { surface ?? editor?.keyView ?? browser?.keyView ?? (chooser != nil ? self : nil) }
     /// Builds the spec of one launch; each relaunch asks again with `.relaunch(previous:exitCode:)`.
     private var make: ((LaunchContext) throws -> (LaunchSpec, LaunchMode))?
     private var mode: LaunchMode?
@@ -246,7 +248,7 @@ final class PaneFrameView: NSView {
     }
 
     /// Without a surface the leaf holds the keyboard itself (⌘W / ↩ route to it), also after a click on it.
-    override var acceptsFirstResponder: Bool { surface == nil && editor == nil }
+    override var acceptsFirstResponder: Bool { surface == nil && editor == nil && browser == nil }
 
     func attachChooser(_ view: NSView) {
         chooser = view
@@ -281,6 +283,12 @@ final class PaneFrameView: NSView {
     func attachEditor(_ pane: EditorPane) {
         editor = pane
         addSubview(pane, positioned: .below, relativeTo: header)
+        needsLayout = true
+    }
+
+    func attachBrowser(_ view: BrowserView) {
+        browser = view
+        addSubview(view, positioned: .below, relativeTo: header)
         needsLayout = true
     }
 
@@ -576,7 +584,7 @@ final class PaneFrameView: NSView {
             let th = ceil(bar.intrinsicContentSize.height)
             bar.frame = NSRect(x: px, y: bottom + (h - th) / 2, width: max(0, bounds.width - 2 * px), height: th)
         }
-        (surface ?? editor ?? chooser)?.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(0, bottom - top))
+        (surface ?? editor ?? browser ?? chooser)?.frame = NSRect(x: 0, y: top, width: bounds.width, height: max(0, bottom - top))
         frameView.frame = bounds
         window?.invalidateCursorRects(for: self)
     }
@@ -636,6 +644,7 @@ final class PaneFrameView: NSView {
             pane.focusEditor()
         }
         app.editorUnsaved = { [weak self] id in self?.leafViews[id]?.editor?.unsaved ?? [] }
+        app.editorPane = { [weak self] id in self?.leafViews[id]?.editor }
         app.onEditorAppearance = { [weak self] look in
             self?.editorHost?.setAppearance(look)
             self?.diffHosts.values.forEach { $0.editor.page.send(.appearance(look)) }
@@ -790,6 +799,7 @@ final class PaneFrameView: NSView {
         }
         for (id, leaf) in leafViews where !liveLeafIds.contains(id) {
             leaf.editor?.tearDown()
+            leaf.browser?.tearDown()
             leaf.removeFromSuperview()
             leafViews[id] = nil
             lastVisible[id] = nil
@@ -822,6 +832,11 @@ final class PaneFrameView: NSView {
         for tab in liveTabs where tabViews[tab.id] != nil && tab.id != active?.id {
             if structure[tab.id] != signature(tab.root) { layoutTab(tab) }  // e.g. a hidden leaf exited with 0
         }
+        // A program's page comes up (HD-176): the keys leave the hidden terminal first, or AppKit would pass them to any view next
+        // in line. Typing elsewhere (sidebar, a search field, the TERMINAL panel) goes on.
+        let quiet = active.map { app.quietPages.contains($0.focusedLeafId) } ?? false
+        let typedHere = (window?.firstResponder as? NSView)?.isDescendant(of: content) == true
+        if quiet, active?.id != shownTab, typedHere { window?.makeFirstResponder(nil) }
         for (id, view) in tabViews { view.isHidden = diffShown || id != active?.id }
         // The active tab's editor panes on screen each get their own Monaco page; a moved model follows (`rehome`).
         let shownPanes = diffShown ? [] : (active?.root.leaves ?? []).compactMap { leafViews[$0.id]?.editor }
@@ -829,6 +844,10 @@ final class PaneFrameView: NSView {
         for tab in liveTabs {
             for leaf in tab.root.leaves {
                 if let view = leafViews[leaf.id], view.chooser != nil { continue }
+                if let page = leafViews[leaf.id]?.browser {
+                    page.setVisible(!diffShown && tab.id == active?.id)
+                    continue
+                }
                 if let view = leafViews[leaf.id], let pane = view.editor {
                     let page = pages[leaf.id]
                     if let page, page != pane.page { Task { await pane.rehome(to: page) } }
@@ -859,8 +878,8 @@ final class PaneFrameView: NSView {
             shownDiff = diffShown
             if diffShown {
                 window?.makeFirstResponder(diffHost)  // typed keys must not reach the hidden terminal
-            } else if let tab = active, let leaf = leafViews[tab.focusedLeafId] {
-                window?.makeFirstResponder(leaf.keyView)
+            } else if !app.tabKeepsKeyboardOut, let tab = active, let leaf = leafViews[tab.focusedLeafId], !quiet || typedHere {
+                window?.giveKeyboard(to: leaf.keyView)
             }
         }
         applyPaneFrames()  // panes made by this sync
@@ -887,14 +906,15 @@ final class PaneFrameView: NSView {
 
     /// Keyboard focus into the surface of `leafId` (tab leaf or the TERMINAL panel's shell).
     func focus(leafId: UUID) {
-        if let leaf = leafViews[leafId] { window?.makeFirstResponder(leaf.keyView) }
+        app.quietPages.remove(leafId)
+        if let leaf = leafViews[leafId] { window?.giveKeyboard(to: leaf.keyView) }
         else if app.selectedTask?.drawer.leaf?.id == leafId { window?.makeFirstResponder(drawer.currentSurface) }
     }
 
     /// Back to the focused terminal (after inline rename left nothing focused).
     func focusActiveLeaf() {
         if app.activeDiff != nil, let diffHost { window?.makeFirstResponder(diffHost); return }
-        if let tab = activeTab, let leaf = leafViews[tab.focusedLeafId] { window?.makeFirstResponder(leaf.keyView) }
+        if let tab = activeTab, let leaf = leafViews[tab.focusedLeafId] { window?.giveKeyboard(to: leaf.keyView) }
     }
 
     private func show(_ tab: Tab) {
@@ -911,7 +931,7 @@ final class PaneFrameView: NSView {
                 guard view.chooser != nil, leaf.kind != .choose else { continue }
                 view.removeChooser()
                 startContent(view, leaf: leaf, tabId: tab.id)
-                if tab.focusedLeafId == leaf.id, let key = view.keyView { window?.makeFirstResponder(key) }
+                if tab.focusedLeafId == leaf.id, let key = view.keyView { window?.giveKeyboard(to: key) }
                 continue
             }
             let view = LeafView(leafId: leaf.id)
@@ -955,6 +975,10 @@ final class PaneFrameView: NSView {
             let pane = EditorPane(leafId: leaf.id, app: app, host: host, page: page)
             view.attachEditor(pane)
             uiLog.info("editor created leaf=\(leaf.id.uuidString.prefix(8), privacy: .public) tab=\(tabId.uuidString.prefix(8), privacy: .public)")
+            return
+        case .browser:
+            guard let url = leaf.url else { return }
+            view.attachBrowser(BrowserView(app: app, leafId: leaf.id, target: .server(url)))
             return
         case .claude, .codex, .shell: break
         }
@@ -1024,7 +1048,7 @@ final class PaneFrameView: NSView {
         for leaf in tab.root.leaves {
             guard let view = leafViews[leaf.id] else { continue }
             // An editor always has one: its language server and «Миникарта» live there (§3.5).
-            let header = isSplit || leaf.kind == .editor
+            let header = isSplit || leaf.kind == .editor || leaf.kind == .browser
             if header {
                 view.installHeader {
                     PaneHeader.hosted(app: app, ctx: { [weak self, app] in self?.actionContext ?? ActionContext(app: app) }, leafId: leaf.id) {
@@ -1095,7 +1119,8 @@ final class PaneFrameView: NSView {
             if let view = leafViews[leaf.id], view.window != nil { frames[leaf.id] = view.convert(view.bounds, to: nil) }
         }
         guard let next = splitNeighbour(of: current.leafId, in: frames, toward: direction), let view = leafViews[next] else { return false }
-        window?.makeFirstResponder(view.keyView ?? view)
+        app.quietPages.remove(next)
+        window?.giveKeyboard(to: view.keyView ?? view)
         return true
     }
 
@@ -1115,7 +1140,7 @@ final class PaneFrameView: NSView {
     /// Focuses the n-th leaf of the active tab like a click would (first responder).
     func debugFocus(_ n: Int) {
         guard let tab = activeTab, tab.root.leaves.indices.contains(n) else { return }
-        window?.makeFirstResponder(leafViews[tab.root.leaves[n].id]?.keyView)
+        window?.giveKeyboard(to: leafViews[tab.root.leaves[n].id]?.keyView)
     }
 
     /// Debug summary of every surface and whether it renders.
@@ -1142,6 +1167,10 @@ final class PaneFrameView: NSView {
             }
             let web = pane.host.page(pane.page).webView
             return "editor leaf=\(view.leafId.uuidString.prefix(8)) page=\(pane.page) ready=\(pane.host.page(pane.page).isReady) files=\(files) pane=\(pane.frame) web=\(web.superview === pane ? "in" : "out") \(web.frame) hidden=\(web.isHiddenOrHasHiddenAncestor)"
+                + (pane.media.map { m in " media=" + (m.view.playerView?.player.map { "rate=\($0.rate) at=\($0.currentTime().seconds) volume=\($0.volume)" } ?? "notice") } ?? "")
+                + (pane.document.map { d in " document=" + (d.view.pdf != nil ? "pdf" : d.view.quickLook != nil ? "quicklook" : "notice") } ?? "")
+                + (pane.richText == nil ? "" : " richtext")
+                + (app.editorOpenable.contains(view.leafId) ? " openable" : "")
         }
     }
 
@@ -1169,7 +1198,7 @@ final class PaneFrameView: NSView {
                 lines.append("\(tabOK ? "ok" : "PROBLEM") tab=\(tab.id.uuidString.prefix(8)) task=\(task.name) content=\(content.frame.size) tab=\(tabView.frame) root=\(tabView.subviews.map(\.frame))")
                 for leaf in tab.root.leaves {
                     guard let view = leafViews[leaf.id] else { lines.append("PROBLEM leaf=\(leaf.id.uuidString.prefix(8)) noView"); continue }
-                    let content = view.chooser != nil || view.editor != nil || (view.surface?.isAlive == true && view.surface?.superview === view)
+                    let content = view.chooser != nil || view.editor != nil || view.browser != nil || (view.surface?.isAlive == true && view.surface?.superview === view)
                     let ok = content && view.isDescendant(of: tabView) && view.window != nil && view.frame.width > 0 && view.frame.height > 0
                     lines.append("\(ok ? "ok" : "PROBLEM") leaf=\(leaf.id.uuidString.prefix(8)) task=\(task.name) alive=\(view.surface?.isAlive == true) inTab=\(view.isDescendant(of: tabView)) frame=\(Int(view.frame.width))x\(Int(view.frame.height)) exit=\(view.exitCode.map(String.init) ?? "-")")
                 }

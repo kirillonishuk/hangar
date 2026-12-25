@@ -31,7 +31,7 @@ import Workspace
         let settings: [String: Any] = [
             "mode": mode.rawValue, "appearance": appearance.json,
             "inline": inline, "minimap": minimap, "wrap": wrap, "lang": language.rawValue,
-            "strings": ["reload": L10n.editorReload, "keepMine": L10n.editorKeepMine, "conflict": L10n.editorConflict],
+            "strings": ["reload": L10n.editorReload, "keepMine": L10n.editorKeepMine, "conflict": L10n.editorConflict, "gone": L10n.editorGone],
             "menu": L10n.editorMenu,
         ]
         let json = (try? JSONSerialization.data(withJSONObject: settings)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"

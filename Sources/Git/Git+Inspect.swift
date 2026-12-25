@@ -49,10 +49,13 @@ extension Git {
         return out.split(separator: "\0", omittingEmptySubsequences: true).compactMap { $0.hasPrefix("! ") ? String($0.dropFirst(2)) : nil }
     }
 
-    /// Tracked + untracked, not ignored, under the folder (`ls-files` lists its cwd); paths relative to it.
+    /// Tracked and still on disk (HD-175) + untracked, not ignored, under the folder (`ls-files` lists its cwd); paths relative to it.
     public func listFiles(limit: Int = FileListing.limit) async throws -> FileListing {
-        // `-s`: "<mode> <sha> <stage>\t<path>" (mode 120000 = symlink); works on every git, unlike `--format`.
-        let tracked = try await inspect(["ls-files", "-c", "-s", "-z"])
+        // `-s`: "<tag> <mode> <sha> <stage>\t<path>" (mode 120000 = symlink); works on every git, unlike `--format`.
+        // One call, as each is a round trip on a server: a file gone from disk is listed again, tagged `R`.
+        let tracked = try await inspect(["ls-files", "-t", "-c", "-d", "-s", "-z"]).split(separator: "\0", omittingEmptySubsequences: true)
+        func path(_ line: Substring) -> Substring? { line.firstIndex(of: "\t").map { line[line.index(after: $0)...] } }
+        let deleted = Set(tracked.lazy.filter { $0.hasPrefix("R ") }.compactMap(path))
         let others = try await inspect(["ls-files", "-o", "--exclude-standard", "-z"])
         var seen = Set<Substring>()  // unmerged entries are listed once per stage
         var paths: [String] = []
@@ -66,9 +69,9 @@ extension Git {
             if link, runner.isLocal, isDirectoryLink(repo + "/" + path) { dirLinks.insert(path) }
             return true
         }
-        for line in tracked.split(separator: "\0", omittingEmptySubsequences: true) {
-            guard let tab = line.firstIndex(of: "\t") else { continue }
-            guard add(line[line.index(after: tab)...], link: line.hasPrefix("120000 ")) else { break }
+        for line in tracked {
+            guard let path = path(line), !deleted.contains(path) else { continue }
+            guard add(path, link: line.dropFirst(2).hasPrefix("120000 ")) else { break }
         }
         if !truncated {
             // An untracked symlink looks like a file to git: only the file system tells.

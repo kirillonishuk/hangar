@@ -48,6 +48,30 @@ struct FileTree: Equatable, Sendable {
         dirs[dir] = Self.sorted(entries.map { Entry(name: $0.name, path: dir.isEmpty ? $0.name : dir + "/" + $0.name, isDir: $0.isDir, isDirLink: $0.isDirLink) })
     }
 
+    /// A folder git doesn't list (it holds no files), under a loaded folder; already there — nothing.
+    mutating func addFolder(_ path: String) {
+        let dir = (path as NSString).deletingLastPathComponent, name = (path as NSString).lastPathComponent
+        guard let kids = dirs[dir] ?? (dir.isEmpty ? [] : nil), !kids.contains(where: { $0.name == name }) else { return }
+        dirs[dir] = Self.sorted(kids + [Entry(name: name, path: path, isDir: true)])
+        if dirs[path] == nil { dirs[path] = [] }
+    }
+
+    mutating func rename(_ path: String, to name: String) {
+        let dir = (path as NSString).deletingLastPathComponent, new = dir.isEmpty ? name : dir + "/" + name
+        guard var kids = dirs[dir], let i = kids.firstIndex(where: { $0.path == path }) else { return }
+        kids[i].name = name
+        kids[i].path = new
+        dirs[dir] = Self.sorted(kids)
+        for old in dirs.keys.filter({ $0 == path || $0.hasPrefix(path + "/") }) {
+            let to = new + old.dropFirst(path.count)
+            dirs[to] = dirs.removeValue(forKey: old)?.map {
+                var e = $0
+                e.path = to + "/" + e.name
+                return e
+            }
+        }
+    }
+
     /// Entries in all loaded directories.
     var count: Int { dirs.values.reduce(0) { $0 + $1.count } }
 
@@ -95,18 +119,32 @@ func visibleRows(_ tree: FileTree, expanded: Set<String>) -> [TreeRow] {
     return rows
 }
 
-/// Ancestors of the first 50 changed paths; a huge tree (≥ 50 000 paths) opens nothing by itself.
-func autoExpanded(for changes: [String], fileCount: Int) -> Set<String> {
-    guard fileCount < 50_000 else { return [] }
-    var dirs = Set<String>()
-    for path in changes.prefix(50) {
-        var parts = path.split(separator: "/").dropLast()
-        while !parts.isEmpty {
-            dirs.insert(parts.joined(separator: "/"))
-            parts.removeLast()
+/// What `ls-files` gets wrong (HD-175), from one listing of each of `folders` (the root and what is open — never a crawl):
+/// subfolders left out because they hold no files (ignored ones stay hidden; `ignored`: absolute real paths), and a name
+/// that changed only its case, which the index keeps in the old one.
+nonisolated func matchDisk(_ tree: inout FileTree, root: String, in folders: some Sequence<String>, ignored: Set<String>) {
+    let base = realPath(root)
+    for folder in folders.sorted() {  // a parent before its children: an empty folder in an empty one is found too
+        guard let known = tree.children(of: folder) ?? (folder.isEmpty ? [] : nil) else { continue }
+        var names = Set(known.map(\.name))
+        let at = URL(fileURLWithPath: folder.isEmpty ? root : root + "/" + folder)
+        let disk = listDirectory(at), onDisk = Set(disk.map(\.name))
+        let stale = Dictionary(known.filter { !onDisk.contains($0.name) }.map { ($0.name.lowercased(), $0) }, uniquingKeysWith: { a, _ in a })
+        if !stale.isEmpty {
+            for entry in disk where !names.contains(entry.name) {
+                guard let old = stale[entry.name.lowercased()], old.isDir == entry.isDir else { continue }
+                tree.rename(old.path, to: entry.name)
+                names.insert(entry.name)
+            }
+        }
+        for entry in disk where entry.isDir && !names.contains(entry.name) {
+            let path = folder.isEmpty ? entry.name : folder + "/" + entry.name
+            // With files in it, git left it out for a reason: they are all ignored.
+            guard !isIgnored(base + "/" + path, root: base, ignored: ignored),
+                  listDirectory(at.appendingPathComponent(entry.name)).allSatisfy(\.isDir) else { continue }
+            tree.addFolder(path)
         }
     }
-    return dirs
 }
 
 /// One directory of a plain (non-git) folder; paths are names (`setChildren` rebases them).

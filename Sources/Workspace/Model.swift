@@ -93,7 +93,8 @@ public enum TaskMode: Codable, Equatable, Sendable {
 public enum Axis: String, Codable, Equatable, Sendable { case horizontal, vertical }
 
 /// `choose` is a pane that runs nothing yet: the user picks its kind. It is never saved (`prunedChoosers`).
-public enum LeafKind: String, Codable, Equatable, Sendable { case claude, codex, editor, shell, choose }
+/// `browser` shows a page of a server on this Mac (HD-176); HTML files stay `editor` leaves.
+public enum LeafKind: String, Codable, Equatable, Sendable { case claude, codex, editor, shell, choose, browser }
 
 /// The side of a pane a dragged/new pane is inserted at.
 public enum SplitEdge: String, Codable, Equatable, Sendable {
@@ -120,6 +121,10 @@ public struct Leaf: Codable, Identifiable, Equatable, Sendable {
     public var relinkedFrom: String?
     /// A project action's shell (HD-133): the action's name; its command is looked up again at every run.
     public var action: String?
+    /// A browser pane's address (HD-176), as opened: following links in it changes nothing here.
+    public var url: URL?
+    /// An HTML file's «Код · Просмотр» in this tab (HD-176): true — the source.
+    public var asCode = false
 
     /// `openLine`: the new editor's cursor line in `openFile`.
     public init(id: UUID = UUID(), kind: LeafKind, cwd: String, agentSessionId: String? = nil,
@@ -132,7 +137,7 @@ public struct Leaf: Codable, Identifiable, Equatable, Sendable {
         if kind == .editor, let openFile { editorFiles = [EditorFile(path: openFile, line: openLine ?? 1, column: 1)] }
     }
 
-    private enum CodingKeys: String, CodingKey { case id, kind, cwd, agentSessionId, openFile, editorFiles, openLine, customTitle, relinkedFrom, action }
+    private enum CodingKeys: String, CodingKey { case id, kind, cwd, agentSessionId, openFile, editorFiles, openLine, customTitle, relinkedFrom, action, url, asCode }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -144,15 +149,20 @@ public struct Leaf: Codable, Identifiable, Equatable, Sendable {
                   openLine: try c.decodeIfPresent(Int.self, forKey: .openLine))
         if let files = try c.decodeIfPresent([EditorFile].self, forKey: .editorFiles) { editorFiles = files }
         // An editor pane is named by its file: a name from a version that allowed renaming it is dropped.
-        if kind != .editor { customTitle = try c.decodeIfPresent(String.self, forKey: .customTitle) }
+        if kind != .editor, kind != .browser { customTitle = try c.decodeIfPresent(String.self, forKey: .customTitle) }
         relinkedFrom = try c.decodeIfPresent(String.self, forKey: .relinkedFrom)
         if kind == .shell { action = try c.decodeIfPresent(String.self, forKey: .action) }
+        if kind == .choose, c.contains(.url) { kind = .browser }  // how a page is saved, for older versions
+        // state.json is editable: only a local address is ever loaded.
+        if kind == .browser { url = try c.decodeIfPresent(URL.self, forKey: .url).flatMap(LocalPage.serverURL) }
+        asCode = try c.decodeIfPresent(Bool.self, forKey: .asCode) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(id, forKey: .id)
-        try c.encode(kind, forKey: .kind)
+        // v0.24.1 and older drop choosers on load; a kind they don't know would make them set the whole state.json aside.
+        try c.encode(kind == .browser ? .choose : kind, forKey: .kind)
         try c.encode(cwd, forKey: .cwd)
         try c.encodeIfPresent(agentSessionId, forKey: .agentSessionId)
         try c.encodeIfPresent(openFile, forKey: .openFile)
@@ -160,6 +170,8 @@ public struct Leaf: Codable, Identifiable, Equatable, Sendable {
         try c.encodeIfPresent(customTitle, forKey: .customTitle)
         try c.encodeIfPresent(relinkedFrom, forKey: .relinkedFrom)
         try c.encodeIfPresent(action, forKey: .action)
+        try c.encodeIfPresent(url, forKey: .url)
+        if asCode { try c.encode(true, forKey: .asCode) }
     }
 }
 
@@ -249,7 +261,7 @@ public struct Tab: Codable, Identifiable, Equatable, Sendable {
                   customTitle: try c.decodeIfPresent(String.self, forKey: .customTitle))
         preview = try c.decodeIfPresent(Bool.self, forKey: .preview) ?? false
         // A file tab is named by its file (as its pane): an old rename is dropped.
-        if case .leaf(let leaf) = root, leaf.kind == .editor { customTitle = nil }
+        if case .leaf(let leaf) = root, leaf.kind == .editor || leaf.kind == .browser { customTitle = nil }
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -319,6 +331,8 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
     public var parentTaskId: UUID?
     /// Its sub-chats are folded under it in the sidebar.
     public var subsCollapsed = false
+    /// Open folders of its «Файлы» tree (HD-175), relative to its folder; nil — all closed.
+    public var openFolders: [String]?
     /// Its agent's progress note (`sessions_note`, one sanitised line); kept until the agent replaces or clears it.
     public var note: String?
 
@@ -346,7 +360,7 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, projectId, name, mode, order, archived, tabs, activeTabId, pinned, drawer, port, archivedAt, archivedChanges, muted
-        case autoNamed, parentTaskId, subsCollapsed, note
+        case autoNamed, parentTaskId, subsCollapsed, note, openFolders
     }
 
     /// `pinned`, `drawer`, `port` and the `archived…` details were added later; older files decode with the default.
@@ -367,6 +381,7 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
         parentTaskId = try c.decodeIfPresent(UUID.self, forKey: .parentTaskId)
         subsCollapsed = try c.decodeIfPresent(Bool.self, forKey: .subsCollapsed) ?? false
         note = try c.decodeIfPresent(String.self, forKey: .note)
+        openFolders = try c.decodeIfPresent([String].self, forKey: .openFolders)
     }
 }
 
@@ -406,6 +421,10 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     public var editorMinimap: Bool = false
     /// «Код · Просмотр» of HTML / Markdown / SVG files: rendered in the diff and the editor (HD-151; off by default).
     public var renderPreview: Bool = false
+    /// «Код» chosen for .rtf files, which open as documents (HD-177).
+    public var richTextSource: Bool = false
+    /// The last «Код · Просмотр» choice in an HTML file's tab: how the next HTML file opens (HD-176; the page by default).
+    public var htmlAsCode: Bool = false
     /// «Новый чат» opens with «Задание для …» unfolded: it was left so last time (HD-164).
     public var newChatPromptOpen: Bool = false
 
@@ -426,7 +445,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case projects, tasks, selectedTaskId, inspectorVisible, sidebarWidth, sidebarCollapsed, inspectorWidth, hostShells
-        case attentionOnly, diffInline, diffWrap, editorMinimap, renderPreview, freeChats, chatOnly, newChatPromptOpen
+        case attentionOnly, diffInline, diffWrap, editorMinimap, renderPreview, richTextSource, htmlAsCode, freeChats, chatOnly, newChatPromptOpen
     }
 
     /// Keys added after the first release decode with defaults so older state.json files still load.
@@ -445,6 +464,8 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         diffWrap = try c.decodeIfPresent(Bool.self, forKey: .diffWrap) ?? false
         editorMinimap = try c.decodeIfPresent(Bool.self, forKey: .editorMinimap) ?? false
         renderPreview = try c.decodeIfPresent(Bool.self, forKey: .renderPreview) ?? false
+        richTextSource = try c.decodeIfPresent(Bool.self, forKey: .richTextSource) ?? false
+        htmlAsCode = try c.decodeIfPresent(Bool.self, forKey: .htmlAsCode) ?? false
         newChatPromptOpen = try c.decodeIfPresent(Bool.self, forKey: .newChatPromptOpen) ?? false
         freeChats = try c.decodeIfPresent([FreeChat].self, forKey: .freeChats) ?? []
         chatOnly = try c.decodeIfPresent(Bool.self, forKey: .chatOnly) ?? false
@@ -524,8 +545,18 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         tasks[i].archived = true
         tasks[i].archivedAt = date
         tasks[i].archivedChanges = nil
+        tasks[i].openFolders = nil
         if selectedTaskId == id { selectedTaskId = nil }
     }
+
+    /// Open folders of the live chats among `folders`; the rest keep theirs. At most `openFoldersLimit` each.
+    public mutating func setOpenFolders(_ folders: [UUID: Set<String>]) {
+        for i in tasks.indices where !tasks[i].archived {
+            guard let open = folders[tasks[i].id] else { continue }
+            tasks[i].openFolders = open.isEmpty ? nil : Array(open.sorted().prefix(Self.openFoldersLimit))
+        }
+    }
+    static let openFoldersLimit = 200
 
     // MARK: Tabs / leaves
 
@@ -538,15 +569,16 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         }
     }
 
+    /// `cwd`: another start folder than the chat's («Открыть терминал здесь», HD-175).
     @discardableResult
-    public mutating func addTab(taskId: UUID, kind: LeafKind, openFile: String? = nil, openLine: Int? = nil) -> UUID {
+    public mutating func addTab(taskId: UUID, kind: LeafKind, openFile: String? = nil, openLine: Int? = nil, cwd: String? = nil) -> UUID {
         guard let i = tasks.firstIndex(where: { $0.id == taskId }) else {
             assertionFailure("addTab: unknown task")
             return UUID()
         }
         // A host's terminal holds only ssh shells.
         let kind = isHostShellTask(tasks[i]) ? .shell : kind
-        let leaf = Leaf(kind: kind, cwd: cwd(for: tasks[i]), openFile: openFile, openLine: openLine)
+        let leaf = Leaf(kind: kind, cwd: cwd ?? self.cwd(for: tasks[i]), openFile: openFile, openLine: openLine)
         let tab = Tab(title: kind.rawValue, root: .leaf(leaf), focusedLeafId: leaf.id)
         tasks[i].tabs.append(tab)
         tasks[i].activeTabId = tab.id

@@ -10,6 +10,8 @@ import Foundation
         /// Not loaded (too large, binary, missing): the tab shows only its notice.
         var refused = false
         var conflict = false
+        /// The conflict is that the file is no longer on disk.
+        var gone = false
 
         /// A buffer carried to the other page: the latest stamp / conflict (a save may have finished meanwhile), but
         /// still unsaved — text typed on the old page during the move is not what that save wrote.
@@ -28,7 +30,8 @@ import Foundation
     var onDirty: ((String, Bool) -> Void)?
     /// An editable text file is now in the page (path, text): the language server gets it.
     var onOpened: ((String, String) -> Void)?
-    /// A binary or too large file got its notice: the pane may show it as an image instead (HD-142).
+    /// A binary or too large file got its notice: the pane may show it as an image, a document or
+    /// play it instead (HD-142, HD-174, HD-177).
     var onNotText: ((String) -> Void)?
 
     init(io: EditorIO, limits: EditorLimits = EditorLimits(), send: @escaping (EditorCommand) -> Void) {
@@ -53,7 +56,10 @@ import Foundation
         var file = File(readOnly: true, refused: true)
         var notText = false
         do {
+            // A document of this Mac is shown over the page (HD-177): no «binary file» flash while it loads.
+            let document = io.isLocal && DocumentPreview.isDocumentType(realPath(path))
             switch try await io.read(path, limits.refuse) {
+            case .text(let text, _) where document && DocumentPreview.isNotText(text, path: realPath(path)): notText = true
             case .text(let text, let stamp):
                 let large = text.utf8.count > limits.editable
                 // Go to definition lands in node_modules (or site-packages, the Go / Cargo caches): shown, never edited by accident.
@@ -62,8 +68,8 @@ import Foundation
                 open.readOnly = large || dependency
                 open.notice = large ? L10n.editorLargeReadOnly : dependency ? L10n.editorDependencyReadOnly : nil
                 file = File(stamp: stamp, readOnly: large || dependency)
-            case .tooLarge(let size): open.notice = L10n.editorTooLarge(size); notText = true
-            case .binary: open.notice = L10n.editorBinary; notText = true
+            case .tooLarge(let size): open.notice = document ? nil : L10n.editorTooLarge(size); notText = true
+            case .binary: open.notice = document ? nil : L10n.editorBinary; notText = true
             case .special: open.notice = L10n.editorSpecialFile  // not to the image preview either: it would read it
             case .missing: open.notice = L10n.editorMissing
             }
@@ -92,7 +98,7 @@ import Foundation
         send(.open(EditorOpen(path: path, text: text, readOnly: file.readOnly, notice: nil, line: line ?? 1, column: column ?? 1,
                               dirty: file.dirty)))
         onDirty?(path, file.dirty)
-        if file.conflict { send(.conflict(path: path, shown: true)) }
+        if file.conflict { send(.conflict(path: path, shown: true, gone: file.gone)) }
         if text.utf8.count <= limits.editable { onOpened?(path, text) }
     }
 
@@ -109,10 +115,10 @@ import Foundation
         case .save(let path, let text): await save(path, text)
         case .conflict(let path, let keepMine):
             guard files[path]?.conflict == true else { return }
-            files[path]?.conflict = false
-            send(.conflict(path: path, shown: false))
+            setConflict(path, false)
             if keepMine {
-                if let current = try? await io.stat(path) { files[path]?.stamp = current }
+                // Gone: without a stamp the next save makes the file anew — the user asked for it.
+                do { files[path]?.stamp = try await io.stat(path) } catch {}
             } else {
                 await reload(path)
             }
@@ -122,12 +128,13 @@ import Foundation
 
     private func save(_ path: String, _ text: String) async {
         guard let file = files[path], !file.readOnly, !file.refused else { return }
-        guard !file.conflict else { send(.conflict(path: path, shown: true)); return }
+        guard !file.conflict else { setConflict(path, true, gone: file.gone); return }
         do {
-            // Changed on disk since the load (no watcher event yet, or a server): ask instead of overwriting.
-            if let current = try await io.stat(path), current != file.stamp {
-                files[path]?.conflict = true
-                send(.conflict(path: path, shown: true))
+            // Changed on disk since the load (no watcher event yet, or a server): ask instead of overwriting. Gone since
+            // then (renamed, moved, deleted): ask too, or the old path would appear again.
+            let current = try await io.stat(path)
+            if current != file.stamp {
+                setConflict(path, true, gone: current == nil)
                 return
             }
             let stamp = try await io.write(path, text)
@@ -146,20 +153,26 @@ import Foundation
         for (path, file) in files where !file.refused && (only?.contains(path) ?? true) {
             guard let current = try? await io.stat(path), let latest = files[path] else { continue }
             switch diskChange(loaded: latest.stamp, current: current, dirty: latest.dirty) {
-            case .none: break
+            case .none: if latest.conflict { setConflict(path, false) }  // as it was loaded again (put back)
             case .reload: await reload(path)
             case .conflict:
-                guard !latest.conflict else { continue }
-                files[path]?.conflict = true
-                send(.conflict(path: path, shown: true))
+                guard !latest.conflict || latest.gone else { continue }
+                setConflict(path, true)
             }
         }
+    }
+
+    private func setConflict(_ path: String, _ shown: Bool, gone: Bool = false) {
+        files[path]?.conflict = shown
+        files[path]?.gone = gone
+        send(.conflict(path: path, shown: shown, gone: gone))
     }
 
     private func reload(_ path: String) async {
         guard case .text(let text, let stamp)? = try? await io.read(path, limits.refuse), files[path] != nil else { return }
         files[path]?.stamp = stamp
         files[path]?.dirty = false
+        if files[path]?.conflict == true { setConflict(path, false) }  // gone for a moment (a stash, a formatter) and back
         onDirty?(path, false)
         send(.reload(path: path, text: text))
     }

@@ -2,6 +2,7 @@ import AgentStatus
 import AppKit
 import ControlServer
 import Exec
+import FileOps
 import GhosttyBridge
 import Git
 import History
@@ -119,8 +120,13 @@ enum EmptyProjectRow: Hashable {
     /// File tabs with unsaved edits (the tab's dot) and their tsserver status (the editor header), by editor leaf (HD-083).
     var editorDirty: Set<UUID> = []
     var editorLanguage: [UUID: LanguageStatus] = [:]
-    /// File tabs showing an image instead of Monaco (HD-142): their header has no «Миникарта».
+    /// File tabs showing an image, a player, a document or the binary notice instead of Monaco (HD-142, HD-174, HD-177):
+    /// their header has no «Миникарта».
     var editorImage: Set<UUID> = []
+    /// File tabs whose document may be opened in its app: «Открыть в приложении» in the header (HD-177).
+    var editorOpenable: Set<UUID> = []
+    /// The tab being shown right now doesn't take the keyboard from where it is (`openInEditor(focus: false)`).
+    @ObservationIgnored private(set) var tabKeepsKeyboardOut = false
     /// Moves an existing file tab's cursor (a line and column) and focuses it; set by `TerminalArea`.
     @ObservationIgnored var onOpenInEditor: ((UUID, String, Int?, Int?) -> Void)?
     /// Esc in an inspector list: the keyboard goes back to the active terminal (HD-161).
@@ -158,6 +164,13 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored var confirmDestructive: ((String, String, String, @escaping () -> Void) -> Void)?
     /// The toast with «Вернуть» (message, then on «Вернуть») — set by the window (HD-156).
     @ObservationIgnored var undoToast: ((String, @escaping () -> Void) -> Void)?
+    /// A plain toast — set by the window (HD-173, HD-175).
+    @ObservationIgnored var showToast: ((String) -> Void)?
+    /// The editor pane of a file tab, if it was shown (set by `TerminalArea`): it follows its moved file (HD-175).
+    @ObservationIgnored var editorPane: ((UUID) -> EditorPane?)?
+    /// The Trash and the pasteboard of the «Файлы» tree (tests use their own).
+    @ObservationIgnored var fileTrash = FileOps.systemTrash
+    @ObservationIgnored var pasteboard = NSPasteboard.general
     /// Files / Changes of the visible task (stage 4).
     let inspector = InspectorModel()
     /// `+N −M` of the sidebar's session rows.
@@ -172,7 +185,7 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored var worktreeRechecks: Set<UUID> = []
     /// Each project's last `git worktree list` ([] — never answered): where agents work, nested copies (HD-134).
     var worktreeLists: [UUID: [WorktreeEntry]] = [:]
-    /// The last `cwd` each agent leaf's hooks reported (HD-134).
+    /// The last `cwd` each agent leaf's hooks reported (HD-134); terminal links resolve against it first (HD-173).
     @ObservationIgnored var agentCwds: [UUID: String] = [:]
     /// Chats whose agent works in another worktree of the project (HD-134), and the «Скрыть» clicks («<chat>|<path>»).
     var agentElsewhere: [UUID: WorktreeEntry] = [:]
@@ -220,6 +233,12 @@ enum EmptyProjectRow: Hashable {
     var viewedFiles: [UUID: [String: String]] = [:]
     /// Editor panes showing a rendered HTML / Markdown / SVG file over Monaco (HD-151): no minimap switch then.
     var editorRendered: Set<UUID> = []
+    /// Panes showing a local page (HD-176), by leaf: their header is the page's.
+    var pages: [UUID: PageStatus] = [:]
+    /// Pages a program put on screen (HD-176): no keys reach them until the user clicks one, goes to its pane or comes back to its tab.
+    @ObservationIgnored var quietPages: Set<UUID> = []
+    /// Whether a page's folder outside the chat's is a broad one, as of its last load: the header and every sync ask, and the answer lists the folder.
+    @ObservationIgnored var broadPageFolders: [String: Bool] = [:]
     /// `now` for limits and limit-red dots: advanced on app activation, popover open, ↻ and new data — no ticking clock.
     var usageClock = Date()
     var limitsPopoverShown = false
@@ -348,6 +367,8 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored public var integrationCLI: String?
     /// The `hangar` every claude tab's own hooks call (`--settings`, HD-119), whatever the integration; nil — no such hooks.
     @ObservationIgnored public var tabHookCLI: String?
+    /// The `open` on the PATH of this Mac's tabs (HD-176); nil — the system's.
+    @ObservationIgnored public var openShim: OpenShim?
     /// Claude's `.claude.json` (MCP); nil = from `CLAUDE_CONFIG_DIR` or home. DEBUG runs pin it (main.swift).
     @ObservationIgnored public var claudeJSONURL: URL?
     @ObservationIgnored var integrationPathsCache: (claude: URL, codex: URL, claudeJSON: URL)?
@@ -484,6 +505,7 @@ enum EmptyProjectRow: Hashable {
         if viewedFiles.keys.contains(where: { id in !state.tasks.contains { $0.id == id && !$0.archived } }) {
             viewedFiles = viewedFiles.filter { entry in state.tasks.contains { $0.id == entry.key && !$0.archived } }
         }
+        inspector.retainPlaces { id in state.tasks.contains { $0.id == id && !$0.archived } }
         // Another session getting selected (palette, a new or restored one) leaves «Сессии».
         if state.selectedTaskId != selectedBefore, state.selectedTaskId != nil { sessionsViewVisible = false }
         // A chat's copy may have been moved since it was last shown (HD-122).
@@ -493,10 +515,12 @@ enum EmptyProjectRow: Hashable {
         refreshSeen()
     }
 
-    /// What state.json gets: the state without setup leaves (their tab goes when it has nothing else).
+    /// What state.json gets: the state without setup leaves (their tab goes when it has nothing else), with the open folders
+    /// of the shown chats' trees — they go along with other saves (a chat switch, quit), a click in the tree writes nothing.
     var savedState: WorkspaceState {
-        guard !setupLeaves.isEmpty else { return state }
         var saved = state
+        saved.setOpenFolders(inspector.openFolders)
+        guard !setupLeaves.isEmpty else { return saved }
         for task in state.tasks {
             for tab in task.tabs {
                 for leaf in tab.root.leaves where setupLeaves.contains(leaf.id) { saved.closeLeaf(taskId: task.id, tabId: tab.id, leafId: leaf.id) }
@@ -554,12 +578,14 @@ enum EmptyProjectRow: Hashable {
         case .editor: L10n.editor
         case .shell: (userShell as NSString).lastPathComponent
         case .choose: L10n.paneNew
+        case .browser: L10n.pageTitle
         }
     }
 
     /// A file tab is its file's name (HD-083; «Editor» without one); others go by their terminal title.
     func title(of leaf: Leaf) -> String {
         if leaf.kind == .editor { return leaf.openFile.map { ($0 as NSString).lastPathComponent } ?? defaultTitle(.editor) }
+        if leaf.kind == .browser { return leaf.url.map(LocalPage.label) ?? defaultTitle(.browser) }
         if let action = leaf.action { return action }
         return leafTitles[leaf.id] ?? defaultTitle(leaf.kind)
     }
@@ -567,16 +593,17 @@ enum EmptyProjectRow: Hashable {
     /// A pane's header: its own name, else its terminal / file title.
     func paneTitle(_ leaf: Leaf) -> String { leaf.customTitle ?? title(of: leaf) }
 
-    /// A file tab and an editor pane are named by their file: neither can be renamed (double click, menu, F2).
+    /// A file tab and an editor pane are named by their file, a page by its address: none can be renamed (double click, menu, F2).
     func renameable(_ target: ActionTarget) -> Bool {
         switch target {
         case .task, .project: return true
         case .tab(let task, let tab):
             guard let tab = state.tasks.first(where: { $0.id == task })?.tabs.first(where: { $0.id == tab }) else { return true }
-            if case .leaf(let leaf) = tab.root, leaf.kind == .editor { return false }
+            if case .leaf(let leaf) = tab.root, leaf.kind == .editor || leaf.kind == .browser { return false }
             return true
         case .leaf(_, _, let leaf):
-            return state.tasks.lazy.flatMap(\.tabs).compactMap { $0.root.leaf(id: leaf) }.first?.kind != .editor
+            let kind = state.tasks.lazy.flatMap(\.tabs).compactMap { $0.root.leaf(id: leaf) }.first?.kind
+            return kind != .editor && kind != .browser
         }
     }
 
@@ -674,7 +701,7 @@ enum EmptyProjectRow: Hashable {
         }
         let spec = try launchSpec(for: leaf, tabId: tabId, config: config, socketPath: socketPath,
                                   userShell: userShell, restoring: mode.restoring, initialPrompt: mode.initialPrompt, port: port,
-                                  hookCLI: tabHookCLI)
+                                  hookCLI: tabHookCLI, open: openShim)
         return (spec, mode)
     }
 
@@ -853,14 +880,17 @@ enum EmptyProjectRow: Hashable {
 
     /// Files, Changes, ⌘P, diff ↩, links, Go to Definition: the file's own tab in the selected task (HD-083) — focused if
     /// open, else new (`preview`: a Files click, which reuses the task's preview tab). Without a selected task — nothing.
-    func openInEditor(path: String, line: Int?, column: Int? = nil, preview: Bool = false) {
+    /// `focus: false`: the keyboard stays where it is (a click in the tree, so F2 and ⌘⌫ still act on the row).
+    func openInEditor(path: String, line: Int?, column: Int? = nil, preview: Bool = false, focus: Bool = true) {
         guard let task = selectedTask else { return }
+        tabKeepsKeyboardOut = !focus
+        defer { tabKeepsKeyboardOut = false }
         deactivateDiff()  // the file's tab is shown instead
         var opened: (tab: UUID, leaf: UUID)?
         perform { opened = $0.openFileTab(taskId: task.id, path: path, line: line, column: column, preview: preview) }
         guard let opened else { return }
         activate(tabId: opened.tab)
-        onOpenInEditor?(opened.leaf, path, line, column)
+        if focus { onOpenInEditor?(opened.leaf, path, line, column) }
     }
 
     /// A file tab's buffer became dirty or clean: its dot; the first edit pins a preview tab.
@@ -942,8 +972,11 @@ enum EmptyProjectRow: Hashable {
         if let next = nextWorking(tasks.map(\.id), working: working, after: task.id), next != task.id { select(taskId: next) }
     }
 
-    func closeLeaf(_ leafId: UUID) {
+    /// `keepKeyboard`: the tab shown next doesn't take it (a file deleted in the tree, HD-175).
+    func closeLeaf(_ leafId: UUID, keepKeyboard: Bool = false) {
         guard let loc = location(ofLeaf: leafId) else { return }
+        tabKeepsKeyboardOut = keepKeyboard
+        defer { tabKeepsKeyboardOut = false }
         perform { $0.closeLeaf(taskId: loc.task, tabId: loc.tab, leafId: leafId) }
     }
 
@@ -980,7 +1013,7 @@ enum EmptyProjectRow: Hashable {
 
     /// A chooser's button or ↩: the pane starts `kind`. The editor needs a file: it goes through `chooseEditor`.
     func chooseKind(_ leafId: UUID, _ kind: LeafKind) {
-        guard kind != .editor else { return }
+        guard kind != .editor, kind != .browser else { return }
         perform { $0.chooseKind(leafId: leafId, kind: kind) }
     }
 

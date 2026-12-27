@@ -61,7 +61,7 @@ public func isReinstallable(_ ignored: String) -> Bool {
     return reinstallableNames.contains(name) || e == "vendor/bundle" || e.hasSuffix("/vendor/bundle")
 }
 
-private let reinstallableNames: Set<String> = [
+let reinstallableNames: Set<String> = [
     "node_modules", ".venv", ".turbo", "dist",
     ".cache", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".next", ".build", ".DS_Store",
 ]

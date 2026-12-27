@@ -187,10 +187,9 @@ public struct Git: Sendable {
     /// What `isDirty` sees, per path: `XY <blob hash of the file now>` (hash empty for a deleted path), untracked files
     /// one by one. Two equal results mean nothing uncommitted changed in between, also a further edit of a modified file
     /// (archive's «В архив всё равно» deletes only what the dialog saw, HD-154).
-    /// shortcut: a path git can't hash (a symlink to a folder) leaves every hash empty — then only the status letters
-    /// and paths are compared; hash one by one if that ever matters.
+    /// A nested repository, a submodule or a link has no hash: git can't hash a folder, and one such path would fail the rest.
     public func dirtyFingerprint(path: String) async throws -> [String: String] {
-        let args = ["status", "--porcelain=v1", "-z", "--untracked-files=all"]
+        let args = ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"]
         let r = try await runner.run(["git"] + args, path)
         guard r.status == 0 else { throw GitError(args: args, status: r.status, stderr: r.stderr.trimmed) }
         var codes: [String: String] = [:]
@@ -200,7 +199,9 @@ public struct Git: Sendable {
             codes[String(entry.dropFirst(3))] = code
             if code.contains("R") || code.contains("C") { _ = fields.popFirst() }  // the rename's source follows
         }
-        let present = codes.filter { !$0.value.contains("D") }.keys.sorted()
+        let pick = #"for f; do [ -f "$f" ] && [ ! -L "$f" ] && printf '%s\0' "$f"; done; exit 0"#
+        let files = codes.isEmpty ? "" : (try? await runner.run(["sh", "-c", pick, "sh"] + codes.keys.sorted(), path))?.stdout ?? ""
+        let present = files.split(separator: "\0").map(String.init)
         var hashes: [String: String] = [:]
         if !present.isEmpty, let h = try? await runner.run(["git", "hash-object", "--"] + present, path), h.status == 0 {
             let lines = h.stdout.split(separator: "\n").map(String.init)
@@ -211,7 +212,7 @@ public struct Git: Sendable {
 
     /// Paths git ignores (`!!` entries of `status --porcelain --ignored`): `worktree remove` deletes them silently.
     public func ignoredFiles(path: String) async throws -> [String] {
-        let args = ["status", "--porcelain", "--ignored"]
+        let args = ["--no-optional-locks", "status", "--porcelain", "--ignored"]
         let r = try await runner.run(["git"] + args, path)
         guard r.status == 0 else { throw GitError(args: args, status: r.status, stderr: r.stderr.trimmed) }
         return r.stdout.split(separator: "\n").filter { $0.hasPrefix("!! ") }.map { String($0.dropFirst(3)) }

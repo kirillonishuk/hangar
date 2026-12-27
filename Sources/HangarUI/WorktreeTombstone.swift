@@ -100,19 +100,38 @@ func linkedWorktree(_ path: String, mainFolder: String, runner: Runner) async th
     return r.status == 0 && r.stdout.hasPrefix("/") ? r.stdout : nil
 }
 
+/// The main folder (or git dir) of the other repository a checkout at `path` belongs to; nil — it is `mainFolder`'s, or
+/// one of the two can't tell (only a known difference refuses a restore, HD-180). 255 means ssh itself failed.
+func otherRepository(_ path: String, mainFolder: String, runner: Runner) async throws -> String? {
+    let script = #"""
+    common() { cd "$1" 2>/dev/null && d=$(git rev-parse --git-common-dir 2>/dev/null) && cd "$d" && pwd -P; }
+    mine=$(common "$2") && theirs=$(common "$1") && [ "$mine" != "$theirs" ] && printf '%s' "$theirs"
+    exit 0
+    """#
+    let r = try await runner.run(["sh", "-c", script, "sh", path, mainFolder], "/")
+    guard r.status != 255 else { throw TombstoneError(message: r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    guard r.stdout.hasPrefix("/") else { return nil }
+    return r.stdout.hasSuffix("/.git") ? String(r.stdout.dropLast("/.git".count)) : r.stdout
+}
+
+/// A folder with a `.git` git rejects gets its links repaired; true when there is a working checkout at `path`.
+func repairedWorktree(_ path: String, git: Git, runner: Runner) async throws -> Bool {
+    if try await isWorktree(path, runner: runner) { return true }
+    guard try await hasGitEntry(path, runner: runner) else { return false }
+    _ = try? await git.repairWorktree(path: path)
+    return try await isWorktree(path, runner: runner)
+}
+
 /// Restore's folder step (decision HD-057): a valid worktree stays; one with `.git` (even a dangling link) gets
 /// `git worktree repair` and is otherwise left untouched (`.failed`). A folder without `.git` is touched only when its
 /// name is the branch's worktree name: empty, it goes; with files, it is renamed to `<path>.hangar-orphan-<time>`
 /// (`.restoredKeeping`). Never deletes user files.
 func reviveWorktree(_ path: String, branch: String, git: Git, runner: Runner) async throws -> RestoreOutcome {
-    if try await isWorktree(path, runner: runner) { return .restored }
+    if try await repairedWorktree(path, git: git, runner: runner) { return .restored }
     guard try await git.hasBranch(branch) else { return .branchMissing(branch) }
     var orphan: String?
     if try await isDirectory(path, runner: runner) {
-        if try await hasGitEntry(path, runner: runner) {
-            _ = try? await git.repairWorktree(path: path)
-            return try await isWorktree(path, runner: runner) ? .restored : .failed("\(path) is not a valid worktree, left in place")
-        }
+        if try await hasGitEntry(path, runner: runner) { return .failed("\(path) is not a valid worktree, left in place") }
         guard (path as NSString).lastPathComponent == branchSlug(branch) else {
             return .failed("\(path) has no .git and is not the worktree folder of \(branch), left in place")
         }

@@ -465,6 +465,61 @@ import TestSupport
         #expect(try await t.git("rev-parse", "--is-inside-work-tree", in: wt) == "true")
     }
 
+    // MARK: Whose folder is at the path (HD-180)
+
+    /// A parent and its sub-chat share the copy; its branch was renamed while the parent was archived: follows, as before.
+    @Test func restoreIntoFamilyFolderAfterBranchRename() async throws {
+        let (t, app, id, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        let sub = try shared(app, parent: id)
+        app.archive(taskId: id)
+        _ = try await t.git("branch", "-m", "x", "renamed", in: wt)
+        app.perform { $0.setWorktreeBranch(taskId: sub, "renamed") }
+        #expect(await app.restoreFromArchive(id) == .restored)
+        #expect(app.state.tasks.first { $0.id == id }?.branch == "renamed" && !archived(app, id))
+    }
+
+    /// The folder stayed and was switched to another branch, nobody else holds it: follows, as before.
+    @Test func restoreFollowsASwitchedFolder() async throws {
+        let (t, app, id, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        app.archive(taskId: id)
+        _ = try await t.git("switch", "-q", "-c", "other", in: wt)
+        #expect(await app.restoreFromArchive(id) == .restored)
+        #expect(app.state.tasks.first { $0.id == id }?.branch == "other" && !archived(app, id))
+    }
+
+    @Test func restoreRefusesAnotherRepositorysFolder() async throws {
+        let (t, app, id, _, wt, calls, ctx) = try await make()
+        defer { t.cleanup() }
+        app.archive(taskId: id)
+        _ = try await t.git("worktree", "remove", wt, in: t.repo)
+        let other = t.root + "/other"
+        _ = try await t.git("init", "-q", "-b", "main", other, in: t.root)
+        try await t.commit(file: "o.txt", on: "main", in: other)
+        _ = try await t.git("worktree", "add", "-q", "-b", "theirs", wt, "main", in: other)
+        await restoreArchivedTask(id, ctx: ctx)
+        #expect(calls.errors.map(\.0) == [L10n.restoreOtherRepo])
+        #expect(calls.errors.first?.1.contains(wt) == true && calls.errors.first?.1.contains("/other") == true)
+        #expect(archived(app, id) && app.state.tasks.first { $0.id == id }?.branch == "x")
+        #expect(exists(wt + "/o.txt"))
+    }
+
+    @Test func restoreRefusesAFolderAnUnrelatedChatHolds() async throws {
+        let (t, app, id, _, wt, calls, ctx) = try await make()
+        defer { t.cleanup() }
+        app.archive(taskId: id)
+        _ = try await t.git("worktree", "remove", wt, in: t.repo)
+        _ = try await t.git("worktree", "add", "-q", "-b", "theirs", wt, "main", in: t.repo)
+        let project = app.state.projects[0].id
+        app.perform { _ = $0.addTask(projectId: project, name: "holder", mode: .worktree(path: wt, branch: "theirs", base: "main")) }
+        await restoreArchivedTask(id, ctx: ctx)
+        #expect(calls.errors.map(\.0) == [L10n.restoreHeld("holder")])
+        #expect(calls.errors.first?.1 == L10n.restoreHeldInfo("theirs"))
+        #expect(archived(app, id) && app.state.tasks.first { $0.id == id }?.branch == "x")
+        #expect(exists(wt + "/a.txt"))
+    }
+
     /// Same rules over ssh: a broken folder with `.git` stays, one without is kept aside.
     @Test func remoteRestoreKeepsBrokenFolder() async throws {
         let (t, app, id, _, wt, _, ctx) = try await make()

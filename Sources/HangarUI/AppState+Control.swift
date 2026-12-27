@@ -76,6 +76,11 @@ extension AppState {
             case .branchMissing(let branch):
                 return fail(ControlError(code: .failed, message: "branch \"\(branch)\" is gone, the worktree cannot be re-created; "
                                          + "restore it in Hangar to keep the session in the project folder"))
+            case let .otherRepository(path, repo):
+                return fail(ControlError(code: .failed, message: "\(path) is a checkout of another repository (\(repo)); move it away and restore again"))
+            case let .heldBySession(name, branch):
+                return fail(ControlError(code: .failed, message: "the open session \"\(name)\" works in this session's folder on branch \"\(branch)\"; "
+                                         + "archive that session and restore again"))
             case .failed(let details): return fail(ControlError(code: .failed, message: details))
             }
 

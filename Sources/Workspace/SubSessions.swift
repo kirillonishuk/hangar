@@ -48,6 +48,16 @@ extension WorkspaceState {
         }
     }
 
+    /// Parent, sub-session or sibling of one another (the same top-level session): they share a copy on purpose (HD-131).
+    public func sameFamily(_ a: HangarTask, _ b: HangarTask) -> Bool {
+        func root(_ task: HangarTask) -> UUID {
+            var top = task, seen: Set<UUID> = [task.id]
+            while let up = top.parentTaskId, seen.insert(up).inserted, let parent = tasks.first(where: { $0.id == up }) { top = parent }
+            return top.id
+        }
+        return root(a) == root(b)
+    }
+
     /// Other sessions of `task`'s project keeping its worktree branch (open, or archived and waiting to check it out again).
     public func branchKeepers(of task: HangarTask) -> [HangarTask] {
         guard case .worktree(_, let branch, _) = task.mode else { return [] }

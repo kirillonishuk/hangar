@@ -25,6 +25,10 @@ enum RestoreOutcome: Equatable {
     case failed(String)
     /// Restored; a non-empty folder without `.git` that sat at the path was kept under this name (never deleted).
     case restoredKeeping(String)
+    /// Nothing changed (HD-180): a checkout of another repository (its main folder) sits at the session's path.
+    case otherRepository(path: String, repo: String)
+    /// Nothing changed (HD-180): an unrelated open session works in the folder, on another branch.
+    case heldBySession(name: String, branch: String)
 }
 
 extension AppState {
@@ -154,6 +158,17 @@ extension AppState {
         return now
     }
 
+    /// Why the checkout at an archived session's path is not its to take (HD-180); nil — it is: its own, its family's
+    /// (HD-131), or nobody's (then the session follows its branch, HD-134).
+    private func folderTaken(_ task: HangarTask, path: String, branch: String, git: Git, project: Project) async throws -> RestoreOutcome? {
+        if let repo = try await otherRepository(path, mainFolder: git.repo, runner: runner(for: project)) {
+            return .otherRepository(path: path, repo: repo)
+        }
+        guard let holder = state.worktreeSharers(of: task, openOnly: true).first(where: { !state.sameFamily(task, $0) }) else { return nil }
+        let now = registeredBranch(at: path, in: try await git.worktrees(), normalize: pathNormalizer(project)) ?? holder.branch
+        return now == branch ? nil : .heldBySession(name: holder.name, branch: now ?? "HEAD")
+    }
+
     /// «Повторить» on a failed rename aside: only while the folder is still nobody's (the session archived, no open one
     /// in it); it is checked again, and changes beyond what was `accepted` keep it (the item says so).
     private func retryArchiveRemoval(_ id: UUID, accepted: WorktreeCheck?, item: UUID) async {
@@ -206,13 +221,16 @@ extension AppState {
             let git = git(for: project), runner = runner(for: project)
             // Mid rename aside: the folder is either there or gone, never half (revive then adds it back from the branch).
             await worktreeRemovals.untilMoved(removalKey(host: project.host, path: path))
-            // A folder still registered (kept by a failed removal) is found by its path, whatever its branch is called now.
-            branch = await followRegisteredBranch(id, path: path, git: git, project: project) ?? branch
             do {
+                // Before the branch follows the folder (HD-180): someone else's folder would rewrite this session's branch.
+                if try await repairedWorktree(path, git: git, runner: runner),
+                   let refusal = try await folderTaken(task, path: path, branch: branch, git: git, project: project) { return refusal }
+                // A folder still registered (kept by a failed removal) is found by its path, whatever its branch is called now.
+                branch = await followRegisteredBranch(id, path: path, git: git, project: project) ?? branch
                 let outcome = try await reviveWorktree(path, branch: branch, git: git, runner: runner)
                 switch outcome {
                 case .restored, .restoredKeeping: break
-                case .branchMissing, .failed: return outcome
+                case .branchMissing, .failed, .otherRepository, .heldBySession: return outcome
                 }
                 guard state.tasks.contains(where: { $0.id == id && $0.archived }) else { return outcome }
                 restore(taskId: id)
@@ -257,6 +275,8 @@ extension AppState {
         ctx.confirm(L10n.branchGone(branch), L10n.branchGoneInfo, L10n.restoreWithoutWorktree) {
             Task { await restoreArchivedTask(id, ctx: ctx, reselect: reselect, withoutWorktree: true) }
         }
+    case let .otherRepository(path, repo): ctx.showError(L10n.restoreOtherRepo, L10n.restoreOtherRepoInfo(path, repo))
+    case let .heldBySession(name, branch): ctx.showError(L10n.restoreHeld(name), L10n.restoreHeldInfo(branch))
     case .failed(let details): ctx.showError(L10n.restoreFailed, details)
     }
 }

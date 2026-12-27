@@ -132,7 +132,7 @@ import Workspace
         case fileCountOne, fileCountFew, fileCountMany, statusShowChanges
         case segmentFiles, segmentChanges, segmentChangesTitle, changesWholeBranch, changesHintToBase, changesHintUncommitted, changesHintToUncommitted
         case openInEditorTab, copyRelativePath, taskArchived, undoArchive, keepAwakeShort
-        case archiveAnyway, archiveFailed, restoreFailed, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
+        case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreHeld, restoreHeldInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
         case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, removeCopyChanged, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
         case agentInCopy, agentInCopyDetached, adoptCopy, adoptCopyHelp, adoptCopyDetached, hideAgentBar, worktreesNotIgnoredNotice, excludeWillAdd, hideFromGitButtonLong
@@ -815,6 +815,10 @@ import Workspace
     static var archiveAnyway: String { s(.archiveAnyway) }
     static var archiveFailed: String { s(.archiveFailed) }
     static var restoreFailed: String { s(.restoreFailed) }
+    static var restoreOtherRepo: String { s(.restoreOtherRepo) }
+    static func restoreOtherRepoInfo(_ path: String, _ repo: String) -> String { f(.restoreOtherRepoInfo, path, repo) }
+    static func restoreHeld(_ chat: String) -> String { f(.restoreHeld, chat) }
+    static func restoreHeldInfo(_ branch: String) -> String { f(.restoreHeldInfo, branch) }
     static var orphanKept: String { s(.orphanKept) }
     static func branchGone(_ name: String) -> String { f(.branchGone, name) }
     static var branchGoneInfo: String { s(.branchGoneInfo) }

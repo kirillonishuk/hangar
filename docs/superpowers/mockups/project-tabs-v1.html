@@ -106,6 +106,7 @@ table{border-collapse:collapse;width:100%;font-size:12px;line-height:16px}td,th{
 .insp{width:320px;flex:none;background:var(--bg1);border-left:1px solid var(--line);padding:4px 12px}
 .insp .seg{display:flex}.insp .seg span{flex:1 1 auto;padding:0 8px;text-align:center}
 .fr{height:24px;display:flex;align-items:center;gap:8px;padding:0 8px}.fr .n{margin-left:auto;font:11px/14px var(--mono);color:var(--gA)}.fr .n i{color:var(--gD);font-style:normal}
+.tip{position:absolute;right:8px;top:36px;z-index:5;background:var(--bg2);border:1px solid var(--line2);border-radius:6px;padding:4px 8px;font-size:12px;line-height:16px;color:var(--t1);box-shadow:0 8px 24px rgba(0,0,0,.4)}
 /* меню */
 .pop{position:absolute;z-index:9;width:320px;background:var(--bg2);border:1px solid var(--line2);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.4);padding:6px}
 .pop .fld{height:28px;border-radius:6px;background:var(--field);border:1px solid var(--acc);box-shadow:0 0 0 3px color-mix(in srgb,var(--acc) 25%,transparent);display:flex;align-items:center;gap:6px;padding:0 8px;margin-bottom:6px}
@@ -204,10 +205,11 @@ svg.st-wait{border-radius:50%;box-shadow:0 0 0 2px color-mix(in srgb,var(--wait)
 <div><div id="f7c"></div><p class="cap">В этой папке уже работает агент: тихая полоса, печатать можно сразу. «В отдельной копии» перезапускает пустой чат в копии. Полоса уходит после первого запроса или «×». Имя того чата — в подсказке.</p></div>
 <div><div id="f7g"></div><p class="cap">Проект не выбран (открыто «Общее»): ⌘N создаёт чат без проекта, как ⌥⌘N. То же, если проектов ещё нет.</p></div></div>
 <h3 style="margin-top:32px">Отдельная копия — из листа ⇧⌘N или по настройке проекта</h3>
-<div class="crow"><span>Новые чаты по ⌘N</span><div class="seg"><span>В папке проекта</span><span class="on">В отдельной копии</span></div></div><p class="cap" style="margin-bottom:16px">Строка в «Настройках проекта». По умолчанию — «В папке проекта».</p>
+<div class="crow"><span>Новые чаты по ⌘N</span><div class="seg"><span>В папке проекта</span><span class="on">В отдельной копии</span></div></div><p class="cap" style="margin-bottom:16px">Строка в «Настройках проекта». По умолчанию — «В папке проекта». Папка копии всегда <code>worktree-N</code>, ветка такая же, если её не выбрали в листе. N — наименьший номер, свободный и среди папок копий, и среди веток, включая ветки чатов из архива.</p>
 <div class="flex"><div><div id="f7d"></div><p class="cap">Копия готовится: серый спиннер (это не агент) и слово «копия…». Терминал уже в фокусе.</p></div>
 <div><div id="f7e"></div><p class="cap">Не получилось: причина и «Повторить». Чат не пропадает.</p></div>
-<div><div id="f7f"></div><p class="cap">Готово, чат назван по первому запросу. Ветка остаётся <code>chat-7</code>: Hangar её не переименовывает.</p></div></div>
+<div><div id="f7f"></div><p class="cap">Готово. Меняется только название чата. Папка и ветка остаются <code>worktree-3</code>; имя копии — в кнопке ветки и в подсказках, не в названии.</p></div>
+<div><div id="f7h"></div><p class="cap">Ветку ввели или выбрали в листе ⇧⌘N: ветка своя, папка всё равно <code>worktree-4</code>. Папка — в подсказке кнопки ветки и строки чата.</p></div></div>
 
 <h2>8. Ответил, но фон ещё идёт; статус неизвестен</h2>
 <div class="flex"><div><div id="f8a"></div><p class="cap" style="width:256px">Агент ответил — «готово». Строкой ниже тихо: что ещё идёт в фоне. Пока агент сам в работе, там, как сейчас, «2 субагента работают».</p></div>
@@ -253,13 +255,15 @@ svg.st-wait{border-radius:50%;box-shadow:0 0 0 2px color-mix(in srgb,var(--wait)
 <tr><td>HD-032</td><td>Рейка 44 и ⌘0 остаются. Плиток проектов в ней нет, внизу добавляется плитка ждущих в других проектах.</td></tr>
 <tr><td>HD-035</td><td>Разделов «Закреплённые» и «Проекты» в сайдбаре проекта нет, сворачивание проектов уходит, архив — строкой в конце списка.</td></tr>
 <tr><td>HD-039</td><td>Проекты перетаскиваются по горизонтали, меню проекта — на вкладке. Новое действие «Закрыть вкладку», это не «Удалить из Hangar». ⌥⌘↑/↓ без соседней панели ходят по чатам проекта.</td></tr>
-<tr><td>HD-048</td><td>Правило имени ветки то же, но действует только для копий. ⌘N в папке ветку не создаёт; в копии по настройке названия нет, поэтому ветка <code>chat-7</code>.</td></tr>
+<tr><td>HD-048</td><td>Заменяется: ветка больше не берётся из названия, даже если оно вида <code>feat/JS-1</code>. По умолчанию ветка <code>worktree-N</code>; нужную вводят или выбирают в поле «Ветка копии» листа ⇧⌘N. ⌘N в папке проекта ветку не создаёт.</td></tr>
+<tr><td>HD-042, HD-121</td><td>Папка копии — <code>worktree-N</code>, а не имя ветки латиницей. Место то же: <code>проект.worktrees/</code>.</td></tr>
+<tr><td>HD-057</td><td>Архив, как и сейчас, оставляет ветку, поэтому её номер занят, пока ветка есть.</td></tr>
 <tr><td>HD-058</td><td>У ⌘N в копию нет листа, а значит и согласия на предложенную команду: выполняется только уже сохранённая команда проекта.</td></tr>
 <tr><td>HD-064</td><td>Серверы и их терминалы живут во вкладке «Общее».</td></tr>
 <tr><td>HD-067</td><td>Фильтр ждущих временно показывает все проекты вместо выбранного; переключатель — в блоке «Ждут в других проектах».</td></tr>
 <tr><td>HD-112, HD-115</td><td>Тулбара 52 нет: полоса проектов 36. Заголовок чата уходит, ветка — в полосу вкладок. Спека дизайн-системы §2.4, §3.1–3.4.</td></tr>
 <tr><td>HD-114</td><td>Поповер ветки тот же, кнопка ниже (22) и стоит справа от вкладок чата.</td></tr>
-<tr><td>HD-116</td><td>«Чат N» и имя от первого запроса — как есть, но теперь это обычный путь, а не случай пустого названия.</td></tr>
+<tr><td>HD-116</td><td>«Чат N» и имя от первого запроса — как есть, но теперь это обычный путь. Уходит «ветка копии следует за именем»: от запроса меняется только название чата, папка и ветка не переименовываются.</td></tr>
 <tr><td>HD-120, HD-123</td><td>Светофор поднимается: центр на 18 вместо 26. Без тулбара системы, как сейчас.</td></tr>
 <tr><td>HD-125</td><td>Папка-переключатель проекта уходит; «Архив · N» видна всегда, не только у пустого проекта.</td></tr>
 <tr><td>HD-126</td><td>Раздел «Чаты» — в «Общем», а не первым в сайдбаре. ⌘N там создаёт чат без проекта.</td></tr>
@@ -271,7 +275,7 @@ svg.st-wait{border-radius:50%;box-shadow:0 0 0 2px color-mix(in srgb,var(--wait)
 <tr><td>HD-160</td><td>Двойной клик по заголовку — только в рейке, где имя есть. «История» — заголовком в полосе вкладок.</td></tr>
 <tr><td>HD-161</td><td>Новые клавиши проектов в меню и в шпаргалке ⌘/.</td></tr>
 <tr><td>HD-162</td><td>Порядок скрытия тот же. Добавляется: выбранная вкладка проекта всегда видна целиком.</td></tr>
-<tr><td>HD-164</td><td>⌘N больше не открывает лист. Лист — ⇧⌘N, «Добавить проект» — ⌘O. ⌘N берёт выбранную вкладку, а не проект последнего чата. Новая настройка проекта «Новые чаты по ⌘N».</td></tr></table>
+<tr><td>HD-164</td><td>⌘N больше не открывает лист. Лист — ⇧⌘N, «Добавить проект» — ⌘O. В листе «Ветка копии» по умолчанию <code>worktree-N</code> и не меняется вслед за названием. ⌘N берёт выбранную вкладку, а не проект последнего чата. Новая настройка проекта «Новые чаты по ⌘N».</td></tr></table>
 </div>
 <script>
 const ic=(n,s='',c='')=>`<svg class="i ${s} ${c}"><use href="#${n[1]=='-'?n:'g-'+n}"/></svg>`;
@@ -290,7 +294,7 @@ const ending=c=>{const w=word(c);if(w)return w;if(c.subs&&!c.open){const a=all(c
 
 const acme=()=>({n:'acme-web',path:'~/work/acme-web',arch:12,cur:'Округление цен',chats:[
   C('Релиз 2.4','seen',{pin:1}),
-  C('Округление цен','work',{ag:[['Проверить корзину','4 мин'],['Найти все суммы','2 мин']],agOpen:1,branch:'fix/rounding'}),
+  C('Округление цен','work',{ag:[['Проверить корзину','4 мин'],['Найти все суммы','2 мин']],agOpen:1,branch:'fix/rounding',wt:'worktree-1'}),
   C('Скидочные коды','wait',{w:'12 м',tip:'Скидочные коды\nждёт 12 мин · claude · Можно запустить pnpm test?'}),
   C('Поиск по каталогу','done',{bg:'2 субагента, 1 команда'}),
   C('Переезд на новый API','seen',{subs:[C('Заказы','wait',{w:'6 м'}),C('Профиль','work')]}),
@@ -332,7 +336,7 @@ class Fr{
   tabs(){const o=this.o;return this.ps.map((p,i)=>`<div class="pt ${p.home?'home':''} ${i==this.i?'on':''} ${o.hov==i?'hov':''} ${o.drag==i?'drag':''} ${o.drop==i?'drop':''}" ${o.drag==i?'style="transform:translate(-88px,3px)"':''} ${p.home?'':'draggable="true"'} data-a="tab" data-v="${i}" title="${p.home?'Общее: закреплённые, чаты без проекта, серверы — ⌃⌘0':p.path+(i<9?' — ⌃⌘'+i:'')}"><span class="pi">${ic(p.home?'common':i==this.i?'folderOpen':'folder')}${st(worst(p))?`<span class="c">${st(worst(p),'s10')}</span>`:''}</span>${p.home?'':`<span class="lb"><span>${p.n}</span><i>${p.n}</i></span>${p.host?ic('server','s12'):''}<span class="x" data-a="close" data-v="${i}" title="Закрыть вкладку: чаты продолжат работать">${ic('close','s12')}</span>`}</div>`).join('')}
   bar(){const n=this.ps.reduce((a,p)=>a+urgent(p).length,0);return `<div class="bar"><div class="lights"><i></i><i></i><i></i></div><button class="ib" data-a="rail" title="Сайдбар — ⌘0">${ic('sidebarLeft')}</button><div class="ptabs">${this.tabs()}</div><button class="more ${this.menu=='all'?'open':''}" data-a="all" title="Все проекты — ⌃⌘P" style="display:none"></button><button class="ib ${this.menu=='add'?'open':''}" data-a="add" title="Добавить проект — ⌘O">${ic('add')}</button><div class="grow"></div>${this.o.w>700?`<button class="ib" title="Mac не уснёт, пока агенты работают">${ic('cup')}</button>`:''}<button class="ib" title="Входящие">${ic('bell')}${n?`<span class="badge">${n}</span>`:''}</button><button class="ib" data-a="insp" title="Инспектор — ⌥⌘I">${ic('sidebarRight')}</button></div>`}
   row(c,d=0,x={}){const [e,k]=x.end||ending(c),sel=!x.nosel&&!this.filter&&c.n==this.p.cur&&!x.i;
-    let h=`<div class="row ${d?'sub':''} ${sel?'sel':''} ${c.sleep?'quiet':''} ${this.o.hovc==c.n?'hov':''}" data-a="chat" data-v="${c.n}" ${x.i!=null?`data-i="${x.i}"`:''} title="${c.tip||c.n+(ST[c.s]?'\n'+ST[c.s][1]:'')}"><span class="slot">${c.subs?`<span class="chev" data-a="subs" data-v="${c.n}">${ic(c.open?'chevronDown':'chevronRight','s12')}</span>`:''}${st(c.s)}</span><span class="nm">${c.n}</span>${x.pr?`<span class="pr">${x.pr}</span>`:''}${c.pin&&!x.pr?`<span class="en">${ic('pin','s12')}</span>`:e?`<span class="en ${k}">${e}</span>`:''}<span class="acts"><span class="ib sm">${ic('pin','s14')}</span><span class="ib sm">${ic('more','s14')}</span></span></div>`;
+    let h=`<div class="row ${d?'sub':''} ${sel?'sel':''} ${c.sleep?'quiet':''} ${this.o.hovc==c.n?'hov':''}" data-a="chat" data-v="${c.n}" ${x.i!=null?`data-i="${x.i}"`:''} title="${c.tip||c.n+(ST[c.s]?'\n'+ST[c.s][1]:'')+(c.wt?'\nкопия '+c.wt:'')}"><span class="slot">${c.subs?`<span class="chev" data-a="subs" data-v="${c.n}">${ic(c.open?'chevronDown':'chevronRight','s12')}</span>`:''}${st(c.s)}</span><span class="nm">${c.n}</span>${x.pr?`<span class="pr">${x.pr}</span>`:''}${c.pin&&!x.pr?`<span class="en">${ic('pin','s12')}</span>`:e?`<span class="en ${k}">${e}</span>`:''}<span class="acts"><span class="ib sm">${ic('pin','s14')}</span><span class="ib sm">${ic('more','s14')}</span></span></div>`;
     if(x.flat)return h;
     if(c.ag){const n=c.ag.length;h+=`<div class="row bg sub" data-a="ag" data-v="${c.n}"><span class="slot">${ic(c.agOpen?'chevronDown':'chevronRight','s12')}</span><span class="nm">${n} ${plural(n,'субагент работает','субагента работают','субагентов работают')}</span></div>`;if(c.agOpen)h+=c.ag.map(a=>`<div class="row sub" title="Открыть субагента в инспекторе"><span class="slot">${st('work')}</span><span class="nm">${a[0]}</span><span class="en">${a[1]}</span></div>`).join('')}
     if(c.bg)h+=`<div class="row bg sub" title="Агент ответил. Субагенты: «Сравнить индексы», «Собрать примеры». Команда: pnpm dev"><span class="slot">${ic('chevronRight','s12')}</span><span class="nm">в фоне: ${c.bg}</span></div>`;
@@ -350,11 +354,11 @@ class Fr{
     const show=aw.slice(0,3);
     return `<div class="side"><div class="list">${this.list()}</div>${aw.length?`<div class="away"><div class="sec">Ждут в других проектах<button class="ib sm" data-a="filter" title="Все, кто ждёт — ⌥⌘F">${ic('chevronUp','s14')}</button></div>${show.map(a=>this.row(a.c,0,{pr:a.p.n,i:a.i,flat:1})).join('')}${aw.length>3?`<div class="row quiet" data-a="filter" title="Все, кто ждёт — ⌥⌘F"><span class="slot"></span>Ещё ${aw.length-3}</div>`:''}</div>`:''}${this.o.nolim?'':`<div class="limits"><span style="color:var(--t2)">claude</span><span>5 ч</span><u style="--p:34%"></u><span>34%</span><span></span><span>нед</span><u style="--p:18%"></u><span>18%</span></div>`}${foot}</div>`}
   main(){const c=this.chat,o=this.o,p=this.p;
-    const br=c&&!p.home&&c.s!='prep'&&!c.err?`<button class="bbtn" title="Ветка папки чата">${ic('branch','s12')}<span>${c.branch||'main'}</span>${ic('chevronDown','s12')}</button>`:'';
+    const br=c&&!p.home&&c.s!='prep'&&!c.err?`<button class="bbtn" title="${c.wt?`Копия ${c.wt}\nветка ${c.branch}`:'Папка проекта'}">${ic('branch','s12')}<span>${c.branch||'main'}</span>${ic('chevronDown','s12')}</button>`:'';
     const run=c&&!p.home&&!p.host&&o.w>900?`<button class="bbtn r" title="Запустить «dev» — ⌘R">${ic('play','s12')}dev ${ic('chevronDown','s12')}</button>`:'';
     const tabs=c?`<div class="tabs">${this.rail?`<span class="cname" title="${c.n}">${c.n}</span>`:''}<div class="tab on">${ic('b-claude','s14 brand')}claude</div>${o.w>600&&!c.fresh?`<div class="tab">${ic('terminal','s14')}zsh</div>`:''}<button class="ib" title="Новая вкладка — ⌘T">${ic('add','s14')}</button><div class="grow"></div>${br}${run}</div>`:'';
     const body=!c?`<div class="fail" style="align-items:center;justify-content:center"><span>${p.home?'Выберите чат слева':'В проекте пока нет чатов'}</span><button class="btn pri" data-a="new">Новый чат</button></div>`:c.err?`<div class="fail"><b style="color:var(--t0)">Копия не создана</b><span style="color:var(--failT)">${c.err}</span><div style="display:flex;gap:8px;margin-top:8px"><button class="btn pri">Повторить</button><button class="btn">В папке проекта</button></div></div>`:`<div class="term">${termText(c,{...o,home:p.home})}</div>`;
-    return `<div class="main">${tabs}${o.hint?`<div class="hint">${ic('branch','s14')}<span class="tx" title="${o.hint}">Здесь уже работает агент</span><button class="btn sm" title="Пустой чат перезапустится в своей копии">В отдельной копии</button><button class="ib sm" title="Скрыть">${ic('close','s12')}</button></div>`:''}${body}${c&&!o.nodraw?`<div class="drawer">${ic('terminal','s14')}Терминал</div>`:''}</div>`}
+    return `<div class="main">${tabs}${o.hint?`<div class="hint">${ic('branch','s14')}<span class="tx" title="${o.hint}">Здесь уже работает агент</span><button class="btn sm" title="Пустой чат перезапустится в своей копии">В отдельной копии</button><button class="ib sm" title="Скрыть">${ic('close','s12')}</button></div>`:''}${body}${o.tip?`<div class="tip">Копия ${c.wt}<br>ветка ${c.branch}</div>`:''}${c&&!o.nodraw?`<div class="drawer">${ic('terminal','s14')}Терминал</div>`:''}</div>`}
   pop(){if(!this.menu)return'';
     const it=(p,i,cls='')=>{const u=urgent(p),w=u.find(c=>c.s=='wait')||u[0];return `<div class="it ${cls}" data-a="tab" data-v="${i}" data-n="${p.n}" title="${p.path||''}"><span style="width:12px">${st(worst(p))}</span>${p.n}${p.host?ic('server','s12'):''}${w?`<span class="en ${w.s=='wait'?'w':'f'}">${word(w)[0]}</span>`:i==this.i?`<span class="en">открыт</span>`:''}</div>`};
     if(this.menu=='all'){const ix=this.ps.map((p,i)=>[p,i]).filter(([p])=>!p.home),u=ix.filter(([p])=>urgent(p).length),r=ix.filter(([p])=>!urgent(p).length);
@@ -410,9 +414,10 @@ F('f7a',base(C('Чат 7','',{fresh:1})));
 F('f7b',base(C('Сортировка каталога','work',{ask:'Добавь сортировку каталога по цене'})));
 F('f7c',base(C('Чат 7','',{fresh:1}),{busy:1,hint:'В этой папке уже работает «Округление цен»'}));
 {const h=common();h.chats.unshift(C('Чат 7','',{fresh:1,t:'сейчас'}));h.chats.length=4;h.cur='Чат 7';F('f7g',{w:628,h:300,nolim:1,nodraw:1,noaway:1,i:0,ps:[h,acme(),docs()]})}
-F('f7d',base(C('Чат 7','prep',{fresh:1}),{term:'<span class="d">Готовлю отдельную копию</span>\n\n<span class="g">✓</span> ветка <span class="b">chat-7</span> от origin/main\n<span class="g">✓</span> файлы проекта\n<span class="w">…</span> .env, node_modules\n<span class="d">  запуск claude</span>\n\n<span class="cur"></span>'}));
+F('f7d',base(C('Чат 7','prep',{fresh:1,wt:'worktree-3'}),{term:'<span class="d">Готовлю отдельную копию</span>\n\n<span class="g">✓</span> ветка <span class="b">worktree-3</span> от origin/main\n<span class="g">✓</span> файлы проекта\n<span class="w">…</span> .env, node_modules\n<span class="d">  запуск claude</span>\n\n<span class="cur"></span>'}));
 F('f7e',base(C('Чат 7','fail',{fresh:1,err:'Нет прав на запись в папку acme-web.worktrees. Проверьте права или выберите другую папку в настройках проекта.'})));
-F('f7f',base(C('Сортировка каталога','work',{branch:'chat-7',ask:'Добавь сортировку каталога по цене'})))}
+F('f7f',base(C('Сортировка каталога','work',{branch:'worktree-3',wt:'worktree-3',ask:'Добавь сортировку каталога по цене'})));
+F('f7h',base(C('Поиск по артикулу','work',{branch:'feat/sku-search',wt:'worktree-4',ask:'Добавь поиск по артикулу'}),{tip:1}))}
 {const p={n:'a',cur:'Поиск по каталогу',arch:0,chats:[C('Поиск по каталогу','seen',{bg:'2 субагента, 1 команда'}),C('Скидочные коды','done',{bg:'1 команда'}),C('Округление цен','work',{ag:[['а','1'],['б','2']]}),C('Иконки','seen')]};F('f8a',{only:'side',h:300,nolim:1,noaway:1,ps:[common(),p]});
 const q={n:'a',cur:'Скидочные коды',arch:0,chats:[C('Поиск по каталогу','unk',{tip:'Поиск по каталогу\nнеизвестно: Hangar перезапущен\nПоследнее: работал, 14:02'}),C('Скидочные коды','work'),C('Округление цен','unk'),C('Иконки','')]};F('f8b',{only:'side',h:300,nolim:1,noaway:1,ps:[common(),q]});
 const r=api();r.chats.forEach(c=>{c.s='unk';delete c.w});F('f8c',{w:640,h:300,nolim:1,nodraw:1,noaway:1,i:2,ps:[common(),docs(),r],term:'<span class="d">…\n● Перенёс 14 таблиц из 20.</span>\n\n<span class="w">Нет связи с devbox. Подключаюсь снова…</span>\n<span class="d">Агент на сервере мог продолжить работу.</span>'})}

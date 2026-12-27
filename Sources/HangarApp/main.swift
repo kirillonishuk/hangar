@@ -62,6 +62,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let store = StateStore(directory: stateDir)
         let result = store.load()
+        // Without a way to save, anything done here would be lost: say why and quit, the file stays for the newer app (HD-179).
+        if case .newer(let url) = result {
+            if activateAllowed { NSApp.activate(ignoringOtherApps: true) }
+            stateNewerAlert(url).runModal()
+            NSApp.terminate(nil)
+            return
+        }
         let state: WorkspaceState
         if case .loaded(let loaded) = result { state = loaded } else { state = WorkspaceState() }
         let app = AppState(state: state, store: store, config: config, configURL: configURL, socketPath: socketPath,
@@ -94,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         wc.showWindow(nil)
         wc.window?.makeKeyAndOrderFront(nil)
         windowController = wc
+        store.onNewer = { [weak self] in self?.stateBecameNewer($0) }
         wc.enableNotifications()
         appState = app
         app.updates.start()  // after the window: an offer found shows its pill
@@ -112,6 +120,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// A newer Hangar wrote state.json while this one runs: the same alert as at launch, then a normal quit (it still asks
+    /// about working agents and unsaved files; cancelled there, the next change brings the alert back).
+    private func stateBecameNewer(_ url: URL) {
+        if quitting {
+            // The last save, at quit: say it once, unless nobody would answer.
+            if !newerTold, !quitForced { newerTold = true; stateNewerAlert(url).runModal() }
+            return
+        }
+        guard !newerAlertUp, let window = windowController?.window else { return }
+        newerAlertUp = true
+        newerTold = true
+        stateNewerAlert(url).beginSheetModal(for: window) { [weak self] _ in
+            self?.newerAlertUp = false
+            NSApp.terminate(nil)
+        }
+    }
+    private var newerAlertUp = false
+    private var newerTold = false
+    private var quitting = false
+    private var quitForced = false
+
     private var activateAllowed: Bool {
         #if DEBUG
         // Verification runs next to the user's work: don't steal focus.
@@ -127,7 +156,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // 0x7768793F = keyAEQuitReason ('why?')
         let reason = NSAppleEventManager.shared().currentAppleEvent?
             .attributeDescriptor(forKeyword: AEKeyword(0x7768793F))?.enumCodeValue
-        switch wc.currentQuitDecision(forced: isForcedQuit(sigterm: sigtermReceived, reason: reason)) {
+        quitForced = isForcedQuit(sigterm: sigtermReceived, reason: reason)
+        switch wc.currentQuitDecision(forced: quitForced) {
         case .terminateNow: return .terminateNow
         case .cancelCreating:
             wc.notifyCreatingTask()
@@ -153,12 +183,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        quitting = true
         appState?.stopLanguages()  // before the ssh masters: remote tsservers end on stdin EOF
         appState?.stopSearch()
         appState?.remote.stopAll()
-        server?.stop()
         appState?.keepAwake.stop()
         appState?.saveNow()
+        server?.stop()  // after the save: it is the single-instance lock, a new Hangar must read the saved state
         appState?.updates.launchPendingInstall()  // state is saved: the helper swaps the bundle once we exit
         GhosttyApp.removeConfigFiles()
         // ghostty_surface_free waits for the child with no timeout: one that ignores SIGHUP would hang quit. State is saved and the server stopped by now.

@@ -106,7 +106,7 @@ import Workspace
         case projectSettingsEllipsis, projectSettings, removeFromHangar, removeProjectConfirm, removeProjectInfo, remove, splitRight, splitDown
         case drawerTitle, drawerToggle, drawerHelp
         case closeTab, projectName, projectPath, chooseEllipsis, defaultBranch, worktreeFolder, creatingWorktreeWait, worktreeRootInsideProject, worktreesInsideNotice, keepWorktreesBeside, keepWorktreesBesideHelp, pathMustBeAbsolute, branchAuto, save
-        case ok, exitStatus, stateCorrupt, stateUnreadable
+        case ok, exitStatus, stateCorrupt, stateUnreadable, stateNewer, stateNewerInfo
         case clipboardRead, clipboardPasteUnsafe, allow
         case branchRequired, branchInvalid, branchExists, fetchFailed, createWithoutFetch, fetchCancelled, noCommits
         case branchDirty, branchDirtyHint, branchDirtyNewHint, branchCheckedOutInChat, branchCheckedOutAt, branchIgnoredOverwrite, branchOperationInProgress
@@ -496,6 +496,8 @@ import Workspace
     static var terminalTab: String { s(.terminalTab) }
     public static func stateCorrupt(_ path: String) -> String { f(.stateCorrupt, path) }
     public static func stateUnreadable(_ path: String) -> String { f(.stateUnreadable, path) }
+    static var stateNewer: String { s(.stateNewer) }
+    static func stateNewerInfo(_ path: String) -> String { f(.stateNewerInfo, path) }
 
     /// Installed into GhosttyBridge (`TerminalSurfaceView.clipboardPromptText`) by the main window.
     static func clipboardPromptText() -> ClipboardPromptText {

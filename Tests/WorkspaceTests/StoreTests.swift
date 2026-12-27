@@ -198,6 +198,134 @@ import Testing
         #expect(try Data(contentsOf: file) == Data("{\"keep\":1}".utf8))
     }
 
+    private func savedVersion(_ dir: URL) throws -> Int? {
+        let data = try Data(contentsOf: dir.appendingPathComponent("state.json"))
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])["version"] as? Int
+    }
+
+    @Test func fileWithoutVersionLoadsUnchangedAndGetsItOnSave() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let file = dir.appendingPathComponent("state.json")
+        let state = sample()
+        let old = try JSONEncoder().encode(state)  // the model alone: what apps before HD-179 wrote
+        try old.write(to: file)
+        #expect(try savedVersion(dir) == nil)
+        let store = StateStore(directory: dir)
+        guard case .loaded(let loaded) = store.load() else { Issue.record("expected .loaded"); return }
+        #expect(loaded == state)
+        #expect(try Data(contentsOf: file) == old)
+        try store.saveNow(loaded)
+        #expect(try savedVersion(dir) == stateVersion)
+        #expect(StateStore(directory: dir).load() == .loaded(state))
+    }
+
+    /// Both a newer file this app could decode and one it could not.
+    @Test(arguments: [true, false]) func newerFileIsNeverOverwrittenOrMoved(decodable: Bool) async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("state.json")
+        try StateStore(directory: dir).saveNow(sample())
+        var json = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        json["version"] = stateVersion + 1
+        if !decodable { json["projects"] = "moved elsewhere" }
+        let newer = try JSONSerialization.data(withJSONObject: json)
+        try newer.write(to: file)
+        let store = StateStore(directory: dir, debounce: .milliseconds(1))
+        #expect(store.load() == .newer(file))
+        #expect(throws: NewerStateFile.self) { try store.saveNow(sample("other")) }
+        store.scheduleSave(sample("other"))
+        await store.pending?.value
+        #expect(try Data(contentsOf: file) == newer)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["state.json"])
+    }
+
+    @Test func fileThatBecameNewerAfterLoadIsNotOverwrittenAndIsReported() async throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("state.json")
+        let store = StateStore(directory: dir, debounce: .milliseconds(1))
+        try store.saveNow(sample())
+        guard case .loaded = store.load() else { Issue.record("expected .loaded"); return }
+        var reported: [URL] = []
+        store.onNewer = { reported.append($0) }
+        let newer = Data("{\"version\":\(stateVersion + 1)}".utf8)
+        try newer.write(to: file)
+        store.scheduleSave(sample("mine"))
+        await store.pending?.value
+        #expect(reported == [file])
+        #expect(throws: NewerStateFile.self) { try store.saveNow(sample("mine")) }
+        #expect(reported == [file, file])  // every refused save: never a silent read-only
+        #expect(try Data(contentsOf: file) == newer)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["state.json"])
+    }
+
+    @Test func failedWriteKeepsTheOldFile() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("state.json")
+        let store = StateStore(directory: dir)
+        try store.saveNow(sample("old"))
+        let before = try Data(contentsOf: file)
+        var flushedSize: off_t = 0
+        store.flush = { fd in
+            // Flushed whole, and before the rename.
+            var st = stat()
+            fstat(fd, &st)
+            flushedSize = st.st_size
+            #expect(try Data(contentsOf: file) == before)
+            throw Boom()
+        }
+        #expect(throws: Boom.self) { try store.saveNow(sample("a longer new name")) }
+        #expect(flushedSize > before.count)
+        #expect(try Data(contentsOf: file) == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: dir.path) == ["state.json"])
+        store.flush = { try flushToDisk($0) }
+        try store.saveNow(sample("new"))
+        #expect(try Data(contentsOf: file) != before)
+    }
+
+    @Test func unwritableDirectoryKeepsTheOldFile() throws {
+        let dir = tempDir()
+        let fm = FileManager.default
+        defer { try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path); try? fm.removeItem(at: dir) }
+        let store = StateStore(directory: dir)
+        try store.saveNow(sample("old"))
+        let before = try Data(contentsOf: dir.appendingPathComponent("state.json"))
+        try fm.setAttributes([.posixPermissions: 0o500], ofItemAtPath: dir.path)
+        #expect(throws: POSIXError.self) { try store.saveNow(sample("new")) }
+        #expect(try Data(contentsOf: dir.appendingPathComponent("state.json")) == before)
+    }
+
+    @Test func saveKeepsTheFilePermissions() throws {
+        let dir = tempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("state.json")
+        try StateStore(directory: dir).saveNow(sample())
+        try FileManager.default.setAttributes([.posixPermissions: 0o666], ofItemAtPath: file.path)  // wider than the umask lets `open` create
+        try StateStore(directory: dir).saveNow(sample("new"))
+        #expect(mode(file) == 0o666)
+    }
+
+    @Test func flushReportsABadDescriptor() {
+        #expect(throws: POSIXError.self) { try flushToDisk(-1) }
+    }
+
+    /// `fsync` would succeed on this descriptor, so a throw means it was not tried.
+    @Test func onlyAnUnsupportedBarrierFallsBackToFsync() throws {
+        let file = tempDir()
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data("x".utf8).write(to: file)
+        let handle = try FileHandle(forWritingTo: file)
+        for code in [ENOTSUP, EINVAL, ENOTTY] {
+            try flushToDisk(handle.fileDescriptor) { _ in errno = code; return -1 }
+        }
+        for code in [EIO, ENOSPC] {
+            #expect(throws: POSIXError.self) { try flushToDisk(handle.fileDescriptor) { _ in errno = code; return -1 } }
+        }
+    }
+
     private func mode(_ url: URL) -> Int {
         ((try? FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions]) as? Int ?? -1) & 0o777
     }

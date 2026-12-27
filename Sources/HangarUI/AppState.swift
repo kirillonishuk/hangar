@@ -1136,10 +1136,20 @@ func dockBadgeLabel(count: Int, enabled: Bool) -> String { enabled && count > 0 
 /// Text of the alert shown at launch for a problem with state.json; nil when there is nothing to tell.
 @MainActor public func loadAlert(for result: LoadResult) -> String? {
     switch result {
-    case .empty, .loaded: nil
+    case .empty, .loaded, .newer: nil  // newer: `stateNewerAlert`
     case .recoveredFromCorrupt(let backup): L10n.stateCorrupt(backup.path)
     case .unreadable(let url): L10n.stateUnreadable(url.path)
     }
+}
+
+/// state.json is newer than this app (HD-179): nothing can be saved, so the only way on is out.
+@MainActor public func stateNewerAlert(_ url: URL) -> NSAlert {
+    let alert = NSAlert()
+    alert.alertStyle = .critical
+    alert.messageText = L10n.stateNewer
+    alert.informativeText = L10n.stateNewerInfo(url.path)
+    alert.addButton(withTitle: L10n.quit)
+    return alert
 }
 
 /// Index of the tab ⌘<number> selects among `count` tabs: 1…8 by position, 9 the last one (as VS Code and browsers).

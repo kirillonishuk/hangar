@@ -16,7 +16,12 @@ import Workspace
             == "Состояние повреждено, копия: /tmp/x/state.json.bak")
         #expect(loadAlert(for: .unreadable(url))
             == "Файл состояния не читается: /tmp/x/state.json. Hangar работает без сохранения.")
+        #expect(stateNewerAlert(url).messageText == "Проекты и чаты сохранены более новой версией Hangar")
+        #expect(stateNewerAlert(url).informativeText.contains("github.com/kirillonishuk/hangar/releases"))
         L10n.language = .en
+        #expect(stateNewerAlert(url).informativeText.contains("github.com/kirillonishuk/hangar/releases"))
+        #expect(stateNewerAlert(url).informativeText.contains("/tmp/x/state.json"))
+        #expect(stateNewerAlert(url).buttons.map(\.title) == ["Quit"])
         #expect(loadAlert(for: .unreadable(url))?.contains("/tmp/x/state.json") == true)
         #expect(loadAlert(for: .unreadable(url))?.contains("Файл") == false)
     }

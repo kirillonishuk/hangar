@@ -130,6 +130,8 @@
 "drawerHelp" = "Terminal";
 "stateCorrupt" = "State file is corrupt, backup: %@";
 "stateUnreadable" = "Can't read the state file: %@. Hangar runs without saving.";
+"stateNewer" = "Your projects and chats were saved by a newer version of Hangar";
+"stateNewerInfo" = "This version can't save them and won't change the file. Download the latest version: github.com/kirillonishuk/hangar/releases\n\nFile: %@";
 "clipboardRead" = "A program wants to read the clipboard";
 "clipboardPasteUnsafe" = "Paste text that may run commands?";
 "allow" = "Allow";

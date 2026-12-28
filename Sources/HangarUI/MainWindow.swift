@@ -1321,7 +1321,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     private weak var creatingNotice: NSWindow?
 
     /// Sheet (not modal) on the main window; `then(true)` = quit confirmed. Never stacks a second alert:
-    /// with one already up, `then(false)` right away. `then` is always called exactly once.
+    /// with one already up, `then(false)` right away; also when a copy began to be created meanwhile (CLI/MCP).
+    /// `then` is always called exactly once.
     public func confirmQuit(then: @escaping @MainActor (Bool) -> Void) {
         let unsaved = (app.unsavedEditorFiles().count + (app.diffUnsaved?() ?? 0))
         // An open sheet («Новый чат», settings) may hold typed text; `terminate` itself never gets here past one.
@@ -1338,15 +1339,23 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
                          onConfirm: { _ in end(.OK) }, onCancel: { end(.cancel) })
         }, done: { [weak self] response in
             self?.quitAlertShown = false
-            let ok = response == .OK
-            if ok { self?.quitConfirmed = true }
-            then(ok)
+            guard response == .OK, let self else { then(false); return }
+            guard !self.creatingCopy else {
+                then(false)
+                quitAfterSheet { self.notifyCreatingTask() }
+                return
+            }
+            self.quitConfirmed = true
+            then(true)
         })
     }
 
+    /// A worktree is being made, from «Новый чат» or for the CLI/MCP.
+    private var creatingCopy: Bool { isCreatingTask || app.controlCreating > 0 }
+
     /// For `applicationShouldTerminate`.
     public func currentQuitDecision(forced: Bool = false) -> QuitDecision {
-        quitDecision(creating: isCreatingTask || app.controlCreating > 0, working: app.quitWorkingCount + (app.unsavedEditorFiles().count + (app.diffUnsaved?() ?? 0)),
+        quitDecision(creating: creatingCopy, working: app.quitWorkingCount + (app.unsavedEditorFiles().count + (app.diffUnsaved?() ?? 0)),
                      confirmed: quitConfirmed,
                      asking: quitAlertShown, forced: forced)
     }
@@ -1358,9 +1367,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         case .cancelCreating: notifyCreatingTask()
         case .alreadyAsking: break  // the question was open under the alert: its answer decides
         case .ask, .terminateNow:
-            confirmQuit { ok in
+            confirmQuit { [weak self] ok in
                 guard ok else { return }
                 quitAfterSheet {
+                    // Again: one may have begun since the answer, and the sheets must not go for a quit that is refused.
+                    if self?.creatingCopy == true { self?.notifyCreatingTask(); return }
                     dismissModalsForForcedQuit()
                     NSApp.terminate(nil)
                 }
@@ -1368,10 +1379,20 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         }
     }
 
-    /// Non-modal feedback for a refused close/quit: a sheet on the new-task sheet (or whatever is open, or the window).
+    /// Non-modal feedback for a refused close/quit: a sheet on the new-task sheet (or whatever is open, or the window);
+    /// it goes when the creation ends. The quit is off, so its confirmation is too: the next one asks again.
     public func notifyCreatingTask() {
+        quitConfirmed = false
         guard let window, creatingNotice?.sheetParent == nil else { return }
         creatingNotice = topSheet(of: window).beginHangarSheet { end in ConfirmSheet(message: L10n.creatingWorktreeWait, onConfirm: { _ in end(.OK) }) }
+        closeCreatingNoticeWhenDone()
+    }
+
+    private func closeCreatingNoticeWhenDone() {
+        let creating = withObservationTracking { creatingCopy } onChange: { [weak self] in
+            Task { @MainActor in self?.closeCreatingNoticeWhenDone() }
+        }
+        if !creating, let notice = creatingNotice { notice.sheetParent?.endSheet(notice) }
     }
 
     private func makeSheet(over window: NSWindow) -> NSWindow {

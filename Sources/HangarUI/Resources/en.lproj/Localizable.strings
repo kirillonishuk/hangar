@@ -696,7 +696,7 @@
 "downloadTooLarge" = "The file is larger than expected — not installed";
 "editorUnsavedQuit" = "Unsaved files: %d. Quit anyway?";
 "sheetOpenQuit" = "Quit Hangar?";
-"sheetOpenQuitInfo" = "The open sheet will close and what you typed in it will be lost.";
+"sheetOpenQuitInfo" = "The open sheet will close without saving.";
 
 /* In-app updates (HD-086) */
 "updateTo" = "Update to %@";

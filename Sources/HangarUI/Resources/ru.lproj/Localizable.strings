@@ -696,7 +696,7 @@
 "downloadTooLarge" = "Файл больше ожидаемого — не установлен";
 "editorUnsavedQuit" = "Несохранённых файлов: %d. Всё равно выйти?";
 "sheetOpenQuit" = "Выйти из Hangar?";
-"sheetOpenQuitInfo" = "Открытое окно закроется, введённое в нём пропадёт.";
+"sheetOpenQuitInfo" = "Открытое окно закроется без сохранения.";
 
 /* In-app updates (HD-086) */
 "updateTo" = "Обновить до %@";

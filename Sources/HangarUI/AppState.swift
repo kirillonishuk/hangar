@@ -382,6 +382,15 @@ enum EmptyProjectRow: Hashable {
         #endif
         return await resolveCommand(name, runner: .local, shell: userShell)
     }
+    /// `claude --version` on this Mac, asked anew before every write: claude updates itself, and it warns about hooks it
+    /// doesn't know (HD-181). nil — not found or no answer; injectable for tests.
+    @ObservationIgnored lazy var findClaudeVersion: @MainActor () async -> String? = { [weak self, userShell] in
+        guard let cli = await self?.agentCLIPath(.claude) else { return nil }
+        return await answer(within: .seconds(10)) {
+            let r = try? await Runner.local.run(loginShellArgv([cli, "--version"], shell: userShell), NSHomeDirectory())
+            return r?.status == 0 ? r.flatMap { claudeVersion($0.stdout) } : nil
+        }
+    }
     /// Runs the agents' `mcp add` / `mcp remove`; tests use a fake.
     @ObservationIgnored var mcpRunner: Runner = .local
     /// A sheet is asked for (the main window shows `integrations.ask`).

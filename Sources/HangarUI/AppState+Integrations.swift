@@ -235,10 +235,11 @@ extension AppState {
         let files = await integrationFiles()
         guard let cli = integrationCLI, !installBlocked(cli: cli), let on = integrationOn(agent) else { return }
         let ours = localOwnership(cli: cli)
+        let version = agent == .claude && on && config.claudeHooks ? await findClaudeVersion() : nil
         let mark: MachineMark
         do {
             let w: FileWrite? = switch agent {
-            case .claude: try claudeApplyFile(files.claude, cli: cli, hooks: on && config.claudeHooks,
+            case .claude: try claudeApplyFile(files.claude, cli: cli, version: version, hooks: on && config.claudeHooks,
                                               statusline: on && config.wantsStatuslineWrapper, ours: ours, now: Date())
             case .codex: try codexApplyFile(files.codex, cli: cli, notify: on && config.codexNotify, ours: ours, now: Date())
             }
@@ -579,8 +580,9 @@ extension AppState {
         do {
             let original = try readUserFile(url)
             let ours = localOwnership(cli: cli)
+            let version = agent == .claude && choice.hooks ? await findClaudeVersion() : nil
             let text = agent == .claude
-                ? try claudeApply(original, cli: cli, hooks: choice.hooks, statusline: choice.statusline || choice.limits, ours: ours)
+                ? try claudeApply(original, cli: cli, version: version, hooks: choice.hooks, statusline: choice.statusline || choice.limits, ours: ours)
                 : try codexApply(original, cli: cli, notify: choice.hooks, ours: ours)
             if let text { out.append(PlannedChange(path: tildePath(url.path), diff: collapsed(lineDiff(original ?? "", text)))) }
         } catch {

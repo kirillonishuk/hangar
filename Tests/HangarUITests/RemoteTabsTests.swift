@@ -129,6 +129,20 @@ import TestSupport
         #expect(kills(h, local.leaf) == 0)
     }
 
+    /// Codex only on a server: still offered in Settings while that server is connected (HD-195).
+    @Test func codexOnAServerIsOffered() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let codex = h.bin + "/codex"
+        try writeScript("#!/bin/sh\necho 'codex 1.0'\n", to: codex)
+        try await RemoteHostsTests.run(codex, ["-V"])
+        h.app.integrations.agentCLI[.codex] = .some(nil)
+        #expect(!h.app.offersCodex)
+        #expect(await h.remote.connect("dev") == .connected)
+        #expect(h.app.offersCodex)
+        h.remote.stopAll()
+        #expect(await waitUntil { !h.app.offersCodex })
+    }
+
     @Test func quitIgnoresTmuxLeaves() async throws {
         let h = try await Harness(); defer { h.cleanup() }
         let tmux = h.bin + "/tmux"

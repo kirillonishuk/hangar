@@ -135,6 +135,7 @@ import Workspace
         case removeProjectCopies, archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
         case riskHidden, riskSubmodules, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
         case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreOtherRepoHere, restoreNoProject, restoreNoProjectInfo, restoreHeldDetached, restoreHeldByRemovalDetached, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
+        case terminalFont, terminalFontHint, terminalFontNoFile, openFile
         case riskProgram, programRunning, tabProgramInfo, paneProgramInfo, programsQuit, programsQuitInfo
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
         case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation

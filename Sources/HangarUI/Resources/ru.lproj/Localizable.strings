@@ -864,7 +864,11 @@
 "edHue" = "Оттенок";
 "edLightness" = "Яркость";
 "edOpacity" = "Непрозрачность";
-"edFontSection" = "Шрифт";
+"edFontSection" = "Шрифт редактора";
+"terminalFont" = "Шрифт терминала";
+"terminalFontHint" = "Задаётся в файле настроек Ghostty: %@. Правки видны после перезапуска Hangar";
+"terminalFontNoFile" = "Задаётся в файле настроек Ghostty, его пока нет. Место для него: %@";
+"openFile" = "Открыть файл";
 "edIndentSection" = "Отступы и перенос";
 "edViewSection" = "Вид";
 "edFont" = "Шрифт";

@@ -1,4 +1,5 @@
 import AppKit
+import GhosttyBridge
 import SwiftUI
 import Workspace
 
@@ -21,6 +22,7 @@ extension SettingsView {
             CardSection(title: L10n.editor, card: false) { editorThemeCard(ed) }.id(AppearanceAnchor.editor)
             editorColors(ed).id(AppearanceAnchor.colors)
             editorFont.id(AppearanceAnchor.font)
+            terminalFont
             editorIndent.id(AppearanceAnchor.indent)
             editorView.id(AppearanceAnchor.view)
         }
@@ -162,6 +164,29 @@ extension SettingsView {
                 CardSwitch(on: options.ligatures) { on in setOption("editor_ligatures", flag: on) { $0.ligatures = on } }
             }
         }
+    }
+
+    /// Under the editor's font, which looks like the terminal's too (HD-195): that one is Ghostty's, only its file is opened.
+    private var terminalFont: some View {
+        let file = GhosttyApp.userConfigFile()
+        let path = tildePath(file.url.path)
+        return CardSection {
+            row(L10n.s(.terminalFont), hint: L10n.f(file.exists ? .terminalFontHint : .terminalFontNoFile, path), first: true) {
+                if file.exists {
+                    Button(L10n.s(.openFile)) { openText(file.url) }
+                        .buttonStyle(.hangar(.secondary))
+                        .fixedSize()
+                }
+            }
+        }
+    }
+
+    /// A file named `config` has no app of its own: the default text editor, as Ghostty opens it.
+    private func openText(_ url: URL) {
+        guard let editor = NSWorkspace.shared.urlForApplication(toOpen: .plainText) else {
+            return NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+        NSWorkspace.shared.open([url], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
     }
 
     private var editorIndent: some View {
@@ -506,7 +531,7 @@ enum AppearanceAnchor: CaseIterable {
         case .theme: L10n.themeTitle
         case .editor: L10n.editor
         case .colors: L10n.s(.edColors)
-        case .font: L10n.s(.edFontSection)
+        case .font: L10n.s(.edFont)
         case .indent: L10n.s(.edIndentSection)
         case .view: L10n.s(.edViewSection)
         }

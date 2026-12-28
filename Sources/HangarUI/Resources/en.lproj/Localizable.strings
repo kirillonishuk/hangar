@@ -864,7 +864,11 @@
 "edHue" = "Hue";
 "edLightness" = "Lightness";
 "edOpacity" = "Opacity";
-"edFontSection" = "Font";
+"edFontSection" = "Editor font";
+"terminalFont" = "Terminal font";
+"terminalFontHint" = "Set in Ghostty's config file: %@. Changes show after Hangar restarts";
+"terminalFontNoFile" = "Set in Ghostty's config file, which doesn't exist yet. It belongs here: %@";
+"openFile" = "Open File";
 "edIndentSection" = "Indentation and wrapping";
 "edViewSection" = "View";
 "edFont" = "Font";

@@ -13,7 +13,7 @@ usage:
   hangar projects add <path> [--host H] [--json]   (with --host: a path on the server, quote ~ so the local shell keeps it)
   hangar sessions list [--project P] [--git] [--json]   (--git: +added −removed lines and files vs the base, dirty, ↑ahead ↓behind)
   hangar sessions create --project P --name N [--worktree [--base B]] [--prompt TEXT] [--json]
-  hangar sessions archive --session S --yes [--force] [--json]   (removes a worktree, keeps its branch; --force: even with uncommitted or ignored files)
+  hangar sessions archive --session S --yes [--force] [--json]   (a worktree is removed after 2 minutes, its branch stays; --force: even if files are lost or an agent stops, but never unsaved text or a locked worktree)
   hangar sessions spawn --name N --prompt TEXT [--agent claude|codex] [--worktree [--base B]] [--parent S] [--json]
     (a sub-session of the calling chat, from HANGAR_LEAF_ID, or of --parent, shown under it in the sidebar; works in the
     parent's folder, --worktree: in a new worktree; nothing reaches the parent, the user is notified when it finishes)
@@ -186,7 +186,7 @@ public func parseCLI(_ args: [String], cwd: String, callerLeaf: String? = nil) -
     case "sessions archive":
         guard let task = required("session") else { return missing("session") }
         guard flags.contains("--yes") else { return .confirmRequired("refusing to archive without --yes") }
-        call = .tasksArchive(task: task, force: flags.contains("--force"))
+        call = .tasksArchive(task: task, force: flags.contains("--force"), caller: callerLeaf)
     case "tabs open":
         guard let task = required("session") else { return missing("session") }
         guard let raw = required("kind") else { return missing("kind") }
@@ -295,7 +295,7 @@ public func formatHuman(_ call: ControlCall, result: Data) -> String {
     case .sshOpen:
         text = (try? d.decode(TabResult.self, from: result)).map { "tab \(id($0.tab.id))" }
     case .tasksArchive:
-        text = (try? d.decode(ArchiveResult.self, from: result)).map { "archived \(id($0.task))" + ($0.worktreeRemoved ? "; worktree removed, branch kept" : "") }
+        text = (try? d.decode(ArchiveResult.self, from: result)).map { "archived \(id($0.task))" + ($0.worktreeRemoved ? "; its worktree is removed in 2 minutes (restore before that keeps every file), branch kept" : "") }
     case .linksCreate:
         text = (try? d.decode(LinkResult.self, from: result))?.url
     case .tasksSpawn:

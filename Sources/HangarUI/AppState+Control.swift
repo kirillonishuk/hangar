@@ -121,19 +121,20 @@ extension AppState {
                 + "the user answers that in the tab (check with tabs read). The prompt is a launch argument, not typed in, so the dialog does not eat it" : nil
             return .ok(id, TaskResult(task: taskInfo(task), note: note))
 
-        case let .tasksArchive(ref, force):
+        case let .tasksArchive(ref, force, caller):
             let taskId: UUID
             switch resolveTask(ref) {
             case .success(let t): taskId = t
             case .failure(let e): return fail(e)
             }
-            switch await archiveRemovingWorktree(taskId, force: force) {
+            switch await archiveRemovingWorktree(taskId, force: force, caller: caller.flatMap(UUID.init(uuidString:))) {
             case .archived(let removed): return .ok(id, ArchiveResult(task: taskId, archived: true, worktreeRemoved: removed))
             case .worktreeKept(let details):
                 return fail(ControlError(code: .failed, message: "session archived, but the worktree was not removed: \(details)"))
             case .atRisk(let risks):
-                return fail(ControlError(code: .confirmRequired, message: "archiving would lose or stop: \(risks.summary); "
-                                         + "pass --force (MCP: force: true) to archive anyway"))
+                let hint = !risks.beyondForce ? "pass --force (MCP: force: true) to archive anyway"
+                    : "--force does not cover unsaved text or a locked worktree: the user saves the text, or unlocks it with git worktree unlock"
+                return fail(ControlError(code: .confirmRequired, message: "archiving would lose or stop: \(risks.summary); \(hint)"))
             case .failed(let details): return fail(ControlError(code: .failed, message: details))
             case .undone: return fail(ControlError(code: .failed, message: "the session was restored before its worktree was removed"))
             case .inProgress: return fail(ControlError(code: .busy, message: "the session is already being archived"))

@@ -154,7 +154,7 @@ Swift (AppKit + SwiftUI), один Swift Package с модулями и Xcode-п
 | `hangar tabs open --session S --kind claude\|codex\|editor\|shell [--prompt T]` | новая вкладка |
 | `hangar tabs send --tab ID [<text>] [--enter] [--key K]… [--wait]` | вставить текст, затем нажать клавиши (`enter`, `escape`, `tab`, `backspace`, `up`, `down`, `left`, `right`, `ctrl-c`, `ctrl-d`, `interrupt`); `--wait` ждёт начала хода claude (решение HD-062) |
 | `hangar tabs read --tab ID [--lines N]` | последние N строк экрана (по умолчанию 100) |
-| `hangar sessions archive --session S --yes [--force]` | архивировать; worktree удаляется, ветка остаётся (HD-057); грязный worktree или ignored-файлы — отказ без `--force` (MCP `force: true`) |
+| `hangar sessions archive --session S --yes [--force]` | архивировать; worktree удаляется через 2 минуты, ветка остаётся (HD-178); есть что терять или остановить — отказ со списком без `--force` (MCP `force: true`); несохранённый текст и блокировку `--force` не обходит |
 | `hangar sessions restore --session S` | вернуть сессию из архива; worktree создаётся заново из сохранённой ветки (HD-057); ветки нет — ошибка, без изменений. Не разрушительно, `--yes` не нужен (HD-063) |
 | `hangar doctor [--json]` | только чтение (HD-061): приложение и сокет, версии CLI/приложения, claude/codex с версиями, hooks в ~/.claude и ~/.codex, ресурсы Ghostty, ssh-хосты проектов (подключён, tmux, hangar-remote), keep-awake, свободное место у папки состояния; строка ok/warn/fail с подсказкой; код 1, если есть fail; MCP `doctor` |
 | `hangar ssh <host>` | открыть в приложении вкладку с обычным `ssh -t` на хосте, без проекта (HD-064; MCP `ssh_open`) |

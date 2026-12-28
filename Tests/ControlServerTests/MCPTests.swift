@@ -169,6 +169,17 @@ private func toolResult(_ r: [String: Any]) -> (text: String?, isError: Bool?) {
     }
 
     /// Pre-rename `tasks_*` names and the `task` argument stay callable (HD-073); `session` is the listed name.
+    /// The archiving tab is told by the server's own environment, whatever the model passed.
+    @Test func archiveCarriesTheCallingTab() throws {
+        let app = FakeApp(), leaf = "ABCDEF12-0000-0000-0000-000000000001"
+        app.reply = .success(Data("{}".utf8))
+        for caller in [leaf, nil] {
+            var s = MCPSession(callerLeaf: caller) { app.calls.append($0); return app.reply }
+            _ = s.handle(call("sessions_archive", #"{"session":"t","yes":true,"caller":"someone"}"#))
+            #expect(app.calls.last == .tasksArchive(task: "t", caller: caller?.lowercased()))
+        }
+    }
+
     @Test func legacyTaskNamesStillWork() throws {
         let app = FakeApp()
         app.reply = .success(Data(#"{"tasks":[]}"#.utf8))

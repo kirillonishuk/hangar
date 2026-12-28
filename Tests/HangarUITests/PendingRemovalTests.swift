@@ -51,6 +51,12 @@ import TestSupport
         return Setup(t: x.t, app: makeApp(x.t, state), id: x.id, wt: x.wt)
     }
 
+    /// Archives with a yes to everything, as the window's question does.
+    private func archive(_ x: Setup) async {
+        guard case .atRisk(let risks) = await x.app.archiveRemovingWorktree(x.id, force: false) else { return }
+        #expect(await x.app.archiveRemovingWorktree(x.id, force: true, shown: risks) == .archived(worktreeRemoved: true))
+    }
+
     private func exists(_ p: String) -> Bool { FileManager.default.fileExists(atPath: p) }
     private func write(_ text: String, _ p: String) throws { try text.write(toFile: p, atomically: true, encoding: .utf8) }
     private func registered(_ x: Setup) async throws -> Bool { try await x.t.git("worktree", "list", "--porcelain", in: x.t.repo).contains("/x\n") }
@@ -160,7 +166,7 @@ import TestSupport
     @Test(arguments: [false, true]) func quitAfterTheMoveIsFinished(locked: Bool) async throws {
         let x = try await make(archive: false); defer { x.t.cleanup() }
         if locked { _ = try await x.t.git("worktree", "lock", x.wt, in: x.t.repo) }
-        _ = await x.app.archiveRemovingWorktree(x.id, force: true)
+        await archive(x)
         let r = try #require(x.record)
         #expect(r.lockAgreed == locked)
         x.app.perform { $0.pendingRemovals[0].stage = .removing }
@@ -217,7 +223,7 @@ import TestSupport
         #expect(await !wiped)
         #expect(outcome == .restored && exists(x.wt + "/.env") && x.record == nil)
 
-        _ = await x.app.archiveRemovingWorktree(x.id, force: true)
+        await archive(x)
         let r = try #require(x.record)
         x.app.perform { $0.pendingRemovals[0].stage = .removing }  // git's record gone, the folder being deleted
         try FileManager.default.moveItem(atPath: r.realPath, toPath: r.movedAside)
@@ -291,7 +297,7 @@ import TestSupport
         try p.run()
         defer { p.terminate() }
         #expect(await waitUntil { exists(target) })
-        _ = await x.app.archiveRemovingWorktree(x.id, force: true)
+        await archive(x)
         try await Task.sleep(for: .milliseconds(200))
         if cache {
             #expect(await x.app.wipeNow() && !exists(x.wt + "/a.txt"))
@@ -315,10 +321,10 @@ import TestSupport
         _ = try await x.t.git("worktree", "lock", "--reason", "mine", x.wt, in: x.t.repo)
         await expectKept(x, L10n.keptChanged)
         #expect(await x.app.restoreFromArchive(x.id) == .restored)
-        _ = await x.app.archiveRemovingWorktree(x.id, force: true)
+        await archive(x)
         #expect(await x.app.restoreFromArchive(x.id) == .restored)
         #expect(try await x.t.git("worktree", "list", "--porcelain", in: x.t.repo).contains("locked mine"))
-        _ = await x.app.archiveRemovingWorktree(x.id, force: true)
+        await archive(x)
         #expect(await x.app.wipeNow() && !exists(x.wt))
         #expect(try await !registered(x))
     }
@@ -332,10 +338,10 @@ import TestSupport
             try await x.t.git("rev-parse", ref, in: dir).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let sha = try await head("HEAD", x.wt)
-        _ = await x.app.archiveRemovingWorktree(x.id, force: true)
+        await archive(x)
         #expect(await x.app.restoreFromArchive(x.id) == .restored)
         #expect(try await head("HEAD", x.wt) == sha)
-        _ = await x.app.archiveRemovingWorktree(x.id, force: true)
+        await archive(x)
         #expect(await x.app.wipeNow() && !exists(x.wt))
         #expect(try await head(Git.savedBranch(for: sha), x.t.repo) == sha)
     }

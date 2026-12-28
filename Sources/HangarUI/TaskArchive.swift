@@ -42,9 +42,9 @@ extension AppState {
     /// first, with nothing stopped (HD-154), and asked about once. Then the tabs stop (surfaces close, remote tmux sessions
     /// are killed and awaited), so nothing writes into the copies while they are checked the second time; at risk or failed
     /// there — all unarchived again, the tabs relaunch lazily as after a restart. `shown`: what the user agreed to; `force`
-    /// without it (CLI/MCP) agrees to what the first check finds. Anything new on either check asks again.
+    /// without it (CLI/MCP) agrees to what the first check finds but unsaved text and a lock. Anything new on either check asks again.
     /// A copy another open session still works in (a sub-chat shares its parent's, HD-131) is left alone.
-    func archiveRemovingWorktree(_ id: UUID, force: Bool, shown: ArchiveRisks? = nil) async -> ArchiveOutcome {
+    func archiveRemovingWorktree(_ id: UUID, force: Bool, shown: ArchiveRisks? = nil, caller: UUID? = nil) async -> ArchiveOutcome {
         guard let top = state.tasks.first(where: { $0.id == id && !$0.archived }) else { return .failed("session not found") }
         let leaving = state.withSubSessions([top], expandedOnly: false).map(\.task)
         let ids = leaving.map(\.id)
@@ -70,8 +70,8 @@ extension AppState {
             for copy in copies { syncStatuslines(task: copy.task.id) }
             return .failed(error.localizedDescription)
         }
-        noteTabs(of: leaving, in: &risks)  // after the awaits: as things are now
-        let accepted: ArchiveRisks? = force ? (shown ?? risks) : nil
+        noteTabs(of: leaving, in: &risks, caller: caller)  // after the awaits: as things are now
+        let accepted: ArchiveRisks? = force ? (shown ?? risks.forced) : nil
         guard risks.isCovered(by: accepted) else {
             for copy in copies { syncStatuslines(task: copy.task.id) }
             return .atRisk(risks)

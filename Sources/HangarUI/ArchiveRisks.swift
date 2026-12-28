@@ -64,6 +64,15 @@ struct ArchiveRisks: Equatable {
     /// Files with text not saved in an editor or a diff: lost at once, undo has nothing to bring back.
     var unsaved: Set<String> = []
 
+    /// `--force` / `force: true` says yes to files and agents only: unsaved text can't come back, a lock is someone's word (HD-178).
+    var beyondForce: Bool { !unsaved.isEmpty || copies.values.contains { $0.own.lock != nil } }
+    var forced: ArchiveRisks {
+        var ok = self
+        ok.unsaved = []
+        for path in ok.copies.keys { ok.copies[path]?.own.lock = nil }
+        return ok
+    }
+
     func isCovered(by accepted: ArchiveRisks?) -> Bool {
         copies.allSatisfy { $0.value.isCovered(by: accepted?.copies[$0.key]) } && Set(agents.keys).isSubset(of: Set((accepted?.agents ?? [:]).keys))
             && unsaved.isSubset(of: accepted?.unsaved ?? [])
@@ -92,11 +101,11 @@ func checkWorktree(_ path: String, git: Git, runner: Runner) async throws -> Wor
 }
 
 extension AppState {
-    /// What stopping these chats' tabs loses.
-    func noteTabs(of chats: [HangarTask], in risks: inout ArchiveRisks) {
+    /// What stopping these chats' tabs loses. `caller`: the tab whose agent asks for the archive itself.
+    func noteTabs(of chats: [HangarTask], in risks: inout ArchiveRisks, caller: UUID? = nil) {
         for chat in chats {
             for leaf in chat.tabs.flatMap(\.root.leaves) {
-                if [.working, .waiting].contains(state(ofLeaf: leaf.id)) { risks.agents[leaf.id] = chat.name }  // waiting: mid-task (R5)
+                if leaf.id != caller, [.working, .waiting].contains(state(ofLeaf: leaf.id)) { risks.agents[leaf.id] = chat.name }  // waiting: mid-task (R5)
                 if leaf.kind == .editor { risks.unsaved.formUnion(editorUnsaved?(leaf.id) ?? []) }
             }
             if let path = diffUnsavedPath?(chat.id) { risks.unsaved.insert(path) }

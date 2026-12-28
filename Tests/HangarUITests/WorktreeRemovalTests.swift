@@ -123,7 +123,8 @@ import TestSupport
         let (t, app, id, wt) = try await make()
         defer { t.cleanup() }
         _ = try await t.git("worktree", "lock", "--reason", "agent", wt, in: t.repo)
-        #expect(await app.archiveRemovingWorktree(id, force: true) == .archived(worktreeRemoved: true))
+        guard case .atRisk(let risks) = await app.archiveRemovingWorktree(id, force: true) else { Issue.record("not asked"); return }
+        #expect(await app.archiveRemovingWorktree(id, force: true, shown: risks) == .archived(worktreeRemoved: true))
         #expect(await app.wipeNow())
         #expect(!exists(wt))
         #expect(try await !registered(t))

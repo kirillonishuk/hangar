@@ -261,6 +261,37 @@ import Workspace
         #expect(plain.archived && !plain.worktreeRemoved)
     }
 
+    /// The refusal names everything; `force` covers files and agents, never unsaved text or a lock (HD-178). The calling tab's
+    /// own agent runs the command: it doesn't count, another one does.
+    @Test func forcedArchiveLimitsAndTheCaller() async throws {
+        let t = try await repoWithCommit()
+        defer { t.cleanup() }
+        let app = try makeApp { s in s.addProject(name: "repo", path: t.repo) }
+        defer { cleanup() }
+        let wt = try await ok(app, .tasksCreate(project: "repo", name: "y", worktree: true, base: nil, prompt: nil), TaskResult.self)
+        let id = wt.task.id.uuidString
+        app.perform { s in _ = s.addTab(taskId: wt.task.id, kind: .claude); _ = s.addTab(taskId: wt.task.id, kind: .editor) }
+        let leaves = try #require(app.state.tasks.first { $0.id == wt.task.id }).tabs.flatMap(\.root.leaves)
+        let agent = try #require(leaves.last { $0.kind == .claude }).id
+        app.signal(.hook(.prompt, session: nil, notificationType: nil), leaf: agent)
+        let other = await error(app, .tasksArchive(task: id, caller: UUID().uuidString))
+        #expect(other?.code == .confirmRequired && other?.message.contains("a working agent (y)") == true)
+
+        app.editorUnsaved = { _ in ["/a/draft.txt"] }
+        let text = await error(app, .tasksArchive(task: id, force: true, caller: agent.uuidString))
+        #expect(text?.code == .confirmRequired && text?.message.contains("draft.txt") == true && text?.message.contains("does not cover") == true)
+        app.editorUnsaved = nil
+        _ = try await t.git("worktree", "lock", "--reason", "usb", wt.task.path, in: t.repo)
+        let lock = await error(app, .tasksArchive(task: id, force: true))
+        #expect(lock?.code == .confirmRequired && lock?.message.contains("a lock (usb)") == true && lock?.message.contains("does not cover") == true)
+        #expect(app.state.tasks.first { $0.id == wt.task.id }?.archived == false && app.state.pendingRemovals.isEmpty)
+        _ = try await t.git("worktree", "unlock", wt.task.path, in: t.repo)
+        // Its own agent only: nothing to confirm.
+        let r = try await ok(app, .tasksArchive(task: id, caller: agent.uuidString), ArchiveResult.self)
+        #expect(r.archived && r.worktreeRemoved)
+        _ = try await ok(app, .tasksRestore(task: id), TaskResult.self)
+    }
+
     /// tasks.restore finds only archived tasks and re-creates the worktree from its kept branch.
     @Test func restoreRecreatesWorktree() async throws {
         let t = try await repoWithCommit()

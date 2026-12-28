@@ -196,6 +196,8 @@ private let leaf = "11111111-2222-4333-8444-555555555555"
         }
         #expect(decode("tasks.archive", #"{"task":"t","yes":true}"#) == .success(.tasksArchive(task: "t")))
         #expect(decode("tasks.archive", #"{"task":"t","yes":true,"force":true}"#) == .success(.tasksArchive(task: "t", force: true)))
+        #expect(decode("tasks.archive", #"{"task":"t","yes":true,"caller":"ab12"}"#) == .success(.tasksArchive(task: "t", caller: "ab12")))
+        #expect(String(decoding: ControlCall.tasksArchive(task: "t", caller: "ab12").paramsJSON(), as: UTF8.self).contains(#""caller":"ab12""#))
         #expect(String(decoding: ControlCall.tasksArchive(task: "t", force: true).paramsJSON(), as: UTF8.self).contains(#""force":true"#))
         // Restore is not destructive: no `yes`.
         #expect(decode("tasks.restore", #"{"task":"t"}"#) == .success(.tasksRestore(task: "t")))

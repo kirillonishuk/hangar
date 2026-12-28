@@ -139,6 +139,36 @@ import Exec
         #expect(try t.git("branch", "--list", "mine", in: t.repo).isEmpty == !existing)
     }
 
+    /// The copy was there before the call, with edits: the failed add is not its maker and leaves it alone.
+    @Test func copyFromBeforeSurvivesAFailedAdd() async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        let g = Git(repo: t.repo), path = t.worktrees + "/worktree-1"
+        try await g.addWorktree(path: path, newBranch: "mine", base: "origin/main")
+        try "edit".write(toFile: path + "/edit.txt", atomically: true, encoding: .utf8)
+        await #expect(throws: GitError.self) { try await g.addWorktree(path: path, existingBranch: "mine", undoing: true) }
+        #expect(FileManager.default.fileExists(atPath: path + "/edit.txt"))
+        #expect(try await g.worktrees().contains { $0.branch == "mine" })
+    }
+
+    /// The config is locked: no upstream can be written, and the branch made a moment before goes with the failure.
+    @Test func failedUpstreamLeavesNoBranch() async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        try t.git("checkout", "-q", "-b", "theirs", in: t.repo)
+        try t.commit(file: "theirs.txt", on: "theirs")
+        try t.git("push", "-q", "origin", "theirs", in: t.repo)
+        try t.git("checkout", "-q", "main", in: t.repo)
+        try t.git("branch", "-D", "theirs", in: t.repo)
+        let lock = t.repo + "/.git/config.lock"
+        try "".write(toFile: lock, atomically: true, encoding: .utf8)
+        let g = Git(repo: t.repo), path = t.worktrees + "/worktree-1"
+        await #expect(throws: GitError.self) { try await g.addWorktree(path: path, newBranch: "theirs", base: "origin/theirs", track: true) }
+        #expect(try t.git("branch", "--list", "theirs", in: t.repo).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: path))
+        try FileManager.default.removeItem(atPath: lock)
+        try await g.addWorktree(path: path, newBranch: "theirs", base: "origin/theirs", track: true)
+        #expect(try t.git("rev-parse", "--abbrev-ref", "theirs@{upstream}", in: t.repo).trimmingCharacters(in: .whitespacesAndNewlines) == "origin/theirs")
+    }
+
     /// Someone makes the branch, with a commit, just before our `git branch`: it refuses and their branch stays.
     @Test func foreignBranchInTheLastMomentStays() async throws {
         let t = try TempRepo(); defer { t.cleanup() }

@@ -152,6 +152,31 @@ import TestSupport
         #expect(await x.app.restoreFromArchive(x.id) == .restored)
     }
 
+    /// A copy made within the two minutes gets another folder. While the folder is being deleted only the record holds its
+    /// number: the chat was removed, git's entry and the folder are gone, the branch has another name.
+    @Test func newCopyKeepsOffTheWaitingFolder() async throws {
+        let t = try await TempRepo.offMain { try TempRepo() }
+        defer { t.cleanup() }
+        var s = WorkspaceState()
+        let p = s.addProject(name: "app", path: t.repo)
+        let app = makeApp(t, s)
+        func copy(_ branch: String) async -> TaskMode? {
+            guard case .success(let made) = await app.worktreeMode(app.project(p)!, base: "main", branch: branch) else { return nil }
+            return made.0
+        }
+        let mode = try #require(await copy("feat/x")), wt = t.repo + ".worktrees/worktree-"
+        #expect(mode == .worktree(path: wt + "1", branch: "feat/x", base: "main"))
+        let id = app.createTask(projectId: p, name: "x", firstMessage: "", mode: mode).task
+        #expect(await app.archiveRemovingWorktree(id, force: true) == .archived(worktreeRemoved: true))
+        #expect(exists(wt + "1") && app.state.pendingRemovals.count == 1)
+        #expect(await copy("feat/y") == .worktree(path: wt + "2", branch: "feat/y", base: "main"))
+
+        app.perform { $0.pendingRemovals[0].stage = .removing; $0.deleteTask(id: id) }
+        #expect(app.state.pendingRemovals.count == 1)
+        for n in ["1", "2"] { try await t.git("worktree", "remove", "--force", wt + n, in: t.repo) }
+        #expect(await copy("feat/z") == .worktree(path: wt + "2", branch: "feat/z", base: "main"))
+    }
+
     /// Row 6: quit after «removing» was saved, before the move: everything is checked again.
     @Test func quitBeforeTheMoveChecksAgain() async throws {
         let x = try await make(); defer { x.t.cleanup() }

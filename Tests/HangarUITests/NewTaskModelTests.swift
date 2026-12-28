@@ -174,6 +174,26 @@ import TestSupport
         #expect(await m2.create(skipFetch: false) == .worktree(path: t.repo + ".worktrees/worktree-8", branch: "worktree-1", base: "origin/main"))
     }
 
+    /// Copies deleted by hand stay registered in git, which refuses their paths: on another branch or on none, their numbers
+    /// are taken, also when the whole folder is gone or the project's copies folder is written through a link.
+    @Test(arguments: [false, true]) func registeredCopiesWithoutAFolderKeepTheirNumbers(linked: Bool) async throws {
+        let t = try await repo()
+        defer { t.cleanup() }
+        let folder = t.root + "/copies", root = linked ? t.root + "/link/copies" : folder
+        if linked { try FileManager.default.createSymbolicLink(atPath: t.root + "/link", withDestinationPath: t.root) }
+        try await t.git("worktree", "add", "-q", "-b", "feat/x", folder + "/worktree-1", "main", in: t.repo)
+        try await t.git("worktree", "add", "-q", "--detach", folder + "/worktree-2", "main", in: t.repo)
+        try await t.git("worktree", "add", "-q", "--detach", t.root + "/other/worktree-3", "main", in: t.repo)
+        try FileManager.default.removeItem(atPath: folder)
+        let project = Project(name: "p", location: .local(path: t.repo), worktreeByDefault: true, worktreeRoot: root)
+        let m = NewTaskModel(project: project, git: Git(repo: t.repo), taskBranches: [])
+        await m.load()
+        #expect(m.branch == "worktree-3")
+        #expect(await m.create(skipFetch: false) == .worktree(path: root + "/worktree-3", branch: "worktree-3", base: "origin/main"))
+        // Nothing was pruned to get there.
+        #expect(try await Git(repo: t.repo).worktrees().filter(\.prunable).count == 2)
+    }
+
     /// Taken after the sheet opened: the number is counted again before the copy is made.
     @Test func numberIsRecountedBeforeCreate() async throws {
         let t = try await repo()

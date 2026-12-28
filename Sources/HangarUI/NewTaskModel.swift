@@ -73,6 +73,7 @@ import Workspace
     @ObservationIgnored private let git: Git
     @ObservationIgnored private var remotes: [String] = []
     @ObservationIgnored private var branchEdited = false
+    @ObservationIgnored private var registeredNames: [String] = []
     @ObservationIgnored private var suggesting = false
     /// A fetch finished `.done` since the sheet opened: create doesn't fetch again.
     @ObservationIgnored private var fetchedThisOpen = false
@@ -161,7 +162,7 @@ import Workspace
         branches = (try? await git.listBranches()) ?? []
         defaultBase = try? await git.defaultBranch()
         remotes = (try? await git.remotes()) ?? []
-        checkedOut = (try? await git.checkedOutBranches()) ?? [:]
+        await readWorktrees()
         folderNames = await git.namesInCopiesFolder(copiesRoot)
         lastFetch = await git.lastFetch()
         if let last = project.lastBaseBranch, branches.contains(where: { $0.name == last }) {
@@ -287,9 +288,19 @@ import Workspace
         return nil
     }
 
+    /// Where branches are checked out, and the names git has registered in the copies folder: it refuses such a path even
+    /// after the folder was deleted by hand.
+    private func readWorktrees() async {
+        guard let list = try? await git.worktrees() else { return }
+        checkedOut = Dictionary(list.compactMap { e in e.branch.map { ($0, e.path) } }, uniquingKeysWith: { $1 })
+        let folders = Set([copiesRoot, await git.realCopiesFolder(copiesRoot) ?? copiesRoot].map(worktreeKey))
+        registeredNames = list.map { $0.path as NSString }.filter { folders.contains(worktreeKey($0.deletingLastPathComponent)) }
+            .map(\.lastPathComponent)
+    }
+
     private func rereadNames() async {
         branches = (try? await git.listBranches()) ?? branches
-        checkedOut = (try? await git.checkedOutBranches()) ?? checkedOut
+        await readWorktrees()
         folderNames = await git.namesInCopiesFolder(copiesRoot)
         suggestBranch()
     }
@@ -367,13 +378,19 @@ import Workspace
     func pickBranch(_ name: String) {
         let picked = classifyCopyBranch(name, branches: branches, remotes: remotes, checkedOut: checkedOut)
         let short = classifyCopyBranch(picked.name, branches: branches, remotes: remotes, checkedOut: checkedOut)
-        branch = short == picked ? picked.name : name
+        nameBranch(short == picked ? picked.name : name)
+    }
+
+    /// A name somebody chose, even if it equals the suggested one: used as it is or refused, never replaced.
+    func nameBranch(_ name: String) {
+        branch = name
+        branchEdited = true
     }
 
     private var copiesRoot: String { copiesFolder(projectPath: project.path, root: project.worktreeRoot) }
 
     /// Numbers taken by the app's copies in this folder (an archived chat's folder may be gone, its number isn't free), by
-    /// what is on disk there, and by the repository's branches: `x` on a remote too, a new `x` would shadow it (HD-169).
+    /// what is on disk there or registered in git, and by the repository's branches: `x` on a remote too, a new `x` would shadow it (HD-169).
     private var takenNumbers: Set<Int> {
         let key = worktreeKey(copiesRoot)
         let ours = copyPaths().map { $0 as NSString }.filter { worktreeKey($0.deletingLastPathComponent) == key }.map(\.lastPathComponent)
@@ -381,7 +398,7 @@ import Workspace
             guard b.isRemote, let r = remotes.first(where: { b.name.hasPrefix($0 + "/") }) else { return b.name }
             return String(b.name.dropFirst(r.count + 1))
         }
-        return Set((ours + folderNames + names).compactMap(copyNumber))
+        return Set((ours + folderNames + registeredNames + names).compactMap(copyNumber))
     }
 
     private func suggestBranch() {

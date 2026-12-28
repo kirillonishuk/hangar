@@ -174,6 +174,8 @@ import Workspace
         #expect(bad?.message == #"invalid branch name "a..b""#)
         #expect(app.controlCreating == 0)
 
+        let empty = await error(app, .tasksCreate(project: "repo", name: "Again", worktree: true, base: nil, branch: " ", prompt: nil))
+        #expect(empty?.code == .badParams && empty?.message == "branch is empty")
         let noBase = await error(app, .tasksCreate(project: "repo", name: "Other", worktree: true, base: "nope", prompt: nil))
         #expect(noBase?.code == .notFound)
         #expect(app.controlCreating == 0)
@@ -182,6 +184,19 @@ import Workspace
         #expect(notGit?.code == .failed && notGit?.message == "not a git repository")
         #expect(app.controlCreating == 0)
         #expect(app.state.tasks.count == 2)
+    }
+
+    /// The suggested name, given explicitly, is a given name: the second of two gets an error, never worktree-2.
+    @Test func explicitBranchIsNeverReplaced() async throws {
+        let t = try await repoWithCommit()
+        defer { t.cleanup() }
+        let app = try makeApp { $0.addProject(name: "repo", path: t.repo) }
+        defer { cleanup() }
+        let call = ControlCall.tasksCreate(project: "repo", name: "n", worktree: true, base: "main", branch: "worktree-1", prompt: nil)
+        async let one = app.respond(1, call)
+        async let two = app.respond(2, call)
+        let made = await [one, two].filter { if case .success = $0.body { true } else { false } }
+        #expect(made.count == 1 && app.state.tasks.filter { $0.branch?.hasPrefix("worktree-") == true }.map(\.branch) == ["worktree-1"])
     }
 
     /// Two at once (another agent, the sheet): different copies. An archived chat's number stays taken without its folder

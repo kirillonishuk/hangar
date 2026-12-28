@@ -500,6 +500,9 @@ extension AppState {
     func worktreeMode(_ project: Project, base: String?, branch: String?) async -> Result<(TaskMode, setup: String?), ControlError> {
         typealias R = Result<(TaskMode, setup: String?), ControlError>
         let failed = { (message: String) in R.failure(ControlError(code: .failed, message: message)) }
+        if let branch, branch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .failure(ControlError(code: .badParams, message: "branch is empty"))
+        }
         let model = NewTaskModel(project: project, git: git(for: project), taskBranches: taskBranches(project.id),
                                  copyPaths: { [weak self] in self?.copyPaths(host: project.host) ?? [] }, copyQueue: copyQueue)
         await model.load()
@@ -517,7 +520,7 @@ extension AppState {
         }
         guard model.base != nil else { return failed("no default branch; pass base") }
         model.worktree = true
-        if let branch { model.branch = branch }
+        if let branch { model.nameBranch(branch) }
         if let mode = await model.create(skipFetch: false) { return .success((mode, model.setupScript)) }
         var fetchError: String?
         if case .failed(let message) = model.fetch { fetchError = message }

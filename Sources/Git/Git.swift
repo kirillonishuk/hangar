@@ -134,8 +134,12 @@ public struct Git: Sendable {
     /// `track`: the new branch follows `base` (a remote-only branch checked out as itself, HD-169); otherwise no upstream (HD-042).
     public func addWorktree(path: String, newBranch: String, base: String, track: Bool = false) async throws {
         let commit = try await exec(["rev-parse", "--verify", base + "^{commit}"]).trimmed
-        try await exec(["branch", track ? "--track" : "--no-track", "--", newBranch, base])
-        do { try await addWorktree(path: path, existingBranch: newBranch, undoing: true) } catch {
+        try await exec(["branch", "--no-track", "--", newBranch, base])
+        do {
+            // Apart from the creation: `--track` can make the branch, fail on the config and look like a refusal.
+            if track { try await exec(["branch", "--set-upstream-to=" + base, newBranch]) }
+            try await addWorktree(path: path, existingBranch: newBranch, undoing: true)
+        } catch {
             // A commit made on it meanwhile keeps it; git itself refuses while something has it checked out.
             if (try? await exec(["rev-parse", "--verify", "--quiet", "refs/heads/" + newBranch]).trimmed) == commit {
                 _ = try? await exec(["branch", "-D", "--", newBranch])

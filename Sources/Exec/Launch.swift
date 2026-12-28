@@ -210,6 +210,8 @@ public struct LaunchMode: Equatable, Sendable {
     public var unlinked: Bool
     /// The tab's conversation is not on disk any more: a new one was begun, and the tab says so (HD-192).
     public var lost: LostConversation?
+    /// How the run ended: something was typed into it, or it lasted. Then claude did run, whether or not its hooks told of it.
+    public var used = false
     public init(restoring: Bool, initialPrompt: String?, unlinked: Bool = false) {
         self.restoring = restoring
         self.initialPrompt = initialPrompt

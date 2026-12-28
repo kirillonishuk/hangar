@@ -371,6 +371,7 @@ final class PaneFrameView: NSView {
             old.removeFromSuperview()
         }
         surface = view
+        launchedAt = .now
         drewOutput = false
         addSubview(view, positioned: .below, relativeTo: header)
         needsLayout = true
@@ -439,6 +440,7 @@ final class PaneFrameView: NSView {
         }
         if code == 0 { onExit?(0); return }
         exitCode = code
+        mode?.used = surface?.hadInput ?? true || launchedAt.map { ContinuousClock.now - $0 > .seconds(60) } ?? false
         if onHookFailed?(code, surface?.hadInput ?? true) == true {
             relaunch()
             return
@@ -524,6 +526,7 @@ final class PaneFrameView: NSView {
         return drewOutput
     }
     private var drewOutput = false
+    private var launchedAt: ContinuousClock.Instant?
 
     /// Kept as a closure so a language switch can re-render the visible message (`refreshText`).
     private var barText: () -> String? = { nil }

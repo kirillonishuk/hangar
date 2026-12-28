@@ -334,6 +334,10 @@ import Workspace
                 #expect(try launch(app, .relaunch(previous: first, exitCode: 1)).restoring)
                 continue
             }
+            // No hooks to tell of it, but it did run: whatever it ended with, it goes on.
+            var used = first
+            used.used = true
+            #expect(try launch(app, .relaunch(previous: used, exitCode: 1)).restoring)
             #expect(throws: LaunchError.conversationNotResumed) { try launch(app, .relaunch(previous: first, exitCode: 1)) }
             #expect(leaf(app).agentSessionId == id)
             let new = try launch(app, .retryOrNew)

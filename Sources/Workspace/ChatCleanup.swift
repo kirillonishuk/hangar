@@ -46,11 +46,14 @@ public struct CleanupReport: Codable, Equatable, Sendable {
         }
     }
     public struct Stayed: Codable, Equatable, Sendable {
+        public var chat: UUID
         public var name: String
         public var why: CleanupStay
         /// Files that could not go back lie here.
         public var folder: String?
-        public init(name: String, why: CleanupStay, folder: String? = nil) { (self.name, self.why, self.folder) = (name, why, folder) }
+        public init(chat: UUID, name: String, why: CleanupStay, folder: String? = nil) {
+            (self.chat, self.name, self.why, self.folder) = (chat, name, why, folder)
+        }
     }
     public var gone: [Gone] = []
     public var stayed: [Stayed] = []
@@ -74,7 +77,8 @@ public struct CleanupState: Codable, Equatable, Sendable {
     public private(set) var kept: [UUID: Date] = [:]
     public private(set) var resting: [UUID: Date] = [:]
     public private(set) var lastCheck: Date?
-    public var report: CleanupReport?
+    /// Grows as the work goes, so that a run cut short is told of too, until the user closes it.
+    public private(set) var report: CleanupReport?
 
     public init() {}
 
@@ -109,9 +113,8 @@ public struct CleanupState: Codable, Equatable, Sendable {
     public mutating func look(fitting: [UUID], terms: CleanupTerms, now: Date) -> [UUID]? {
         lastCheck = now
         if let a = announced, a.terms == terms, let seen = a.seen {
-            let waited = now.timeIntervalSince(seen)
-            if (0..<Self.day).contains(waited) { return nil }
-            if waited >= Self.day, waited <= Self.announcementLives { return fitting.filter(a.chats.contains) }
+            if (0..<Self.day).contains(now.timeIntervalSince(seen)) { return nil }
+            if (Self.day...Self.announcementLives).contains(now.timeIntervalSince(seen)) { return fitting.filter(a.chats.contains) }
         }
         announced = fitting.isEmpty ? nil : CleanupAnnouncement(chats: fitting, terms: terms)
         return nil
@@ -132,10 +135,31 @@ public struct CleanupState: Codable, Equatable, Sendable {
         announced = nil
     }
 
-    public mutating func finish(couldNotGo: [UUID], report: CleanupReport, now: Date) {
-        announced = nil
-        for id in couldNotGo { resting[id] = now }
-        if !report.gone.isEmpty || !report.stayed.isEmpty { self.report = report }
+    public mutating func went(_ chat: UUID, _ gone: CleanupReport.Gone) {
+        report = report ?? CleanupReport()
+        report?.stayed.removeAll { $0.chat == chat }
+        report?.gone.append(gone)
+    }
+
+    public mutating func stayed(_ one: CleanupReport.Stayed) {
+        report = report ?? CleanupReport()
+        report?.stayed.removeAll { $0.chat == one.chat }
+        report?.stayed.append(one)
+    }
+
+    /// It was tried and could not go.
+    public mutating func rest(_ chat: UUID, now: Date) { resting[chat] = now }
+    /// All that was announced has been dealt with.
+    public mutating func finish() { announced = nil }
+    public mutating func closeReport() { report = nil }
+
+    /// When the day after `seen` is over; for one not seen yet, if it were seen now.
+    public func deadline(now: Date) -> Date { (announced?.seen ?? now).addingTimeInterval(Self.day) }
+
+    /// Its day is over, and it is not too old.
+    public func isOver(_ period: CleanupPeriod?, now: Date) -> Bool {
+        guard let seen = announcement(period)?.seen else { return false }
+        return (Self.day...Self.announcementLives).contains(now.timeIntervalSince(seen))
     }
 
     /// Marks of chats that are no more.
@@ -146,7 +170,7 @@ public struct CleanupState: Codable, Equatable, Sendable {
 }
 
 /// Which closed chats would be deleted at `now`, sub-chats before their parent, and why the others stay. In doubt a chat stays:
-/// its copy counts as there unless it is in `copiesGone`. `blocked`: what the engine itself refuses.
+/// its copy counts as there unless it is in `copiesGone`. `blocked`: what the engine itself refuses (a copy that waits, too).
 public func cleanupChats(in state: WorkspaceState, period: CleanupPeriod, cleanup: CleanupState, copiesGone: Set<UUID>,
                          blocked: [UUID: CleanupStay] = [:], now: Date) -> (go: [UUID], stay: [UUID: CleanupStay]) {
     func why(_ t: HangarTask) -> CleanupStay? {
@@ -160,20 +184,12 @@ public func cleanupChats(in state: WorkspaceState, period: CleanupPeriod, cleanu
         let all = t.conversations + t.tabConversations
         if all.contains(where: { $0.agent == .codex }) || t.allLeaves.contains(where: { $0.kind == .codex }) { return .codex }
         if all.contains(where: { state.conversationHolder($0.agent, $0.id, besides: t.id) != nil }) { return .shared }
-        if state.pendingRemovals.contains(where: { $0.taskIds.contains(t.id) }) { return .copyWaits }
         if case .worktree = t.mode, !copiesGone.contains(t.id) { return .copy }
         return blocked[t.id]
     }
     var stay: [UUID: CleanupStay] = [:]
     for t in state.tasks { stay[t.id] = why(t) }
-    // A family goes whole or not at all. Everyone's root, by a walk that a loop in the file can't trap.
-    let parents = Dictionary(state.tasks.map { ($0.id, $0.parentTaskId) }, uniquingKeysWith: { a, _ in a })
-    func line(_ id: UUID) -> [UUID] {
-        var out = [id]
-        while let p = parents[out.last!] ?? nil, parents[p] != nil, !out.contains(p) { out.append(p) }
-        return out
-    }
-    let lines = Dictionary(state.tasks.map { ($0.id, line($0.id)) }, uniquingKeysWith: { a, _ in a })
+    let lines = familyLines(state)
     let stuck = Set(stay.keys.map { lines[$0]!.last! })
     for t in state.tasks where stay[t.id] == nil && stuck.contains(lines[t.id]!.last!) { stay[t.id] = .family }
     let go = state.tasks.map(\.id).filter { stay[$0] == nil }
@@ -182,4 +198,26 @@ public func cleanupChats(in state: WorkspaceState, period: CleanupPeriod, cleanu
         return x == y ? a.offset < b.offset : x > y
     }
     return (deepestFirst.map(\.element), stay)
+}
+
+/// Every chat with its parents up to the root: a family goes whole or not at all. A loop in the file can't trap it.
+private func familyLines(_ state: WorkspaceState) -> [UUID: [UUID]] {
+    let parents = Dictionary(state.tasks.map { ($0.id, $0.parentTaskId) }, uniquingKeysWith: { a, _ in a })
+    return Dictionary(state.tasks.map { t in
+        var out = [t.id]
+        while let p = parents[out.last!] ?? nil, parents[p] != nil, !out.contains(p) { out.append(p) }
+        return (t.id, out)
+    }, uniquingKeysWith: { a, _ in a })
+}
+
+/// `chats` by family, each in the order given.
+public func cleanupFamilies(_ chats: [UUID], in state: WorkspaceState) -> [[UUID]] {
+    let lines = familyLines(state)
+    var roots: [UUID] = [], out: [UUID: [UUID]] = [:]
+    for id in chats {
+        let root = lines[id]?.last ?? id
+        if out[root] == nil { roots.append(root) }
+        out[root, default: []].append(id)
+    }
+    return roots.map { out[$0]! }
 }

@@ -51,7 +51,7 @@
 "conversationLostUnknown" = "No record of the conversation: nothing was said in it, or Claude deleted it. A new one was started";
 "conversationLostUnreadable" = "The previous conversation wasn’t found, and %@ can’t be read. A new one was started. If the previous one is intact, it will be in History (⌘Y)";
 "conversationLostNotResumed" = "Claude couldn’t continue the previous conversation. A new one was started. If the previous one is intact, it will be in History (⌘Y)";
-"conversationNotResumed" = "Claude couldn’t continue the previous conversation. Enter to try again; if it still can’t, a new one starts";
+"conversationNotResumed" = "Claude couldn’t continue the previous conversation. Enter to start a new one (if the previous one turns up, it continues)";
 "conversationsUnreadable" = "Couldn’t read %@, where the conversation is. Enter to try again; if it still can’t be read, a new conversation starts";
 "conversationMoving" = "The conversation is being moved to the Trash";
 "removalFolder" = "Hangar — %@ — %@";
@@ -1411,9 +1411,6 @@
 "cleanupOld" = "Chats from earlier versions: %d. Hangar doesn’t know all their conversations: unknown ones stay on disk.";
 "cleanupNever" = "Copies and branches are never touched. A chat with a copy on disk, with Codex or on a server stays.";
 "cleanupWarnsFirst" = "Nothing goes at once: Hangar warns first, and you have a day.";
-"cleanupTomorrowOne" = "%d closed chat will be deleted tomorrow";
-"cleanupTomorrowUpToOne" = "Up to %d closed chats will be deleted tomorrow";
-"cleanupTomorrowUpTo" = "Up to %d closed chats will be deleted tomorrow";
 "cleanupShow" = "Show";
 "cleanupKeep" = "Keep";
 "cleanupKeepNote" = "Keep: these chats are no longer deleted by themselves, until you open and close them again.";
@@ -1445,3 +1442,9 @@
 "deleteSubChatsFew" = "%d sub-chats stay and become ordinary chats.";
 "deleteSubChatsMany" = "%d sub-chats stay and become ordinary chats.";
 "cleanupHide" = "Hide this line. The chats will still be deleted";
+"cleanupAfterOne" = "%d chat will be deleted after %@";
+"cleanupAfterUpToOne" = "Up to %d chats will be deleted after %@";
+"cleanupAfterUpTo" = "Up to %d chats will be deleted after %@";
+"cleanupMinuteOne" = "%d chat will be deleted in a minute";
+"cleanupMinuteUpToOne" = "Up to %d chats will be deleted in a minute";
+"cleanupMinuteUpTo" = "Up to %d chats will be deleted in a minute";

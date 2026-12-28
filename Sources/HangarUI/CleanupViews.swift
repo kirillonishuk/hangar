@@ -86,7 +86,7 @@ struct CleanupOfferSheet: View {
     }
 }
 
-/// «Завтра удалятся … · Показать · Оставить · ×». On the screen of the active window it begins the day's wait.
+/// «До 8 чатов удалится после 30 дек., 18:40 · Показать · Оставить · ×». On the screen of the active window it begins the day's wait.
 struct CleanupAnnouncementRow: View {
     let cleaner: ChatCleaner
     let count: Int
@@ -94,10 +94,11 @@ struct CleanupAnnouncementRow: View {
     @Environment(\.controlActiveState) private var active
 
     var body: some View {
-        CleanupRow(text: L10n.cleanupTomorrow(count), show: show, closeHelp: L10n.cleanupHide, close: cleaner.closeAnnouncement) {
+        CleanupRow(text: cleaner.isLastCall ? L10n.cleanupInAMinute(count) : L10n.cleanupAfter(count, cleaner.deadline), show: show, closeHelp: L10n.cleanupHide, close: cleaner.closeAnnouncement) {
             Button(L10n.cleanupKeep, action: cleaner.keepAnnounced).buttonStyle(.hangar(.primary, .small))
         }
         .onChange(of: active == .key, initial: true) { _, key in cleaner.announcementShown(active: key) }
+        .onChange(of: cleaner.isLastCall) { cleaner.announcementShown(active: active == .key) }
     }
 }
 
@@ -146,7 +147,7 @@ struct CleanupAnnouncementSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SheetHeader(title: L10n.cleanupTomorrow(announcement.chats.count))
+            SheetHeader(title: cleaner.isLastCall ? L10n.cleanupInAMinute(announcement.chats.count) : L10n.cleanupAfter(announcement.chats.count, cleaner.deadline))
             VStack(alignment: .leading, spacing: Theme.sheetFieldGap) {
                 NameRows(rows: cleaner.names(announcement.chats).enumerated().map { .init(id: "\($0)", title: $1, reason: "", detail: "") })
                 VStack(alignment: .leading, spacing: Theme.sheetLineGap) {
@@ -162,6 +163,8 @@ struct CleanupAnnouncementSheet: View {
             }
         }
         .sheetFrame()
+        .onAppear { cleaner.listShown(true) }
+        .onDisappear { cleaner.listShown(false) }
     }
 }
 

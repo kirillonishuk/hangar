@@ -804,8 +804,8 @@ enum ProjectEndRow: Hashable {
                 } else if context == .retryOrNew {
                     mode.lost = .notResumed
                     startNew()
-                } else if case .relaunch(let previous, let code?) = context, previous.restoring, code != 0, conversationStarts[leaf.id]?.id != id {
-                    throw LaunchError.conversationNotResumed  // no SessionStart came from it: claude did not find it
+                } else if case .relaunch(let previous, let code?) = context, previous.restoring, !previous.used, code != 0, conversationStarts[leaf.id]?.id != id {
+                    throw LaunchError.conversationNotResumed  // a short run without input or SessionStart: claude did not find it
                 }
             } else {
                 switch choice {

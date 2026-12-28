@@ -116,7 +116,7 @@ extension AppState {
 
     /// The rail has no words: a folded parent's tile carries what its sub-chats need, unless it needs something itself.
     func railState(of task: HangarTask) -> AgentState {
-        let own = displayState(of: task)
-        return needsAction(own) ? own : foldedSubChats(of: task)?.state ?? own
+        let own = ownState(of: task)
+        return needsAction(own) ? own : foldedSubChats(of: task)?.state ?? displayState(of: task)
     }
 }

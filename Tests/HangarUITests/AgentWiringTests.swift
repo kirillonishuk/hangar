@@ -344,15 +344,37 @@ import Workspace
         #expect(alerts.count == before + 1)
     }
 
-    /// The rows show what the agents do: agents on a full limit are «на лимите», neither working nor errors.
-    @Test func limitedAgentsShowTheLimit() {
-        let app = makeApp([.claude, .claude, .codex])
-        app.perform { $0.select(taskId: $0.tasks[0].id) }
-        for n in 0...2 { event(app, tab: n, .prompt) }
+    /// The account's limit is reached (HD-196): what a chat knows of itself stays — waiting, failed, working, an unread answer —
+    /// and only one with nothing to say is «на лимите».
+    @Test func theAccountsLimitHidesNoStateOfTheChatItself() throws {
+        let app = makeApp([.claude, .claude, .claude, .claude, .claude, .codex])
+        event(app, tab: 0, .permissionRequest)
+        event(app, tab: 1, .prompt)
+        app.signal(.exited(code: 1), leaf: leaf(app, 2).id)
+        event(app, tab: 3, .prompt)
+        event(app, tab: 3, .stop)
         app.handle(.usage(UsageMessage(agent: "claude", windows: [WireWindow(name: "five_hour", usedPercent: 100, resetsAt: nil)])))
         #expect(app.usage.level(.claude, now: app.usageClock) == .full)
-        #expect(app.displayState(ofLeaf: leaf(app, 1).id, kind: .claude) == .limit)
-        #expect(app.displayState(ofLeaf: leaf(app, 2).id, kind: .codex) == .working)
+        func shown(_ n: Int) -> AgentState { app.displayState(of: app.state.tasks[0].tabs[n]) }
+        #expect([0, 1, 2, 3, 4, 5].map(shown) == [.waiting, .working, .failed, .done, .limit, .idle])
+        #expect(app.displayState(of: app.state.tasks[0]) == .waiting)
+        var board = app.statuses
+        board.markSeen(leaf(app, 3).id)
+        app.statuses = board
+        #expect(shown(3) == .limit)  // read: what matters now is that a new prompt can't run
+    }
+
+    /// Nobody waits because of the account's limit: a tab and «Ждут в других вкладках» name only the chat that stopped on it.
+    @Test func theAccountsLimitMarksNoTab() throws {
+        let app = makeApp([.claude])
+        let tab = app.state.tab(of: app.state.tasks[0])
+        app.handle(.usage(UsageMessage(agent: "claude", windows: [WireWindow(name: "five_hour", usedPercent: 100, resetsAt: nil)])))
+        #expect(app.displayState(of: app.state.tasks[0]) == .limit)
+        #expect(app.tabBadge(tab) == nil && app.attentionGroups().isEmpty)
+        event(app, tab: 0, .prompt)
+        #expect(app.tabBadge(tab)?.state == .working)
+        event(app, tab: 0, .stopFailure)
+        #expect(app.tabBadge(tab)?.state == .limit && app.attentionGroups().count == 1)
     }
 
     /// StopFailure (rate_limit) is «лимит»; a crashed agent stays an error.
@@ -409,14 +431,13 @@ import Workspace
         #expect(app.state(ofLeaf: leaf(app, 0).id) == .done)
     }
 
-    @Test func limitReachedTurnsAgentDotsRed() {
+    @Test func limitReachedMarksItsOwnAgentOnly() {
         let app = makeApp([.claude, .codex, .shell])
-        for n in 0...2 { event(app, tab: n, .prompt) }
         _ = app.usage.markLimitReached(.claude, now: Date())
         #expect(app.displayState(ofLeaf: leaf(app, 0).id, kind: .claude) == .limit)
         #expect(app.displayState(of: app.state.tasks[0].tabs[0]) == .limit)
-        #expect(app.displayState(ofLeaf: leaf(app, 1).id, kind: .codex) == .working)
-        #expect(app.displayState(ofLeaf: leaf(app, 2).id, kind: .shell) == .working)
+        #expect(app.displayState(ofLeaf: leaf(app, 1).id, kind: .codex) == .idle)
+        #expect(app.displayState(ofLeaf: leaf(app, 2).id, kind: .shell) == .idle)
         #expect(app.displayState(of: app.state.tasks[0]) == .limit)
     }
 
@@ -431,13 +452,12 @@ import Workspace
         let app = makeApp([.claude])
         let t = Date(timeIntervalSince1970: 1_000_000)
         _ = app.usage.update(.claude, windows: [UsageWindow(kind: .session, usedPercent: 50, resetsAt: t.addingTimeInterval(60), updatedAt: t)], plan: nil, now: t)
-        event(app, tab: 0, .prompt)
         _ = app.usage.markLimitReached(.claude, now: t)
         let tab = app.state.tasks[0].tabs[0]
         app.usageClock = t
         #expect(app.displayState(of: tab) == .limit)
         app.usageClock = t.addingTimeInterval(120)
-        #expect(app.displayState(of: tab) == .working)
+        #expect(app.displayState(of: tab) == .idle)
     }
 
     @MainActor @Test func statusLabelsLocalized() {

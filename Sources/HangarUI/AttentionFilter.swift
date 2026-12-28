@@ -31,14 +31,23 @@ func waitingElsewhere(_ groups: [AttentionGroup], selected: WindowTab) -> [Hanga
     }
 }
 
+/// Another chat of the sidebar's rows has the same name.
+func hasNamesake(_ task: HangarTask, in list: [HangarTask]) -> Bool { list.contains { $0.id != task.id && $0.name == task.name } }
+
+/// The chats the selected tab lists itself: «Чаты» have the pinned ones of every project and the sleeping ones too.
+func selectedTabChats(_ state: WorkspaceState) -> [HangarTask] {
+    let chats = state.selectedTab == .chats
+    return state.tasks.filter { state.tab(of: $0) == state.selectedTab ? chats || !$0.archived : chats && $0.pinned && !$0.archived }
+}
+
 extension AppState {
     func attentionGroups() -> [AttentionGroup] { HangarUI.attentionGroups(state) { callingState(of: $0) } }
 
-    /// The chat's shown state if an agent of its own waits, failed or stopped on the limit, else idle: with the account at
-    /// its limit every chat's row says «на лимите», and a list of all of them would hide who stopped.
+    /// The chat's state if an agent of its own waits, failed or stopped on the limit, else idle: the account's limit is one
+    /// thing for all, a list of every chat would hide who stopped (HD-196).
     func callingState(of task: HangarTask) -> AgentState {
-        let leaves = task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 }
-        return leaves.contains { needsAction(chatState(state(ofLeaf: $0.id), leaf: $0)) } ? displayState(of: task) : .idle
+        let own = ownState(of: task)
+        return needsAction(own) ? own : .idle
     }
 
     /// Who waits first, then who stopped on the limit, then who failed; in each the longest wait first: «Ещё N» hides a
@@ -62,7 +71,7 @@ struct WaitingElsewhere: View {
 
     var body: some View {
         let app = ctx.app
-        let waiting = app.waitingElsewhere()
+        let waiting = app.waitingElsewhere(), listed = waiting + selectedTabChats(app.state)
         if collapsed, let first = waiting.first {
             let state = app.displayState(of: first)
             HoverRow(action: { app.select(taskId: first.id) }) { _ in
@@ -85,7 +94,7 @@ struct WaitingElsewhere: View {
                 SectionHeader(title: L10n.waitingElsewhere, collapsed: false, top: 0, buttonIcon: .chevronUp, buttonHelp: help, buttonAlwaysVisible: true, button: all)
                 ForEach(waiting.prefix(Theme.waitingElsewhereRows)) { task in
                     let place = app.placeName(of: task)  // a server's terminal has none: no room kept for it
-                    ChatRow(ctx: ctx, task: task, place: place.isEmpty ? nil : place, nests: false, collapsed: false)
+                    ChatRow(ctx: ctx, task: task, place: place.isEmpty ? nil : place, namesake: hasNamesake(task, in: listed), nests: false, collapsed: false)
                 }
                 if waiting.count > Theme.waitingElsewhereRows {
                     SidebarLinkRow(title: L10n.waitingMore(waiting.count - Theme.waitingElsewhereRows), help: help, collapsed: false, action: all)

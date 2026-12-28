@@ -2,6 +2,7 @@ import AgentStatus
 import ControlServer
 import Foundation
 import History
+import SwiftUI
 import Testing
 import TestSupport
 @testable import HangarUI
@@ -484,6 +485,21 @@ import Workspace
             #expect(app.backgroundWork(of: task) == BackgroundWork(), "\(kind)")
         }
         listed()
+    }
+
+    /// At the usual sidebar width every count is on the row, also for a sub-chat two levels in (HD-197).
+    @Test func backgroundCountsFitTheSidebar() {
+        defer { L10n.language = .system }
+        for language in [Language.ru, .en] {
+            L10n.language = language
+            for (depth, subagents, work) in [(0, 0, BackgroundWork(commands: 88, others: 4, scheduled: 12)), (0, 5, BackgroundWork(commands: 8, others: 4, scheduled: 12)),
+                                             (Theme.subChatMaxDepth, 5, BackgroundWork(commands: 2, others: 1, scheduled: 3))] {
+                let label = BackgroundLabel(line: L10n.backgroundLine(subagents: subagents, work), subagents: subagents, work: work)
+                let room = 256 - Theme.chatIndent - Theme.subChatIndent * CGFloat(1 + depth) - Theme.chatTextX - Theme.sessionRowTrailing
+                let short = NSHostingView(rootView: label.short.font(Theme.Typography.secondary.font()).fixedSize()).fittingSize.width
+                #expect(short > 40 && short <= room, "\(language) \(subagents): \(short) of \(room)")
+            }
+        }
     }
 
     /// The line under the chat (HD-190): «работают» while the agent works, «в фоне» once it answered; commands of a running turn are history.

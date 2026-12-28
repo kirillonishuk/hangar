@@ -23,7 +23,7 @@ extension Theme {
     public static let sectionHeaderTop: CGFloat = Space.s2
     public static let sectionHeaderX: CGFloat = Space.s5
     public static let sectionHeaderTrailing: CGFloat = Space.s3
-    /// The project beside a chat's name keeps this much: a long name gives way, both are whole in the tooltip.
+    /// The project beside a chat's name is cut down to this, then it goes: the name comes first (HD-197); both are whole in the tooltip.
     public static let rowPlaceMin: CGFloat = 48
     /// «Ждут в других вкладках»: a count, not a size; the rest are «Ещё N».
     public static let waitingElsewhereRows = 3

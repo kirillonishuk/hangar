@@ -46,7 +46,7 @@ extension AppState {
     /// «Отметить непрочитанным» is offered: the chat shows a seen «готово».
     func canMarkUnread(_ taskId: UUID) -> Bool {
         guard let task = state.tasks.first(where: { $0.id == taskId && !$0.archived }) else { return false }
-        return displayState(of: task) == .done && doneSeen(task)
+        return ownState(of: task) == .done && doneSeen(task)
     }
 
     /// Its done leaves are new again: solid dot, back in «Готово недавно».

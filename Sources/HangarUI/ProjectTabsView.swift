@@ -73,7 +73,7 @@ struct ProjectTabsView: View {
         if app.renaming == .project(project.id) { return Theme.ProjectTabs.maxWidth }
         let name = (project.name as NSString).size(withAttributes: [.font: Theme.Typography.body.nsFont(.semibold)]).width
         let server = project.host == nil ? 0 : Theme.Space.s1 + Theme.Icon.inline
-        return ceil(name) + server + Theme.Space.s2 + Theme.Icon.toolbar + Theme.Space.s2 + Theme.Space.s1 + Theme.ProjectTabs.closeBox + Theme.Space.s1
+        return ceil(name) + server + Theme.Space.s2 + Theme.Icon.toolbar + Theme.ProjectTabs.nameGap + Theme.Space.s1 + Theme.ProjectTabs.closeBox + Theme.Space.s1
     }
 
     private func widths(_ shown: [Project], room: CGFloat) -> [CGFloat] { ProjectStrip.widths(natural: shown.map(natural), room: room) }
@@ -238,7 +238,6 @@ private struct ProjectTabIcon: View {
     let active: Bool
     let badge: ProjectBadge?
     var problem = false
-    var statusOffset = Theme.ProjectTabs.statusOffset
     let fill: Color
 
     var body: some View {
@@ -246,7 +245,7 @@ private struct ProjectTabIcon: View {
             .overlay(alignment: .bottomTrailing) {
                 if let badge {
                     StatusDot(state: badge.state, seen: badge.seen, size: Theme.Icon.statusBadge, border: fill, borderWidth: Theme.railDotBorder)
-                        .offset(x: statusOffset, y: Theme.ProjectTabs.statusOffset)
+                        .offset(Theme.ProjectTabs.statusOffset)
                 }
             }
             .overlay(alignment: .topTrailing) { if problem { AttentionDot(border: fill) } }
@@ -264,7 +263,7 @@ private struct IconTab: View {
         let selected = app.state.selectedTab == tab
         let fill = ProjectTabBox.fill(selected: selected, hover: hover)
         ProjectTabIcon(icon: tab == .servers ? .sshHost : .chats, active: selected || hover, badge: app.tabBadge(tab),
-                       problem: tab == .servers && app.serversHaveProblem, statusOffset: Theme.ProjectTabs.iconStatusOffset, fill: fill)
+                       problem: tab == .servers && app.serversHaveProblem, fill: fill)
             .padding(.trailing, Theme.Space.s1)
             .frame(width: Theme.ProjectTabs.iconWidth)
             .modifier(ProjectTabBox(fill: fill, edge: selected))
@@ -310,7 +309,7 @@ private struct ProjectTabItem: View {
         let lit = selected || hover || lifted
         HStack(spacing: 0) {
             ProjectTabIcon(icon: selected ? .projectOpen : .project, active: lit, badge: app.tabBadge(.project(project.id)), fill: fill)
-                .padding(.trailing, Theme.Space.s2)
+                .padding(.trailing, Theme.ProjectTabs.nameGap)
             if renaming {
                 RenameField(app: app, target: target)
             } else {

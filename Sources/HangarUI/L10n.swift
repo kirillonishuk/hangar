@@ -183,7 +183,7 @@ import Workspace
         case subagentsWorkingOne, subagentsWorkingFew, subagentsWorkingMany
         case statusUnknown, unknownNoConnection, unknownWasLost, unknownRelaunched, unknownLast, inboxNoConnection, inboxWasLost
         case lastWorking, lastPermission, lastQuestion, lastDone, lastFailed, lastLimit, lastIdle
-        case backgroundLine, backgroundHelp, backgroundCommandOne, backgroundCommandFew, backgroundCommandMany
+        case backgroundLine, backgroundShort, backgroundHelp, backgroundCommandOne, backgroundCommandFew, backgroundCommandMany
         case backgroundProcessOne, backgroundProcessFew, backgroundProcessMany, backgroundScheduled
         case subagentProgress, subagentRemove, subagentRemoveAll, subagentRemoveHelp
         case tabCountOne, tabCountFew, tabCountMany, noAgents, rowWaiting, sessionsViewHelp
@@ -1402,6 +1402,8 @@ extension L10n {
         if w.scheduled > 0 { parts.append(f(.backgroundScheduled, w.scheduled)) }
         return f(.backgroundLine, parts.joined(separator: ", "))
     }
+    /// Before the icons when the words don't fit and there are no subagents to name.
+    static var backgroundShort: String { s(.backgroundShort) }
     static var backgroundHelp: String { s(.backgroundHelp) }
     static var subagentProgress: String { s(.subagentProgress) }
     static var subagentRemove: String { s(.subagentRemove) }

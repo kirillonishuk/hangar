@@ -145,6 +145,10 @@ import Workspace
         #expect(TabStrip.bar(width: 420, chat: name, tabs: 2000, branch: long, action: long).chat != nil)
         #expect(TabStrip.bar(width: 1200, chat: 90, tabs: 300, branch: 100, action: nil).chat == 90)
         #expect(TabStrip.bar(width: 595, branch: nil, action: nil).chat == nil)
+        // 640 with the inspector on half of it: one tab leaves room for a short name.
+        let one = Theme.tabMinWidth + Theme.tabGap + Theme.Height.controlRegular + Theme.tabTitleLeading + Theme.tabTitleTrailing
+        let narrow = TabStrip.bar(width: 274, chat: name, tabs: one, branch: nil, action: nil)
+        #expect(try #require(narrow.chat) >= Theme.chatNameMin && narrow.strip >= one)
     }
 
     /// The least strip draws one tab whole, a file's long name too: with only «⌄» and «+» left there is no chat to click.

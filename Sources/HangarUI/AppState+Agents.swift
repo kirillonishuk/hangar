@@ -138,14 +138,31 @@ extension AppState {
         return .idle
     }
 
-    /// Like `state`, but an agent leaf whose agent is out of limit (at `usageClock`) shows «лимит»;
-    /// one that stopped on a limit which has since reset is idle again.
-    func displayState(ofLeaf id: UUID, kind: LeafKind) -> AgentState {
-        let st = state(ofLeaf: id)
-        if st == .unknown { return st }
+    /// The account's limit of the leaf's agent is reached (at `usageClock`).
+    private func atLimit(_ kind: LeafKind) -> Bool {
         let agent: UsageAgent? = kind == .claude ? .claude : kind == .codex ? .codex : nil
-        if let agent, usage.level(agent, now: usageClock) == .full { return .limit }
-        return st == .limit ? .idle : st
+        return agent.map { usage.level($0, now: usageClock) == .full } ?? false
+    }
+
+    /// Like `state`, but a leaf that stopped on a limit which has since reset is idle again.
+    private func ownState(ofLeaf id: UUID, kind: LeafKind) -> AgentState {
+        let st = state(ofLeaf: id)
+        return st == .limit && !atLimit(kind) ? .idle : st
+    }
+
+    /// What the chat knows of itself, whatever the account's limit: tabs, «Все, кто ждёт» and folded parents call for it.
+    func ownState(of task: HangarTask) -> AgentState {
+        taskState(allLeaves(of: task).map { chatState(ownState(ofLeaf: $0.id, kind: $0.kind), leaf: $0) })
+    }
+
+    /// `own`, or «на лимите» when there is nothing more important to say and a new prompt could not run (HD-196).
+    private func withAccountLimit(_ own: AgentState, kinds: [LeafKind], seen: Bool) -> AgentState {
+        (own == .idle || own == .done && seen) && kinds.contains(where: atLimit) ? .limit : own
+    }
+
+    /// What a leaf shows: its own state, or the account's limit in its place (`withAccountLimit`).
+    func displayState(ofLeaf id: UUID, kind: LeafKind) -> AgentState {
+        withAccountLimit(ownState(ofLeaf: id, kind: kind), kinds: [kind], seen: !statuses.status(id).unseen)
     }
 
     /// When the reached limits of these leaves' agents reset (the latest), as «20:20» / «пн 20:20»; nil — unknown.
@@ -177,13 +194,15 @@ extension AppState {
     }
 
     func displayState(of tab: Tab) -> AgentState {
-        taskState(tab.root.leaves.map { displayState(ofLeaf: $0.id, kind: $0.kind) })
+        let leaves = tab.root.leaves
+        return withAccountLimit(taskState(leaves.map { ownState(ofLeaf: $0.id, kind: $0.kind) }), kinds: leaves.map(\.kind), seen: doneSeen(leaves))
     }
 
     func displayState(of task: HangarTask) -> AgentState {
-        let leaves = task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 }
-        return taskState(leaves.map { chatState(displayState(ofLeaf: $0.id, kind: $0.kind), leaf: $0) })
+        withAccountLimit(ownState(of: task), kinds: allLeaves(of: task).map(\.kind), seen: doneSeen(task))
     }
+
+    private func allLeaves(of task: HangarTask) -> [Leaf] { task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 } }
 
     /// Agent tabs always show a dot; other tabs only when something is going on.
     func showsDot(_ tab: Tab, state: AgentState) -> Bool {

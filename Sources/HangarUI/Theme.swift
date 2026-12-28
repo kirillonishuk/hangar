@@ -200,7 +200,7 @@ extension Theme {
 
     /// «Входящие»: the titlebar bell and its popover (look of the limits popover).
     public enum Inbox {
-        /// The toolbar bell's counter (§3.13): a `failed` circle 14 high.
+        /// The bell's counter (§3.13): a `failed` circle 14 high.
         public static let badge: CGFloat = 14
         public static let popoverWidth: CGFloat = 380
         public static let popoverPaddingV: CGFloat = Space.s2

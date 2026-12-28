@@ -13,8 +13,6 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
     public var name: String
     public var location: Location
     public var lastBaseBranch: String?
-    /// Sidebar group folded.
-    public var collapsed: Bool
     /// New-task sheet starts with the worktree toggle on.
     public var worktreeByDefault: Bool
     /// Parent folder for this project's worktrees; nil = the default location.
@@ -38,14 +36,13 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
     /// The chat last shown in it; may be archived or gone by now.
     public internal(set) var lastTaskId: UUID?
 
-    public init(id: UUID = UUID(), name: String, location: Location, lastBaseBranch: String? = nil, collapsed: Bool = false,
+    public init(id: UUID = UUID(), name: String, location: Location, lastBaseBranch: String? = nil,
                 worktreeByDefault: Bool = false, worktreeRoot: String? = nil, worktreeCopy: [String]? = nil,
                 setupCommand: String? = nil) {
         self.id = id
         self.name = name
         self.location = location
         self.lastBaseBranch = lastBaseBranch
-        self.collapsed = collapsed
         self.worktreeByDefault = worktreeByDefault
         self.worktreeRoot = worktreeRoot
         self.worktreeCopy = worktreeCopy
@@ -53,17 +50,16 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, location, lastBaseBranch, collapsed, worktreeByDefault, worktreeRoot, worktreeCopy, setupCommand, notifications
+        case id, name, location, lastBaseBranch, worktreeByDefault, worktreeRoot, worktreeCopy, setupCommand, notifications
         case actions, approvedActions, lastAction, hiddenActions, tabHidden, lastTaskId
     }
 
-    /// `collapsed` and the worktree fields were added later; older files decode with the default.
+    /// The worktree fields were added later; older files decode with the default. Files before the tabs also have `collapsed`: ignored.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(id: try c.decode(UUID.self, forKey: .id), name: try c.decode(String.self, forKey: .name),
                   location: try c.decode(Location.self, forKey: .location),
                   lastBaseBranch: try c.decodeIfPresent(String.self, forKey: .lastBaseBranch),
-                  collapsed: try c.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false,
                   worktreeByDefault: try c.decodeIfPresent(Bool.self, forKey: .worktreeByDefault) ?? false,
                   worktreeRoot: try c.decodeIfPresent(String.self, forKey: .worktreeRoot),
                   worktreeCopy: try c.decodeIfPresent([String].self, forKey: .worktreeCopy),
@@ -839,11 +835,6 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     public mutating func setProjectNotifications(projectId: UUID, _ value: ProjectNotifications) {
         guard let i = projects.firstIndex(where: { $0.id == projectId }) else { return }
         projects[i].notifications = value
-    }
-
-    public mutating func setProjectCollapsed(id: UUID, _ collapsed: Bool) {
-        guard let i = projects.firstIndex(where: { $0.id == id }) else { return }
-        projects[i].collapsed = collapsed
     }
 
     public mutating func restoreTask(id: UUID) {

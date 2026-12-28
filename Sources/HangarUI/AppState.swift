@@ -339,7 +339,7 @@ enum ProjectEndRow: Hashable {
     /// A new worktree's setup leaves (HD-058, HD-127) until they end or are relaunched: never saved, so a restart brings back
     /// no dead setup tab; one that ends without its code (Ctrl-C) is still marked failed.
     @ObservationIgnored var setupLeaves: Set<UUID> = []
-    /// `.hangar/actions.json` per chat folder as last read (HD-133); the toolbar, menus and palette show these.
+    /// `.hangar/actions.json` per chat folder as last read (HD-133); the tab bar, menus and palette show these.
     var repoActions: [String: RepoActions] = [:]
     /// Action leaves being stopped by Hangar (restart, «Остановить»): their exit is not a failure; the value runs once they end.
     @ObservationIgnored var stoppingActions: [UUID: () -> Void] = [:]
@@ -933,7 +933,6 @@ enum ProjectEndRow: Hashable {
         }
     }
     func setPinned(_ taskId: UUID, _ pinned: Bool) { perform { $0.setPinned(taskId: taskId, pinned) } }
-    func setCollapsed(projectId: UUID, _ collapsed: Bool) { perform { $0.setProjectCollapsed(id: projectId, collapsed) } }
 
     func addTab(_ kind: LeafKind) {
         guard let task = selectedTask else { return }
@@ -995,7 +994,7 @@ enum ProjectEndRow: Hashable {
         if !inspectorShown { revealInspector() }
     }
 
-    /// ⌥⌘I and the toolbar button act on what is on screen: an inspector the narrow window hid comes back (HD-162).
+    /// ⌥⌘I and the window bar's button act on what is on screen: an inspector the narrow window hid comes back (HD-162).
     func toggleInspector() {
         if inspectorShown {
             keepsInspector = false

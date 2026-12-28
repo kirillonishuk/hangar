@@ -292,12 +292,18 @@ import Workspace
         let a = try await f.spawn("a"), b = try await f.spawn("b")
         func folded() -> (text: String, state: AgentState?)? { f.app.foldedSubChats(of: f.app.state.tasks.first { $0.id == f.parent }!) }
         #expect(folded() == nil)  // their own rows say it
+        func rail() -> AgentState { f.app.railState(of: f.app.state.tasks.first { $0.id == f.parent }!) }
+        let own = rail()
         f.app.toggleSubsCollapsed(f.parent)
+        #expect(rail() == own && !needsAction(own))
         #expect(folded()?.state == nil && folded()?.text.hasPrefix(L10n.subChatsCounter(2, working: 0)) == true)
         f.app.handle(.event(EventMessage(tab: a.tab, leaf: a.leaf, kind: .stopFailure, error: "boom")))
-        #expect(folded()?.text == L10n.subChatError && folded()?.state == .failed)
+        #expect(folded()?.text == L10n.subChatError && folded()?.state == .failed && rail() == .failed)
         f.app.handle(.event(EventMessage(tab: b.tab, leaf: b.leaf, kind: .permissionRequest, tool: "Bash", command: "make")))
-        #expect(folded()?.text == L10n.subChatsWaiting(1) && folded()?.state == .waiting)
+        #expect(folded()?.text == L10n.subChatsWaiting(1) && folded()?.state == .waiting && rail() == .waiting)
+        f.app.toggleSubsCollapsed(f.parent)
+        #expect(rail() == own)  // unfolded: the sub-chat has a tile of its own
+        f.app.toggleSubsCollapsed(f.parent)
         // The account's limit is reached: every row says so, but only those whose agent stopped are called out.
         f.app.handle(.event(EventMessage(tab: b.tab, leaf: b.leaf, kind: .stopFailure, error: "rate_limit")))
         #expect(folded()?.text == L10n.subChatLimit && folded()?.state == .limit)

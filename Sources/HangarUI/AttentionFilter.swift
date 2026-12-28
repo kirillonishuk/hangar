@@ -84,7 +84,8 @@ struct WaitingElsewhere: View {
             VStack(spacing: 0) {
                 SectionHeader(title: L10n.waitingElsewhere, collapsed: false, top: 0, buttonIcon: .chevronUp, buttonHelp: help, buttonAlwaysVisible: true, button: all)
                 ForEach(waiting.prefix(Theme.waitingElsewhereRows)) { task in
-                    ChatRow(ctx: ctx, task: task, place: app.placeName(of: task), nests: false, collapsed: false)
+                    let place = app.placeName(of: task)  // a server's terminal has none: no room kept for it
+                    ChatRow(ctx: ctx, task: task, place: place.isEmpty ? nil : place, nests: false, collapsed: false)
                 }
                 if waiting.count > Theme.waitingElsewhereRows {
                     SidebarLinkRow(title: L10n.waitingMore(waiting.count - Theme.waitingElsewhereRows), help: help, collapsed: false, action: all)

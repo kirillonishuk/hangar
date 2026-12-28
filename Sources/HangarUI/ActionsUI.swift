@@ -2,7 +2,7 @@ import SwiftUI
 import Workspace
 
 /// The chat's actions as menu items (HD-133): each runs (or restarts) its action; running ones get «работает» and a stop
-/// item; «Настроить действия…» last. The toolbar's run menu and the chat's context menu show the same list.
+/// item; «Настроить действия…» last. The tab bar's run menu and the chat's context menu show the same list.
 @MainActor func actionMenuEntries(app: AppState, task: HangarTask, edit: Bool = true) -> [PopoverMenuEntry] {
     let actions = app.actions(of: task)
     let running = app.runningActions(of: task)

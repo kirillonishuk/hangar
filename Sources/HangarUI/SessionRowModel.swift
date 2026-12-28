@@ -54,21 +54,6 @@ let rowWaitingMinutes = 5
     return minutes < 60 ? L10n.rowWaitingMin(minutes) : L10n.rowWaitingHour(minutes / 60)
 }
 
-/// A folded project's row: the most urgent state among its sessions and how many sessions are in it.
-struct FoldedProjectBadge: Equatable {
-    var state: AgentState
-    var count: Int
-}
-
-/// waiting > limit > error > working; nil when no session is in any of them.
-func foldedProjectBadge(_ states: [AgentState]) -> FoldedProjectBadge? {
-    for p in [AgentState.waiting, .limit, .failed, .working] {
-        let n = states.filter { $0 == p }.count
-        if n > 0 { return FoldedProjectBadge(state: p, count: n) }
-    }
-    return nil
-}
-
 /// A project tab's status: the most urgent state among its chats.
 struct ProjectBadge: Equatable {
     var state: AgentState
@@ -123,7 +108,9 @@ extension AppState {
         return L10n.rowWithStatusText(name, L10n.statusLabel(state, seen: doneSeen(task)))
     }
 
-    func foldedBadge(of projectId: UUID) -> FoldedProjectBadge? {
-        foldedProjectBadge(state.tasks(in: projectId).map { displayState(of: $0) })
+    /// The rail has no words: a folded parent's tile carries what its sub-chats need, unless it needs something itself.
+    func railState(of task: HangarTask) -> AgentState {
+        let own = displayState(of: task)
+        return needsAction(own) ? own : foldedSubChats(of: task)?.state ?? own
     }
 }

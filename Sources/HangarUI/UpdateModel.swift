@@ -110,7 +110,7 @@ import Update
         }
     }
 
-    /// The toolbar pill: an offer that wasn't skipped, while checks are on.
+    /// The window bar's pill: an offer that wasn't skipped, while checks are on.
     var pill: UpdateOffer? {
         guard feed != nil, enabled(), let offer, offer.version != record.skipped else { return nil }
         return offer

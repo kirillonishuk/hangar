@@ -13,7 +13,6 @@ extension Theme {
     public static let subChatIndent: CGFloat = Space.s4
     public static let subChatMaxDepth = 2
     public static let subChatChevronDX: CGFloat = -Icon.row
-    public static let rowStatusGap: CGFloat = Space.s1
     /// Server row: its actions end 4 before the highlight's edge (12 from the sidebar's).
     public static let projectRowTrailing: CGFloat = Space.s3
     /// Session row: name and badge end 8 inside the highlight (16 from the sidebar's edge); the actions overhang it by 4.

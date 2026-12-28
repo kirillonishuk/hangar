@@ -54,6 +54,49 @@ import Workspace
         #expect(h.app.state(ofLeaf: dev.leaf) == .done && h.app.attentionItems.allSatisfy { !$0.uncertain })
     }
 
+    /// Every tab, the rail and «Ждут в других вкладках» with an agent out of sight (HD-184, HD-185).
+    @Test func unknownOnTheTabsAndInTheRail() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        #expect(await h.remote.connect("dev") == .connected)
+        let shell = try #require(h.app.openHostShell("dev"))
+        var free = UUID(), sub = UUID()
+        h.app.perform { free = $0.addFreeChat(name: "free", kind: .claude, autoNamed: false).task }
+        func leaf(_ id: UUID) throws -> (tab: UUID, leaf: UUID) {
+            let tab = try #require(h.app.state.tasks.first { $0.id == id }?.tabs.first)
+            return (tab.id, tab.root.leaves[0].id)
+        }
+        let ssh = try leaf(shell.task), chat = try leaf(free), dev = h.leaf("dev"), local = h.leaf("local")
+        for l in [ssh, chat, dev] {
+            hook(h, l, .prompt)
+            hook(h, l, .permissionRequest) { $0.tool = "Bash"; $0.command = "make" }
+        }
+        let project = WindowTab.project(task(h, dev).projectId)
+        for tab in [WindowTab.chats, .servers, project] { #expect(h.app.tabBadge(tab) == ProjectBadge(state: .waiting)) }
+        for l in [ssh, chat, dev] { h.app.signal(.lost(.connection), leaf: l.leaf) }
+        for tab in [WindowTab.chats, .servers, project] {
+            #expect(h.app.tabBadge(tab) == ProjectBadge(state: .unknown))
+            h.app.perform { $0.select(tab: tab) }
+            #expect(h.app.waitingElsewhere().isEmpty && h.app.attentionGroups().isEmpty)
+        }
+        #expect(h.app.railState(of: task(h, dev)) == .unknown && h.app.railState(of: task(h, chat)) == .unknown)
+        // Only who surely waits is listed, and one of them outweighs the unknown on the tab.
+        hook(h, local, .permissionRequest) { $0.tool = "Bash"; $0.command = "make" }
+        h.app.perform { $0.select(tab: .servers) }
+        #expect(h.app.waitingElsewhere().map(\.id) == [task(h, local).id])
+        // An unknown parent folds a sub-chat that waits: the rail's tile calls for the sub-chat.
+        let parent = task(h, dev).id
+        h.app.perform { s in
+            sub = s.addSubSession(parent: parent, name: "sub", kind: .claude)!.task
+            s.setSubsCollapsed(taskId: parent, true)
+        }
+        let below = try leaf(sub)
+        #expect(h.app.railState(of: task(h, dev)) == .unknown)
+        hook(h, below, .permissionRequest) { $0.tool = "Bash"; $0.command = "make" }
+        #expect(h.app.railState(of: task(h, dev)) == .waiting && h.app.tabBadge(project) == ProjectBadge(state: .waiting))
+        h.app.signal(.lost(.connection), leaf: below.leaf)
+        #expect(h.app.railState(of: task(h, dev)) == .unknown)
+    }
+
     /// A request that comes while the rest is unknown surely waits; answered, the agent is unknown again.
     @Test func aNewRequestIsKnownToWait() async throws {
         let h = try await Harness(); defer { h.cleanup() }

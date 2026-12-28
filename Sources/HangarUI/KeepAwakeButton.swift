@@ -17,7 +17,7 @@ enum KeepAwakeLook: Equatable {
     }
 }
 
-/// The toolbar's cup (HD-189), always there: a click keeps the screen on or lets it go; the right click also has
+/// The window bar's cup (HD-189), always there: a click keeps the screen on or lets it go; the right click also has
 /// the automatic «не засыпать, пока агенты работают» (HD-160).
 struct KeepAwakeButton: View {
     let app: AppState

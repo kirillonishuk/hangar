@@ -332,24 +332,35 @@ import Testing
          "inspectorVisible":false}
         """
         let s = try JSONDecoder().decode(WorkspaceState.self, from: Data(json.utf8))
-        #expect(s.projects[0].collapsed == false)
         #expect(s.tasks[0].pinned == false)
         var changed = s
         changed.setPinned(taskId: t, true)
-        changed.setProjectCollapsed(id: p, true)
         let data = try JSONEncoder().encode(changed)
         #expect(try JSONDecoder().decode(WorkspaceState.self, from: data) == changed)
     }
 
-    @Test func pinCollapseRenameRestore() {
+    /// v0.25.0 writes `collapsed` for every project, a hidden sidebar group since the tabs (HD-184): its file loads whole, the
+    /// key is not written again. Every released version reads a project without it as unfolded.
+    @Test func aFoldedProjectOfAReleasedVersionIsJustATab() throws {
+        let p = UUID(), t = UUID()
+        let json = """
+        {"projects":[{"id":"\(p)","name":"app","location":{"local":{"path":"/repo"}},"collapsed":true,"worktreeByDefault":true,"notifications":"all"}],
+         "tasks":[{"id":"\(t)","projectId":"\(p)","name":"t","mode":{"mainFolder":{}},"order":0,"archived":false,"tabs":[]}],
+         "selectedTaskId":"\(t)","inspectorVisible":true}
+        """
+        let s = try JSONDecoder().decode(WorkspaceState.self, from: Data(json.utf8))
+        #expect(s.projects.map(\.name) == ["app"] && s.projects[0].worktreeByDefault && !s.projects[0].tabHidden)
+        #expect(s.selectedTaskId == t && s.tasks.map(\.id) == [t])
+        #expect(!String(decoding: try JSONEncoder().encode(s), as: UTF8.self).contains("\"collapsed\""))
+    }
+
+    @Test func pinRenameRestore() {
         var (s, p) = makeState()
         let t = s.addTask(projectId: p, name: "t")
         s.setPinned(taskId: t, true)
         #expect(s.tasks[0].pinned)
         s.setPinned(taskId: t, false)
         #expect(!s.tasks[0].pinned)
-        s.setProjectCollapsed(id: p, true)
-        #expect(s.projects[0].collapsed)
         s.renameTask(id: t, name: "  fix auth ")
         #expect(s.tasks[0].name == "fix auth")
         s.renameTask(id: t, name: "   ")

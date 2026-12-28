@@ -193,7 +193,7 @@ import TestSupport
             twin = s2.addTask(projectId: s.project, name: "twin")
             _ = s2.addRemoteProject(name: "open", host: "dev", path: h.root + "/mac/open")
             let shut = s2.addRemoteProject(name: "shut", host: "dev", path: h.root + "/mac/shut")
-            s2.setProjectCollapsed(id: shut, true)
+            s2.hideTab(shut)
         }
         let chats = h.app.state.tasks.filter { $0.projectId == s.project }
         for c in chats { h.app.selectedHead(c) }

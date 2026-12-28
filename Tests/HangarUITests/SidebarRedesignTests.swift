@@ -68,16 +68,6 @@ import Workspace
         #expect(SessionStatus(state: .limit, agents: 1, subagents: 0, tabs: 1, limitUntil: "20:20").text == "limit · until 20:20 · 1 agent")
     }
 
-    /// A folded project's row: the most urgent session state (waiting > limit > error > working) and how many sessions are in it.
-    @Test func foldedProjectShowsTheMostUrgentState() {
-        #expect(foldedProjectBadge([.waiting, .working, .waiting]) == FoldedProjectBadge(state: .waiting, count: 2))
-        #expect(foldedProjectBadge([.failed, .limit, .working]) == FoldedProjectBadge(state: .limit, count: 1))
-        #expect(foldedProjectBadge([.working, .failed, .failed]) == FoldedProjectBadge(state: .failed, count: 2))
-        #expect(foldedProjectBadge([.working, .done]) == FoldedProjectBadge(state: .working, count: 1))
-        #expect(foldedProjectBadge([.done, .idle]) == nil)
-        #expect(foldedProjectBadge([]) == nil)
-    }
-
     @Test func sessionStatusOfTaskCountsAgentsAndSubagents() throws {
         let h = try Harness()
         defer { h.cleanup() }

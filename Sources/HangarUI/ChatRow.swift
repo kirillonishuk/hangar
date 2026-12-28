@@ -68,7 +68,7 @@ struct ChatRow: View {
                     actions(shown: showActions, selected: selected).offset(x: Theme.rowActionsOverhang)
                 }
             } rail: {
-                RailTile(text: monogram(host ?? task.name), state: asleep ? nil : railState(dot), seen: seen, selected: selected, hover: hover,
+                RailTile(text: monogram(host ?? task.name), state: asleep ? nil : nests ? app.railState(of: task) : dot, seen: seen, selected: selected, hover: hover,
                          style: asleep && !selected ? RailTileStyle(fill: Theme.ui.hover2, border: .clear, text: Theme.ui.text3) : nil)
             }
             .font(Theme.Typography.body.font())
@@ -122,11 +122,6 @@ struct ChatRow: View {
             .foregroundStyle(selected ? Theme.ui.onAccent : color)
             .lineLimit(1)
             .fixedSize()
-    }
-
-    /// The rail has no words: a folded parent's tile carries what its sub-chats need, unless it needs something itself.
-    private func railState(_ own: AgentState) -> AgentState {
-        needsAction(own) || !nests ? own : app.foldedSubChats(of: task)?.state ?? own
     }
 
     private func color(_ state: AgentState) -> Color { state == .failed ? Theme.ui.failedText : Theme.ui.waiting }

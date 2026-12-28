@@ -87,9 +87,9 @@ import TestSupport
         @MainActor func stays() async -> [String: StayReason] {
             Dictionary(uniqueKeysWithValues: await check().compactMap { c in c.stays.map { (c.conversation.id, $0) } })
         }
-        @MainActor func waitForCopy(_ tasks: [UUID]) {
+        @MainActor func waitForCopy(_ tasks: [UUID], host: String? = nil) {
             app.removalTimer = { _, _ in }
-            let removal = PendingRemoval(id: UUID(), projectId: project, taskIds: tasks, name: "x", host: nil, path: "/x", realPath: "/x",
+            let removal = PendingRemoval(id: UUID(), projectId: project, taskIds: tasks, name: "x", host: host, path: "/x", realPath: "/x",
                                          mainFolder: "/p", deadline: Date(timeIntervalSince1970: 4e9), fingerprint: "f", lockAgreed: false)
             app.perform { $0.pendingRemovals = [removal] }
         }

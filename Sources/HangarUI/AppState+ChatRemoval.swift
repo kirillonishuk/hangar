@@ -183,6 +183,7 @@ extension AppState {
     /// Once, before anything could be on its way.
     public func lookAfterChatsAtLaunch() async {
         await findInterruptedRemovals()
+        chatCleaner.wake()
     }
 
     /// Hangar only shows the folders, it moves nothing by itself.

@@ -34,6 +34,8 @@ public struct HangarConfig: Equatable, Sendable {
     public var sshTerminalBell = false
     /// Hold a sleep assertion while agents work (spec §5.2).
     public var keepAwake = true
+    /// `delete_closed_chats = 7 | 14 | 30` (HD-192); no key: never. On each Mac it only holds once agreed to there.
+    public var deleteClosedChats: CleanupPeriod?
     /// Dock badge with the number of leaves needing the user (permission, question, failed), and a Dock bounce on a new request out of focus.
     public var dockBadge = true
     /// The editor theme (HD-084, HD-108, HD-109): the app theme's own (default, also for configs without the key), a built-in
@@ -173,6 +175,12 @@ public struct HangarConfig: Equatable, Sendable {
                 case "ssh_terminal_bell": config.sshTerminalBell = flag
                 default: config.keepAwake = flag
                 }
+                continue
+            }
+            // Anything else than a known period deletes nothing, and is no reason to lose the rest of the settings.
+            if section.isEmpty, key == "delete_closed_chats" {
+                let number = rawValue.prefix { $0 != "#" }.trimmingCharacters(in: .whitespaces)
+                config.deleteClosedChats = Int(number).flatMap(CleanupPeriod.init)
                 continue
             }
             if section.isEmpty, key == "statusline_segments" {

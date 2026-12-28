@@ -68,6 +68,8 @@ enum ProjectEndRow: Hashable {
     var projectChoice = 0
     /// ⌃⌘P and ⌘O: the menus of the window bar's «⌄» and «+» (set by `ProjectTabsView`).
     @ObservationIgnored var showProjectsMenu: (() -> Void)?
+    /// «Показать» in the rows of the automatic deletion: their sheet on the main window.
+    @ObservationIgnored var showCleanupList: (() -> Void)?
     @ObservationIgnored var showAddProjectMenu: (() -> Void)?
     /// Row or tab currently edited inline (F2 / double-click).
     var renaming: ActionTarget?
@@ -311,6 +313,20 @@ enum ProjectEndRow: Hashable {
     var codexRefresh = CodexRefreshState.idle
     /// Injectable for tests.
     @ObservationIgnored var clock: () -> Date = Date.init
+    /// Closed chats deleted by themselves (HD-192): the period is in config.toml, everything else in state.json, written at once.
+    @ObservationIgnored private(set) lazy var chatCleaner = ChatCleaner(
+        app: self, stored: state.cleanup, period: { [unowned self] in config.deleteClosedChats },
+        setPeriod: { [unowned self] new in
+            if let new {
+                try setConfig("delete_closed_chats", literal: String(new.rawValue)) { $0.deleteClosedChats = new }
+            } else {
+                try removeConfig("delete_closed_chats") { $0.deleteClosedChats = nil }
+            }
+        },
+        save: { [unowned self] new in
+            perform { $0.cleanup = new }
+            saveNow()
+        })
     @ObservationIgnored var beep: () -> Void = { NSSound.beep() }
     @ObservationIgnored var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// Finds the codex executable (login shell); injectable for tests.
@@ -578,6 +594,7 @@ enum ProjectEndRow: Hashable {
         let hostsBefore = Set(state.projects.compactMap(\.host))
         let selectedBefore = state.selectedTaskId
         let removalsBefore = state.pendingRemovals
+        let closedBefore = state.tasks.filter(\.archived).count
         mutate(&state)
         // The last server went while its tab was open (HD-184).
         if state.selectedTab == .servers, !hasServers { state.select(tab: .chats) }
@@ -621,6 +638,7 @@ enum ProjectEndRow: Hashable {
         store.scheduleSave(savedState)
         didChange?()
         refreshSeen()
+        if state.tasks.filter(\.archived).count > closedBefore { chatCleaner.wake() }  // one was closed
     }
 
     /// What state.json gets: the state without setup leaves (their tab goes when it has nothing else), with the open folders

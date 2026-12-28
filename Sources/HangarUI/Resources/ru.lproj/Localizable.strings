@@ -1361,6 +1361,8 @@
 "deleteFailed" = "Чат не удалён";
 "deleteAllBack" = "Всё вернулось на место.";
 "deleteSomeLeft" = "Часть файлов не вернулась: на их месте уже есть новые. Прежние лежат здесь, внутри записка:";
+"deleteCopyAway" = "Копия чата осталась на сервере %@, а он не подключён. Подключите его и удалите чат снова.";
+"deleteCopyKeptAway" = "Папка чата осталась на сервере %@. Закройте её строку крестиком или подключите сервер и верните чат.";
 "deleteCopyGone" = "Копия уже удалена.";
 "failChanged" = "Файл изменился во время переноса: %@.";
 "failPermission" = "Нет прав на перенос: %@.";
@@ -1446,6 +1448,12 @@
 "cleanupAfterOne" = "%d чат удалится после %@";
 "cleanupAfterUpToOne" = "До %d чата удалится после %@";
 "cleanupAfterUpTo" = "До %d чатов удалится после %@";
+"cleanupShortOne" = "%d чат удалится %@";
+"cleanupShortUpToOne" = "До %d чата удалится %@";
+"cleanupShortUpTo" = "До %d чатов удалится %@";
+"cleanupShortMinuteOne" = "Через минуту — %d чат";
+"cleanupShortMinuteUpToOne" = "Через минуту — до %d чата";
+"cleanupShortMinuteUpTo" = "Через минуту — до %d чатов";
 "cleanupMinuteOne" = "Через минуту удалится %d чат";
 "cleanupMinuteUpToOne" = "Через минуту удалится до %d чата";
 "cleanupMinuteUpTo" = "Через минуту удалится до %d чатов";

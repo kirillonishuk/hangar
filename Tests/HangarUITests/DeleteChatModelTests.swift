@@ -210,6 +210,18 @@ import TestSupport
         #expect(m.phase == .refused(text: L10n.deleteCopyWaits, path: nil) && w.task != nil)
     }
 
+    /// Without the server the copy neither goes nor comes back: the server is named, not only a row.
+    @Test func copyOnAServerThatIsAway() async throws {
+        let w = try World()
+        w.waitForCopy([w.chat], host: "dev")
+        func phase() -> DeleteChatModel.Phase { open(w).0.phase }
+        #expect(phase() == .refused(text: L10n.deleteCopyAway("dev"), path: nil))
+        w.app.perform { $0.pendingRemovals[0].failure = "ssh" }  // its row comes with the connection only
+        #expect(phase() == .refused(text: L10n.deleteCopyAway("dev"), path: nil))
+        w.app.perform { $0.pendingRemovals[0].refuse(.changed) }
+        #expect(phase() == .refused(text: L10n.deleteCopyKeptAway("dev"), path: "/x"))
+    }
+
     @Test func failureSaysWhereThingsAre() async throws {
         let w = try World()
         w.app.chatTrash = { _ in throw CocoaError(.fileWriteNoPermission) }

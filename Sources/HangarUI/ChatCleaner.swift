@@ -6,7 +6,8 @@ import Workspace
 /// Closed chats deleted by themselves (HD-192): the engine's guards and `ChatCleanup`'s rules put together. No timer:
 /// `wake()` is called at launch, when the app becomes active and when a chat is closed, and mostly returns at once.
 @MainActor @Observable final class ChatCleaner {
-    @ObservationIgnored private let app: AppState
+    /// Which holds this: a task of its own keeps `app` as long as it works.
+    @ObservationIgnored private unowned let app: AppState
     /// The period of the settings (`config.toml`); what was agreed to is in `stored`.
     @ObservationIgnored private let readPeriod: @MainActor () -> CleanupPeriod?
     @ObservationIgnored private let writePeriod: @MainActor (CleanupPeriod?) throws -> Void
@@ -85,7 +86,23 @@ import Workspace
     var deadline: Date { stored.deadline(now: app.clock()) }
     func names(_ ids: [UUID]) -> [String] { ids.compactMap { id in app.state.tasks.first { $0.id == id }?.name } }
 
-    /// The row is on the screen; only in the active window does it count as seen.
+    /// The report's row: never in a second Hangar.
+    var report: CleanupReport? { app.conversationRemovalAllowed ? stored.report : nil }
+
+    /// The announcement whose row is laid out (`made`). A sheet over it hides nothing; another window does.
+    @ObservationIgnored private var shownRow: Date?
+    func rowAppeared(_ made: Date) {
+        shownRow = made
+        rowMayBeSeen()
+    }
+    func rowDisappeared(_ made: Date) { if shownRow == made { shownRow = nil } }
+    /// Asked again whenever the window or the app comes into sight (`AppState.refreshSeen`).
+    func rowMayBeSeen() {
+        guard let shownRow, shownRow == stored.announced?.made else { return }
+        announcementShown(active: app.screenShown?() == true)
+    }
+
+    /// Only on the screen of the active app does the row count as seen.
     func announcementShown(active: Bool) {
         guard active, announcement != nil else { return }
         stored.sawAnnouncement(now: app.clock())
@@ -99,6 +116,7 @@ import Workspace
 
     /// The sheet with the names: the minute waits for it and begins anew after it.
     func listShown(_ on: Bool) {
+        guard showing != on else { return }  // closing is told twice
         showing = on
         minute?.cancel()
         minute = nil
@@ -120,8 +138,8 @@ import Workspace
     @discardableResult func wake() -> Task<Void, Never>? {
         guard !running, !showing, app.conversationRemovalAllowed, terms != nil else { return nil }
         let due = stored.isDue(period, now: app.clock())
-        guard due || stored.announcement(period) != nil else { return nil }
-        return Task {
+        guard due || stored.isOver(period, now: app.clock()) else { return nil }
+        return Task { [app] in
             copiesGone = await app.copiesGone()  // for the row's number too
             guard due, !running, !showing, !isLastCall || stillAnnounced == nil else { return }
             if stored.isOver(period, now: app.clock()), stillAnnounced != nil {
@@ -135,7 +153,9 @@ import Workspace
     private func run() async {
         guard !running, app.conversationRemovalAllowed, let terms else { return }
         running = true
+        let app = app  // while it works
         await look(terms)
+        withExtendedLifetime(app) {}
         (running, lastCall) = (false, nil)
     }
 

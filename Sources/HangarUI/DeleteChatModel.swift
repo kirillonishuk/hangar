@@ -65,6 +65,10 @@ import Workspace
         guard let copy = app.waitingCopy(of: chat) else {
             return app.archivingTasks.contains(id) ? .refused(text: L10n.deleteCopyWaits, path: nil) : nil
         }
+        // Only a refusal has its row without the server; nothing else about the copy goes on before it is connected.
+        if let host = copy.host, app.remote.hosts[host]?.state != .connected {
+            return copy.keptReason == nil ? .refused(text: L10n.deleteCopyAway(host), path: nil) : .refused(text: L10n.deleteCopyKeptAway(host), path: copy.folder)
+        }
         return copy.isKept ? .refused(text: L10n.deleteCopyKept, path: copy.folder) : .refused(text: L10n.deleteCopyWaits, path: nil)
     }
 

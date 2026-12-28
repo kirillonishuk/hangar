@@ -26,6 +26,11 @@ import Workspace
         window.setContentSize(Theme.settingsSize)
         super.init(window: window)
         window.delegate = self
+        model.askCleanup = { [weak window, model] terms in
+            window?.beginHangarSheet { end in
+                CleanupOfferSheet(cleaner: model.app.chatCleaner, terms: terms, failed: { model.fail($0) }) { end(.OK) }
+            }
+        }
         // A new name with the wider default (HD-109): a frame saved at the old 760 × 560 doesn't keep it narrow.
         if Self.remembersFrame { window.setFrameAutosaveName("HangarSettings2") }
         updateTitle()
@@ -82,6 +87,8 @@ import Workspace
     var category: SettingsCategory = .general
     var externalEditor = ""
     var error: String?
+    /// Turning the automatic deletion on, or making it take more, asks in a sheet.
+    @ObservationIgnored var askCleanup: (CleanupTerms) -> Void = { _ in }
     /// The draft whose save failed on close (the user has seen the error).
     private var refusedDraft: String?
     let lsp: LspServersModel
@@ -123,10 +130,14 @@ import Workspace
             error = nil
             return true
         } catch {
-            uiLog.error("config write failed: \(String(describing: error), privacy: .public)")
-            self.error = L10n.saveFailed(error.localizedDescription)
+            fail(error)
             return false
         }
+    }
+
+    func fail(_ error: Error) {
+        uiLog.error("config write failed: \(String(describing: error), privacy: .public)")
+        self.error = L10n.saveFailed(error.localizedDescription)
     }
 }
 

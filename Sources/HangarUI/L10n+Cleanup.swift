@@ -34,6 +34,13 @@ extension L10n {
         let key: Key = n == 1 ? .cleanupAfterOne : resolve(language) == .ru && pluralForm(n) == .one ? .cleanupAfterUpToOne : .cleanupAfterUpTo
         return f(key, Int32(clamping: n), when)
     }
+    /// Where the row has no room for the whole of it.
+    static func cleanupShort(_ n: Int, _ date: Date?) -> String {
+        guard let date else { return upTo(n, .cleanupShortMinuteOne, .cleanupShortMinuteUpToOne, .cleanupShortMinuteUpTo) }
+        let day = date.formatted(Date.FormatStyle(locale: Locale(identifier: resolve(language).rawValue)).day().month(.abbreviated))
+        let key: Key = n == 1 ? .cleanupShortOne : resolve(language) == .ru && pluralForm(n) == .one ? .cleanupShortUpToOne : .cleanupShortUpTo
+        return f(key, Int32(clamping: n), day)
+    }
     static func cleanupDone(_ r: CleanupReport) -> String {
         r.gone.isEmpty ? f(.cleanupNotDone, Int32(clamping: r.stayed.count)) : count(r.gone.count, .cleanupDoneOne, .cleanupDoneFew, .cleanupDoneMany)
     }

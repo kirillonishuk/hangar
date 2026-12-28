@@ -64,7 +64,7 @@ import TestSupport
         r.cleaner.announcementShown(active: false)  // in the background nobody sees it
         #expect(r.cleaner.stored.announced?.seen == nil)
         r.cleaner.announcementShown(active: true)
-        await r.wake()
+        #expect(r.cleaner.wake() == nil)  // its day is not over: git is not asked at every activation
         #expect(r.w.task != nil && !r.cleaner.isLastCall && r.saved == r.cleaner.stored)
         r.relaunch()
         r.ahead = 0
@@ -272,6 +272,7 @@ import TestSupport
         try await Task.sleep(for: .milliseconds(100))
         #expect(r.cleaner.isLastCall && r.w.task != nil)
         r.cleaner.listShown(false)
+        r.cleaner.listShown(false)  // by the view and by its window
         #expect(await waitUntil { r.w.task == nil })
     }
 
@@ -365,6 +366,59 @@ import TestSupport
         #expect(AppState.volumeMounted("/tmp/x") && !AppState.volumeMounted("/Volumes/no-such-\(UUID())/x/y"))
     }
 
+    // MARK: In the app: its own cleaner, config.toml and state.json
+
+    /// Agreed to in the settings, looked at when a chat is closed; written at once, and back after a relaunch.
+    @Test func wiredIntoTheApp() async throws {
+        let r = try Run(agreed: false), app = r.w.app
+        r.ahead = 0
+        let cleaner = app.chatCleaner
+        let terms = try #require(try cleaner.choose(.week))
+        #expect(app.config.deleteClosedChats == nil && app.state.cleanup == CleanupState())  // nothing before the sheet's «Включить»
+        try cleaner.agree(terms)
+        #expect(app.config.deleteClosedChats == .week && HangarConfig.load(from: app.configURL).config.deleteClosedChats == .week)
+        #expect(await waitUntil { cleaner.announcement?.chats == [r.w.chat] })
+        #expect(app.hasStayingRows)
+        let saved = try #require(r.w.saved)
+        #expect(saved.cleanup == cleaner.stored && saved.cleanup.announced != nil)
+        // «Оставить», and a day later another old chat is closed: only that one is announced.
+        cleaner.keepAnnounced()
+        r.ahead = 8 * 86400
+        let other = app.state.tasks.first { $0.name == "after" }!.id
+        app.perform { $0.archiveTask(id: other, at: Date()) }
+        #expect(await waitUntil { cleaner.announcement?.chats == [other] })
+        _ = try cleaner.choose(nil)
+        #expect(app.config.deleteClosedChats == nil && cleaner.announcement == nil && !app.hasStayingRows)
+    }
+
+    /// Seen means the row is laid out and the window is in sight of the active app, whichever comes first.
+    @Test func rowCountsAsSeenOnlyOnScreen() async throws {
+        let r = try Run(), app = r.w.app
+        var inSight = false
+        app.screenShown = { inSight }
+        await r.wake()
+        let made = try #require(r.cleaner.announcement).made
+        r.cleaner.rowAppeared(made)
+        #expect(r.cleaner.stored.announced?.seen == nil)
+        inSight = true
+        r.cleaner.rowDisappeared(made)
+        r.cleaner.rowMayBeSeen()
+        #expect(r.cleaner.stored.announced?.seen == nil)
+        r.cleaner.rowAppeared(made.addingTimeInterval(-1))  // an earlier announcement's
+        #expect(r.cleaner.stored.announced?.seen == nil)
+        r.cleaner.rowAppeared(made)
+        #expect(r.cleaner.stored.announced?.seen != nil)
+    }
+
+    @Test func noReportRowInASecondHangar() async throws {
+        let r = try Run()
+        await r.announce()
+        await r.comeBack()
+        #expect(r.cleaner.report != nil)
+        r.w.app.conversationRemovalAllowed = false
+        #expect(r.cleaner.report == nil && r.cleaner.stored.report != nil)
+    }
+
     @Test func wordsInBothLanguages() {
         let saved = L10n.language
         defer { L10n.language = saved }
@@ -377,6 +431,7 @@ import TestSupport
         let date = Date(timeIntervalSince1970: 1_780_000_000)
         #expect(L10n.cleanupAfter(1, date).hasPrefix("1 чат удалится после ") && L10n.cleanupAfter(21, date).hasPrefix("До 21 чата"))
         #expect(L10n.cleanupNow(1) == "Сейчас под это подходит 1 чат:" && L10n.cleanupNow(3) == "Сейчас под это подходит до 3 чатов:")
+        #expect(L10n.cleanupShort(8, date).hasPrefix("До 8 чатов удалится ") && L10n.cleanupShort(21, nil) == "Через минуту — до 21 чата")
         let ru = all()
         L10n.language = .en
         #expect(L10n.deleteSubChats(1) == "1 sub-chat stays and becomes an ordinary chat." && L10n.deleteSubChats(2).hasPrefix("2 sub-chats stay"))

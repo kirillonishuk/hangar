@@ -423,6 +423,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
                 self?.app.reloadConfigHosts()
                 self?.app.updates.checkIfDue()  // at most hourly (HD-086)
                 self?.app.refreshSeen()
+                self?.app.chatCleaner.wake()
             }
         }
         // Leaving the app forgets what was on screen: coming back shows (and marks seen) the chat in view again (HD-135).
@@ -430,6 +431,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             MainActor.assumeIsolated { self?.app.refreshSeen() }
         }
         app.screenShown = { [weak self] in self?.windowVisible ?? false }
+        app.showCleanupList = { [weak self] in self?.showCleanupList() }
         app.reloadConfigHosts()
         app.updates.onShow = { [weak self] in self?.presentUpdate() }
         #if DEBUG

@@ -36,6 +36,8 @@ extension L10n {
     static var deleteFailed: String { s(.deleteFailed) }
     static var deleteAllBack: String { s(.deleteAllBack) }
     static var deleteSomeLeft: String { s(.deleteSomeLeft) }
+    static func deleteCopyAway(_ host: String) -> String { f(.deleteCopyAway, host) }
+    static func deleteCopyKeptAway(_ host: String) -> String { f(.deleteCopyKeptAway, host) }
     static var deleteCopyGone: String { s(.deleteCopyGone) }
 
     static func removalFailed(_ error: ChatRemovalError) -> String {

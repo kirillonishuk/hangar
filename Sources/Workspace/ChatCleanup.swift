@@ -29,6 +29,8 @@ public enum CleanupStay: String, Codable, CaseIterable, Sendable {
 public struct CleanupAnnouncement: Codable, Equatable, Sendable {
     public var chats: [UUID]
     public var terms: CleanupTerms
+    /// When it was made: tells it from the next one.
+    public var made: Date
     /// When it was first on the screen of the active window: the day's wait begins here.
     public var seen: Date?
     /// Its row was closed; the deletion stands.
@@ -82,6 +84,19 @@ public struct CleanupState: Codable, Equatable, Sendable {
 
     public init() {}
 
+    /// What decides over a deletion has to be read whole, or none of it holds and it is off (`WorkspaceState`): an unread
+    /// «Оставить» must not let its chat go. The report and the day of the last look are no such thing.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        agreed = try c.decodeIfPresent(CleanupTerms.self, forKey: .agreed)
+        agreedAt = try c.decodeIfPresent(Date.self, forKey: .agreedAt)
+        announced = try c.decodeIfPresent(CleanupAnnouncement.self, forKey: .announced)
+        kept = try c.decodeIfPresent([UUID: Date].self, forKey: .kept) ?? [:]
+        resting = try c.decodeIfPresent([UUID: Date].self, forKey: .resting) ?? [:]
+        lastCheck = try? c.decodeIfPresent(Date.self, forKey: .lastCheck)
+        report = try? c.decodeIfPresent(CleanupReport.self, forKey: .report)
+    }
+
     /// What holds now for the `period` of the settings: one written by hand shorter than agreed, or not agreed to at all, is not on.
     public func terms(_ period: CleanupPeriod?) -> CleanupTerms? {
         guard let period, let agreed, period.interval >= agreed.period.interval else { return nil }
@@ -116,7 +131,7 @@ public struct CleanupState: Codable, Equatable, Sendable {
             if (0..<Self.day).contains(now.timeIntervalSince(seen)) { return nil }
             if (Self.day...Self.announcementLives).contains(now.timeIntervalSince(seen)) { return fitting.filter(a.chats.contains) }
         }
-        announced = fitting.isEmpty ? nil : CleanupAnnouncement(chats: fitting, terms: terms)
+        announced = fitting.isEmpty ? nil : CleanupAnnouncement(chats: fitting, terms: terms, made: now)
         return nil
     }
 

@@ -1,16 +1,18 @@
 import SwiftUI
 import Workspace
 
-/// Settings → «Основные»: the period, and under it — only while it is on — whether conversations go too.
-struct CleanupSettingsCard: View {
+/// Settings → «Основные», rows of the first card: the period, and under it — only while it is on — whether conversations go too.
+struct CleanupSettingsRows: View {
     let cleaner: ChatCleaner
+    /// false in a second Hangar: the state it would be written to is the other's.
+    let allowed: Bool
     /// The sheet that asks before anything new is agreed to.
     let ask: (CleanupTerms) -> Void
-    let failed: (Error) -> Void
+    let save: (() throws -> Void) -> Void
 
     var body: some View {
-        CardSection {
-            SettingsRow(label: L10n.cleanupTitle, first: true) { Text(verbatim: hint) } value: {
+        Group {
+            SettingsRow(L10n.cleanupTitle, hint: hint) {
                 if cleaner.needsConsent, let period = cleaner.period {
                     Button(L10n.cleanupTurnOnAsk) { ask(CleanupTerms(period: period, withConversations: false)) }
                         .buttonStyle(.hangar(.secondary))
@@ -18,27 +20,26 @@ struct CleanupSettingsCard: View {
                 }
                 PopupButton(title: L10n.cleanupPeriod(cleaner.period), size: .regular) {
                     PopoverMenuContent(([nil] + CleanupPeriod.allCases).map { (period: CleanupPeriod?) in
-                        PopoverMenuEntry.item(PopoverMenuItem(title: L10n.cleanupPeriod(period), checked: cleaner.period == period) { choose(period) })
+                        PopoverMenuEntry.item(PopoverMenuItem(title: L10n.cleanupPeriod(period), checked: cleaner.period == period) {
+                            save { if let new = try cleaner.choose(period) { ask(new) } }
+                        })
                     })
                 }
                 .fixedSize()
             }
             if let terms = cleaner.terms {
-                SettingsRow(label: L10n.cleanupConversations) { Text(verbatim: L10n.cleanupConversationsHint) } value: {
+                SettingsRow(L10n.cleanupConversations, hint: L10n.cleanupConversationsHint) {
                     CardSwitch(on: terms.withConversations) { on in
                         if let new = cleaner.chooseConversations(on) { ask(new) }
                     }
                 }
             }
         }
+        .disabled(!allowed)
     }
 
     private var hint: String {
         cleaner.needsConsent ? L10n.cleanupNotOn : cleaner.period == nil ? L10n.cleanupOffHint : L10n.cleanupOnHint
-    }
-
-    private func choose(_ period: CleanupPeriod?) {
-        do { if let new = try cleaner.choose(period) { ask(new) } } catch { failed(error) }
     }
 }
 
@@ -89,16 +90,18 @@ struct CleanupOfferSheet: View {
 /// «До 8 чатов удалится после 30 дек., 18:40 · Показать · Оставить · ×». On the screen of the active window it begins the day's wait.
 struct CleanupAnnouncementRow: View {
     let cleaner: ChatCleaner
-    let count: Int
+    let announcement: CleanupAnnouncement
     let show: () -> Void
-    @Environment(\.controlActiveState) private var active
 
     var body: some View {
-        CleanupRow(text: cleaner.isLastCall ? L10n.cleanupInAMinute(count) : L10n.cleanupAfter(count, cleaner.deadline), show: show, closeHelp: L10n.cleanupHide, close: cleaner.closeAnnouncement) {
-            Button(L10n.cleanupKeep, action: cleaner.keepAnnounced).buttonStyle(.hangar(.primary, .small))
+        let n = announcement.chats.count, last = cleaner.isLastCall
+        CleanupRow(text: last ? L10n.cleanupInAMinute(n) : L10n.cleanupAfter(n, cleaner.deadline),
+                   short: L10n.cleanupShort(n, last ? nil : cleaner.deadline), show: show, closeHelp: L10n.cleanupHide, close: cleaner.closeAnnouncement) {
+            Button(L10n.cleanupKeep, action: cleaner.keepAnnounced).buttonStyle(.hangar(.primary, .small)).fixedSize()
         }
-        .onChange(of: active == .key, initial: true) { _, key in cleaner.announcementShown(active: key) }
-        .onChange(of: cleaner.isLastCall) { cleaner.announcementShown(active: active == .key) }
+        .onAppear { cleaner.rowAppeared(announcement.made) }
+        .onDisappear { cleaner.rowDisappeared(announcement.made) }
+        .onChange(of: last) { cleaner.rowMayBeSeen() }
     }
 }
 
@@ -108,12 +111,14 @@ struct CleanupReportRow: View {
     let show: () -> Void
 
     var body: some View {
-        CleanupRow(text: L10n.cleanupDone(report), show: show, close: cleaner.closeReport) { EmptyView() }
+        CleanupRow(text: L10n.cleanupDone(report), short: L10n.cleanupDone(report), show: show, close: cleaner.closeReport) { EmptyView() }
     }
 }
 
 private struct CleanupRow<More: View>: View {
     let text: String
+    /// For a narrow window.
+    let short: String
     let show: () -> Void
     var closeHelp = L10n.close
     let close: () -> Void
@@ -121,12 +126,32 @@ private struct CleanupRow<More: View>: View {
 
     var body: some View {
         HStack(spacing: Theme.Space.s2) {
-            Text(verbatim: text).foregroundStyle(Theme.ui.text1)
-            Button(L10n.cleanupShow, action: show).buttonStyle(.hangar(.secondary, .small))
+            ViewThatFits(in: .horizontal) {
+                Text(verbatim: text)
+                Text(verbatim: short).truncationMode(.middle)
+            }
+            .foregroundStyle(Theme.ui.text1)
+            .help(text)
+            Button(L10n.cleanupShow, action: show).buttonStyle(.hangar(.secondary, .small)).fixedSize()
             more
             IconButton(icon: .close, size: .small, help: closeHelp, action: close)
         }
         .toastChrome()
+    }
+}
+
+extension MainWindowController {
+    /// The announcement's names while there is one, else the report.
+    func showCleanupList() {
+        guard let window, window.attachedSheet == nil else { return }
+        let cleaner = app.chatCleaner
+        if let a = cleaner.announcement {
+            // `done`: however it went, even without the view hearing of it, `wake()` must not stay silent.
+            window.beginHangarSheet({ end in CleanupAnnouncementSheet(cleaner: cleaner, announcement: a) { end(.OK) } },
+                                    done: { _ in cleaner.listShown(false) })
+        } else if let report = cleaner.report {
+            window.beginHangarSheet { end in CleanupReportSheet(report: report) { end(.OK) } }
+        }
     }
 }
 
@@ -200,39 +225,26 @@ private struct NameRows: View {
 
 #if DEBUG
 extension MainWindowController {
-    /// This run's own memory of it, lost with the process; the clock goes `cleanup ahead <hours>`.
-    private static var debugCleaner: ChatCleaner?
-    private static var debugPeriod: CleanupPeriod?
-    private static var debugAhead: TimeInterval = 0
-
-    /// `cleanup period <days|none>`, `offer [conversations]`, `on [conversations]`, `ahead <hours>`, `wake`, `card`, `row`, `list`, `close`:
-    /// over this run's own folders; `claude` is never asked (nothing is open in it).
+    /// `cleanup offer [conversations]`, `on [conversations]`, `ahead <hours>` (the clock), `slowTrash <s>`, `wake`, `seen`, `list`, `keep`,
+    /// `hide`, `close`: over this run's own folders; `claude` is never asked (nothing is open in it).
     func debugCleanup(_ arg: String) {
-        let words = arg.split(separator: " ").map(String.init)
+        let words = arg.split(separator: " ").map(String.init), number = words.last.flatMap(Double.init) ?? 0
         app.askClaudeAgents = { [] }
-        app.clock = { Date().addingTimeInterval(Self.debugAhead) }
-        let cleaner = Self.debugCleaner ?? ChatCleaner(app: app, stored: CleanupState(), period: { Self.debugPeriod }, setPeriod: { Self.debugPeriod = $0 }, save: { _ in })
-        Self.debugCleaner = cleaner
-        let terms = CleanupTerms(period: Self.debugPeriod ?? .week, withConversations: words.contains("conversations"))
-        func sheet(_ view: some View) { window?.beginHangarSheet { _ in view } }
-        func end() { window?.attachedSheet.map { window?.endSheet($0) } }
+        let cleaner = app.chatCleaner
+        let terms = CleanupTerms(period: cleaner.period ?? .week, withConversations: words.contains("conversations"))
         switch words.first {
-        case "period": Self.debugPeriod = words.last.flatMap(Int.init).flatMap(CleanupPeriod.init)
-        case "offer": sheet(CleanupOfferSheet(cleaner: cleaner, terms: terms, failed: { _ in }, end: end))
+        case "offer": settings.model.askCleanup(terms)
         case "on": try? cleaner.agree(terms)
-        case "ahead": Self.debugAhead = (words.last.flatMap(Double.init) ?? 0) * 3600
+        case "ahead": app.clock = { Date().addingTimeInterval(number * 3600) }
+        case "slowTrash":
+            let trash = app.chatTrash
+            app.chatTrash = { Thread.sleep(forTimeInterval: number); try trash($0) }
         case "wake": cleaner.wake()
         case "seen": cleaner.announcementShown(active: true)
-        case "card": sheet(CleanupSettingsCard(cleaner: cleaner, ask: { _ in }, failed: { _ in }).padding(Theme.settingsPagePaddingH).sheetFrame(width: Theme.settingsSize.width - Theme.settingsSidebarWidth))
-        case "row":
-            sheet(VStack {
-                if let a = cleaner.announcement { CleanupAnnouncementRow(cleaner: cleaner, count: a.chats.count, show: {}) }
-                if let r = cleaner.stored.report { CleanupReportRow(cleaner: cleaner, report: r, show: {}) }
-            }.padding(Theme.settingsPagePaddingH).background(Theme.ui.bg0))
-        case "list":
-            if let a = cleaner.announcement { sheet(CleanupAnnouncementSheet(cleaner: cleaner, announcement: a, end: end)) }
-            else if let r = cleaner.stored.report { sheet(CleanupReportSheet(report: r, end: end)) }
-        default: end()
+        case "list": showCleanupList()
+        case "keep": cleaner.keepAnnounced()
+        case "hide": cleaner.closeAnnouncement()
+        default: window?.attachedSheet.map { window?.endSheet($0) }
         }
     }
 }

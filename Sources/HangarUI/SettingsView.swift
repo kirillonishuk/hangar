@@ -133,6 +133,7 @@ struct SettingsView: View {
                         }
                     }
                 }
+                CleanupSettingsRows(cleaner: app.chatCleaner, allowed: app.conversationRemovalAllowed, ask: model.askCleanup, save: save)
                 // Not a notification: it keeps the Mac awake (HD-160).
                 row(L10n.keepAwakeShort, hint: L10n.keepAwakeHint) {
                     CardSwitch(on: app.config.keepAwake) { on in

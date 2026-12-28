@@ -126,6 +126,10 @@ struct UndoToastView: View {
             VStack(spacing: Theme.Space.s2) {
                 ForEach(rows) { WorktreeRemovalToast(item: $0, removals: app.worktreeRemovals) }
                 if let folder = app.interruptedRemoval { InterruptedRemovalRow(folder: folder) { app.interruptedRemoval = nil } }
+                if let report = app.chatCleaner.report { CleanupReportRow(cleaner: app.chatCleaner, report: report) { app.showCleanupList?() } }
+                if let a = app.chatCleaner.announcement {
+                    CleanupAnnouncementRow(cleaner: app.chatCleaner, announcement: a) { app.showCleanupList?() }.id(a.made)
+                }
                 if hasToast { undoToast }
             }
             // Room for the level-1 shadow: the hosting view is sized to its content, at most as wide as the chat area.
@@ -216,7 +220,9 @@ struct InterruptedRemovalRow: View {
 
 extension AppState {
     /// Rows that stay until the user answers them; a toast or a folder on its way out is gone in seconds.
-    var hasStayingRows: Bool { interruptedRemoval != nil || worktreeRemovals.visible.contains { $0.failure != nil } }
+    var hasStayingRows: Bool {
+        interruptedRemoval != nil || worktreeRemovals.visible.contains { $0.failure != nil } || chatCleaner.report != nil || chatCleaner.announcement != nil
+    }
 }
 
 extension View {

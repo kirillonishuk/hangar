@@ -434,6 +434,8 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     public var chatsFolder: String = ""
     /// Copies archived sessions left, waiting to be wiped (HD-178). Additive key: an older build drops it, and the folders stay.
     public var pendingRemovals: [PendingRemoval] = []
+    /// The automatic deletion of closed chats (HD-192).
+    public var cleanup = CleanupState()
     /// Sidebar «Требуют внимания»: only waiting/failed tasks (HD-067).
     public var attentionOnly: Bool
     /// Diff tab: inline instead of side by side (HD-080).
@@ -470,7 +472,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case projects, tasks, selectedTaskId, inspectorVisible, sidebarWidth, sidebarCollapsed, inspectorWidth, hostShells
         case attentionOnly, diffInline, diffWrap, editorMinimap, renderPreview, richTextSource, htmlAsCode, freeChats, chatOnly, newChatPromptOpen
-        case pendingRemovals, selectedTab, lastChatId, lastServerId
+        case pendingRemovals, cleanup, selectedTab, lastChatId, lastServerId
     }
 
     /// Keys added after the first release decode with defaults so older state.json files still load.
@@ -495,6 +497,8 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         chatOnly = try c.decodeIfPresent(Bool.self, forKey: .chatOnly) ?? false
         // Unreadable records only mean folders that stay: never a reason to lose the rest of the state.
         pendingRemovals = (try? c.decodeIfPresent([PendingRemoval].self, forKey: .pendingRemovals)) ?? []
+        // Lost by an older version or not understood: off.
+        cleanup = (try? c.decodeIfPresent(CleanupState.self, forKey: .cleanup)) ?? CleanupState()
         assignMissingPorts()
         splitEditorTabs()
         selectedTaskId = try c.decodeIfPresent(UUID.self, forKey: .selectedTaskId)

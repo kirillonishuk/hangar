@@ -1361,6 +1361,8 @@
 "deleteFailed" = "The chat wasn’t deleted";
 "deleteAllBack" = "Everything is back in place.";
 "deleteSomeLeft" = "Some files couldn’t go back: there are new ones in their place. The old ones are here, with a note:";
+"deleteCopyAway" = "The chat’s copy is still on the server %@, which is not connected. Connect it and delete the chat again.";
+"deleteCopyKeptAway" = "The chat’s folder is still on the server %@. Dismiss its row, or connect the server and restore the chat.";
 "deleteCopyGone" = "The copy is already deleted.";
 "failChanged" = "A file changed while it was being moved: %@.";
 "failPermission" = "No permission to move: %@.";
@@ -1446,6 +1448,12 @@
 "cleanupAfterOne" = "%d chat will be deleted after %@";
 "cleanupAfterUpToOne" = "Up to %d chats will be deleted after %@";
 "cleanupAfterUpTo" = "Up to %d chats will be deleted after %@";
+"cleanupShortOne" = "%d chat goes on %@";
+"cleanupShortUpToOne" = "Up to %d chats go on %@";
+"cleanupShortUpTo" = "Up to %d chats go on %@";
+"cleanupShortMinuteOne" = "%d chat goes in a minute";
+"cleanupShortMinuteUpToOne" = "Up to %d chats go in a minute";
+"cleanupShortMinuteUpTo" = "Up to %d chats go in a minute";
 "cleanupMinuteOne" = "%d chat will be deleted in a minute";
 "cleanupMinuteUpToOne" = "Up to %d chats will be deleted in a minute";
 "cleanupMinuteUpTo" = "Up to %d chats will be deleted in a minute";

@@ -266,4 +266,32 @@ import Testing
         let child = w.add("child", parent: w.chat), other = w.add("other")
         #expect(cleanupFamilies(w.chats().go, in: w.s) == [[child, w.chat], [other]])
     }
+
+    /// Something of a newer version in it never breaks the state. Where it decides over a deletion, all of it is off; an unread
+    /// report is only a report less. A state from before HD-192, or written over by an older version: off.
+    @Test func readFromTheState() throws {
+        var c = announced()
+        c.keepAnnounced(now: start)
+        c.stayed(.init(chat: a, name: "x", why: .copy))
+        var w = WorkspaceState()
+        w.addProject(name: "p", path: "/p")
+        w.cleanup = c
+        func reread(_ change: (inout [String: Any]) -> Void) throws -> WorkspaceState {
+            var json = try #require(try JSONSerialization.jsonObject(with: JSONEncoder().encode(w)) as? [String: Any])
+            var cleanup = try #require(json["cleanup"] as? [String: Any])
+            change(&cleanup)
+            json["cleanup"] = cleanup.isEmpty ? nil : cleanup
+            return try JSONDecoder().decode(WorkspaceState.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        #expect(try reread { _ in } == w)
+        #expect(try reread { $0 = [:] }.cleanup == CleanupState())
+        let noReport = try reread { $0["report"] = ["gone": [], "stayed": [["chat": UUID().uuidString, "name": "x", "why": "tired"]]] }
+        #expect(noReport.cleanup.report == nil && noReport.cleanup.agreed == c.agreed && noReport.cleanup.kept == c.kept)
+        for broken: (inout [String: Any]) -> Void in [
+            { $0["kept"] = "all" }, { $0["agreed"] = ["period": 3, "withConversations": true] }, { $0["announced"] = ["chats": "?"] },
+        ] {
+            let read = try reread(broken)
+            #expect(read.cleanup == CleanupState() && read.projects == w.projects)
+        }
+    }
 }

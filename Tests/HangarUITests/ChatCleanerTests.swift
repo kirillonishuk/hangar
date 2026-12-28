@@ -244,9 +244,12 @@ import TestSupport
         #expect(L10n.deleteSubChats(1) == "1 подчат останется и станет обычным чатом.")
         #expect(L10n.deleteSubChats(3).hasPrefix("3 подчата останутся") && L10n.deleteSubChats(5).hasPrefix("5 подчатов"))
         #expect(L10n.cleanupTomorrow(1) == "Завтра удалится 1 закрытый чат")
+        #expect(L10n.cleanupTomorrow(8) == "Завтра удалится до 8 закрытых чатов" && L10n.cleanupTomorrow(21) == "Завтра удалится до 21 закрытого чата")
+        #expect(L10n.cleanupNow(1) == "Сейчас под это подходит 1 чат:" && L10n.cleanupNow(3) == "Сейчас под это подходит до 3 чатов:")
         let ru = all()
         L10n.language = .en
         #expect(L10n.deleteSubChats(1) == "1 sub-chat stays and becomes an ordinary chat." && L10n.deleteSubChats(2).hasPrefix("2 sub-chats stay"))
+        #expect(L10n.cleanupNow(1) == "1 chat fits now:" && L10n.cleanupTomorrow(8) == "Up to 8 closed chats will be deleted tomorrow")
         #expect(zip(ru, all()).allSatisfy { !$0.isEmpty && !$1.isEmpty && $0 != $1 })
     }
 }

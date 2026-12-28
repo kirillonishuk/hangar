@@ -21,10 +21,13 @@ extension L10n {
     static var cleanupStayed: String { s(.cleanupStayed) }
     static func cleanupPeriod(_ p: CleanupPeriod?) -> String { p.map { f(.cleanupPeriodDays, Int32($0.rawValue)) } ?? s(.cleanupPeriodNever) }
     static func cleanupAsk(_ p: CleanupPeriod) -> String { f(.cleanupAsk, Int32(p.rawValue)) }
-    static func cleanupNow(_ n: Int) -> String { n == 0 ? s(.cleanupNowNone) : count(n, .cleanupNowOne, .cleanupNowFew, .cleanupNowMany) }
+    static var cleanupHide: String { s(.cleanupHide) }
+    /// «до 8 чатов», «до 21 чата»: some may turn out to stay. One alone is just one.
+    private static func upTo(_ n: Int, _ single: Key, _ one: Key, _ many: Key) -> String { n == 1 ? count(n, single, many, many) : count(n, one, many, many) }
+    static func cleanupNow(_ n: Int) -> String { n == 0 ? s(.cleanupNowNone) : upTo(n, .cleanupNowOne, .cleanupNowUpToOne, .cleanupNowUpTo) }
     static func cleanupMove(_ size: String?) -> String { size.map { f(.cleanupMoveSize, $0) } ?? s(.cleanupMove) }
     static func cleanupOld(_ n: Int) -> String { f(.cleanupOld, Int32(clamping: n)) }
-    static func cleanupTomorrow(_ n: Int) -> String { count(n, .cleanupTomorrowOne, .cleanupTomorrowFew, .cleanupTomorrowMany) }
+    static func cleanupTomorrow(_ n: Int) -> String { upTo(n, .cleanupTomorrowOne, .cleanupTomorrowUpToOne, .cleanupTomorrowUpTo) }
     static func cleanupDone(_ r: CleanupReport) -> String {
         r.gone.isEmpty ? f(.cleanupNotDone, Int32(clamping: r.stayed.count)) : count(r.gone.count, .cleanupDoneOne, .cleanupDoneFew, .cleanupDoneMany)
     }

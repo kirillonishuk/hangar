@@ -1375,16 +1375,16 @@
 "cleanupCounting" = "Counting…";
 "cleanupNowNone" = "Nothing to delete now.";
 "cleanupNowOne" = "%d chat fits now:";
-"cleanupNowFew" = "%d chats fit now:";
-"cleanupNowMany" = "%d chats fit now:";
+"cleanupNowUpToOne" = "Up to %d chats fit now:";
+"cleanupNowUpTo" = "Up to %d chats fit now:";
 "cleanupMove" = "Move conversations begun in Hangar to the Trash";
 "cleanupMoveSize" = "Move conversations begun in Hangar to the Trash (%@)";
 "cleanupOld" = "Chats from earlier versions: %d. Hangar doesn’t know all their conversations: unknown ones stay on disk.";
 "cleanupNever" = "Copies and branches are never touched. A chat with a copy on disk, with Codex or on a server stays.";
 "cleanupWarnsFirst" = "Nothing goes at once: Hangar warns first, and you have a day.";
 "cleanupTomorrowOne" = "%d closed chat will be deleted tomorrow";
-"cleanupTomorrowFew" = "%d closed chats will be deleted tomorrow";
-"cleanupTomorrowMany" = "%d closed chats will be deleted tomorrow";
+"cleanupTomorrowUpToOne" = "Up to %d closed chats will be deleted tomorrow";
+"cleanupTomorrowUpTo" = "Up to %d closed chats will be deleted tomorrow";
 "cleanupShow" = "Show";
 "cleanupKeep" = "Keep";
 "cleanupKeepNote" = "Keep: these chats are no longer deleted by themselves, until you open and close them again.";
@@ -1415,3 +1415,4 @@
 "deleteSubChatsOne" = "%d sub-chat stays and becomes an ordinary chat.";
 "deleteSubChatsFew" = "%d sub-chats stay and become ordinary chats.";
 "deleteSubChatsMany" = "%d sub-chats stay and become ordinary chats.";
+"cleanupHide" = "Hide this line. The chats will still be deleted";

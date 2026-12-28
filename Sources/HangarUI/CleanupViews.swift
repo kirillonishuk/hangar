@@ -94,7 +94,7 @@ struct CleanupAnnouncementRow: View {
     @Environment(\.controlActiveState) private var active
 
     var body: some View {
-        CleanupRow(text: L10n.cleanupTomorrow(count), show: show, close: cleaner.closeAnnouncement) {
+        CleanupRow(text: L10n.cleanupTomorrow(count), show: show, closeHelp: L10n.cleanupHide, close: cleaner.closeAnnouncement) {
             Button(L10n.cleanupKeep, action: cleaner.keepAnnounced).buttonStyle(.hangar(.primary, .small))
         }
         .onChange(of: active == .key, initial: true) { _, key in cleaner.announcementShown(active: key) }
@@ -114,6 +114,7 @@ struct CleanupReportRow: View {
 private struct CleanupRow<More: View>: View {
     let text: String
     let show: () -> Void
+    var closeHelp = L10n.close
     let close: () -> Void
     @ViewBuilder var more: More
 
@@ -123,7 +124,7 @@ private struct CleanupRow<More: View>: View {
             Text(verbatim: text).foregroundStyle(Theme.ui.text1)
             Button(L10n.cleanupShow, action: show).buttonStyle(.hangar(.secondary, .small))
             more
-            IconButton(icon: .close, size: .small, help: L10n.close, action: close)
+            IconButton(icon: .close, size: .small, help: closeHelp, action: close)
         }
         .font(Theme.Typography.body.font())
         .lineLimit(1)

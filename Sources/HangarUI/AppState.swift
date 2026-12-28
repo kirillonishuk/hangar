@@ -1017,22 +1017,29 @@ enum ProjectEndRow: Hashable {
 
     /// ⌥⌘I and the window bar's button act on what is on screen: an inspector the narrow window hid comes back (HD-162).
     func toggleInspector() {
-        if inspectorShown {
-            let visible = keepsInspector && inspectorBeforeKept
-            keepsInspector = false
-            perform { $0.inspectorVisible = visible }
-        } else {
-            revealInspector()
+        guard inspectorShown else { return revealInspector() }
+        let peek = keepsInspector
+        perform {
+            endPeek(&$0)
+            if !peek { $0.inspectorVisible = false }
         }
+    }
+
+    /// A panel shown only because it was asked for in a narrow window goes: the user's choice for a wide one is back.
+    private func endPeek(_ s: inout WorkspaceState) {
+        if keepsInspector { s.inspectorVisible = inspectorBeforeKept }
+        if keepsSidebar { s.sidebarCollapsed = railBeforeKept }
+        keepsInspector = false
+        keepsSidebar = false
     }
 
     /// Shows the inspector even in a narrow window (the sidebar goes to its rail instead) and leaves «Только чат».
     func revealInspector() {
         guard !inspectorShown else { didChange?(); return }
-        inspectorBeforeKept = state.inspectorVisible
-        keepsInspector = true  // dropped by the window when it isn't needed
-        keepsSidebar = false  // the last panel asked for wins the room
         perform {
+            endPeek(&$0)  // the last panel asked for wins the room
+            inspectorBeforeKept = $0.inspectorVisible
+            keepsInspector = true  // dropped by the window when it isn't needed
             $0.inspectorVisible = true
             $0.chatOnly = false
         }
@@ -1041,26 +1048,26 @@ enum ProjectEndRow: Hashable {
     /// ⌘0 and the window bar's button, also on what is on screen (HD-162): a rail expands even in a narrow window (the
     /// inspector goes first) and leaves «Только чат».
     func toggleSidebar() {
-        if sidebarRail {
-            railBeforeKept = state.sidebarCollapsed
-            keepsSidebar = true  // dropped by the window when it isn't needed
-            keepsInspector = false  // the last panel asked for wins the room
-            perform {
+        let expand = sidebarRail, peek = keepsSidebar
+        perform {
+            endPeek(&$0)  // the last panel asked for wins the room
+            if expand {
+                railBeforeKept = $0.sidebarCollapsed
+                keepsSidebar = true  // dropped by the window when it isn't needed
                 $0.sidebarCollapsed = false
                 $0.chatOnly = false
+            } else if !peek {
+                $0.sidebarCollapsed = true
             }
-        } else {
-            let rail = !keepsSidebar || railBeforeKept
-            keepsSidebar = false
-            perform { $0.sidebarCollapsed = rail }
         }
     }
 
     /// «Только чат» (HD-162): the sidebar on its rail and no inspector, one key both ways.
     func toggleChatOnly() {
-        keepsInspector = false
-        keepsSidebar = false
-        perform { $0.chatOnly.toggle() }
+        perform {
+            endPeek(&$0)
+            $0.chatOnly.toggle()
+        }
     }
 
     /// The inspector shows that segment's own list (what `InspectorView` picks): it can take the keyboard (HD-161).

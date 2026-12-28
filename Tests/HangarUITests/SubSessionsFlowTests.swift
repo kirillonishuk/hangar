@@ -315,4 +315,13 @@ import Workspace
         f.app.archive(taskId: b.task)
         #expect(folded() == nil)
     }
+
+    /// The row's one word: the chat's own need comes first, the account's limit alone gives way to a folded sub-chat's (HD-196).
+    @Test func theAccountsLimitGivesWayToASubChat() {
+        #expect(ChatRow.showsOwnWord(.limit, own: .idle, folded: nil))
+        #expect(!ChatRow.showsOwnWord(.limit, own: .idle, folded: .waiting))
+        #expect(ChatRow.showsOwnWord(.limit, own: .limit, folded: .waiting))
+        #expect(ChatRow.showsOwnWord(.waiting, own: .waiting, folded: .failed))
+        #expect(!ChatRow.showsOwnWord(.working, own: .working, folded: nil))
+    }
 }

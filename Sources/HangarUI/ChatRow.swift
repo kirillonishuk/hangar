@@ -12,7 +12,7 @@ struct ChatRow: View {
     var depth = 0
     /// The project's name after the chat's: the row stands outside its own tab, and a click goes there.
     var place: String?
-    /// Another chat of the list has the same name: only the place tells them apart, so it stays (HD-197).
+    /// Another chat of the sidebar has the same name: only the place tells them apart, so it stays (HD-197).
     var namesake = false
     /// In its own list: its sub-chats fold here.
     var nests = true
@@ -126,8 +126,7 @@ struct ChatRow: View {
 
     @ViewBuilder private func end(_ state: AgentState, selected: Bool, now: Date) -> some View {
         let folded = nests ? app.foldedSubChats(of: task) : nil
-        // The account's limit alone gives way to what a folded sub-chat needs (HD-196).
-        if !asleep, needsAction(state), folded?.state == nil || needsAction(app.ownState(of: task)) {
+        if !asleep, Self.showsOwnWord(state, own: app.ownState(of: task), folded: folded?.state) {
             // «ждёт» (with its time after 5 minutes), «ошибка», «на лимите».
             word(state == .waiting ? rowWaitingWord(since: app.longestWait(of: task)?.attention.since, now: now) : L10n.rowStatus(state),
                  color: color(state), selected: selected)
@@ -140,6 +139,11 @@ struct ChatRow: View {
         } else if task.pinned, place == nil {
             IconView(icon: .pin, size: Theme.Icon.inline, tint: selected ? Theme.ui.onAccent : Theme.ui.text3)
         }
+    }
+
+    /// The account's limit alone gives way to what a folded sub-chat needs (HD-196).
+    static func showsOwnWord(_ state: AgentState, own: AgentState, folded: AgentState?) -> Bool {
+        needsAction(state) && (folded == nil || needsAction(own))
     }
 
     private func word(_ text: String, color: Color, selected: Bool) -> some View {

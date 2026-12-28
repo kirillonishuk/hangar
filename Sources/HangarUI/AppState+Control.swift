@@ -164,7 +164,7 @@ extension AppState {
             return .ok(id, TabResult(task: taskId, tab: tabInfo(tab)))
 
         case let .sshOpen(host):
-            // Shown: the user asked for a shell to work in (no project, so no `select: false` as for tasks).
+            // Shown, unlike every other command: the user asked for a shell to work in (HD-064, HD-183).
             guard let opened = openHostShell(host) else { return fail(ControlError(code: .badParams, message: "invalid host")) }
             terminals?.start(opened.tab)
             guard let tab = state.tasks.first(where: { $0.id == opened.task })?.tabs.first(where: { $0.id == opened.tab }) else {

@@ -693,10 +693,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         }
         if let sc = shortcut(keyCode: event.keyCode, modifiers: event.modifierFlags) {
             if sc == .rename { return dispatch(sc, fromMenu: false) }
-            // Held keys must not open/close/split dozens of tabs; the repeat is swallowed, not sent to the terminal.
-            let once: [Shortcut] = [.newTask, .newTaskSheet, .newFreeChat, .addProject, .closeTab, .newTab, .splitRight, .splitDown, .toggleDrawer, .limits, .revealInFinder, .copyPath, .quickOpen, .commandPalette, .nextAttention, .shortcuts, .allProjects]
             app.hangarShortcutConsumed()
-            if event.isARepeat && once.contains(sc) { return true }
+            if event.isARepeat && sc.firesOnce { return true }  // swallowed, not sent to the terminal
             return dispatch(sc, fromMenu: false)
         }
         let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])

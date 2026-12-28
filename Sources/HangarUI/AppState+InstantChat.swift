@@ -20,8 +20,15 @@ extension AppState {
     /// No folder or no connection: nothing is created, the reason is shown.
     @discardableResult func newChat(in projectId: UUID? = nil) -> UUID? {
         guard let project = (projectId ?? state.selectedProjectId).flatMap({ project($0) }) else { return newFreeChat() }
-        guard isAvailable(project) else {
-            showToast?(project.host.map { L10n.hostOffline($0) } ?? L10n.newChatNoFolder(abbreviatedHomePath(project.path)))
+        if let host = project.host {
+            // The known state, no wait: a chat made now would open on a dead terminal. ⌘N again is the retry.
+            guard remote.hosts[host]?.state == .connected else {
+                showToast?(L10n.hostNotConnected(host))
+                reconnect(host: host)
+                return nil
+            }
+        } else if !isAvailable(project) {
+            showToast?(L10n.newChatNoFolder(abbreviatedHomePath(project.path)))
             return nil
         }
         let name = chatName(name: "", message: "", existing: state.tasks.filter { $0.projectId == project.id }.map(\.name))
@@ -48,11 +55,11 @@ extension AppState {
         return .folderBusy(task, copy: copy)
     }
 
-    /// An agent of another open chat works or waits in this chat's folder.
+    /// An agent of another open chat works or waits in this chat's folder; one that moved to its own copy (HD-134) does not.
     private func folderIsBusy(besides task: HangarTask) -> Bool {
         guard let project = project(task.projectId) else { return false }
         return openSessions(at: [project.path], host: project.host).contains { other in
-            other.id != task.id && other.tabs.flatMap(\.root.leaves).contains {
+            other.id != task.id && agentElsewhere[other.id] == nil && other.tabs.flatMap(\.root.leaves).contains {
                 ($0.kind == .claude || $0.kind == .codex) && [.working, .waiting].contains(state(ofLeaf: $0.id))
             }
         }

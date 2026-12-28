@@ -24,6 +24,14 @@ import Testing
         #expect(Shortcut.newFreeChat.label == "⌥⌘N")
     }
 
+    /// A held key makes one chat, one sheet, one tab; stepping through tabs and chats goes on.
+    @Test func heldKeyActsOnce() {
+        for sc: Shortcut in [.newTask, .newTaskSheet, .newFreeChat, .addProject, .newTab, .closeTab, .splitRight, .splitDown] {
+            #expect(sc.firesOnce, "\(sc)")
+        }
+        for sc: Shortcut in [.nextTab, .prevTab, .nextTask, .prevTask] { #expect(!sc.firesOnce, "\(sc)") }
+    }
+
     /// ⌘Q never reaches the menu while a terminal has focus (Ghostty's default super+q binding takes it first):
     /// the key monitor quits by keyCode, so ⌘Й in the ru layout quits too.
     @Test func quitKeyByKeyCode() {

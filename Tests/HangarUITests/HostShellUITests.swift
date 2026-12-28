@@ -228,7 +228,7 @@ import Workspace
         guard case .success(let data) = await h.app.respond(3, .sshOpen(host: "box")).body else { Issue.record("failed"); return }
         let r = try JSONDecoder().decode(TabResult.self, from: data)
         #expect(h.app.state.hostShellTask(host: "box")?.id == r.task)
-        #expect(r.tab.kind == .shell)
+        #expect(r.tab.kind == .shell && h.app.selectedTask?.id == r.task)  // the one command that shows its result (HD-183)
         guard case .failure(let e) = await h.app.respond(4, .sshOpen(host: "-oProxyCommand=x")).body else { Issue.record("accepted"); return }
         #expect(e.code == .badParams)
     }

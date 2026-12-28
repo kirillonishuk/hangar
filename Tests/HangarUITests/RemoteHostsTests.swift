@@ -7,6 +7,25 @@ import Testing
 import Workspace
 import TestSupport
 
+/// The harness's folders, `/tmp/hr-<pid>-…`. `cleanup()` removes one at once, but a debounced state save or a connect still
+/// in flight may make it anew, and a failed `init` or a killed run never gets there: the rest goes when the process ends,
+/// a killed run's at the start of the next one.
+private enum ShortRoots {
+    static let prefix: String = {
+        for (path, pid) in all() where kill(pid, 0) != 0 && errno == ESRCH { try? FileManager.default.removeItem(atPath: path) }
+        atexit { for (path, pid) in ShortRoots.all() where pid == getpid() { try? FileManager.default.removeItem(atPath: path) } }
+        return "/tmp/hr-\(getpid())-"
+    }()
+
+    private static func all() -> [(path: String, pid: pid_t)] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: "/tmp")) ?? []).compactMap { name in
+            let parts = name.split(separator: "-")
+            guard parts.count == 3, parts[0] == "hr", let pid = pid_t(parts[1]), pid > 0 else { return nil }
+            return ("/tmp/" + name, pid)
+        }
+    }
+}
+
 /// RemoteHosts against the fake ssh only (never a real host); `schedule` stores bodies, the test runs them.
 @MainActor @Suite struct RemoteHostsTests {
     /// Blocking work (spawning, `waitUntilExit`) on its own thread: a blocked main actor stalls every other suite, and
@@ -49,7 +68,7 @@ import TestSupport
 
         init() async throws {
             // Short root: the master and host sockets must fit sun_path without the shared /tmp/hangar-<uid> fallback.
-            let root = "/tmp/hr-" + UUID().uuidString.prefix(8)
+            let root = ShortRoots.prefix + UUID().uuidString.prefix(6)
             self.root = root
             fakeDir = root + "/fake"
             bin = root + "/bin"
@@ -101,8 +120,10 @@ import TestSupport
                 }
                 wiredChange?(host)
             }
-            // Under parallel load the check (a dozen processes) can take far longer than in the app.
-            app.remote.checkTimeout = 120
+            // Under parallel load, or while the Mac naps with its lid closed, connecting and the check (a dozen processes)
+            // take far longer than in the app.
+            app.remote.connectTimeout = 600
+            app.remote.checkTimeout = 600
             let wired = app.remote.onUnreachable
             app.remote.onUnreachable = { [weak self] in self?.unreachable.append($0); wired?($0) }
         }

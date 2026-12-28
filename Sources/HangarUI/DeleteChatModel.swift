@@ -20,13 +20,7 @@ import Workspace
         case nothing
     }
 
-    struct Row: Equatable, Identifiable {
-        let id: String
-        let title: String
-        let reason: String
-        /// The whole story, for the tooltip: a path, what to do.
-        let detail: String
-    }
+    typealias Row = FoldingRows.Row
 
     let name: String
     private(set) var offersCopy: Bool

@@ -82,7 +82,8 @@ func isWorktree(_ path: String, runner: Runner) async throws -> Bool {
 }
 
 /// The real path (`pwd -P`) of `path` if it is the top folder (`--show-toplevel`) of a linked worktree (`--git-dir` ≠
-/// `--git-common-dir`) sharing `mainFolder`'s `--git-common-dir`, and not `mainFolder` itself; all resolved. A main
+/// `--git-common-dir`) sharing `mainFolder`'s `--git-common-dir`, and not `mainFolder` itself; compared with `-ef`,
+/// not as text: a path typed in another letter case or Unicode form is the same folder on a Mac disk. A main
 /// folder that doesn't resolve (missing, `~`, no access) refuses. 255 means ssh itself failed.
 func linkedWorktree(_ path: String, mainFolder: String, runner: Runner) async throws -> String? {
     let script = #"""
@@ -90,9 +91,9 @@ func linkedWorktree(_ path: String, mainFolder: String, runner: Runner) async th
     main=$(cd "$2" 2>/dev/null && pwd -P) && [ -n "$main" ] || exit 1
     repo=$(cd "$main" && at --git-common-dir) || exit 1
     real=$(cd "$1" 2>/dev/null && pwd -P) && [ -n "$real" ] && cd "$real" || exit 1
-    top=$(at --show-toplevel) && [ "$top" = "$real" ] || exit 1
+    top=$(at --show-toplevel) && [ "$top" -ef "$real" ] || exit 1
     dir=$(at --git-dir) && common=$(at --git-common-dir) || exit 1
-    [ "$dir" != "$common" ] && [ "$common" = "$repo" ] && [ "$real" != "$main" ] || exit 1
+    [ ! "$dir" -ef "$common" ] && [ "$common" -ef "$repo" ] && [ ! "$real" -ef "$main" ] || exit 1
     printf '%s' "$real"
     """#
     let r = try await runner.run(["sh", "-c", script, "sh", path, mainFolder], "/")
@@ -101,12 +102,14 @@ func linkedWorktree(_ path: String, mainFolder: String, runner: Runner) async th
 }
 
 /// The main folder (or git dir) of the other repository a checkout at `path` belongs to; nil — it is `mainFolder`'s, or
-/// one of the two can't tell (only a known difference refuses a restore, HD-180). 255 means ssh itself failed.
+/// git can't tell whose it is. A project folder that is gone or no repository owns nothing, so a live copy there is
+/// someone else's (HD-180). 255 means ssh itself failed.
 func otherRepository(_ path: String, mainFolder: String, runner: Runner) async throws -> String? {
     let script = #"""
     common() { cd "$1" 2>/dev/null && d=$(git rev-parse --git-common-dir 2>/dev/null) && cd "$d" && pwd -P; }
-    mine=$(common "$2") && theirs=$(common "$1") && [ "$mine" != "$theirs" ] && printf '%s' "$theirs"
-    exit 0
+    theirs=$(common "$1") || exit 0
+    mine=$(common "$2") && [ "$mine" -ef "$theirs" ] && exit 0
+    printf '%s' "$theirs"
     """#
     let r = try await runner.run(["sh", "-c", script, "sh", path, mainFolder], "/")
     guard r.status != 255 else { throw TombstoneError(message: r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)) }

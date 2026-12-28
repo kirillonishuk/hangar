@@ -48,12 +48,13 @@ extension WorkspaceState {
         }
     }
 
-    /// Parent, sub-session or sibling of one another (the same top-level session): they share a copy on purpose (HD-131).
+    /// Parent, sub-session or sibling of one another (the same top-level session, deleted or not): they share a copy on
+    /// purpose (HD-131).
     public func sameFamily(_ a: HangarTask, _ b: HangarTask) -> Bool {
         func root(_ task: HangarTask) -> UUID {
             var top = task, seen: Set<UUID> = [task.id]
             while let up = top.parentTaskId, seen.insert(up).inserted, let parent = tasks.first(where: { $0.id == up }) { top = parent }
-            return top.id
+            return top.parentTaskId ?? top.id
         }
         return root(a) == root(b)
     }

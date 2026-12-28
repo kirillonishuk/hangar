@@ -520,6 +520,119 @@ import TestSupport
         #expect(exists(wt + "/a.txt"))
     }
 
+    /// Another repository, with a copy of it at `path` (the chat's own one removed); returns its folder.
+    private func foreignCopy(_ t: TempRepo, at path: String) async throws -> String {
+        _ = try await t.git("worktree", "remove", path, in: t.repo)
+        let other = t.root + "/other"
+        _ = try await t.git("init", "-q", "-b", "main", other, in: t.root)
+        try await t.commit(file: "o.txt", on: "main", in: other)
+        _ = try await t.git("worktree", "add", "-q", "-b", "theirs", path, "main", in: other)
+        return other
+    }
+
+    /// The project's path typed in another letter case (macOS disks ignore it) is the same repository: restore, archive.
+    @Test func projectPathInAnotherCaseIsTheSameRepository() async throws {
+        let (t, _, _, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        let typed = (t.repo as NSString).deletingLastPathComponent + "/REPO"
+        let copy = t.worktrees + "/X"
+        guard exists(typed) && exists(copy) else { return }  // a case-sensitive disk
+        var s = WorkspaceState()
+        let p = s.addProject(name: "app", path: typed)
+        let id = s.addTask(projectId: p, name: "x", mode: .worktree(path: copy, branch: "x", base: "main"))
+        s.archiveTask(id: id)
+        let dir = URL(fileURLWithPath: t.root + "/state2")
+        let app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("config.toml"))
+        app.keepAwake = .inert()
+        #expect(await app.restoreFromArchive(id) == .restored)
+        #expect(try await linkedWorktree(copy, mainFolder: typed, runner: .local) != nil)
+        #expect(try await linkedWorktree(typed, mainFolder: t.repo, runner: .local) == nil)  // still the main folder
+        #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
+        #expect(!exists(wt))
+    }
+
+    /// The project's folder is gone (moved): a live copy of another repository at the chat's path is still not its own.
+    @Test func restoreRefusesAForeignCopyWhenTheProjectIsGone() async throws {
+        let (t, app, id, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        app.archive(taskId: id)
+        let other = try await foreignCopy(t, at: wt)
+        try FileManager.default.moveItem(atPath: t.repo, toPath: t.root + "/moved")
+        guard case let .otherRepository(path, repo) = await app.restoreFromArchive(id) else { Issue.record("not refused"); return }
+        #expect(path == wt && realPath(repo) == realPath(other) && archived(app, id))
+    }
+
+    /// Two sub-chats sharing a copy stay family once their archived parent is deleted.
+    @Test func subChatsStayFamilyWithoutTheirParent() async throws {
+        let (t, app, id, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        let first = try shared(app, parent: id), second = try shared(app, parent: id)
+        for chat in [id, first] { app.archive(taskId: chat) }
+        app.perform { $0.deleteTask(id: id) }
+        _ = try await t.git("branch", "-m", "x", "renamed", in: wt)
+        app.perform { $0.setWorktreeBranch(taskId: second, "renamed") }
+        #expect(await app.restoreFromArchive(first) == .restored)
+        #expect(app.state.tasks.first { $0.id == first }?.branch == "renamed")
+    }
+
+    /// The holder knows the folder by its real path, the archived chat through a symlink.
+    @Test func restoreSeesAHolderThroughASymlink() async throws {
+        let (t, app, id, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        let link = t.root + "/link"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: t.worktrees)
+        app.archive(taskId: id)
+        _ = try await t.git("switch", "-q", "-c", "theirs", in: wt)
+        let project = app.state.projects[0].id
+        var linked = UUID()
+        app.perform { s in
+            s.deleteTask(id: id)
+            linked = s.addTask(projectId: project, name: "linked", mode: .worktree(path: link + "/x", branch: "x", base: "main"))
+            s.archiveTask(id: linked)
+            _ = s.addTask(projectId: project, name: "holder", mode: .worktree(path: wt, branch: "theirs", base: "main"))
+        }
+        #expect(await app.restoreFromArchive(linked) == .heldBySession(name: "holder", branch: "theirs"))
+    }
+
+    /// Detached: nobody's branch, whatever the holder's stored one says (the same name even).
+    @Test(arguments: ["theirs", "x"]) func restoreRefusesADetachedFolderSomeoneHolds(stored: String) async throws {
+        let (t, app, id, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        app.archive(taskId: id)
+        _ = try await t.git("switch", "-q", "--detach", in: wt)
+        let project = app.state.projects[0].id
+        app.perform { _ = $0.addTask(projectId: project, name: "holder", mode: .worktree(path: wt, branch: stored, base: "main")) }
+        #expect(await app.restoreFromArchive(id) == .heldBySession(name: "holder", branch: "HEAD"))
+    }
+
+    /// Both refusals on a server, in the window and through CLI/MCP; the branch is not rewritten.
+    @Test(arguments: [true, false], [true, false]) func refusalsReachTheWindowAndTheCLI(remote: Bool, foreign: Bool) async throws {
+        let (t, local, _, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        let h = try await RemoteHostsTests.Harness(); defer { h.cleanup() }
+        let app = remote ? h.app : local
+        if foreign { _ = try await foreignCopy(t, at: wt) } else { _ = try await t.git("switch", "-q", "-c", "theirs", in: wt) }
+        var id = UUID()
+        app.perform { s in
+            for old in s.tasks { s.archiveTask(id: old.id); s.deleteTask(id: old.id) }
+            let p = remote ? s.addRemoteProject(name: "srv", host: "dev", path: t.repo) : s.projects[0].id
+            id = s.addTask(projectId: p, name: "zz", mode: .worktree(path: wt, branch: "x", base: "main"))
+            s.archiveTask(id: id)
+            if !foreign { _ = s.addTask(projectId: p, name: "holder", mode: .worktree(path: wt, branch: "theirs", base: "main")) }
+        }
+        if remote { #expect(await h.remote.connect("dev") == .connected) }
+        var errors: [(String, String)] = []
+        var ctx = ActionContext(app: app)
+        ctx.showError = { errors.append(($0, $1)) }
+        await restoreArchivedTask(id, ctx: ctx)
+        #expect(errors.map(\.0) == [foreign ? L10n.restoreOtherRepo : L10n.restoreHeld("holder")])
+        #expect(errors.first?.1.contains(foreign ? "/other" : "theirs") == true)
+        guard case .failure(let e) = await app.respond(1, .tasksRestore(task: "zz")).body else { Issue.record("restored"); return }
+        #expect(e.message.contains(foreign ? "another repository" : "holder"))
+        #expect(archived(app, id) && app.state.tasks.first { $0.id == id }?.branch == "x")
+        if remote { #expect((try? String(contentsOfFile: h.log, encoding: .utf8))?.contains("git-common-dir") == true) }
+    }
+
     /// Same rules over ssh: a broken folder with `.git` stays, one without is kept aside.
     @Test func remoteRestoreKeepsBrokenFolder() async throws {
         let (t, app, id, _, wt, _, ctx) = try await make()

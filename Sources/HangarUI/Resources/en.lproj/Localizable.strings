@@ -445,8 +445,8 @@
 "archiveAnyway" = "Archive anyway";
 "archiveFailed" = "Couldn't archive the chat";
 "restoreFailed" = "Couldn't restore the chat";
-"restoreOtherRepo" = "Another project is using this chat's folder";
-"restoreOtherRepoInfo" = "%@ is a copy of the repository %@. Move it away and restore the chat again.";
+"restoreOtherRepo" = "Another repository is in this chat's folder";
+"restoreOtherRepoInfo" = "%@ holds another repository (%@). Move it away and restore the chat again.";
 "restoreHeld" = "The chat “%@” is using this chat's folder";
 "restoreHeldInfo" = "It is on branch %@ now. Archive that chat and restore this one again.";
 "orphanKept" = "The folder without .git was kept as";

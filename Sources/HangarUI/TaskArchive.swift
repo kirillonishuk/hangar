@@ -164,9 +164,23 @@ extension AppState {
         if let repo = try await otherRepository(path, mainFolder: git.repo, runner: runner(for: project)) {
             return .otherRepository(path: path, repo: repo)
         }
-        guard let holder = state.worktreeSharers(of: task, openOnly: true).first(where: { !state.sameFamily(task, $0) }) else { return nil }
-        let now = registeredBranch(at: path, in: try await git.worktrees(), normalize: pathNormalizer(project)) ?? holder.branch
-        return now == branch ? nil : .heldBySession(name: holder.name, branch: now ?? "HEAD")
+        guard let holder = openSessions(at: path, project: project).first(where: { !state.sameFamily(task, $0) }) else { return nil }
+        let normalize = pathNormalizer(project), place = normalize(path)
+        // Listed without a branch — detached: nobody's branch. Not listed — what the holder was opened on.
+        let entry = try await git.worktrees().first { !$0.prunable && worktreeKey(normalize($0.path)) == worktreeKey(place) }
+        let now = entry.map { $0.branch ?? "HEAD" } ?? holder.branch ?? "HEAD"
+        return now == branch ? nil : .heldBySession(name: holder.name, branch: now)
+    }
+
+    /// Open sessions working in the folder at `path` on `project`'s machine, whatever way each of them names it (symlinks: this
+    /// Mac only).
+    func openSessions(at path: String, project: Project) -> [HangarTask] {
+        let normalize = pathNormalizer(project), place = worktreeKey(normalize(path))
+        return state.tasks.filter { t in
+            guard !t.archived, let own = self.project(t.projectId), own.host == project.host else { return false }
+            let folder = if case .worktree(let path, _, _) = t.mode { path } else { own.path }
+            return worktreeKey(normalize(folder)) == place
+        }
     }
 
     /// «Повторить» on a failed rename aside: only while the folder is still nobody's (the session archived, no open one

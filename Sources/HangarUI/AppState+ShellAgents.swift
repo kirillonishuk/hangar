@@ -22,6 +22,7 @@ extension AppState {
             return false
         }
         let claim = shellClaim(status, kind: e.kind, session: e.session, source: e.source, claudePid: e.claudePid)
+        if claim == .takeOver { updateSubagents(leaf.id, .reset) }
         if claim == .foreign {
             // Not this shell's turn for `tabs_wait` and the rest either; only its prompt is remembered.
             if e.kind == .prompt { statuses.shellRival(leaf.id, session: e.session) }
@@ -31,6 +32,7 @@ extension AppState {
         guard let host = remoteLeafHost(leaf.id) ?? hostShellHost(ofLeaf: leaf.id) else {
             if processAlive(pid) { return false }
             statuses.takeOverShell(leaf.id, session: session, pid: e.claudePid)
+            updateSubagents(leaf.id, .reset)
             return true
         }
         // A nested session's other hooks don't ask again: only its start and prompts do.
@@ -45,7 +47,10 @@ extension AppState {
             guard let self, let held = heldHooks.removeValue(forKey: leaf.id) else { return }
             // Alive, or no answer: the leader keeps the shell; this session's next prompt asks again.
             guard alive == false else { return }
-            if statuses.status(leaf.id).shellPid == pid { statuses.takeOverShell(leaf.id, session: session, pid: e.claudePid) }
+            if statuses.status(leaf.id).shellPid == pid {
+                statuses.takeOverShell(leaf.id, session: session, pid: e.claudePid)
+                updateSubagents(leaf.id, .reset)
+            }
             for event in held.events { handle(.event(event)) }
         }
         return false

@@ -129,6 +129,21 @@ private func board(_ signals: [AgentSignal], _ leaf: UUID, agent: SessionAgent? 
         #expect(s.state == .done && s.unseen && s.attention?.text == "Ready")
     }
 
+    /// What Stop leaves running besides subagents stays known until the next Stop's list or a new process.
+    @Test func backgroundWorkIsWhatTheLastStopSaid() {
+        let work = BackgroundWork([BackgroundTask(id: "b1", kind: .command), BackgroundTask(id: "x", kind: .other), BackgroundTask(id: "a", kind: .subagent)],
+                                  scheduled: 2)
+        #expect(work == BackgroundWork(commands: 1, others: 1, scheduled: 2))
+        let s = run([hook(.prompt), hook(.stop, HookDetail(background: work))])
+        for kept in [hook(.prompt), hook(.stopFailure), hook(.stop), hook(.sessionStart, source: "clear"), hook(.interrupt)] {
+            #expect(run([kept], from: s).background == work, "\(kept)")
+        }
+        for gone in [hook(.stop, HookDetail(background: BackgroundWork())), hook(.sessionStart, source: "startup"), hook(.sessionEnd, source: "other"),
+                     .exited(code: 0), .relaunched] {
+            #expect(run([gone], from: s).background == BackgroundWork(), "\(gone)")
+        }
+    }
+
     // MARK: Notifications
 
     @Test func notificationsWithoutARequest() {
@@ -209,7 +224,7 @@ private func board(_ signals: [AgentSignal], _ leaf: UUID, agent: SessionAgent? 
         #expect(!allowed([started, back, hook(.stop, HookDetail(going: ["bg"])), hook(.prompt), own, notice]))
         // None lives: the notification is this dialog's.
         #expect(allowed([started, back, gone, own, notice]))
-        #expect(allowed([started, back, hook(.stop, HookDetail(going: ["shell"])), hook(.prompt), own, notice]))
+        #expect(allowed([started, back, hook(.stop, HookDetail(going: [])), hook(.prompt), own, notice]))
         #expect(allowed([started, hook(.interrupt), hook(.prompt), own, notice]))
     }
 
@@ -226,9 +241,9 @@ private func board(_ signals: [AgentSignal], _ leaf: UUID, agent: SessionAgent? 
         #expect(run([hook(.stop)], from: either).state == .done)
     }
 
-    /// It came after «готово», and a background shell keeps the list from ever being empty.
+    /// It came after «готово»: the list of the next turn may still name the subagent.
     @Test func aLateNetworkPromptEndsWithTheNextPromptOrTurn() {
-        let listed = hook(.stop, HookDetail(going: ["shell", "bg"]))
+        let listed = hook(.stop, HookDetail(going: ["bg"]))
         let late = run([hook(.prompt), hook(.subagentRun, HookDetail(agentId: "bg")), hook(.tool, HookDetail(tool: "Agent", agentId: "bg", backgrounded: true)),
                         listed, hook(.notification, type: "permission_prompt")])
         #expect(late.state == .waiting)
@@ -242,7 +257,7 @@ private func board(_ signals: [AgentSignal], _ leaf: UUID, agent: SessionAgent? 
         #expect(run([hook(.tool, call("curl", owner: "x"))], from: late).state == .waiting)
         // Two live: neither's command proves anything.
         let two = run([hook(.prompt), hook(.subagentRun, HookDetail(agentId: "bg")), hook(.subagentRun, HookDetail(agentId: "x")),
-                       hook(.stop, HookDetail(going: ["shell", "bg", "x"])), hook(.notification, type: "permission_prompt")])
+                       hook(.stop, HookDetail(going: ["bg", "x"])), hook(.notification, type: "permission_prompt")])
         #expect(run([hook(.tool, call("curl", owner: "x"))], from: two).state == .waiting)
         #expect(run([hook(.prompt)], from: two).state == .working && run([listed], from: two).state == .done)
         // Nobody is left to ask.

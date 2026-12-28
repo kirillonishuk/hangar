@@ -94,12 +94,89 @@ import Workspace
             hook(app, tab, leaf, .subagentRun) { $0.agentId = "a\(n)" }
             hook(app, tab, leaf, .tool) { $0.tool = "Agent"; $0.toolUseId = "t\(n)"; $0.agentId = "a\(n)"; $0.backgrounded = true }
         }
-        hook(app, tab, leaf, .stop) { $0.backgroundIds = ["a0", "a1"] }
+        hook(app, tab, leaf, .stop) { $0.backgroundTasks = ["a0", "a1"].map { BackgroundTask(id: $0, kind: .subagent) } }
         #expect(app.subagentRows(of: task).count == 2)
         hook(app, tab, leaf, .prompt)
-        hook(app, tab, leaf, .stop) { $0.backgroundIds = ["a1", "shell-7"] }
+        hook(app, tab, leaf, .stop) { $0.backgroundTasks = [BackgroundTask(id: "a1", kind: .subagent), BackgroundTask(id: "shell-7", kind: .command)] }
         #expect(app.subagentRows(of: task).map(\.item.title) == ["Implement Task 6"])
         #expect(app.subagent(leaf: leaf, id: "t0")?.state == .failed)
+    }
+
+    /// Three in the background, then «готово»: rows and counts; `/clear` keeps them, the next Stop corrects, «Убрать» holds.
+    @Test func backgroundWorkBehindTheAnswer() throws {
+        let (app, task, tab, leaf) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        hook(app, tab, leaf, .prompt)
+        for n in 0..<3 {
+            hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "t\(n)"; $0.title = "Job \(n)" }
+            hook(app, tab, leaf, .tool) { $0.tool = "Agent"; $0.toolUseId = "t\(n)"; $0.agentId = "a\(n)"; $0.backgrounded = true }
+        }
+        func stop(_ agents: [String]) {
+            hook(app, tab, leaf, .stop) {
+                $0.backgroundTasks = agents.map { BackgroundTask(id: $0, kind: .subagent, title: "Listed") } + [BackgroundTask(id: "sh", kind: .command)]
+                $0.scheduled = 1
+            }
+        }
+        stop(["a0", "a1", "a2"])
+        #expect(app.state(of: task) == .done && app.subagentRows(of: task).count == 3)
+        #expect(app.backgroundWork(of: task) == BackgroundWork(commands: 1, scheduled: 1))
+        hook(app, tab, leaf, .sessionStart) { $0.source = "clear"; $0.session = "sess-2" }
+        #expect(app.subagentRows(of: task).map(\.item.title) == ["Job 0", "Job 1", "Job 2"])
+        #expect(app.subagentRows(of: task).allSatisfy { $0.item.session == "sess-1" })
+        app.hideSubagents(app.subagentRows(of: task).filter { $0.item.id == "t0" })
+        hook(app, tab, leaf, .prompt) { $0.session = "sess-2" }
+        hook(app, tab, leaf, .stop) {
+            $0.session = "sess-2"
+            $0.backgroundTasks = ["a0", "a2", "a9"].map { BackgroundTask(id: $0, kind: .subagent, title: "Listed") }
+        }
+        #expect(app.subagentRows(of: task).map(\.item.title) == ["Job 2", "Listed"])
+        #expect(app.backgroundWork(of: task) == BackgroundWork())
+        app.hideSubagents(app.subagentRows(of: task))
+        #expect(app.subagentRows(of: task).isEmpty)
+        hook(app, tab, leaf, .subagentRun) { $0.session = "sess-2"; $0.agentId = "a0" }
+        #expect(app.subagentRows(of: task).map(\.item.title) == ["Job 0"])
+    }
+
+    /// Esc ends the foreground row at once; a wake-up cut by Esc leaves the background one until a Stop.
+    @Test func escEndsTheForegroundRows() throws {
+        let (app, task, tab, leaf) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        hook(app, tab, leaf, .prompt) { $0.promptId = "p1" }
+        hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "bg"; $0.title = "Bg" }
+        hook(app, tab, leaf, .tool) { $0.tool = "Agent"; $0.toolUseId = "bg"; $0.agentId = "b1"; $0.backgrounded = true }
+        hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "fg"; $0.title = "Fg" }
+        hook(app, tab, leaf, .interrupt) { $0.promptId = "p1" }
+        #expect(app.subagentRows(of: task).map(\.item.title) == ["Bg"])
+        hook(app, tab, leaf, .prompt) { $0.promptId = "p2" }
+        hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "fg2"; $0.title = "Fg 2" }
+        hook(app, tab, leaf, .interrupt) { $0.promptId = "p1" }  // late: not this turn's
+        #expect(app.subagentRows(of: task).count == 2)
+        hook(app, tab, leaf, .stop) { $0.backgroundTasks = [] }
+        #expect(app.subagentRows(of: task).isEmpty)
+    }
+
+    /// A claude run by hand in a shell has rows too; they go with it.
+    @Test func aShellsClaudeHasRows() throws {
+        let (app, task, _, _) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        app.perform { $0.toggleDrawer(taskId: task.id) }
+        let leaf = try #require(app.state.tasks.first { $0.id == task.id }?.drawer.leaf?.id)
+        func now() -> HangarTask { app.state.tasks.first { $0.id == task.id }! }
+        func launch(_ session: String) {
+            hook(app, leaf, leaf, .prompt) { $0.session = session }
+            hook(app, leaf, leaf, .subagentStart) { $0.session = session; $0.toolUseId = "t-\(session)"; $0.title = session }
+        }
+        launch("s1")
+        #expect(app.subagentRows(of: now()).map(\.item.title) == ["s1"])
+        // A `claude -p` inside is not the shell's own.
+        hook(app, leaf, leaf, .subagentStart) { $0.session = "nested"; $0.toolUseId = "n"; $0.title = "nested" }
+        #expect(app.subagentRows(of: now()).map(\.item.title) == ["s1"])
+        // Killed, another one took the shell (no pid: with its second prompt).
+        launch("s2")
+        launch("s2")
+        #expect(app.subagentRows(of: now()).map(\.item.title) == ["s2"])
+        hook(app, leaf, leaf, .sessionEnd) { $0.session = "s2"; $0.source = "other" }
+        #expect(app.subagentRows(of: now()).isEmpty)
     }
 
     /// Esc sends no Stop: the next prompt ends the foreground subagent left running; the background one stays.

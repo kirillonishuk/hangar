@@ -25,14 +25,17 @@ public struct HookDetail: Equatable, Sendable {
     public var promptId: String?
     /// Digest of the tool call's input (`toolFingerprint`); nil — unknown, or a tool whose input changes with the answer.
     public var fingerprint: String?
-    /// Stop's going `background_tasks` ids; nil — no list.
+    /// Stop's going `background_tasks` that may ask something (all but commands), by id; nil — no list.
     public var going: [String]?
+    /// Stop's other background work.
+    public var background: BackgroundWork?
     /// `CLAUDE_PID` of the agent that ran the hook: who leads a shell. Not `agentPid`, which only Hangar's own hooks carry.
     public var claudePid: Int32?
 
     public init(tool: String? = nil, command: String? = nil, text: String? = nil, error: String? = nil, agentPid: Int32? = nil,
                 tabAgent: Bool = false, subagent: Bool = false, owner: String? = nil, agentId: String? = nil, backgrounded: Bool = false,
-                promptId: String? = nil, fingerprint: String? = nil, going: [String]? = nil, claudePid: Int32? = nil) {
+                promptId: String? = nil, fingerprint: String? = nil, going: [String]? = nil, claudePid: Int32? = nil,
+                background: BackgroundWork? = nil) {
         self.tool = tool
         self.command = command
         self.text = text
@@ -47,6 +50,7 @@ public struct HookDetail: Equatable, Sendable {
         self.fingerprint = fingerprint
         self.going = going
         self.claudePid = claudePid
+        self.background = background
     }
 }
 

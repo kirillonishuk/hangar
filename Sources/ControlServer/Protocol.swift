@@ -22,8 +22,10 @@ public struct EventMessage: Codable, Equatable, Sendable {
     public var tabAgent: Bool?
     /// Stop's running `background_tasks` (0...99); nil — the payload had no such list.
     public var background: Int?
-    /// Stop's going `background_tasks` ids (<= 99): a running background subagent not among them ended (HD-149); nil — no list.
-    public var backgroundIds: [String]?
+    /// Stop's going `background_tasks` (<= 99), the full list (HD-149, HD-181); nil — none, or more than fit.
+    public var backgroundTasks: [BackgroundTask]?
+    /// How many `session_crons` Stop lists (0...99).
+    public var scheduled: Int?
     /// Subagents (spec agent-subagents §3): the Agent tool call's `tool_use_id` (PreToolUse / PostToolUse of Agent|Task).
     public var toolUseId: String?
     /// SubagentStart / SubagentStop `agent_id`, or the Agent tool result's `agentId`.
@@ -140,7 +142,8 @@ public enum ControlMessage: Equatable, Sendable {
             m.session = validSessionId(m.session)
             if let pid = m.agentPid, pid <= 0 { m.agentPid = nil }
             if let b = m.background, !(0...99).contains(b) { m.background = nil }
-            if let ids = m.backgroundIds, ids.count > 99 || ids.contains(where: { subagentId($0) == nil }) { m.backgroundIds = nil }
+            m.backgroundTasks = m.backgroundTasks.flatMap(validBackgroundTasks)
+            if let n = m.scheduled, !(0...99).contains(n) { m.scheduled = nil }
             m.message = m.message.map { String($0.prefix(maxEventMessage(m.kind))) }
             // Details, not routing: an oversized one is dropped, the event itself still counts.
             if let t = m.tool, t.count > 64 { m.tool = nil }
@@ -634,12 +637,29 @@ public func maxEventMessage(_ kind: HookKind) -> Int {
     [.stop, .codexNotify, .subagentStart, .subagentStop].contains(kind) ? 2000 : 500
 }
 
-/// Stop's going `background_tasks` ids (a background subagent's id is its agent id). nil — no list, or more than fit:
+/// Stop's going `background_tasks` (a background subagent's id is its agent id). nil — no list, or more than fit:
 /// then nothing can be told ended from it.
-public func runningBackgroundIds(_ raw: Any?) -> [String]? {
+public func goingBackgroundTasks(_ raw: Any?) -> [BackgroundTask]? {
     guard let list = raw as? [Any] else { return nil }
-    let ids = list.filter(backgroundTaskGoing).compactMap { subagentId(($0 as? [String: Any])?["id"] as? String) }
-    return ids.count > 99 ? nil : ids
+    return validBackgroundTasks(list.filter(backgroundTaskGoing).compactMap { item in
+        guard let o = item as? [String: Any], let id = subagentId(o["id"] as? String) else { return nil }
+        return BackgroundTask(id: id, kind: BackgroundTask.kind(o["type"] as? String), title: o["description"] as? String, type: o["agent_type"] as? String)
+    })
+}
+
+/// Both sides of the socket: <= 99 entries with sound ids; words only for as many subagents as have rows, short enough
+/// that the whole line stays under `ControlServer.maxLine`.
+func validBackgroundTasks(_ tasks: [BackgroundTask]) -> [BackgroundTask]? {
+    guard tasks.count <= 99, tasks.allSatisfy({ subagentId($0.id) != nil }) else { return nil }
+    var named = 0
+    return tasks.map { t in
+        var t = t
+        if t.kind == .subagent { named += 1 }
+        let words = t.kind == .subagent && named <= SubagentList.cap
+        t.title = words ? subagentTitle(t.title).flatMap { $0.utf8.count > 800 ? nil : $0 } : nil
+        t.type = words ? subagentType(t.type).flatMap { $0.utf8.count > 256 ? nil : $0 } : nil
+        return t
+    }
 }
 
 /// A `tool_use_id` / `agent_id` from a hook (trust boundary): `[A-Za-z0-9_-]{1,128}`, else none — it names a transcript file.

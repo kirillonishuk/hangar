@@ -152,7 +152,7 @@ struct SubagentPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Theme.Space.iconGap) {
                 StatusDot(state: item.dotState, seen: item.dotSeen)
-                Text(verbatim: [item.type, L10n.subagentState(item.state), L10n.subagentElapsed(item.elapsed(now: Date()))].joined(separator: " · "))
+                Text(verbatim: [item.type, L10n.subagentState(item.state), item.elapsed(now: Date()).map(L10n.subagentElapsed)].compactMap { $0 }.joined(separator: " · "))
                     .font(Theme.Typography.secondary.font())
                     .foregroundStyle(Theme.ui.text2)
                     .lineLimit(1).truncationMode(.middle)
@@ -209,6 +209,6 @@ extension Subagent {
     /// A finished one is quiet — the seen-done ring (HD-135): its result is in the panel, not something to attend to.
     var dotSeen: Bool { state == .done }
 
-    /// Running: since the start; finished: how long it ran.
-    func elapsed(now: Date) -> TimeInterval { (ended ?? now).timeIntervalSince(started) }
+    /// Running: since the start; finished: how long it ran; nil — its start was missed.
+    func elapsed(now: Date) -> TimeInterval? { startKnown ? (ended ?? now).timeIntervalSince(started) : nil }
 }

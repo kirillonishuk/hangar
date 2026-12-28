@@ -59,6 +59,8 @@ public struct LeafStatus: Equatable, Sendable {
     var backgroundAgents: Set<String> = []
     /// Subagents not known to have ended: while there are any, a Notification (it names no agent) may be theirs.
     var livingAgents: Set<String> = []
+    /// Commands, schedules and other tasks the last Stop listed; subagents have their own rows.
+    public internal(set) var background = BackgroundWork()
     var alone: Bool { livingAgents.isEmpty && activeSubagents == 0 }
     /// Whose dialog a Notification alone is about: nil — the main agent's, `unknownSubagent` — cannot be told.
     var asker: String? {
@@ -76,6 +78,11 @@ public struct LeafStatus: Equatable, Sendable {
     public func canAllow(_ requestKey: UUID?) -> Bool {
         guard requests.count == 1, let r = requests.first, r.attention.requestKey == requestKey else { return false }
         return r.source == .permissionRequest && r.sure && r.attention.reason == .permission && r.tool != nil && r.attention.command != nil
+    }
+
+    /// A new process: whatever ran behind the old one is gone.
+    mutating func forgetBackground() {
+        (startedAgents, backgroundAgents, livingAgents, background) = ([], [], [], BackgroundWork())
     }
 
     mutating func notePrompt(_ id: String?) {
@@ -261,7 +268,7 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
             s.turn = code > 0 ? .failed : .idle
         }
         s.activeSubagents = 0
-        (s.startedAgents, s.backgroundAgents, s.livingAgents) = ([], [], [])
+        s.forgetBackground()
         (s.shellSession, s.shellPid, s.shellRival) = (nil, nil, nil)
     case .relaunched: s = LeafStatus()
     }
@@ -297,7 +304,7 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
     case .sessionStart:
         guard source != "compact" else { return }
         s.requests = []
-        if source == "startup" { (s.startedAgents, s.backgroundAgents, s.livingAgents) = ([], [], []) }
+        if source == "startup" { s.forgetBackground() }
         ends(.idle, nil)
     case .prompt:
         guard !sub else { return }  // a prompt to a subagent
@@ -357,8 +364,9 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
     case .stop, .codexNotify:
         if let going = detail.going {
             s.requests.removeAll { r in r.owner.map { $0 == unknownSubagent ? going.isEmpty : !going.contains($0) } ?? true }
-            s.livingAgents.formIntersection(going)
+            s.livingAgents = Set(going)
         }
+        if let background = detail.background { s.background = background }
         ends(.done, attention(.done, nil, nil, detail.text))
         s.unseen = true
     case .stopFailure:
@@ -377,7 +385,7 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
         s.startedAgents = []
         if s.turn == .working || s.turn == .waiting { ends(.idle, nil) }
     case .sessionEnd:
-        if !["clear", "resume"].contains(source) { s.requests = [] }
+        if !["clear", "resume"].contains(source) { s.requests = []; s.forgetBackground() }
     }
 }
 

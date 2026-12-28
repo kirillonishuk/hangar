@@ -21,7 +21,8 @@ extension AppState {
             let detail = HookDetail(tool: e.tool, command: e.command, text: e.message, error: e.error, agentPid: e.agentPid,
                                     tabAgent: e.tabAgent == true, subagent: e.inSubagent == true, owner: e.fromAgent,
                                     agentId: e.agentId, backgrounded: e.backgrounded == true, promptId: e.promptId,
-                                    fingerprint: e.fingerprint, going: e.backgroundIds, claudePid: e.claudePid)
+                                    fingerprint: e.fingerprint, going: e.backgroundTasks?.filter { $0.kind != .command }.map(\.id),
+                                    claudePid: e.claudePid, background: e.backgroundTasks.map { BackgroundWork($0, scheduled: e.scheduled ?? 0) })
             guard acceptsHook(status, kind: e.kind, session: e.session, source: e.source, detail: detail,
                               agent: sessionAgent(leaf.kind), known: leaf.agentSessionId),
                   leadsShell(e, leaf: leaf, status: status) else { return }
@@ -53,7 +54,7 @@ extension AppState {
                 perform { $0.touchFreeChat(taskId: task) }
             }
             subSessionHook(leaf: leaf.id, kind: e.kind, background: e.background, message: message, interrupted: interrupted)
-            if leaf.kind == .claude { subagentHook(leaf: leaf.id, e) }
+            if leaf.kind != .codex { subagentHook(leaf: leaf.id, e, before: status, interrupted: interrupted) }
             if e.kind != .stopFailure || e.inSubagent != true {
                 noteAgentTurn(leaf: leaf.id, kind: e.kind, message: message, asked: asked, interrupted: interrupted)
             }

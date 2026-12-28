@@ -54,7 +54,8 @@ public func eventMessage(kind: String, tab: UUID, leaf: UUID, args: [String], pa
         }
         if kind == .stop {
             m.background = runningBackgroundTasks(object["background_tasks"])
-            m.backgroundIds = runningBackgroundIds(object["background_tasks"])
+            m.backgroundTasks = goingBackgroundTasks(object["background_tasks"])
+            m.scheduled = (object["session_crons"] as? [Any]).map { min($0.count, 99) }
         }
         subagentFields(&m, object)
         // SubagentStart / SubagentStop name the subagent itself; on every other event `agent_id` means it fired inside one.
@@ -90,6 +91,9 @@ func subagentFields(_ m: inout EventMessage, _ object: [String: Any]) {
         m.toolUseId = subagentId(object["tool_use_id"] as? String)
         m.agentId = subagentId(response?["agentId"] as? String)
         m.backgrounded = response?["status"] as? String == "async_launched"
+    case .toolFailure:
+        guard let tool = object["tool_name"] as? String, tool == "Agent" || tool == "Task" else { return }
+        m.toolUseId = subagentId(object["tool_use_id"] as? String)
     case .subagentRun, .subagentStop:
         m.agentId = subagentId(object["agent_id"] as? String)
         m.agentType = subagentType(object["agent_type"] as? String)

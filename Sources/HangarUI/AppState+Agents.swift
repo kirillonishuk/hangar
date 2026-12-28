@@ -369,3 +369,9 @@ public func quitDecision(creating: Bool, working: Int, confirmed: Bool, asking: 
     guard working > 0, !confirmed else { return .terminateNow }
     return asking ? .alreadyAsking : .ask(working)
 }
+
+/// After `quitDecision` agreed to quit: conversations on their way to the Trash (HD-192) are waited for. While a deletion
+/// only checks there is nothing to lose. Cut short, it loses nothing either, but leaves files to be brought back by hand.
+public func quitWaitsForMove(moving: Bool, forced: Bool, waited: TimeInterval) -> Bool {
+    moving && !forced && waited < 10
+}

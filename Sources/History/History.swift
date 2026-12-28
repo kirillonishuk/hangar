@@ -212,6 +212,13 @@ func parseCodex(_ s: Sample, fileName: String, mtime: Date?) -> Record? {
     return Record(conversation: c, cwds: [cwd], dirName: nil)
 }
 
+/// One transcript's title as `local` gives it; nil without one.
+public func claudeTitle(of url: URL) -> String? {
+    let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? 0
+    let sample = sampleFile(url, size: size, head: ConversationHistory.defaultHeadBytes, tail: ConversationHistory.defaultTailBytes)
+    return parseClaude(sample, fileName: url.lastPathComponent, dirName: "", mtime: nil)?.conversation.title
+}
+
 /// Head and tail of a local file (the whole file when it is small); nothing on a read error.
 func sampleFile(_ url: URL, size: Int, head: Int, tail: Int) -> Sample {
     func read(_ offset: Int, _ count: Int) -> Data {

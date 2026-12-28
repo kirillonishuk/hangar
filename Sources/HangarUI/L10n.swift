@@ -174,6 +174,7 @@ import Workspace
         case updateManual, updateFailed, updateInstallFailed, updateChecksumMismatch, updateWrongApp, updateOpenPage
         case checkUpdatesTitle, versionTitle, checkNow, updateChecking, updateUpToDate, updateCheckFailed, updateDevBuild
         case updateOtherInstance, updateUntrusted, updateBadSignature
+        case checkAgain, oneConversation, conversationCountOne, conversationCountFew, conversationCountMany, moreCount, deleteConversations, deleteConversationsSize, deleteResumed, deleteResumedSize, deleteOthers, deleteOthersSize, deleteFreesSpace, deleteCloseOthers, deleteConversationsStay, deleteMemoryStays, deletePartial, deleteSubChats, deleteSharedCopy, deleteStays, deleteChanged, deletingCopy, movingConversations, checkingConversations, askingClaude, deleteRefused, deleteCopyWaits, deleteCopyKept, deleteFailed, deleteAllBack, deleteSomeLeft, deleteCopyGone, failChanged, failPermission, failFile, failState, failTrash, failTaken, stayOtherChat, stayRecent, stayRecentFull, stayUsedSince, stayRunning, stayRunningFull, stayUnknown, stayUnknownFull, stayCopying, stayCopyingFull, stayLink, stayUnreadable, stayUnchecked, stayNotFound, stayLooked, stayLookedFull, stayOddId, stayOddIdFull, stayCodex, stayServer, stayFolderUnknown, stayFolderUnknownFull, stayNotAllowed
         case agentCountOne, agentCountFew, agentCountMany, subagentCountOne, subagentCountFew, subagentCountMany
         case subagentsWorkingOne, subagentsWorkingFew, subagentsWorkingMany
         case statusUnknown, unknownNoConnection, unknownWasLost, unknownRelaunched, unknownLast, inboxNoConnection, inboxWasLost
@@ -846,7 +847,7 @@ import Workspace
     static var notifySectionEvents: String { s(.notifySectionEvents) }
     static var notifySectionSystem: String { s(.notifySectionSystem) }
     // Session rows (redesign v1): «ждёт · 1 агент», «работает · 2 субагента», «нет агентов · 1 вкладка»
-    private static func count(_ n: Int, _ one: Key, _ few: Key, _ many: Key) -> String {
+    static func count(_ n: Int, _ one: Key, _ few: Key, _ many: Key) -> String {
         // Russian has three forms by the last digits; English only «1» vs the rest (21 results, not 21 result).
         let form = resolve(language) == .ru ? pluralForm(n) : abs(n) == 1 ? .one : .many
         let key: Key = switch form {

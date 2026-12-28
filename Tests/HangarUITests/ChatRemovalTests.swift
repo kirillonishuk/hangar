@@ -10,7 +10,7 @@ import TestSupport
 @MainActor @Suite struct ChatRemovalTests {
     private struct Stop: Error {}
 
-    private final class World {
+    final class World {
         let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path + "/hangar-removal-\(UUID())"
         var claude: String { root + "/claude" }
         var state: String { root + "/state" }
@@ -268,6 +268,28 @@ import TestSupport
         let quiet = try World()
         try FileManager.default.removeItem(atPath: quiet.claude + "/projects/-p/\(quiet.unknown).jsonl")
         #expect(await quiet.stays().isEmpty)
+    }
+
+    /// Told with its size, looked up only for that, and still not to be moved.
+    @Test func whatOthersHoldHasASize() async throws {
+        let w = try World()
+        let size = try #require(await w.check().first?.bytes)
+        #expect(size > 0)
+        w.app.conversationRemovalAllowed = false
+        #expect(await w.check().first?.bytes == size)
+        guard case .changed = await w.remove([w.own]) else { Issue.record("moved"); return }
+        w.app.conversationRemovalAllowed = true
+        w.app.perform { s in
+            let other = s.addTask(projectId: w.project, name: "other")
+            s.recordConversation(taskId: other, ChatConversation(agent: .claude, id: w.own, origin: .resumed))
+        }
+        let held = try #require(await w.check().first)
+        #expect(held.stays == .otherChat("other") && held.bytes == size)
+        guard case .changed = await w.remove([w.own]) else { Issue.record("moved"); return }
+        // Its files can't be told: the reason is still the other chat, only without a size.
+        try FileManager.default.createSymbolicLink(atPath: w.claude + "/projects/-l", withDestinationPath: w.claude + "/projects/-q")
+        let unsized = try #require(await w.check().first)
+        #expect(unsized.stays == .otherChat("other") && unsized.items.isEmpty)
     }
 
     @Test func row9NotAllowed() async throws {

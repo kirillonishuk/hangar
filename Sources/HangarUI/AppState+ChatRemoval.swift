@@ -86,7 +86,7 @@ extension AppState {
     /// `removeChat` moves only what of it the caller names. `agents`: a batch's shared answer.
     func checkConversations(of task: HangarTask, agents: ClaudeAgentsAnswer? = nil) async -> [ConversationState] {
         let remote = project(task.projectId)?.host != nil
-        if !remote, conversationRemovalAllowed { await learnClaudeFolder() }
+        if !remote { await learnClaudeFolder() }
         var out = task.conversations.map { ConversationState(conversation: $0) }
         let looked = task.tabConversations.filter { $0.agent == .claude && task.conversation(.claude, $0.id) == nil }
         for i in out.indices {
@@ -98,11 +98,16 @@ extension AppState {
                 : !transcriptSyncs.isEmpty ? .copying
                 : state.conversationHolder(.claude, c.id, besides: task.id).map { .otherChat($0.name) }
         }
-        guard !remote, conversationRemovalAllowed, claudeFolderKnown else { return out }
-        let ids = Set((out.filter { $0.stays == nil }.map(\.conversation) + looked).map(\.id).filter { UUID(uuidString: $0) != nil })
+        guard !remote, claudeFolderKnown else { return out }
+        // Those another chat or another Hangar holds are looked up too, only for their size.
+        let sized = out.indices.filter { i in
+            switch out[i].stays { case .otherChat, .notAllowed: true; default: false }
+        }
+        let ids = Set((out.filter { $0.stays == nil }.map(\.conversation) + sized.map { out[$0].conversation } + looked).map(\.id).filter { UUID(uuidString: $0) != nil })
         guard !ids.isEmpty else { return out }
         let files = chatFiles
         let found = await Task.detached { files.find(ids) }.value
+        for i in sized { if case .success(let items)? = found[out[i].conversation.id] { out[i].items = items } }
         let now = clock()
         for i in out.indices where out[i].stays == nil {
             let c = out[i].conversation
@@ -213,11 +218,15 @@ extension AppState {
     }
 
     private func skip(_ task: HangarTask, automatic: Bool) -> ChatSkip? {
-        if state.pendingRemovals.contains(where: { $0.taskIds.contains(task.id) && isPromise($0) }) { return .copyWaits }
+        if waitingCopy(of: task) != nil { return .copyWaits }
         guard automatic else { return nil }
         if task.pinned { return .pinned }
         if [.working, .waiting, .unknown].contains(state(of: task)) { return .busy }
         return state.tasks.contains { $0.parentTaskId == task.id } ? .subChats : nil
+    }
+
+    func waitingCopy(of task: HangarTask) -> PendingRemoval? {
+        state.pendingRemovals.first { $0.taskIds.contains(task.id) && isPromise($0) }
     }
 
     private func moves(_ c: ConversationState, _ moving: Set<String>) -> Bool {

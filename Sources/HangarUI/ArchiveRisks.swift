@@ -85,7 +85,7 @@ struct ArchiveRisks: Equatable {
         let names = unsaved.map { ($0 as NSString).lastPathComponent }.sorted()
         return ((names.isEmpty ? [] : ["unsaved text in \(names.joined(separator: ", "))"])
             + (agents.isEmpty ? [] : ["a working agent (\(Set(agents.values).sorted().joined(separator: ", ")))"])
-            + (programs.isEmpty ? [] : ["a running program (\(Set(programs.values).sorted().joined(separator: ", ")))"])
+            + (programs.isEmpty ? [] : programs.values.contains(unknownProgram) ? ["whatever runs in its terminals (could not check)"] : ["a running program (\(Set(programs.values).sorted().joined(separator: ", ")))"])
             + copies.sorted { $0.key < $1.key }.flatMap { path, check in
                 check.summary.map { copies.count > 1 ? "\($0) in \(path)" : $0 }
             }).joined(separator: "; ")
@@ -120,7 +120,7 @@ extension AppState {
         var parts: [String] = []
         if !risks.unsaved.isEmpty { parts.append(L10n.riskUnsaved(riskNames(risks.unsaved.map { ($0 as NSString).lastPathComponent }.sorted()))) }
         if !risks.agents.isEmpty { parts.append(L10n.riskAgent(riskNames(Set(risks.agents.values).sorted()))) }
-        if !risks.programs.isEmpty { parts.append(L10n.riskProgram(riskNames(Set(risks.programs.values).sorted()))) }
+        if !risks.programs.isEmpty { parts.append(programsLine(Set(risks.programs.values).sorted())) }
         func owner(_ path: String) -> HangarTask? {
             state.tasks.first { t in if case .worktree(path, _, _) = t.mode { t.id == task.id } else { false } }
                 ?? state.tasks.first { t in if case .worktree(path, _, _) = t.mode { !t.archived } else { false } }

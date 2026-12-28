@@ -165,8 +165,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return .terminateCancel
         // A repeated ⌘Q while the sheet is up must not open a second one nor reply twice.
         case .alreadyAsking: return .terminateCancel
-        case .ask:
-            wc.confirmQuit { NSApp.reply(toApplicationShouldTerminate: $0) }
+        case .ask(let risks):
+            wc.confirmQuit(risks) { NSApp.reply(toApplicationShouldTerminate: $0) }
             return .terminateLater
         }
     }

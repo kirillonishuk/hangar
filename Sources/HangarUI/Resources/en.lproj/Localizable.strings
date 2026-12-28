@@ -463,7 +463,8 @@
 "riskAgent" = "An agent is still working and will stop: %@";
 "riskProgram" = "Will stop in the terminal: %@";
 "programRunning" = "Still running: %@";
-"programUnknown" = "maybe a program (could not check)";
+"programUnknown" = "Could not check whether anything runs in the terminal";
+"programUnknownInfo" = "If something does, it will stop.";
 "tabProgramInfo" = "Close the tab and stop it?";
 "paneProgramInfo" = "Close the pane and stop it?";
 "programsQuit" = "Still running: %@. Quit?";

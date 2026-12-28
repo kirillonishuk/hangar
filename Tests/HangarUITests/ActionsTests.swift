@@ -461,13 +461,19 @@ import Workspace
         defer { cleanup() }
         var looks = 0
         app.probePrograms = { looks += 1; return [right: ForegroundProgram(name: "npm run dev", pids: [7])] }
-        let risks = app.quitRisks()
+        let ask = { (confirmed: Bool, forced: Bool) in app.quitDecision(creating: false, confirmed: confirmed, asking: false, forced: forced) }
+        guard case .ask(let risks) = ask(false, false) else { Issue.record("not asked"); return }
         #expect(looks == 1 && risks == QuitRisks(programs: ["npm run dev"]) && risks.count == 1)
         #expect(risks.question?.message == L10n.programsQuit("npm run dev") && risks.question?.info == L10n.programsQuitInfo)
         #expect(QuitRisks(unsaved: 1, working: 1, programs: ["vim"]).count == 3)
         #expect(QuitRisks(unsaved: 1, programs: ["vim"]).question?.info == L10n.editorUnsavedInfo + "\n\n" + L10n.riskProgram("vim"))
         #expect(QuitRisks(working: 1).question?.message == L10n.agentsWorking(1))
         #expect(QuitRisks().question == nil)
+        #expect(ask(true, false) == .terminateNow && ask(false, true) == .terminateNow && looks == 1)
+        app.probePrograms = { [:] }
+        #expect(ask(false, false) == .terminateNow)
+        app.diffUnsaved = { 2 }  // unsaved text alone asks too
+        #expect(ask(false, false) == .ask(QuitRisks(unsaved: 2)))
     }
 
     /// The process table can't be read: ask, once, rather than stop something silently.
@@ -477,10 +483,13 @@ import Workspace
         app.probePrograms = { nil }
         var asked: [String] = []
         var ctx = ActionContext(app: app)
-        ctx.confirm = { m, _, _, _ in asked.append(m) }
+        ctx.confirm = { m, i, _, _ in asked += [m, i] }
         Action.closeTab.perform(.tab(task: a, tab: t), ctx)
-        #expect(asked == [L10n.programRunning(L10n.programUnknown)])
-        #expect(app.quitRisks().programs == [L10n.programUnknown])
+        #expect(asked == [L10n.programUnknown, L10n.programUnknownInfo])
+        #expect(app.quitDecision(creating: false, confirmed: false, asking: false, forced: false) == .ask(QuitRisks(programs: [unknownProgram])))
+        #expect(QuitRisks(programs: [unknownProgram]).question?.message == L10n.programUnknown)
+        #expect(app.programsStop([unknownProgram]) == "\n\n" + L10n.programUnknown)
+        #expect(ArchiveRisks(programs: [t: unknownProgram]).summary == "whatever runs in its terminals (could not check)")
     }
 
     /// An agent has its own question: idle it closes without one, working it is asked about once and the program is named there.

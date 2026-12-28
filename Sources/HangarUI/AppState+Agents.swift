@@ -317,12 +317,13 @@ extension AppState {
 
 /// Alert texts for quitting while agents work or programs run in terminals (HD-194); nil when nothing does.
 @MainActor func quitConfirmation(working: Int, programs: [String] = []) -> (message: String, info: String)? {
-    if working > 0 { return (L10n.agentsWorking(working), L10n.agentsWorkingInfo + (programs.isEmpty ? "" : "\n\n" + L10n.riskProgram(riskNames(programs)))) }
+    if working > 0 { return (L10n.agentsWorking(working), L10n.agentsWorkingInfo + (programs.isEmpty ? "" : "\n\n" + programsLine(programs))) }
+    if programs.contains(unknownProgram) { return (L10n.programUnknown, L10n.programUnknownInfo) }
     return programs.isEmpty ? nil : (L10n.programsQuit(riskNames(programs)), L10n.programsQuitInfo)
 }
 
 public enum QuitDecision: Equatable, Sendable {
-    case terminateNow, ask(Int), cancelCreating, alreadyAsking
+    case terminateNow, ask(QuitRisks), cancelCreating, alreadyAsking
 }
 
 /// Logout / restart / shutdown quit reasons (`kAEQuitReason` of the quit Apple event).
@@ -340,9 +341,9 @@ public func isForcedQuit(sigterm: Bool, reason: OSType?) -> Bool {
 /// A forced quit (`isForcedQuit`) never asks (state is saved anyway); otherwise a worktree being
 /// created wins (quitting would leave it half-made); then working agents, unless already confirmed.
 /// `asking`: the confirm sheet is already up, so a repeated ⌘Q/close is refused (no second sheet, no pending reply).
-public func quitDecision(creating: Bool, working: Int, confirmed: Bool, asking: Bool, forced: Bool) -> QuitDecision {
+public func quitDecision(creating: Bool, risks: QuitRisks, confirmed: Bool, asking: Bool, forced: Bool) -> QuitDecision {
     if forced { return .terminateNow }
     if creating { return .cancelCreating }
-    guard working > 0, !confirmed else { return .terminateNow }
-    return asking ? .alreadyAsking : .ask(working)
+    guard risks.count > 0, !confirmed else { return .terminateNow }
+    return asking ? .alreadyAsking : .ask(risks)
 }

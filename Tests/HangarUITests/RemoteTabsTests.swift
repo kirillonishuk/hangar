@@ -159,7 +159,7 @@ import TestSupport
         #expect(h.app.state(ofLeaf: dev.leaf) == .waiting && h.app.hasWorking(host: "dev") && h.app.workingLeafCount == 1)
         h.app.handle(.event(EventMessage(tab: local.tab, leaf: local.leaf, kind: .prompt)))
         #expect(h.app.quitWorkingCount == 1)
-        #expect(quitDecision(creating: false, working: h.app.quitWorkingCount, confirmed: false, asking: false, forced: false) == .ask(1))
+        #expect(quitDecision(creating: false, risks: QuitRisks(working: h.app.quitWorkingCount), confirmed: false, asking: false, forced: false) == .ask(QuitRisks(working: 1)))
     }
 
     @Test func killsWaitForTheHost() async throws {

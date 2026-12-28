@@ -10,7 +10,7 @@ extension AppState {
         guard !shells.isEmpty else { return [:] }
         guard let running = probePrograms() else {  // can't tell: better ask than stop something silently
             let local = Set(state.tasks.filter { !$0.archived && project($0.projectId)?.host == nil }.flatMap(\.allLeaves).map(\.id))
-            return Dictionary(uniqueKeysWithValues: shells.filter { local.contains($0.id) }.map { ($0.id, L10n.programUnknown) })
+            return Dictionary(uniqueKeysWithValues: shells.filter { local.contains($0.id) }.map { ($0.id, unknownProgram) })
         }
         return shells.reduce(into: [:]) { found, leaf in
             guard let program = running[leaf.id] else { return }
@@ -23,7 +23,7 @@ extension AppState {
     func runningPrograms(in leaves: [Leaf]) -> [String] {
         let running = runningPrograms(among: leaves)
         let names = leaves.compactMap { running[$0.id] }
-        return names.contains(L10n.programUnknown) ? [L10n.programUnknown] : names
+        return names.contains(unknownProgram) ? [unknownProgram] : names
     }
 
     func runningPrograms(of chats: [HangarTask]) -> [String] { runningPrograms(in: chats.flatMap(\.allLeaves)) }
@@ -41,16 +41,26 @@ extension AppState {
         return (agents.isEmpty ? "" : "\n\n" + L10n.riskAgent(riskNames(agents))) + programsStop(runningPrograms(of: chats))
     }
 
-    /// Everything ⌘Q would lose or stop, looked up once: the decision to ask and the question speak of the same.
-    func quitRisks() -> QuitRisks {
-        QuitRisks(unsaved: unsavedEditorFiles().count + (diffUnsaved?() ?? 0), working: quitWorkingCount, programs: runningPrograms(of: state.tasks))
+    /// Whether ⌘Q asks, and about what: looked up once, so the question never speaks of less than the decision saw. A forced quit
+    /// and a confirmed one never ask: nothing to look up.
+    func quitDecision(creating: Bool, confirmed: Bool, asking: Bool, forced: Bool) -> QuitDecision {
+        let risks = forced || confirmed ? QuitRisks()
+            : QuitRisks(unsaved: unsavedEditorFiles().count + (diffUnsaved?() ?? 0), working: quitWorkingCount, programs: runningPrograms(of: state.tasks))
+        return HangarUI.quitDecision(creating: creating, risks: risks, confirmed: confirmed, asking: asking, forced: forced)
     }
 
     /// A paragraph for a question about something else; empty when nothing runs.
-    func programsStop(_ names: [String]) -> String { names.isEmpty ? "" : "\n\n" + L10n.riskProgram(riskNames(names)) }
+    func programsStop(_ names: [String]) -> String { names.isEmpty ? "" : "\n\n" + programsLine(names) }
 }
 
-struct QuitRisks: Equatable {
+/// Stands for a program's name when the process table can't be read; `programName` never makes one like it.
+let unknownProgram = "\0"
+
+@MainActor func programsLine(_ names: [String]) -> String {
+    names.contains(unknownProgram) ? L10n.programUnknown : L10n.riskProgram(riskNames(names))
+}
+
+public struct QuitRisks: Equatable, Sendable {
     var unsaved = 0, working = 0
     var programs: [String] = []
     var count: Int { unsaved + working + programs.count }
@@ -58,7 +68,7 @@ struct QuitRisks: Equatable {
     /// nil when there is nothing to ask about.
     @MainActor var question: (message: String, info: String)? {
         guard unsaved > 0 else { return quitConfirmation(working: working, programs: programs) }
-        return (L10n.editorUnsavedQuit(unsaved), L10n.editorUnsavedInfo + (programs.isEmpty ? "" : "\n\n" + L10n.riskProgram(riskNames(programs))))
+        return (L10n.editorUnsavedQuit(unsaved), L10n.editorUnsavedInfo + (programs.isEmpty ? "" : "\n\n" + programsLine(programs)))
     }
 }
 

@@ -110,30 +110,33 @@ struct ArchivedChats: Equatable {
 }
 
 /// Bottom-centre of the chat area (§3.15): `bg2`, `line2`, `radius.popover`, level 1; 32 high, `body`, up to one
-/// primary small button and «×». Takes no space while hidden; the pointer over it holds it. Worktree removals (HD-132)
-/// stack above it in the same toast style.
+/// primary small button and «×». Takes no space while hidden; the pointer over it holds it. Rows of its own style stack above
+/// it: folders (HD-132, HD-178), a deletion cut short (HD-192). Those that stay get a strip of their own under the
+/// terminals (`TaskColumnController`), so that no input line is under them for days.
 struct UndoToastView: View {
+    let app: AppState
     let undo: ArchiveUndo
-    let removals: WorktreeRemovals
     let restore: (ArchivedChats) -> Void
 
+    private var hasToast: Bool { undo.message != nil || undo.taskId != nil }
+
     var body: some View {
-        let rows = removals.visible
-        if !rows.isEmpty || undo.message != nil || undo.taskId != nil {
+        let rows = app.worktreeRemovals.visible
+        if !rows.isEmpty || hasToast || app.hasStayingRows {
             VStack(spacing: Theme.Space.s2) {
-                ForEach(rows) { WorktreeRemovalToast(item: $0, removals: removals) }
-                if undo.message != nil || undo.taskId != nil { undoToast }
+                ForEach(rows) { WorktreeRemovalToast(item: $0, removals: app.worktreeRemovals) }
+                if let folder = app.interruptedRemoval { InterruptedRemovalRow(folder: folder) { app.interruptedRemoval = nil } }
+                if hasToast { undoToast }
             }
-            // Room for the level-1 shadow: the hosting view is sized to its content.
+            // Room for the level-1 shadow: the hosting view is sized to its content, at most as wide as the chat area.
             .padding(Theme.toastShadow.radius)
-            .fixedSize()
         }
     }
 
     private var undoToast: some View {
         HStack(spacing: Theme.Space.s2) {
             if let message = undo.message {
-                Text(message).foregroundStyle(Theme.ui.text1)
+                Text(message).foregroundStyle(Theme.ui.text1).truncationMode(.middle).help(message)
                 if undo.messageUndo != nil {
                     Button { undo.undoMessage() } label: { ActionLabel(title: L10n.revertUndo, icon: .restore) }
                         .buttonStyle(.hangar(.primary, .small))
@@ -167,7 +170,8 @@ struct WorktreeRemovalToast: View {
                 // A git or disk error can be long: tooltip only. A folder left on purpose says why.
                 Text(verbatim: item.canRetry ? L10n.removeCopyFailed(item.name) : L10n.copyKept(item.name, failure))
                     .foregroundStyle(Theme.ui.text1)
-                    .help(failure)
+                    .truncationMode(.middle)
+                    .help(item.canRetry ? failure : L10n.copyKept(item.name, failure))
                     .accessibilityHint(failure)
                 if item.canRetry {
                     Button(L10n.retry) { removals.retry(item.id) }
@@ -190,7 +194,32 @@ struct WorktreeRemovalToast: View {
     }
 }
 
-private extension View {
+/// «Удаление прервано»: until «×», then again at the next launch while the files lie there.
+struct InterruptedRemovalRow: View {
+    let folder: String
+    let close: () -> Void
+
+    var body: some View {
+        HStack(spacing: Theme.Space.s2) {
+            IconView(icon: .alert, size: Theme.Icon.row, tint: Theme.ui.failed)
+            Text(verbatim: L10n.deletionInterrupted).foregroundStyle(Theme.ui.text1).fixedSize()
+            Text(verbatim: tildePath(folder)).font(Theme.Typography.monoSmall.font()).foregroundStyle(Theme.ui.text2)
+                .truncationMode(.middle).help(tildePath(folder))
+            IconButton(icon: .finder, size: .small, help: L10n.showInFinder) {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: folder)])
+            }
+            IconButton(icon: .close, size: .small, help: L10n.close, action: close)
+        }
+        .toastChrome()
+    }
+}
+
+extension AppState {
+    /// Rows that stay until the user answers them; a toast or a folder on its way out is gone in seconds.
+    var hasStayingRows: Bool { interruptedRemoval != nil || worktreeRemovals.visible.contains { $0.failure != nil } }
+}
+
+extension View {
     /// §3.15: 32 high, padding 12 (the trailing control centred), `bg2`, `line2`, `radius.popover`, level-1 shadow.
     /// `endsWithControl`: the trailing control sits as far from the edge as from the top; plain text keeps the 12.
     func toastChrome(endsWithControl: Bool = true) -> some View {
@@ -202,6 +231,5 @@ private extension View {
             .background(RoundedRectangle(cornerRadius: Theme.Radius.popover).fill(Theme.ui.bg2)
                 .shadow(color: .black.opacity(Theme.toastShadow.opacity), radius: Theme.toastShadow.radius, y: Theme.toastShadow.y))
             .overlay(RoundedRectangle(cornerRadius: Theme.Radius.popover).stroke(Theme.ui.line2, lineWidth: 1))
-            .fixedSize()
     }
 }

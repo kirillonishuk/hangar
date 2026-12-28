@@ -3,6 +3,9 @@ import Workspace
 
 /// «Удалить навсегда» (HD-192).
 extension L10n {
+    static var chatDeleted: String { s(.chatDeleted) }
+    static var chatDeletedWithConversations: String { s(.chatDeletedWithConversations) }
+    static var deletionInterrupted: String { s(.deletionInterrupted) }
     static var checkAgain: String { s(.checkAgain) }
     static var oneConversation: String { s(.oneConversation) }
     static func conversationCount(_ n: Int) -> String { count(n, .conversationCountOne, .conversationCountFew, .conversationCountMany) }

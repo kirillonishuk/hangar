@@ -1,3 +1,4 @@
+import AppKit
 import Exec
 import Foundation
 import Testing
@@ -272,6 +273,53 @@ import TestSupport
         release?.resume()
         await work.value
         #expect(ends.list == [.deleted(withConversations: true)])
+    }
+
+    /// ⌘Q in the middle of a move, at once or after «Выйти» in the question (an open sheet has one too): quitting comes right
+    /// after the move, and no other chat starts.
+    @Test(arguments: [false, true]) func quitComesAfterTheMove(asked: Bool) async throws {
+        let w = try World()
+        let (m, ends) = await ready(w)
+        m.ownTicked = true
+        let question = QuitQuestion(app: w.app), app = w.app
+        if asked { app.diffUnsaved = { 1 } }
+        var replies: [String] = [], answer: NSApplication.TerminateReply?, questions = 0
+        func quit(forced: Bool = false) -> NSApplication.TerminateReply {
+            question.shouldTerminate(creating: false, forced: forced, refuse: {}, ask: { _, then in questions += 1; then(true) },
+                                     reply: { replies.append($0 ? app.movingConversations.isEmpty ? "quit" : "early" : "stay") })
+        }
+        let trash = app.chatTrash
+        let press: @MainActor () -> Void = {
+            #expect(quit(forced: true) == .terminateNow)  // logout, SIGTERM: at once
+            answer = quit()
+        }
+        app.chatTrash = { path in
+            DispatchQueue.main.sync { MainActor.assumeIsolated { press() } }
+            Thread.sleep(forTimeInterval: 0.1)
+            try trash(path)
+        }
+        await m.delete()
+        await until { !replies.isEmpty }
+        #expect(answer == .terminateLater && replies == ["quit"] && questions == (asked ? 1 : 0))
+        #expect(ends.list == [.deleted(withConversations: true)] && w.task == nil)
+        let other = app.state.tasks[0].id
+        app.perform { $0.archiveTask(id: other) }
+        #expect(await app.removeChat(other, moving: [], shown: []) != .removed && app.state.tasks.contains { $0.id == other })
+        #expect(asked || quit() == .terminateNow)  // nothing on its way: no wait
+    }
+
+    @Test func launchFindsInterruptedRemovalsForTheOwnerOfTheState() async throws {
+        let w = try World()
+        for name in ["a", "b"] {
+            try FileManager.default.createDirectory(atPath: w.state + "/Removing/\(name)/projects", withIntermediateDirectories: true)
+            try Data().write(to: URL(fileURLWithPath: w.state + "/Removing/\(name)/projects/x.jsonl"))
+            await w.app.lookAfterChatsAtLaunch()
+            #expect(w.app.interruptedRemoval.map(realPath) == realPath(w.state + (name == "a" ? "/Removing/a" : "/Removing")) && w.app.hasStayingRows)
+        }
+        w.app.interruptedRemoval = nil
+        w.app.conversationRemovalAllowed = false
+        await w.app.lookAfterChatsAtLaunch()
+        #expect(w.app.interruptedRemoval == nil)
     }
 
     @Test func quitWaitsOnlyForAMove() {

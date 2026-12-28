@@ -85,6 +85,7 @@ extension AppState {
     /// Every conversation known of the chat: its list, and a tab's one that never got on it. Shown before the deletion;
     /// `removeChat` moves only what of it the caller names. `agents`: a batch's shared answer.
     func checkConversations(of task: HangarTask, agents: ClaudeAgentsAnswer? = nil) async -> [ConversationState] {
+        guard !task.conversations.isEmpty || !task.tabConversations.isEmpty else { return [] }  // the shell is not asked for nothing
         let remote = project(task.projectId)?.host != nil
         if !remote { await learnClaudeFolder() }
         var out = task.conversations.map { ConversationState(conversation: $0) }
@@ -179,6 +180,19 @@ extension AppState {
         return list
     }
 
+    /// Once, before anything could be on its way.
+    public func lookAfterChatsAtLaunch() async {
+        await findInterruptedRemovals()
+    }
+
+    /// Hangar only shows the folders, it moves nothing by itself.
+    private func findInterruptedRemovals() async {
+        guard conversationRemovalAllowed else { return }
+        let folder = stateFolder
+        let found = await Task.detached { interruptedRemovals(state: folder) }.value
+        interruptedRemoval = found.count > 1 ? (found[0] as NSString).deletingLastPathComponent : found.first
+    }
+
     var chatFiles: ChatFiles { ChatFiles(claude: claudeConfigDir.path) }
     private var stateFolder: String { (state.chatsFolder as NSString).deletingLastPathComponent }
 
@@ -226,7 +240,8 @@ extension AppState {
     func automaticSkip(_ task: HangarTask) -> ChatSkip? { skip(task, automatic: true) }
 
     private func skip(_ task: HangarTask, automatic: Bool) -> ChatSkip? {
-        if waitingCopy(of: task) != nil { return .copyWaits }
+        // Just archived, its copy still being checked (HD-178): no record of it yet, and without the chat there would never be one.
+        if waitingCopy(of: task) != nil || archivingTasks.contains(task.id) { return .copyWaits }
         guard automatic else { return nil }
         if task.pinned { return .pinned }
         if [.working, .waiting, .unknown].contains(state(of: task)) { return .busy }
@@ -259,7 +274,7 @@ extension AppState {
             } catch { return .failed(removalError(error), left: [], folder: nil) }
         }
         // No await from here to the save: the chat is still the one that was checked, and nobody else has its conversations.
-        guard let current = closedChat(task.id) else { move?.discard(); return .notClosed }
+        guard !quitting, let current = closedChat(task.id) else { move?.discard(); return .notClosed }
         if let why = skip(current, automatic: automatic) { move?.discard(); return .skipped(why) }
         guard current == task, transcriptSyncs.isEmpty || items.isEmpty,
               !ids.contains(where: { state.conversationHolder(.claude, $0, besides: task.id) != nil }) else {

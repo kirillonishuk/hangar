@@ -279,7 +279,6 @@ import TestSupport
         }
         let calls = Calls()
         var ctx = ActionContext(app: h.app)
-        ctx.confirmWithCheckbox = { _, _, _, _, then in then(true) }
         ctx.confirm = { m, _, _, then in calls.confirms.append(m); if answer { then() } }
         ctx.showError = { calls.errors.append($0 + ": " + $1) }
         return (id, calls, ctx)
@@ -435,7 +434,7 @@ import TestSupport
         let before = Self.snapshot(h.root + "/mac")
         // `old` has a folder on this Mac, none on the server: the server's answer counts (prune, branch -d).
         let (gone, calls, ctx) = deletion(h, s, branch: "old", answer: true)
-        Action.deletePermanently.perform(.task(gone), ctx)
+        await deleteTaskPermanently(gone, alsoWorktree: true, ctx: ctx)
         #expect(await waitUntil { !h.app.state.tasks.contains { $0.id == gone } })
         #expect(await waitUntil { log(h).contains(" branch -d ") })
         #expect(calls.confirms.isEmpty)
@@ -448,7 +447,7 @@ import TestSupport
             try "SECRET=1".write(toFile: s.server + ".worktrees/keep/.env", atomically: true, encoding: .utf8)
         }
         let (keep, kept, no) = deletion(h, s, branch: "keep", answer: false)
-        Action.deletePermanently.perform(.task(keep), no)
+        await deleteTaskPermanently(keep, alsoWorktree: true, ctx: no)
         #expect(await waitUntil { kept.confirms.count == 1 })
         #expect(kept.confirms == [L10n.deleteRiskTitle("keep")])
         #expect(FileManager.default.fileExists(atPath: s.server + ".worktrees/keep/.env"))
@@ -456,7 +455,7 @@ import TestSupport
 
         h.app.perform { $0.deleteTask(id: keep) }
         let (again, yes, ok) = deletion(h, s, branch: "keep", answer: true)
-        Action.deletePermanently.perform(.task(again), ok)
+        await deleteTaskPermanently(again, alsoWorktree: true, ctx: ok)
         #expect(await waitUntil { !h.app.state.tasks.contains { $0.id == again } })
         #expect(yes.confirms == [L10n.deleteRiskTitle("keep")])
         #expect(!FileManager.default.fileExists(atPath: s.server + ".worktrees/keep"))
@@ -538,7 +537,7 @@ import TestSupport
         let s = try await setUp(h, connect: false)
         // Deleting with the host down: refused (the server's worktree can't be checked), the task stays.
         let (id, calls, ctx) = deletion(h, s, branch: "old", answer: true)
-        Action.deletePermanently.perform(.task(id), ctx)
+        await deleteTaskPermanently(id, alsoWorktree: true, ctx: ctx)
         #expect(await waitUntil { calls.errors.count == 1 })
         #expect(h.app.state.tasks.contains { $0.id == id })
         #expect(calls.confirms.isEmpty)

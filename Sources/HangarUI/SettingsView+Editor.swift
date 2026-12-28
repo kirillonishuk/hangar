@@ -30,7 +30,7 @@ extension SettingsView {
             ConfirmSheet(message: L10n.s(.edReplaceTitle),
                          info: L10n.f(.edReplaceInfo, EditorSettingsModel.name(app.config.editorCustomBase),
                                       EditorSettingsModel.name(app.config.editorBase)),
-                         button: L10n.s(.edReplace), onConfirm: { _ in ed.confirmReplace() }, onCancel: { ed.cancelReplace() })
+                         button: L10n.s(.edReplace), onConfirm: { ed.confirmReplace() }, onCancel: { ed.cancelReplace() })
         }
     }
 

@@ -129,7 +129,8 @@ struct DeleteChatSheet: View {
 
 #if DEBUG
 extension MainWindowController {
-    private static weak var debugDeleteModel: DeleteChatModel?
+    /// Of the sheet open now, the real one too (`action deletePermanently archived <n>`).
+    static weak var debugDeleteModel: DeleteChatModel?
 
     /// `deleteChat <closed chat index> [copy] [hold] [noTrash]`: the sheet over this run's own folders. `claude` is never asked:
     /// nothing is open in it, or (`hold`) no answer for a minute; `noTrash`: the Trash refuses. Then `deleteChat own|others|copy|unfold|again|delete|cancel`.

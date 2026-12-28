@@ -102,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         app.autoUpgradeRemote = env["HANGAR_SSH"] != nil  // a real server's files are never written by a debug run
         if let config = env["HANGAR_SSH_CONFIG"] { app.sshConfigPath = config }  // a fixture instead of ~/.ssh/config
         #endif
+        Task { await app.lookAfterChatsAtLaunch() }
         app.statuslineSync = true
         Task { await app.integrateAtLaunch() }  // after the DEBUG overrides: never the real files in a debug run
         let wc = MainWindowController(app: app, configWarning: warning)
@@ -158,24 +159,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
-    /// A worktree being created would be left half-done: refuse to quit until git finishes.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let wc = windowController else { return .terminateNow }
         // 0x7768793F = keyAEQuitReason ('why?')
         let reason = NSAppleEventManager.shared().currentAppleEvent?
             .attributeDescriptor(forKeyword: AEKeyword(0x7768793F))?.enumCodeValue
         quitForced = isForcedQuit(sigterm: sigtermReceived, reason: reason)
-        switch wc.currentQuitDecision(forced: quitForced) {
-        case .terminateNow: return .terminateNow
-        case .cancelCreating:
-            wc.notifyCreatingTask()
-            return .terminateCancel
-        // A repeated ⌘Q while the sheet is up must not open a second one nor reply twice.
-        case .alreadyAsking: return .terminateCancel
-        case .ask(let risks):
-            wc.confirmQuit(risks) { NSApp.reply(toApplicationShouldTerminate: $0) }
-            return .terminateLater
-        }
+        return wc.shouldTerminate(forced: quitForced) { NSApp.reply(toApplicationShouldTerminate: $0) }
     }
 
     /// `hangar://` links (HD-066). A cold launch may deliver them before the window exists: kept until it does.

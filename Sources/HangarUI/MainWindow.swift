@@ -47,7 +47,7 @@ final class TaskColumnController: NSViewController {
         terminalArea = TerminalArea(app: app)
         let undo = ArchiveUndo()
         archiveUndo = undo
-        toast = NSHostingView(rootView: UndoToastView(undo: undo, removals: app.worktreeRemovals) { [weak undo] id in undo?.onUndo(id) })
+        toast = NSHostingView(rootView: UndoToastView(app: app, undo: undo) { [weak undo] id in undo?.onUndo(id) })
         tabBar = NSHostingView(rootView: TabBarView(app: app, ctx: ActionContext(app: app)))
         super.init(nibName: nil, bundle: nil)
     }
@@ -80,19 +80,40 @@ final class TaskColumnController: NSViewController {
             terminalArea.topAnchor.constraint(equalTo: worktreeNotice.bottomAnchor),
             terminalArea.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             terminalArea.trailingAnchor.constraint(equalTo: v.trailingAnchor),
-            terminalArea.bottomAnchor.constraint(equalTo: v.bottomAnchor),
             sessions.topAnchor.constraint(equalTo: v.topAnchor),
             sessions.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             sessions.trailingAnchor.constraint(equalTo: v.trailingAnchor),
-            sessions.bottomAnchor.constraint(equalTo: v.bottomAnchor),
+            sessions.bottomAnchor.constraint(equalTo: terminalArea.bottomAnchor),
             toast.centerXAnchor.constraint(equalTo: terminalArea.centerXAnchor),
-            toast.bottomAnchor.constraint(equalTo: terminalArea.bottomAnchor, constant: -(Theme.Height.barPane + Theme.toastBottom)),  // above the TERMINAL bar
+            toast.widthAnchor.constraint(lessThanOrEqualTo: terminalArea.widthAnchor),
         ])
+        toast.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        overTerminals = [
+            terminalArea.bottomAnchor.constraint(equalTo: v.bottomAnchor),
+            toast.bottomAnchor.constraint(equalTo: terminalArea.bottomAnchor, constant: -(Theme.Height.barPane + Theme.toastBottom)),  // above the TERMINAL bar
+        ]
+        inStrip = [
+            terminalArea.bottomAnchor.constraint(equalTo: toast.topAnchor, constant: Theme.toastStripOverlap),
+            toast.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: Theme.toastStripOverlap),
+        ]
+        NSLayoutConstraint.activate(overTerminals)
         let height = worktreeNotice.heightAnchor.constraint(equalToConstant: 0)
         height.isActive = true
         noticeHeight = height
         view = v
         trackNotice()
+        trackRows()
+    }
+
+    private var overTerminals: [NSLayoutConstraint] = [], inStrip: [NSLayoutConstraint] = []
+
+    private func trackRows() {
+        let stay = withObservationTracking { app.hasStayingRows } onChange: { [weak self] in
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.trackRows() } }
+        }
+        guard stay != inStrip[0].isActive else { return }
+        NSLayoutConstraint.deactivate(stay ? overTerminals : inStrip)
+        NSLayoutConstraint.activate(stay ? inStrip : overTerminals)
     }
 
     /// The row follows statuses too (another chat's agent starts or stops): observation, no polling.
@@ -375,12 +396,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             guard let self, let window = self.window, window.attachedSheet == nil else { return }
             sheetWindow = window.beginHangarSheet({ end in
                 ConfirmSheet(message: L10n.actionConfirmTitle(name), info: L10n.actionConfirmInfo(command), button: L10n.actionConfirmButton,
-                             destructive: false, onConfirm: { _ in end(.OK); then() }, onCancel: { end(.cancel) })
+                             destructive: false, onConfirm: { end(.OK); then() }, onCancel: { end(.cancel) })
             }, done: { [weak self] _ in self?.sheetWindow = nil })
         }
         // A short title; the error itself wraps (and can be copied) below it.
         app.onIntegrationError = { [weak self] text in
-            self?.window?.beginHangarSheet { end in ConfirmSheet(message: L10n.integrationSaveFailed, info: text, onConfirm: { _ in end(.OK) }) }
+            self?.window?.beginHangarSheet { end in ConfirmSheet(message: L10n.integrationSaveFailed, info: text, onConfirm: { end(.OK) }) }
         }
         // A restored tab may have asked while the window was being built: shown once it is up.
         DispatchQueue.main.async { [weak self] in self?.presentIntegrationAsk() }
@@ -755,9 +776,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             openSettings: { [weak self] in self?.showSettings(nil) },
             toggleDrawer: { [weak self] id in self?.column.terminalArea.toggleDrawer(taskId: id) },
             confirm: { [weak self] message, info, button, then in self?.confirm(message, info, button, then) },
-            confirmWithCheckbox: { [weak self] message, info, button, checkbox, then in
-                self?.confirm(message, info, button, checkbox: checkbox, then)
-            },
+            ask: { [weak self] message, info, button in await self?.ask(message, info, button) ?? false },
+            deleteChat: { [weak self] in self?.presentDeleteChat($0) },
+            toast: { [weak self] in self?.column.archiveUndo.show(message: $0) },
             showError: { [weak self] message, info in self?.showError(message, info) },
             didArchive: { [weak self] in self?.column.archiveUndo.finish($0) },
             archiving: { [weak self] in self?.column.archiveUndo.announce($0) },
@@ -1321,7 +1342,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         if NSApp.isActive, !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
         topSheet(of: window).beginHangarSheet({ end in  // on the window it would queue unseen behind an open sheet
             ConfirmSheet(message: text.message, info: text.info, button: L10n.quit,
-                         onConfirm: { _ in end(.OK) }, onCancel: { end(.cancel) })
+                         onConfirm: { end(.OK) }, onCancel: { end(.cancel) })
         }, done: { [weak self] response in
             self?.quitQuestion.isOpen = false
             guard response == .OK, let self else { then(false); return }
@@ -1337,9 +1358,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     /// A worktree is being made, from «Новый чат» or for the CLI/MCP.
     private var creatingCopy: Bool { isCreatingTask || app.controlCreating > 0 }
 
-    /// For `applicationShouldTerminate`.
-    public func currentQuitDecision(forced: Bool = false) -> QuitDecision {
-        quitQuestion.decision(creating: creatingCopy, forced: forced)
+    /// `applicationShouldTerminate`; `reply` comes later when a question or a chat on its way to the Trash holds the quit.
+    public func shouldTerminate(forced: Bool, reply: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply {
+        quitQuestion.shouldTerminate(creating: creatingCopy, forced: forced, refuse: notifyCreatingTask,
+                                     ask: { confirmQuit($0, then: $1) }, reply: reply)
     }
 
     /// A quit from the window's close button, or from the «state.json is newer» alert (HD-179) once that one is gone: past the
@@ -1367,7 +1389,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     /// it goes when the creation ends.
     public func notifyCreatingTask() {
         guard let window, creatingNotice?.sheetParent == nil else { return }
-        creatingNotice = topSheet(of: window).beginHangarSheet { end in ConfirmSheet(message: L10n.creatingWorktreeWait, onConfirm: { _ in end(.OK) }) }
+        creatingNotice = topSheet(of: window).beginHangarSheet { end in ConfirmSheet(message: L10n.creatingWorktreeWait, onConfirm: { end(.OK) }) }
         closeCreatingNoticeWhenDone()
     }
 
@@ -1531,29 +1553,44 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         window.beginSheet(sheet)
     }
 
+    /// Archive / delete / remove confirmation as a Hangar sheet (`ConfirmSheet`).
     private func confirm(_ message: String, _ info: String, _ button: String, _ then: @escaping () -> Void) {
-        confirm(message, info, button, checkbox: nil) { _ in then() }
-    }
-
-    /// Archive / delete / remove confirmation as a Hangar sheet (`ConfirmSheet`); `checkbox` (off by default) is its
-    /// switch row, and `then` gets its state.
-    private func confirm(_ message: String, _ info: String, _ button: String, checkbox: String?, _ then: @escaping (Bool) -> Void) {
         guard let window, window.attachedSheet == nil else { return }
         sheetWindow = window.beginHangarSheet({ end in
-            ConfirmSheet(message: message, info: info, button: button, checkbox: checkbox,
-                         onConfirm: { checked in end(.OK); then(checked) }, onCancel: { end(.cancel) })
+            ConfirmSheet(message: message, info: info, button: button, onConfirm: { end(.OK); then() }, onCancel: { end(.cancel) })
         }, done: { [weak self] _ in self?.sheetWindow = nil })
+    }
+
+    /// The same question over whatever sheet is open; a forced quit answers no.
+    private func ask(_ message: String, _ info: String, _ button: String) async -> Bool {
+        guard let window else { return false }
+        return await withCheckedContinuation { answer in
+            topSheet(of: window).beginHangarSheet({ end in
+                ConfirmSheet(message: message, info: info, button: button, onConfirm: { end(.OK) }, onCancel: { end(.cancel) })
+            }, done: { answer.resume(returning: $0 == .OK) })
+        }
+    }
+
+    /// «Удалить навсегда» of a closed chat (HD-192).
+    func presentDeleteChat(_ id: UUID) {
+        guard let window, window.attachedSheet == nil else { return }
+        weak var sheet: NSWindow?
+        guard let deletion = ChatDeletion(id, ctx: ctx, close: { [weak window] in sheet.map { window?.endSheet($0) } }) else { return }
+        #if DEBUG
+        Self.debugDeleteModel = deletion.model
+        #endif
+        sheet = window.beginHangarSheet({ _ in DeleteChatSheet(model: deletion.model) }, done: { _ in Task { await deletion.finish() } })
     }
 
     private func showError(_ message: String, _ info: String) {
         guard let window, window.attachedSheet == nil else { return }
-        window.beginHangarSheet { end in ConfirmSheet(message: message, info: info, onConfirm: { _ in end(.OK) }) }
+        window.beginHangarSheet { end in ConfirmSheet(message: message, info: info, onConfirm: { end(.OK) }) }
     }
 
     private func showConfigWarning(_ text: String) {
         guard let window else { return }
         window.beginHangarSheet { end in
-            ConfirmSheet(message: L10n.configNotApplied, info: "\(text)\n\(L10n.usingDefaults)", onConfirm: { _ in end(.OK) })
+            ConfirmSheet(message: L10n.configNotApplied, info: "\(text)\n\(L10n.usingDefaults)", onConfirm: { end(.OK) })
         }
     }
 }

@@ -119,7 +119,7 @@
 "nobodyWaiting" = "Никто не ждёт";
 "openIn" = "Открыть в %@";
 "openFailed" = "Не удалось открыть в %@";
-"deletePermanently" = "Удалить навсегда";
+"deletePermanently" = "Удалить навсегда…";
 "deleteTaskConfirm" = "Удалить чат «%@» навсегда?";
 "deleteTaskInfo" = "Чат исчезнет из Hangar. Файлы на диске останутся.";
 "delete" = "Удалить";
@@ -1448,3 +1448,6 @@
 "cleanupMinuteOne" = "Через минуту удалится %d чат";
 "cleanupMinuteUpToOne" = "Через минуту удалится до %d чата";
 "cleanupMinuteUpTo" = "Через минуту удалится до %d чатов";
+"chatDeleted" = "Чат удалён";
+"chatDeletedWithConversations" = "Чат удалён, разговоры в Корзине";
+"deletionInterrupted" = "Удаление прервано. Файлы разговоров:";

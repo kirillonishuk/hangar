@@ -417,6 +417,20 @@ import TestSupport
         }
     }
 
+    /// Just closed, its copy is still being checked: no record says so yet, and a chat gone now would leave the copy with no row at all.
+    @Test func chatStillBeingArchivedIsRefused() async throws {
+        let w = try World()
+        w.app.archivingTasks = [w.chat]
+        let before = w.app.state, files = World.files(w.claude)
+        for ids in [[], [w.own]] { #expect(await w.remove(ids) == .skipped(.copyWaits)) }
+        #expect(await w.app.removeChatAutomatically(w.chat, withConversations: false, agents: ClaudeAgentsAnswer(list: [])) == .skipped(.copyWaits))
+        w.expectUntouched(before, files, "archiving")
+        let model = DeleteChatModel(app: w.app, task: try #require(w.task)) { _ in }
+        #expect(model.phase == .refused(text: L10n.deleteCopyWaits, path: nil))
+        w.app.archivingTasks = []
+        #expect(await w.remove([]) == .removed)
+    }
+
     // MARK: Something changes between the look and the move
 
     /// Runs `change` on the main actor once the folder is prepared, before anything is moved.

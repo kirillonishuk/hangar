@@ -103,15 +103,17 @@ import Workspace
         #expect(Action.closeTab.shortcut == .closeTab)
     }
 
-    @Test func deleteAndRemoveAskFirstAndKeepDisk() throws {
+    @Test func deleteAndRemoveAskFirstAndKeepDisk() async throws {
         let (app, p, _, archived) = try makeApp()
         defer { cleanup() }
         var pending: [() -> Void] = []
         var ctx = ActionContext(app: app)
         ctx.confirm = { _, _, _, then in pending.append(then) }
+        var asked: [UUID] = []
+        ctx.deleteChat = { asked.append($0) }
         Action.deletePermanently.perform(.task(archived), ctx)
-        #expect(app.state.tasks.count == 2)  // nothing until confirmed
-        pending.removeFirst()()
+        #expect(app.state.tasks.count == 2 && asked == [archived] && pending.isEmpty)  // the sheet asks
+        await deleteTaskPermanently(archived, alsoWorktree: false, ctx: ctx)
         #expect(!app.state.tasks.contains { $0.id == archived })
         Action.removeProject.perform(.project(p), ctx)
         #expect(app.state.projects.count == 1)
@@ -120,21 +122,12 @@ import Workspace
         #expect(FileManager.default.fileExists(atPath: dir.path))
     }
 
-    @Test func actionUsesCheckboxForWorktreeTask() throws {
+    @Test func copyIsOfferedOnlyForItsOwn() throws {
         let (app, _, _, archived) = try makeApp()
         defer { cleanup() }
-        var plain = 0, boxed = 0
-        var ctx = ActionContext(app: app)
-        ctx.confirm = { _, _, _, _ in plain += 1 }
-        ctx.confirmWithCheckbox = { _, _, _, checkbox, _ in
-            #expect(checkbox == L10n.alsoDeleteWorktree)
-            boxed += 1
-        }
-        Action.deletePermanently.perform(.task(archived), ctx)
-        #expect(plain == 1 && boxed == 0)
+        #expect(ChatDeletion(archived, ctx: ActionContext(app: app), close: {})?.model.offersCopy == false)
         app.perform { $0.tasks[1].mode = .worktree(path: "/wt/b", branch: "b", base: "main") }
-        Action.deletePermanently.perform(.task(archived), ctx)
-        #expect(plain == 1 && boxed == 1)
+        #expect(ChatDeletion(archived, ctx: ActionContext(app: app), close: {})?.model.offersCopy == true)
     }
 
     @Test func renameStartsInlineEditing() throws {

@@ -162,24 +162,14 @@ struct SessionsRow: View {
         switch action {
         case .focus: button(L10n.sessionsGo, help: nil, action)
         case .restore where isChat:
-            // An asleep chat without a project: it wakes; «Убрать из списка» instead of deleting.
+            // An asleep chat without a project: it wakes, leaves the list, or goes for good.
             if let task = item.archivedTask {
-                Button { model.delete(task, ctx: ctx) } label: {
-                    IconView(icon: .remove, size: Theme.Icon.inline).frame(width: ControlSize.small.height - 2 * ControlSize.small.paddingH)
-                }
-                .buttonStyle(.hangar(.destructive, .small))
-                .help(L10n.removeFromList)
+                square(.removeFreeChat, .remove, L10n.removeFromList, task)
+                square(.deletePermanently, .trash, L10n.deletePermanently, task)
             }
             button(L10n.sessionsContinue, help: nil, action)
         case .restore:
-            if let task = item.archivedTask {
-                Button { model.delete(task, ctx: ctx) } label: {
-                    // A square: the style's side paddings make it exactly as wide as it is high.
-                    IconView(icon: .trash, size: Theme.Icon.inline).frame(width: ControlSize.small.height - 2 * ControlSize.small.paddingH)
-                }
-                .buttonStyle(.hangar(.destructive, .small))
-                .help(L10n.deletePermanently)
-            }
+            if let task = item.archivedTask { square(.deletePermanently, .trash, L10n.deletePermanently, task) }
             let offline = model.offlineHost(item)
             button(L10n.restore, help: offline.map(L10n.sessionsOffline) ?? L10n.sessionsRestoreHelp, action)
                 .disabled(offline != nil)
@@ -187,6 +177,15 @@ struct SessionsRow: View {
             button(L10n.sessionsContinue, help: L10n.sessionsContinueIn(app.state.tasks.first { $0.id == task }?.name ?? ""), action)
         case .openInNewSession, .openInNewFreeChat: button(L10n.sessionsContinue, help: L10n.sessionsContinueNew, action)
         }
+    }
+
+    private func square(_ action: Action, _ icon: Icon, _ help: String, _ task: UUID) -> some View {
+        Button { action.perform(.task(task), ctx) } label: {
+            // The style's side paddings make it exactly as wide as it is high.
+            IconView(icon: icon, size: Theme.Icon.inline).frame(width: ControlSize.small.height - 2 * ControlSize.small.paddingH)
+        }
+        .buttonStyle(.hangar(.destructive, .small))
+        .help(help)
     }
 
     /// «Продолжить» and the like are regular buttons (§3.8): the accent stays with the selected row.

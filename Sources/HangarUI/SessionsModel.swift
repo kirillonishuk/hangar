@@ -646,10 +646,6 @@ let chatsGroupId = UUID(uuidString: "00000000-0000-0000-0000-00000000C4A7")!
         }
     }
 
-    /// «Удалить навсегда»: the sidebar's flow with its confirmations.
-    func delete(_ id: UUID, ctx: ActionContext) {
-        (app.isFreeChatTask(id) ? Action.removeFreeChat : .deletePermanently).perform(.task(id), ctx)
-    }
 
     /// «Чаты»: matches by conversation text, 250 ms after the last keystroke; a newer query cancels this one.
     func searchText() async {

@@ -218,6 +218,10 @@ enum ProjectEndRow: Hashable {
     @ObservationIgnored var removingChats: Set<UUID> = []
     /// On their way to the Trash right now: no tab starts on one.
     var movingConversations: Set<String> = []
+    /// Quitting is agreed to: no other chat starts on its way.
+    @ObservationIgnored var quitting = false
+    /// Where a removal cut short left conversation files (found once, at launch), for its row.
+    var interruptedRemoval: String?
     /// Claude sessions running on this Mac; nil — no answer, which never means «none». Injectable for tests.
     @ObservationIgnored lazy var askClaudeAgents: @MainActor () async -> [RunningClaude]? = { [weak self] in await self?.queryClaudeAgents() }
     @ObservationIgnored var agentLeavePoll: Duration = .milliseconds(100)

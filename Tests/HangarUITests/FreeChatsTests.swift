@@ -137,7 +137,7 @@ import Workspace
         if case .success = app.resolveTask(L10n.chatNumbered(1)) { Issue.record("free chat resolved") }
         if case .failure = app.resolveTask("work") { Issue.record("project chat not resolved") }
         app.sleepFreeChat(task)
-        #expect(Action.list(for: .task(task), app: app) == [.rename, .togglePin, .removeFreeChat])
+        #expect(Action.list(for: .task(task), app: app) == [.rename, .togglePin, .removeFreeChat, .deletePermanently])
         #expect(app.isOutsideProjects(try #require(app.state.tasks.first { $0.id == task })))
         if case .success = app.resolveTask(L10n.chatNumbered(1), archived: true) { Issue.record("asleep free chat resolved") }
     }
@@ -163,6 +163,20 @@ import Workspace
         ok()
         #expect(!app.state.tasks.contains { $0.id == task } && app.state.freeChats.isEmpty)
         #expect(FileManager.default.fileExists(atPath: transcript.path))
+    }
+
+    /// The sheet of an asleep chat without a project: no copy, and the chat with its place in the list goes.
+    @Test func deletedForGood() async throws {
+        let (app, dir) = makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let task = app.newFreeChat()
+        let ctx = ActionContext(app: app)
+        #expect(ChatDeletion(task, ctx: ctx, close: {}) == nil)  // open
+        app.sleepFreeChat(task)
+        #expect(ChatDeletion(task, ctx: ctx, close: {})?.model.offersCopy == false)
+        app.perform { s in for i in s.tasks.indices { s.tasks[i].tabs = [] } }  // no conversation: nobody is asked about it
+        await deleteTaskPermanently(task, alsoWorktree: false, ctx: ctx)
+        #expect(!app.state.tasks.contains { $0.id == task } && app.state.freeChats.isEmpty)
     }
 
     @Test func relativeTime() {

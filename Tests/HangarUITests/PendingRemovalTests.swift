@@ -610,15 +610,11 @@ import TestSupport
         #expect(await !x.app.wipeNow() && exists(x.wt + "/.env"))
     }
 
-    /// The chat deleted without its copy, or the project removed, while the folder is aside: it comes back and stays.
-    @Test(arguments: ["chat", "project"]) func deletedWhileTheFolderIsAside(what: String) async throws {
+    /// The project removed while the folder is aside: it comes back and stays.
+    @Test func projectRemovedWhileTheFolderIsAside() async throws {
         let x = try await make(); defer { x.t.cleanup() }
         let r = try movedAside(x)
-        if what == "chat" {
-            await deleteTaskPermanently(x.id, alsoWorktree: false, ctx: context(x), git: x.git)
-        } else {
-            Action.removeProject.perform(.project(r.projectId), context(x))
-        }
+        Action.removeProject.perform(.project(r.projectId), context(x))
         try x.app.saveState()
         let next = try relaunch(x)
         next.app.resumeRemovals(host: nil)
@@ -792,30 +788,20 @@ import TestSupport
         #expect(exists(x.wt + "/.env"))
     }
 
-    /// Row 21: deleted forever without the folder: it stays.
-    @Test func deletedChatWithoutTheCheckboxKeepsTheCopy() async throws {
+    /// Rows 21, 22: while its copy waits, or is kept with a row, the chat is not deleted, with the folder or without (HD-192).
+    @Test(arguments: [false, true]) func chatWhoseCopyWaitsIsNotDeleted(kept: Bool) async throws {
         let x = try await make(); defer { x.t.cleanup() }
         let r = try #require(x.record)
+        if kept { x.app.keep(r.id, "changed", retry: false) }
+        let before = x.record
+        for withCopy in [false, true] { await deleteTaskPermanently(x.id, alsoWorktree: withCopy, ctx: context(x), git: x.git) }
+        #expect(x.app.state.tasks.map(\.id) == [x.id] && x.record == before && exists(x.wt + "/.env"))
+        #expect(try await x.git.pendingMark(path: x.wt) == r.id)
+        // «×» on its row: nothing is promised any more.
+        guard kept else { return }
+        x.app.worktreeRemovals.dismiss(r.id)
         await deleteTaskPermanently(x.id, alsoWorktree: false, ctx: context(x), git: x.git)
-        #expect(x.app.state.tasks.isEmpty && x.record == nil)
-        #expect(await !x.app.runRemoval(r.id))
-        #expect(exists(x.wt + "/.env"))
-    }
-
-    /// Row 22: with the folder: at once, by the same checks; what was not agreed to then asks, and declined still waits.
-    @Test func deletedChatWithTheCheckboxGoesAtOnce() async throws {
-        let x = try await make(); defer { x.t.cleanup() }
-        try write("n", x.wt + "/new.txt")
-        let first = x.record
-        var no = context(x), asked: [String] = []
-        no.confirm = { _, info, _, _ in asked.append(info) }
-        await deleteTaskPermanently(x.id, alsoWorktree: true, ctx: no, git: x.git)
-        #expect(asked.count == 1 && asked.first?.contains("new.txt") == true)
-        #expect(x.record == first && exists(x.wt + "/new.txt"))
-        #expect(try await x.git.pendingMark(path: x.wt) == first?.id)
-        await deleteTaskPermanently(x.id, alsoWorktree: true, ctx: context(x), git: x.git)
-        #expect(await waitUntil { x.app.state.tasks.isEmpty && x.record == nil && !exists(x.wt) })
-        #expect(try await !registered(x))
+        #expect(x.app.state.tasks.isEmpty && x.record == nil && exists(x.wt + "/.env"))
     }
 
     /// The branch is busy while the copy waits: the refusal says whose it is.

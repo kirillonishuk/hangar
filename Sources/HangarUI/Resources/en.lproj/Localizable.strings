@@ -119,7 +119,7 @@
 "nobodyWaiting" = "Nobody is waiting";
 "openIn" = "Open in %@";
 "openFailed" = "Couldn't open in %@";
-"deletePermanently" = "Delete Permanently";
+"deletePermanently" = "Delete Permanently…";
 "deleteTaskConfirm" = "Delete chat “%@” permanently?";
 "deleteTaskInfo" = "The chat disappears from Hangar. Files on disk stay.";
 "delete" = "Delete";
@@ -1448,3 +1448,6 @@
 "cleanupMinuteOne" = "%d chat will be deleted in a minute";
 "cleanupMinuteUpToOne" = "Up to %d chats will be deleted in a minute";
 "cleanupMinuteUpTo" = "Up to %d chats will be deleted in a minute";
+"chatDeleted" = "Chat deleted";
+"chatDeletedWithConversations" = "Chat deleted, its conversations are in the Trash";
+"deletionInterrupted" = "Deletion was interrupted. Conversation files:";

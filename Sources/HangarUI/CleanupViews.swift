@@ -119,7 +119,6 @@ private struct CleanupRow<More: View>: View {
     let close: () -> Void
     @ViewBuilder var more: More
 
-    // shortcut: the toast's frame as in UndoToast.swift, whose helper is private there; one helper when that file is free.
     var body: some View {
         HStack(spacing: Theme.Space.s2) {
             Text(verbatim: text).foregroundStyle(Theme.ui.text1)
@@ -127,15 +126,7 @@ private struct CleanupRow<More: View>: View {
             more
             IconButton(icon: .close, size: .small, help: closeHelp, action: close)
         }
-        .font(Theme.Typography.body.font())
-        .lineLimit(1)
-        .padding(.leading, Theme.Space.s3)
-        .padding(.trailing, (Theme.Height.rowLarge - Theme.Height.controlSmall) / 2)
-        .frame(height: Theme.Height.rowLarge)
-        .background(RoundedRectangle(cornerRadius: Theme.Radius.popover).fill(Theme.ui.bg2)
-            .shadow(color: .black.opacity(Theme.toastShadow.opacity), radius: Theme.toastShadow.radius, y: Theme.toastShadow.y))
-        .overlay(RoundedRectangle(cornerRadius: Theme.Radius.popover).stroke(Theme.ui.line2, lineWidth: 1))
-        .fixedSize()
+        .toastChrome()
     }
 }
 

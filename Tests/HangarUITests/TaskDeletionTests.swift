@@ -5,6 +5,30 @@ import Git
 import Workspace
 import TestSupport
 
+/// «Удалить навсегда» as the window runs it, the sheet answered at once: `alsoWorktree` ticks the copy, the question about what
+/// it holds goes to `ctx.confirm`, which answers within the call.
+@MainActor func deleteTaskPermanently(_ id: UUID, alsoWorktree: Bool, ctx: ActionContext, git: Git? = nil) async {
+    var ctx = ctx
+    let confirm = ctx.confirm
+    ctx.ask = { message, info, button in
+        var yes = false
+        confirm(message, info, button) { yes = true }
+        return yes
+    }
+    var closed = false
+    guard let deletion = ChatDeletion(id, ctx: ctx, git: git, close: { closed = true }), let model = deletion.model else { return }
+    model.start()
+    _ = await waitUntil { !model.isChecking }
+    if model.canDelete {
+        model.copyTicked = alsoWorktree && model.offersCopy
+        await model.delete()
+    } else {
+        model.cancel()  // refused: «OK»
+    }
+    #expect(closed)
+    await deletion.finish()
+}
+
 @MainActor @Suite struct TaskDeletionTests {
     private final class Calls: @unchecked Sendable {
         var confirms: [String] = []
@@ -76,7 +100,7 @@ import TestSupport
         defer { t.cleanup() }
         let pid = app.state.projects[0].id
         var bad = UUID()
-        app.perform { bad = $0.addTask(projectId: pid, name: "bad", mode: .worktree(path: t.repo, branch: "main", base: "main")) }
+        app.perform { bad = $0.addTask(projectId: pid, name: "bad", mode: .worktree(path: t.repo, branch: "main", base: "main")); $0.archiveTask(id: bad) }
         await deleteTaskPermanently(bad, alsoWorktree: true, ctx: ctx, git: Git(repo: t.repo))
         // The removal's own row says why, with «Повторить» (HD-132); no alert on top.
         #expect(calls.errors.isEmpty && app.worktreeRemovals.items.count == 1 && app.worktreeRemovals.items[0].failure != nil)
@@ -158,6 +182,42 @@ import TestSupport
         #expect(calls.confirms == [L10n.deleteRiskTitle("x")])
         #expect(exists(wt + "/.env") && app.state.tasks.contains { $0.id == id })
         #expect(try await t.git("branch", "--list", "x", in: t.repo) != "")
+    }
+
+    /// The branch goes only with the chat: here the chat's own removal fails after the copy is gone.
+    @Test func branchWaitsForTheChat() async throws {
+        let (t, app, id, wt, _, ctx) = try await make()
+        defer { t.cleanup() }
+        var closed = 0
+        guard let deletion = ChatDeletion(id, ctx: ctx, git: Git(repo: t.repo), close: { closed += 1 }) else { Issue.record("no chat"); return }
+        deletion.model.start()
+        #expect(await waitUntil { deletion.model.canDelete })
+        deletion.model.copyTicked = true
+        app.removalStep = { step in if step == .state { throw CocoaError(.fileWriteOutOfSpace) } }
+        await deletion.model.delete()
+        guard case .failed(let text, _) = deletion.model.phase else { Issue.record("deleted"); return }
+        #expect(text.contains(L10n.deleteCopyGone) && closed == 0 && !exists(wt))
+        deletion.model.cancel()
+        await deletion.finish()
+        #expect(app.state.tasks.contains { $0.id == id })
+        #expect(try await t.git("branch", "--list", "x", in: t.repo) != "")
+        // Again: the folder is simply missing by now, and the branch goes too.
+        app.removalStep = { _ in }
+        await deleteTaskPermanently(id, alsoWorktree: true, ctx: ctx, git: Git(repo: t.repo))
+        #expect(!app.state.tasks.contains { $0.id == id })
+        #expect(try await t.git("branch", "--list", "x", in: t.repo) == "")
+    }
+
+    @Test func toastSaysWhatWentAndASharedCopyIsNotOffered() async throws {
+        let (t, app, id, _, _, ctx0) = try await make()
+        defer { t.cleanup() }
+        var toasts: [String] = [], ctx = ctx0
+        ctx.toast = { toasts.append($0) }
+        app.perform { s in _ = s.addSubSession(parent: id, name: "sub", kind: .shell) }
+        #expect(ChatDeletion(id, ctx: ctx, close: {})?.model.offersCopy == false)
+        await deleteTaskPermanently(id, alsoWorktree: false, ctx: ctx, git: Git(repo: t.repo))
+        #expect(toasts == [L10n.chatDeleted])
+        #expect(ChatDeletion(id, ctx: ctx, close: {}) == nil)
     }
 
     @Test func unmergedBranchIsKept() async throws {

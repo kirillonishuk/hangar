@@ -61,7 +61,10 @@ import Workspace
     }
 
     private func refusal() -> Phase? {
-        guard let chat, let copy = app.waitingCopy(of: chat) else { return nil }
+        guard let chat else { return nil }
+        guard let copy = app.waitingCopy(of: chat) else {
+            return app.archivingTasks.contains(id) ? .refused(text: L10n.deleteCopyWaits, path: nil) : nil
+        }
         return copy.keptReason == nil ? .refused(text: L10n.deleteCopyWaits, path: nil) : .refused(text: L10n.deleteCopyKept, path: copy.folder)
     }
 

@@ -193,16 +193,17 @@ extension AppState {
         return id
     }
 
-    /// Working leaves ⌘Q asks about: a remote one in tmux keeps running on the server after quit.
+    /// Leaves in a turn (also behind an open request, HD-181) ⌘Q asks about: a remote one in tmux keeps running on the
+    /// server after quit.
     var quitWorkingCount: Int {
         statuses.leaves.filter { id, status in
-            guard status.state == .working else { return false }
+            guard status.inTurn else { return false }
             guard let host = remoteLeafHost(id) else { return true }
             return remote.hosts[host]?.report?.tmux != true
         }.count
     }
 
     func hasWorking(host: String) -> Bool {
-        statuses.leaves.contains { $0.value.state == .working && remoteLeafHost($0.key) == host }
+        statuses.leaves.contains { $0.value.inTurn && remoteLeafHost($0.key) == host }
     }
 }

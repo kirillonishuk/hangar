@@ -92,7 +92,12 @@ Swift (AppKit + SwiftUI), один Swift Package с модулями и Xcode-п
 
 Каждая surface стартует с env `HANGAR_TAB_ID`, `HANGAR_LEAF_ID` (статус хранится на лист; событие с tab, не владеющим leaf, игнорируется), `HANGAR_SOCKET` и `HANGAR_PORT` — порт сессии (HD-060: стабильный, из id сессии в 41000–48999, уникальный среди сессий, хранится в модели; локально и на сервере; в меню сессии не показывается, HD-143). `hangar event <kind> [--session <id>]` отправляет событие; без `HANGAR_TAB_ID` молча выходит с кодом 0 (не ломает агентов вне Hangar).
 
-- **Claude Code**: Hangar предлагает (с подтверждением и показом diff) добавить hooks в `~/.claude/settings.json`: `SessionStart` (id сессии), `UserPromptSubmit` → working, `PostToolUse` (matcher `*`) → working, `Notification` → waiting только для `permission_prompt`/`elicitation_dialog` (`idle_prompt` не трогает статус), `Stop` → done, `StopFailure` matcher `rate_limit` → failed + `limitReached`; у каждого `"timeout": 5` (HD-043). `session_id` из payload hook сохраняется в листе.
+- **Claude Code**: Hangar предлагает (с подтверждением и показом diff) добавить hooks в `~/.claude/settings.json`. Статус = состояние хода главного агента + открытые запросы (HD-181):
+  - ход: `UserPromptSubmit`, `PostToolUse` / `PostToolUseFailure` (matcher `*`) и `PreToolUse` (`Task|Agent`) → working; `Stop` → done; `StopFailure` → limit (`rate_limit`, плюс `limitReached`) или failed; `Interrupt` (Esc) → idle; события субагента ход не меняют (HD-149);
+  - запрос: `PermissionRequest` → waiting сразу; `Notification` (`permission_prompt`, `elicitation_dialog`, `elicitation_url_dialog`, в ходе — `agent_needs_input`) — только если запроса ещё нет; `idle_prompt` статус не трогает. Закрывает запрос его собственный инструмент, `ElicitationResult`, `SubagentStop` или конец хода;
+  - `SessionStart` — id сессии и простой (`compact` ничего не меняет); `SessionEnd` освобождает shell, где claude запускали руками.
+
+  Таймаут — 5 с, у `Interrupt` 2 с, у `SessionEnd` 1 с. Хук ставится только версии Claude, которая его знает. `session_id` из payload hook сохраняется в листе. «Работает» для сна, ⌘Q и переподключения — это ход, а не показанный статус.
 - **Codex**: `notify` в `~/.codex/config.toml` → done (+ session id). `waiting` — по bell/OSC-уведомлению от surface. Точность проверяется на практике и дорабатывается.
 - **Запасные пути (HD-043)**: bell/OSC-уведомление → waiting только у листов claude/codex и только если у листа не было hook Claude; гаснет в idle при фокусе листа.
 - **Все**: выход процесса с кодом > 0 → failed, иначе idle; перезапуск → idle.

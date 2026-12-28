@@ -16,16 +16,37 @@ public struct HookDetail: Equatable, Sendable {
     public var tabAgent: Bool
     /// The hook fired inside a subagent (its payload carries `agent_id`), not in the tab's main agent.
     public var subagent: Bool
+    /// That subagent's `agent_id`.
+    public var owner: String?
+    /// SubagentStart / SubagentStop: the subagent itself; the Agent tool's result: the one it launched.
+    public var agentId: String?
+    /// The Agent tool returned `async_launched`: `agentId` runs in the background.
+    public var backgrounded: Bool
+    public var promptId: String?
+    /// Digest of the tool call's input (`toolFingerprint`); nil — unknown, or a tool whose input changes with the answer.
+    public var fingerprint: String?
+    /// Stop's going `background_tasks` ids; nil — no list.
+    public var going: [String]?
+    /// `CLAUDE_PID` of the agent that ran the hook: who leads a shell. Not `agentPid`, which only Hangar's own hooks carry.
+    public var claudePid: Int32?
 
     public init(tool: String? = nil, command: String? = nil, text: String? = nil, error: String? = nil, agentPid: Int32? = nil,
-                tabAgent: Bool = false, subagent: Bool = false) {
+                tabAgent: Bool = false, subagent: Bool = false, owner: String? = nil, agentId: String? = nil, backgrounded: Bool = false,
+                promptId: String? = nil, fingerprint: String? = nil, going: [String]? = nil, claudePid: Int32? = nil) {
         self.tool = tool
         self.command = command
         self.text = text
         self.error = error
         self.agentPid = agentPid
         self.tabAgent = tabAgent
-        self.subagent = subagent
+        self.subagent = subagent || owner != nil
+        self.owner = owner
+        self.agentId = agentId
+        self.backgrounded = backgrounded
+        self.promptId = promptId
+        self.fingerprint = fingerprint
+        self.going = going
+        self.claudePid = claudePid
     }
 }
 
@@ -57,14 +78,31 @@ public struct Attention: Equatable, Sendable {
 /// `fold` stamps this; `StatusBoard.apply` replaces it with the old key (same request) or a fresh one.
 let placeholderRequestKey = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
-/// A PermissionRequest's tool and command, waiting for its permission_prompt Notification.
-public struct PendingPermission: Equatable, Sendable {
-    public var tool, command: String?
-    public var at: Date
+/// Something the agent asked and nobody has answered yet, as far as the hooks tell (HD-181).
+public struct OpenRequest: Equatable, Sendable {
+    public enum Source: Equatable, Sendable {
+        case permissionRequest
+        /// Known only by its `permission_prompt` Notification (a sandbox's network prompt has no PermissionRequest).
+        case prompt
+        case elicitation
+        /// Any other question of a Notification.
+        case question
+    }
+
+    /// The asking subagent's id; nil — the main agent.
+    public var owner: String?
+    public var source: Source
+    public var tool: String?
+    public var fingerprint: String?
+    public var attention: Attention
+    /// Its `permission_prompt` came: that is sent once per dialog, so another one is another dialog's.
+    var notified = false
+    /// Nothing came since that could mean another dialog is on screen: only then may «Разрешить» press ↩.
+    public internal(set) var sure = true
 }
 
-/// Older details belong to another request (the hook pair arrives within a second or two).
-public let pendingPermissionTTL: TimeInterval = 30
+/// A subagent's hook without a usable `agent_id`.
+let unknownSubagent = "?"
 
 public struct AttentionItem: Equatable, Sendable, Identifiable {
     public var leafId, taskId, projectId: UUID

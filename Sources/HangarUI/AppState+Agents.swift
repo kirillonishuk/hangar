@@ -17,12 +17,21 @@ extension AppState {
         switch message {
         case let .event(e):
             guard let leaf = liveLeaf(e.leaf, tab: e.tab) else { return }
-            let status = statuses.status(leaf.id)
+            var status = statuses.status(leaf.id)
             let detail = HookDetail(tool: e.tool, command: e.command, text: e.message, error: e.error, agentPid: e.agentPid,
-                                    tabAgent: e.tabAgent == true, subagent: e.inSubagent == true)
+                                    tabAgent: e.tabAgent == true, subagent: e.inSubagent == true, owner: e.fromAgent,
+                                    agentId: e.agentId, backgrounded: e.backgrounded == true, promptId: e.promptId,
+                                    fingerprint: e.fingerprint, going: e.backgroundIds, claudePid: e.claudePid)
             guard acceptsHook(status, kind: e.kind, session: e.session, source: e.source, detail: detail,
-                              agent: sessionAgent(leaf.kind), known: leaf.agentSessionId) else { return }
+                              agent: sessionAgent(leaf.kind), known: leaf.agentSessionId),
+                  leadsShell(e, leaf: leaf, status: status) else { return }
+            status = statuses.status(leaf.id)  // a dead leader's status is gone by now
             apply(.hook(e.kind, session: e.session, notificationType: e.notificationType, source: e.source, detail: detail), leaf: leaf)
+            let after = statuses.status(leaf.id)
+            let asked = after.requests.count > status.requests.count
+            let interrupted = e.kind == .interrupt && status.inTurn && !after.inTurn
+            // What a caller waiting for this agent reads: the command it wants to run, not the last answer.
+            let message = e.message ?? (e.kind == .permissionRequest ? e.tool.map { t in e.command.map { "\(t): \($0)" } ?? t } : nil)
             // The stored id (what restore resumes) moves only with the tab's own agent (HD-119); codex reports only its own turns.
             let agent: LeafKind = e.kind == .codexNotify ? .codex : .claude
             let legacyHost = remoteLeafHost(leaf.id).map { (remote.hosts[$0]?.report?.remoteVersion ?? 0) < firstPidRemoteVersion } ?? false
@@ -43,9 +52,11 @@ extension AppState {
                isFreeChatTask(task) {
                 perform { $0.touchFreeChat(taskId: task) }
             }
-            subSessionHook(leaf: leaf.id, kind: e.kind, background: e.background, message: e.message)
+            subSessionHook(leaf: leaf.id, kind: e.kind, background: e.background, message: message, interrupted: interrupted)
             if leaf.kind == .claude { subagentHook(leaf: leaf.id, e) }
-            if e.kind != .stopFailure || e.inSubagent != true { noteAgentTurn(leaf: leaf.id, kind: e.kind, message: e.message) }
+            if e.kind != .stopFailure || e.inSubagent != true {
+                noteAgentTurn(leaf: leaf.id, kind: e.kind, message: message, asked: asked, interrupted: interrupted)
+            }
             switch e.kind {
             case .stopFailure where e.error == nil || e.error == "rate_limit":
                 tickUsageClock()
@@ -167,14 +178,14 @@ extension AppState {
         seenOnArrival(&board, leaf: leaf.id)
         // Writing `statuses` notifies observers even when nothing changed.
         guard board != statuses else { return }
-        let old = statuses.status(leaf.id).attention
+        let old = statuses.status(leaf.id)
         statuses = board
-        attentionChanged(leaf.id, from: old, to: board.status(leaf.id).attention)
+        attentionChanged(leaf.id, from: old.attention, to: board.status(leaf.id).attention)
         wakeTabWaiters(leaf.id)
+        if board.status(leaf.id).inTurn, !old.inTurn {
+            for (token, w) in workingWaiters where w.leaf == leaf.id { finishWaiter(token, started: true) }
+        }
         if let t {
-            if t.to == .working {
-                for (token, w) in workingWaiters where w.leaf == leaf.id { finishWaiter(token, started: true) }
-            }
             if t.to == .done {
                 onLeafDone?(t.leaf)
                 refreshHead(ofLeaf: t.leaf)
@@ -182,9 +193,9 @@ extension AppState {
         }
     }
 
-    /// `tabs send --wait`: true once the leaf turns `working`, false after `sendWaitTimeout` (no polling: `apply` wakes it).
+    /// `tabs send --wait`: true once the leaf's turn is on, false after `sendWaitTimeout` (no polling: `apply` wakes it).
     func waitForWorking(_ leaf: UUID) async -> Bool {
-        if state(ofLeaf: leaf) == .working { return true }
+        if statuses.status(leaf).inTurn { return true }
         let token = UUID(), timeout = sendWaitTimeout
         return await withCheckedContinuation { c in
             workingWaiters[token] = (leaf, c)

@@ -99,6 +99,25 @@ import Workspace
         #expect(r.status == "done" && r.message == "new")
     }
 
+    /// HD-181: a permission request is an end to report at once, with what is asked; its Notification later is not another one.
+    /// Esc ends the turn too.
+    @Test func tabWaitEndsOnARequestAndOnEsc() async throws {
+        let (app, _, tab, leaf) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        hook(app, .prompt, tab: tab, leaf: leaf, message: "go")
+        app.handle(.event(EventMessage(tab: tab, leaf: leaf, kind: .permissionRequest, tool: "Bash", command: "make")))
+        let asked = await app.waitForTab((tab, leaf), for: .any, timeout: .seconds(5))
+        #expect(asked.status == "waiting" && asked.message == "Bash: make")
+        #expect(app.turnEnds[leaf] == 1)
+        app.handle(.event(EventMessage(tab: tab, leaf: leaf, kind: .notification, notificationType: "permission_prompt", message: "Allow?")))
+        #expect(app.turnEnds[leaf] == 1)
+        hook(app, .interrupt, tab: tab, leaf: leaf)
+        #expect(app.turnEnds[leaf] == 2 && app.state(ofLeaf: leaf) == .idle)
+        hook(app, .interrupt, tab: tab, leaf: leaf)
+        #expect(app.turnEnds[leaf] == 2)
+        #expect(await app.waitForTab((tab, leaf), for: .idle, timeout: .seconds(5)).status == "idle")
+    }
+
     @Test func closingOrExitingWakesAtOnce() async throws {
         let (app, task, tab, leaf) = try makeApp()
         defer { try? FileManager.default.removeItem(at: dir) }

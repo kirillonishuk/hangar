@@ -119,7 +119,7 @@ import Workspace
         permission(h, command: nil)
         let n2 = notice(for: try item(h, h.tab0.root.leaves[0].id), app: h.app)
         #expect(n2.category == .permission)
-        #expect(n2.body == "Claude needs your permission to use Bash")
+        #expect(n2.body == "Bash")
     }
 
     @Test func noticeBodyStripsControls() throws {
@@ -373,14 +373,38 @@ import Workspace
         #expect(f.app.notificationAction(leaf: codex, requestKey: qKey, .reply("yes")) == .reveal)
     }
 
-    /// A newer PermissionRequest is pending: the shown request is no longer the one Enter would approve.
-    @Test func allowWaitsForPendingRequest() throws {
+    /// Two open requests: nobody can say which dialog ↩ would answer, so neither banner allows (HD-181).
+    @Test func allowNeedsASingleRequest() throws {
         let f = make(config { $0.allowFromNotification = true })
         permission(f)
         let leaf = f.tab0.root.leaves[0].id
         let key = try item(f, leaf).attention.requestKey
         send(f, f.tab0, .permissionRequest, tool: "Bash", command: "rm -rf build")
-        #expect(try item(f, leaf).attention.requestKey == key)
+        let newer = try item(f, leaf)
+        #expect(newer.attention.requestKey != key && newer.attention.command == "rm -rf build")
+        #expect(notice(for: newer, app: f.app).category == .permission)
+        for k in [key, newer.attention.requestKey] {
+            #expect(f.app.notificationAction(leaf: leaf, requestKey: k, .allow) == .reveal)
+        }
+        // The newer one ran: the older may have been rejected with a comment, which no hook tells.
+        send(f, f.tab0, .tool, tool: "Bash")
+        #expect(f.app.notificationAction(leaf: leaf, requestKey: key, .allow) == .reveal)
+    }
+
+    /// An answer typed in the terminal takes the button away; the request stays until its hook.
+    @Test func typingWithdrawsAllow() async throws {
+        let f = make(config { $0.allowFromNotification = true })
+        let shown = Shown()
+        let n = notifier(shown)
+        n.attach(to: f.app, leafVisible: { _ in false }, appActive: { false })
+        permission(f)
+        await n.lastPost?.value
+        let leaf = f.tab0.root.leaves[0].id
+        let key = try item(f, leaf).attention.requestKey
+        #expect(notice(for: try item(f, leaf), app: f.app).category == .permissionAllow && shown.notices.count == 1)
+        f.app.typed(leafId: leaf)
+        #expect(shown.notices.isEmpty && f.app.state(ofLeaf: leaf) == .waiting)
+        #expect(notice(for: try item(f, leaf), app: f.app).category == .permission)
         #expect(f.app.notificationAction(leaf: leaf, requestKey: key, .allow) == .reveal)
     }
 

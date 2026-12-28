@@ -13,14 +13,16 @@ private func uuid(_ env: [String: String], _ key: String) -> UUID? {
 /// Everything read here comes from hook stdin or argv: any local process may have written it.
 public func eventMessage(kind: String, args: [String], env: [String: String], stdin: Data?) -> EventMessage? {
     guard let tab = uuid(env, "HANGAR_TAB_ID"), let leaf = uuid(env, "HANGAR_LEAF_ID") else { return nil }
-    return eventMessage(kind: kind, tab: tab, leaf: leaf, args: args, payload: stdin)
+    var m = eventMessage(kind: kind, tab: tab, leaf: leaf, args: args, payload: stdin)
+    m?.claudePid = env["CLAUDE_PID"].flatMap(agentPid)
+    return m
 }
 
 /// Shared by `hangar event` and the ssh host socket (RemoteMessage), so both read a payload the same way.
 public func eventMessage(kind: String, tab: UUID, leaf: UUID, args: [String], payload stdin: Data?) -> EventMessage? {
     guard let kind = HookKind(rawValue: kind) else { return nil }
     let payload = args.last(where: { $0.hasPrefix("{") }).map { Data($0.utf8) } ?? stdin
-    let object = payload.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+    let read = HookPayload(payload), object = read.object
     var m = EventMessage(tab: tab, leaf: leaf, kind: kind)
     if kind == .codexNotify {
         // verify: проверить, когда codex будет установлен
@@ -28,16 +30,27 @@ public func eventMessage(kind: String, tab: UUID, leaf: UUID, args: [String], pa
         m.session = validSessionId(object["thread-id"] as? String)
         m.message = (object["last-assistant-message"] as? String).map { String($0.prefix(maxEventMessage(kind))) }
     } else {
+        // A cut payload that no longer says whether a subagent sent it must not count as the main agent's (HD-181).
+        if !read.ownerKnown, [.tool, .toolFailure, .permissionRequest, .subagentStart, .subagentRun, .subagentStop].contains(kind) { return nil }
         m.session = validSessionId(object["session_id"] as? String)
+        m.promptId = validSessionId(object["prompt_id"] as? String)
         m.notificationType = object["notification_type"] as? String
-        m.source = object["source"] as? String
+        m.source = (kind == .sessionEnd ? object["reason"] : object["source"]) as? String
         // Bounded here, before encoding: a long answer or command must not push the line past ControlServer.maxLine.
         // UserPromptSubmit's `prompt`: an auto-named chat takes its name from it (HD-116).
         let text = kind == .prompt ? object["prompt"] : object["message"] ?? object["last_assistant_message"]
         m.message = (text as? String).map { String($0.prefix(maxEventMessage(kind))) }
+        if [.permissionRequest, .tool, .toolFailure].contains(kind) {
+            let tool = object["tool_name"] as? String
+            m.tool = tool.flatMap { $0.count > 64 ? nil : $0 }
+            m.fingerprint = toolFingerprint(tool: tool, input: object["tool_input"])
+        }
         if kind == .permissionRequest {
-            m.tool = (object["tool_name"] as? String).flatMap { $0.count > 64 ? nil : $0 }
-            m.command = ((object["tool_input"] as? [String: Any])?["command"] as? String).map { String($0.prefix(500)) }
+            let input = object["tool_input"] as? [String: Any]
+            m.command = (input?["command"] as? String).map { String($0.prefix(500)) }
+            // What the banner says when there is no command: the question, the file or the address.
+            let question = ((input?["questions"] as? [Any])?.first as? [String: Any])?["question"]
+            m.message = ((question ?? input?["file_path"] ?? input?["url"]) as? String).map { String($0.prefix(500)) }
         }
         if kind == .stop {
             m.background = runningBackgroundTasks(object["background_tasks"])
@@ -45,7 +58,10 @@ public func eventMessage(kind: String, tab: UUID, leaf: UUID, args: [String], pa
         }
         subagentFields(&m, object)
         // SubagentStart / SubagentStop name the subagent itself; on every other event `agent_id` means it fired inside one.
-        if kind != .subagentRun, kind != .subagentStop, subagentId(object["agent_id"] as? String) != nil { m.inSubagent = true }
+        if kind != .subagentRun, kind != .subagentStop, let id = subagentId(object["agent_id"] as? String) {
+            m.inSubagent = true
+            m.fromAgent = id
+        }
         if kind == .stopFailure { m.error = (object["error"] as? String).flatMap { $0.count > 64 ? nil : $0 } }
     }
     m.cwd = hookCwd(object["cwd"])
@@ -59,7 +75,7 @@ public func eventMessage(kind: String, tab: UUID, leaf: UUID, args: [String], pa
 }
 
 /// Subagent rows (spec agent-subagents §3). Only the Agent/Task tool's PreToolUse / PostToolUse and SubagentStart / Stop
-/// carry them; every other tool's PostToolUse stays as it was (no fields, no extra work in the app).
+/// carry them; every other tool's PostToolUse has none of these fields (no extra work in the app).
 func subagentFields(_ m: inout EventMessage, _ object: [String: Any]) {
     let input = object["tool_input"] as? [String: Any]
     switch m.kind {
@@ -71,7 +87,6 @@ func subagentFields(_ m: inout EventMessage, _ object: [String: Any]) {
     case .tool:
         guard let tool = object["tool_name"] as? String, tool == "Agent" || tool == "Task" else { return }
         let response = object["tool_response"] as? [String: Any]
-        m.tool = tool
         m.toolUseId = subagentId(object["tool_use_id"] as? String)
         m.agentId = subagentId(response?["agentId"] as? String)
         m.backgrounded = response?["status"] as? String == "async_launched"

@@ -1,7 +1,7 @@
 import Foundation
 
 /// Bumped whenever the script below changes; the host check compares it with the installed copy's second line.
-public let hangarRemoteVersion = 7
+public let hangarRemoteVersion = 8
 
 /// `~/.hangar/bin/hangar-remote` on an ssh host: the same argv as `hangar event` / `hangar statusline`.
 /// No JSON in sh: a header line plus the raw payload bytes; the Mac parses them (RemoteMessage).
@@ -79,10 +79,11 @@ case $cmd in
       esac
     done
     # After the loop "$@" is the user's original notify argv (plus codex's JSON), or empty.
+    # Any well-formed kind: the Mac knows which ones count, a newer Hangar's hook is not lost to an older script.
     case $kind in
-      session-start|prompt|tool|notification|stop|stop-failure|permission-request|codex-notify|subagent-start|subagent-stop) ;;
-      *) kind= ;;
+      *[!a-z-]*) kind= ;;
     esac
+    [ ${#kind} -le 32 ] || kind=
     if [ -n "$kind" ] && uuid "$HANGAR_TAB_ID" && uuid "$HANGAR_LEAF_ID" && [ -n "$HANGAR_SOCKET" ]; then
       case $last in
         "{"*) p=$last ;;
@@ -92,6 +93,8 @@ case $cmd in
       [ -n "$session" ] && s=",\"session\":\"$session\""
       [ -n "$pid" ] && s="$s,\"agentPid\":$pid"
       [ -n "$ta" ] && s="$s,\"tabAgent\":true"
+      cp=$(printf %s "$CLAUDE_PID" | tr -cd 0-9)
+      case $cp in ""|0*|???????????*) ;; *) s="$s,\"claudePid\":$cp" ;; esac
       deliver "{\"v\":1,\"type\":\"hook\",\"tab\":\"$HANGAR_TAB_ID\",\"leaf\":\"$HANGAR_LEAF_ID\",\"kind\":\"$kind\"$s" >/dev/null
     fi
     # The original notify command still runs outside Hangar or without the app.

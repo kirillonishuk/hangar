@@ -89,9 +89,9 @@ extension AppState {
                   a.requestKey == requestKey, terminals?.state(leaf) == .exited else { return .reveal }
             return .relaunch
         case .allow:
-            // Never approve blindly: the banner showed the exact command, and no newer PermissionRequest is pending.
-            guard config.allowFromNotification, current(.permission), let s = leaf.map(statuses.status), let a = s.attention,
-                  a.tool != nil, a.command != nil, s.pendingPermission == nil else { return .reveal }
+            // Never approve blindly: the banner showed the exact command, and its dialog is surely the one on screen (HD-181).
+            guard config.allowFromNotification, current(.permission), let leaf,
+                  statuses.status(leaf).canAllow(requestKey) else { return .reveal }
             return .send(text: nil, keys: permissionApproveKeys)
         case .reply(let raw):
             guard let leaf, acceptsReply(leaf: leaf), current(.question) else { return .reveal }
@@ -122,9 +122,11 @@ extension AppState {
     let details = a.reason == .permission ? a.tool.flatMap { t in a.command.map { "\(t): \($0)" } } : nil
     let fallback = owner?.tab.map(app.tabLabel) ?? app.leaf(id: item.leafId).map { app.title(of: $0) } ?? ""
     let exited = a.reason == .failed ? a.exitCode.map(L10n.agentExited) : nil
-    let body = details ?? exited ?? a.text.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
+    // Without a command: «Edit: /path». A tool alone still says more than the tab's name.
+    let what = a.reason == .permission ? a.tool.map { t in a.text.map { "\(t): \($0)" } ?? t } : nil
+    let body = details ?? what ?? exited ?? a.text.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
     let category: NoticeCategory = switch a.reason {
-    case .permission: app.config.allowFromNotification && a.tool != nil && a.command != nil ? .permissionAllow : .permission
+    case .permission: app.config.allowFromNotification && app.statuses.status(item.leafId).canAllow(a.requestKey) ? .permissionAllow : .permission
     case .question: app.acceptsReply(leaf: item.leafId) ? .questionReply : .open
     case .done, .failed: .open
     case .limit: .limit

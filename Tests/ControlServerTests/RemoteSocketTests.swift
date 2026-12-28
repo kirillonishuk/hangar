@@ -131,6 +131,57 @@ private func settle() async { try? await Task.sleep(for: .milliseconds(300)) }
         #expect(m.agentPid == 4242 && m.tabAgent == true && m.session == "abc" && m.source == "resume")
     }
 
+    /// hangar-remote 8 (HD-181): `CLAUDE_PID` in its own field; the Mac, not the script, knows the kinds.
+    @Test func claudePidAndNewKindsForwarded() async throws {
+        let r = try Remote()
+        let server = try r.start()
+        defer { server.stop() }
+        var n = 0
+        for shell in shells {
+            for kind in [HookKind.interrupt, .toolFailure, .elicitationResult, .sessionEnd] {
+                let run = try r.run(["event", kind.rawValue], shell: shell, env: r.leafEnv().merging(["CLAUDE_PID": "4242"]) { $1 },
+                                    stdin: #"{"session_id":"abc"}"#)
+                #expect(run.code == 0 && run.out.isEmpty && run.err.isEmpty)
+                n += 1
+                let got = await r.inbox.wait(count: n)
+                guard got.count == n, case let .event(m) = got[n - 1] else { Issue.record("\(shell) \(kind): no event"); return }
+                #expect(m.kind == kind && m.claudePid == 4242 && m.agentPid == nil && m.session == "abc")
+            }
+            for bad in ["Bad", "a b", #"x","y":"z"#, String(repeating: "a", count: 33)] {
+                let run = try r.run(["event", bad], shell: shell, env: r.leafEnv(), stdin: "{}")
+                #expect(run.code == 0 && run.out.isEmpty)
+            }
+            for pid in ["", "0", "012", "99999999999"] {
+                let run = try r.run(["event", "stop"], shell: shell, env: r.leafEnv().merging(["CLAUDE_PID": pid]) { $1 }, stdin: "{}")
+                #expect(run.code == 0)
+                n += 1
+                let got = await r.inbox.wait(count: n)
+                guard got.count == n, case let .event(m) = got[n - 1] else { Issue.record("\(shell) pid \(pid): no event"); return }
+                #expect(m.kind == .stop && m.claudePid == nil, "\(pid)")
+            }
+        }
+        await settle()
+        #expect(await r.inbox.messages.count == n)
+    }
+
+    /// Over the script's limit (256 KB) the payload arrives cut: the owner and the call are still known (HD-181).
+    @Test func cutToolPayloadKeepsItsOwner() async throws {
+        let r = try Remote()
+        let server = try r.start()
+        defer { server.stop() }
+        let big = String(repeating: "x", count: 300_000), input = #""tool_name":"Bash","tool_input":{"command":"make"}"#
+        let payloads = [#"{"session_id":"s1",\#(input),"tool_response":{"stdout":"\#(big)"}}"#,
+                        #"{"session_id":"s1","agent_id":"a1",\#(input),"tool_response":{"stdout":"\#(big)"}}"#,
+                        #"{"session_id":"s1","tool_name":"Write","tool_input":{"content":"\#(big)"}}"#]
+        for (i, json) in payloads.enumerated() {
+            #expect(try r.run(["event", "tool"], env: r.leafEnv(), stdin: json).code == 0)
+            let got = await r.inbox.wait(count: i + 1)
+            guard got.count == i + 1, case let .event(m) = got[i] else { Issue.record("\(i): no event"); return }
+            #expect(m.session == "s1" && m.fromAgent == (i == 1 ? "a1" : nil) && m.tool == (i == 2 ? "Write" : "Bash"))
+            #expect(m.fingerprint == (i == 2 ? nil : toolFingerprint(tool: "Bash", input: ["command": "make"])))
+        }
+    }
+
     @Test func remoteSocketRejectsRequests() async throws {
         let r = try Remote()
         let calls = CallCount()
@@ -362,7 +413,7 @@ private func settle() async { try? await Task.sleep(for: .milliseconds(300)) }
 
     @Test func scriptParsesAsPOSIX() throws {
         let lines = hangarRemoteScript.split(separator: "\n", omittingEmptySubsequences: false)
-        #expect(lines[0] == "#!/bin/sh" && lines[1] == "# hangar-remote \(hangarRemoteVersion)" && hangarRemoteVersion == 7)
+        #expect(lines[0] == "#!/bin/sh" && lines[1] == "# hangar-remote \(hangarRemoteVersion)" && hangarRemoteVersion == 8)
         let r = try Remote()
         for shell in shells {
             let p = Process()

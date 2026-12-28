@@ -191,6 +191,7 @@ final class PaneFrameView: NSView {
     var onFocus: (() -> Void)?
     /// Terminal bell / OSC 9·777 notification: the status fallback for agents without hooks.
     var onBell: (() -> Void)?
+    var onInput: (() -> Void)?
     /// The OSC text, «title — body» (nil when both are empty).
     var onNotification: ((String?) -> Void)?
     /// A chooser leaf holds its `ChooserView` (no process) until a kind is picked.
@@ -346,6 +347,7 @@ final class PaneFrameView: NSView {
         view.onPwd = { [weak self] path in self?.onPwd?(path) }
         view.onFocus = { [weak self] in self?.onFocus?() }
         view.onBell = { [weak self] in self?.onBell?() }
+        view.onInput = { [weak self] in self?.onInput?() }
         view.onDesktopNotification = { [weak self] title, body in self?.onNotification?(oscNotificationText(title: title, body: body)) }
         view.onSearch = { [weak self] event in self?.searchChanged(event) }
         view.onOpenURL = { [weak self] text in self?.onOpenURL?(text) }
@@ -1001,6 +1003,7 @@ final class PaneFrameView: NSView {
             self?.app.signal(.focused, leaf: leaf.id)
         }
         view.onBell = { [weak self] in self?.app.signal(.bell, leaf: leaf.id) }
+        view.onInput = { [weak self] in self?.app.typed(leafId: leaf.id) }
         view.onNotification = { [weak self] in self?.app.signal(.desktopNotification(text: $0), leaf: leaf.id) }
         view.onRelaunch = { [weak self] keepsStatus in
             if !keepsStatus { self?.app.relaunched(leafId: leaf.id) }

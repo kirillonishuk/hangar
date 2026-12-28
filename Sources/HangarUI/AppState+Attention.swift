@@ -34,6 +34,14 @@ extension AppState {
         onAttention?(leafId, nil)
     }
 
+    /// Input went into the leaf's terminal: maybe an answer. The request stays, only «Разрешить» goes (HD-181).
+    func typed(leafId: UUID) {
+        guard statuses.leaves[leafId]?.requests.contains(where: \.sure) == true else { return }
+        statuses.typed(leafId)
+        // The delivered banner still shows the button; whoever types here has seen the dialog.
+        onAttention?(leafId, nil)
+    }
+
     func clearDone() {
         for (id, s) in statuses.leaves where s.attention?.reason == .done { dismissDone(leafId: id) }
     }

@@ -552,6 +552,11 @@ import Workspace
             schedule: { d, _ in log.delays.append(d); return {} })
         event(app, tab: 0, .prompt)
         #expect(log.created == ["Hangar: 1 agent working"] && app.keepAwake.held)
+        // An approved long command still shows «ждёт»: the Mac stays awake, ⌘Q asks (HD-181).
+        event(app, tab: 0, .permissionRequest)
+        #expect(app.state(ofLeaf: leaf(app, 0).id) == .waiting && app.keepAwake.held && log.delays.isEmpty)
+        #expect(app.workingLeafCount == 1 && app.quitWorkingCount == 1)
+        #expect(quitDecision(creating: false, working: app.quitWorkingCount, confirmed: false, asking: false, forced: false) == .ask(1))
         event(app, tab: 0, .stop)
         #expect(log.delays == [.seconds(120)] && log.released.isEmpty)
         try app.setConfig("keep_awake", flag: false) { $0.keepAwake = false }

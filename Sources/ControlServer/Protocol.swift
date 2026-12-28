@@ -10,7 +10,7 @@ public struct EventMessage: Codable, Equatable, Sendable {
     public var message: String?
     /// SessionStart's `source`: startup / resume / clear / compact.
     public var source: String?
-    /// PermissionRequest's `tool_name` (<= 64 characters).
+    /// `tool_name` of a PermissionRequest or a finished tool (<= 64 characters).
     public var tool: String?
     /// The Bash `tool_input.command` of a PermissionRequest (<= 500 characters).
     public var command: String?
@@ -36,6 +36,13 @@ public struct EventMessage: Codable, Equatable, Sendable {
     public var backgrounded: Bool?
     /// The hook fired inside a subagent (its payload has `agent_id`): its tools don't move the chat's state (HD-149).
     public var inSubagent: Bool?
+    /// That subagent's `agent_id`: whose request it is (HD-181).
+    public var fromAgent: String?
+    public var promptId: String?
+    /// `toolFingerprint` of the call: ties a finished tool to its PermissionRequest.
+    public var fingerprint: String?
+    /// `CLAUDE_PID` of the hook's claude. Its own field: `agentPid` marks Hangar's own `--settings` hooks (HD-119).
+    public var claudePid: Int32?
     /// The payload's `cwd`: where the agent works now (an agent may enter another worktree, HD-134).
     public var cwd: String?
 
@@ -141,6 +148,10 @@ public enum ControlMessage: Equatable, Sendable {
             m.command = m.command.map { String($0.prefix(500)) }
             m.toolUseId = subagentId(m.toolUseId)
             m.agentId = subagentId(m.agentId)
+            m.fromAgent = subagentId(m.fromAgent)
+            m.promptId = validSessionId(m.promptId)
+            m.fingerprint = validFingerprint(m.fingerprint)
+            if let pid = m.claudePid, pid <= 0 { m.claudePid = nil }
             m.agentType = subagentType(m.agentType)
             m.title = subagentTitle(m.title)
             return .success(.event(m))
@@ -170,7 +181,7 @@ public enum ControlMessage: Equatable, Sendable {
 }
 
 /// The ssh host socket (`ControlServer(remote: true)`): one header line + exactly `len` raw payload bytes per connection.
-/// `{"v":1,"type":"hook","tab":…,"leaf":…,"kind":…,"session":…?,"agentPid":…?,"len":N}` | `{"v":1,"type":"statusline","len":N}`.
+/// `{"v":1,"type":"hook","tab":…,"leaf":…,"kind":…,"session":…?,"agentPid":…?,"claudePid":…?,"len":N}` | `{"v":1,"type":"statusline","len":N}`.
 /// Trust boundary: any process of that account on the server can write here; only status updates come out.
 public enum RemoteMessage {
     static let maxHeader = 4096
@@ -216,6 +227,7 @@ public enum RemoteMessage {
             guard var m = eventMessage(kind: kind, tab: tab, leaf: leaf, args: args, payload: payload)
             else { return .failure(.badField) }
             m.message = m.message.map { String($0.prefix(maxEventMessage(m.kind))) }
+            m.claudePid = object["claudePid"].flatMap(ControlCall.wireInt).flatMap { agentPid(String($0)) }
             message = .event(m)
         } else {
             let windows = statuslineWindows(payload)

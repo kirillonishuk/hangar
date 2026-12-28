@@ -28,12 +28,13 @@ import AgentStatus
         let done = event("tool", #"{"tool_name":"Task","tool_use_id":"toolu_2","tool_response":{"status":"completed","agentId":"b1"}}"#)
         #expect(done?.backgrounded == false && done?.agentId == "b1")
         let bash = event("tool", #"{"tool_name":"Bash","tool_use_id":"toolu_3","tool_response":{"agentId":"x"}}"#)
-        #expect(bash?.tool == nil && bash?.toolUseId == nil && bash?.agentId == nil)
+        #expect(bash?.tool == "Bash" && bash?.toolUseId == nil && bash?.agentId == nil)
     }
 
     /// HD-149: `agent_id` on any other event means it fired inside a subagent.
     @Test func eventsInsideASubagentAreMarked() {
         #expect(event("tool", #"{"tool_name":"Bash","agent_id":"a1","agent_type":"Explore"}"#)?.inSubagent == true)
+        #expect(event("tool", #"{"tool_name":"Bash","agent_id":"a1"}"#)?.fromAgent == "a1")
         #expect(event("subagent-start", #"{"tool_use_id":"t","agent_id":"a1"}"#)?.inSubagent == true)
         #expect(event("tool", #"{"tool_name":"Bash"}"#)?.inSubagent == nil)
         #expect(event("tool", #"{"tool_name":"Bash","agent_id":"../x"}"#)?.inSubagent == nil)

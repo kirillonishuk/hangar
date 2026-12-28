@@ -418,6 +418,9 @@ enum EmptyProjectRow: Hashable {
     /// Tests shorten it.
     @ObservationIgnored var subPollInterval: Duration = .seconds(10)
     /// Detached tool shells of an agent pid (`detachedChildren`); tests replace it.
+    /// Hooks of another session in a server's shell, held while the server says whether the leading claude is alive (HD-181).
+    @ObservationIgnored var heldHooks: [UUID: HeldHooks] = [:]
+    @ObservationIgnored var processAlive: (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }
     @ObservationIgnored var probeDetached: (Int32) -> Int? = detachedChildren(of:)
     /// How long `tabs send --wait` waits for the turn to start; tests shorten it.
     @ObservationIgnored var sendWaitTimeout: Duration = .seconds(ControlMethod.sendWaitSeconds)

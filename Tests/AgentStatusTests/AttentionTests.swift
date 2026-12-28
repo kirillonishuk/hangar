@@ -72,19 +72,20 @@ private func item(_ reason: AttentionReason, since: TimeInterval, id: UUID = UUI
         let asks = run([hook(.notification, "permission_prompt", HookDetail(text: "Allow?"))], from: after)
         #expect(asks.state == .waiting && asks.attention?.reason == .permission)
         let answered = run([hook(.tool, nil, sub)], from: asks)
-        #expect(answered.state == .done && answered.attention == nil)
-        // Inside a turn a subagent's tool is the turn's work, as before; the agent's own next turn works again.
-        let inTurn = run([hook(.prompt), hook(.notification, "permission_prompt"), hook(.tool, nil, sub)])
-        #expect(inTurn.state == .working && inTurn.inTurn)
+        // The answer it had before is news again, not lost (HD-181).
+        #expect(answered.state == .done && answered.unseen && answered.attention?.text == "Ready")
+        // The agent's own next turn works again.
         let woken = run([hook(.prompt)], from: after)
         #expect(woken.state == .working && woken.inTurn)
     }
 
     @Test func activityClearsAttention() {
         let asking = run([hook(.notification, "permission_prompt")])
-        for signal in [hook(.prompt), hook(.tool), hook(.sessionStart), hook(.subagentStart), .relaunched] {
+        for signal in [hook(.prompt), hook(.tool), hook(.sessionStart), hook(.interrupt), .relaunched] {
             #expect(run([signal], from: asking).attention == nil, "\(signal)")
         }
+        // Starting a subagent answers nothing (HD-181).
+        #expect(run([hook(.subagentStart)], from: asking).attention?.reason == .permission)
     }
 
     @Test func focusClearsOnlyHooklessQuestion() {
@@ -98,24 +99,17 @@ private func item(_ reason: AttentionReason, since: TimeInterval, id: UUID = UUI
         #expect(run([.focused], from: done).attention?.reason == .done)
     }
 
-    @Test func permissionUsesPendingDetails() {
-        let working = run([hook(.prompt)])
-        let pending = run([hook(.permissionRequest, nil, HookDetail(tool: "Bash", command: "ls"))], from: working)
-        #expect(pending.state == .working && pending.attention == nil)
-        #expect(pending.pendingPermission?.tool == "Bash" && pending.pendingPermission?.at == t0)
-
-        let asked = run([hook(.notification, "permission_prompt")], from: pending, at: t0.addingTimeInterval(2))
-        #expect(asked.attention?.tool == "Bash" && asked.attention?.command == "ls")
-        #expect(asked.pendingPermission == nil)
-    }
-
-    @Test func stalePendingPermissionIsNotUsed() {
-        let pending = run([hook(.permissionRequest, nil, HookDetail(tool: "Bash", command: "ls"))])
-        let late = run([hook(.notification, "permission_prompt")], from: pending, at: t0.addingTimeInterval(pendingPermissionTTL + 1))
-        #expect(late.attention?.reason == .permission && late.attention?.tool == nil && late.attention?.command == nil)
-
-        for signal in [hook(.prompt), hook(.tool), hook(.stop), hook(.stopFailure), hook(.sessionStart), .exited(code: 1), .relaunched] {
-            #expect(run([signal], from: pending).pendingPermission == nil, "\(signal)")
+    /// HD-181: the request shows at once; its Notification six seconds later adds nothing.
+    @Test func permissionRequestShowsAtOnce() {
+        let ask = hook(.permissionRequest, nil, HookDetail(tool: "Bash", command: "ls"))
+        let asked = run([hook(.prompt), ask])
+        #expect(asked.state == .waiting && asked.inTurn && asked.attention?.reason == .permission)
+        #expect(asked.attention?.tool == "Bash" && asked.attention?.command == "ls" && asked.attention?.since == t0)
+        let notified = run([hook(.notification, "permission_prompt", HookDetail(text: "Claude needs your permission"))], from: asked,
+                           at: t0.addingTimeInterval(6))
+        #expect(notified.requests.count == 1 && notified.attention == asked.attention)
+        for signal in [hook(.prompt), hook(.stop), hook(.stopFailure), hook(.sessionStart), hook(.interrupt), .exited(code: 1), .relaunched] {
+            #expect(run([signal], from: asked).requests.isEmpty, "\(signal)")
         }
     }
 
@@ -138,21 +132,20 @@ private func item(_ reason: AttentionReason, since: TimeInterval, id: UUID = UUI
         #expect(board.status(leaf).attention?.requestKey != other.requestKey)
     }
 
-    @Test func repeatedPromptKeepsPendingDetailsAndKey() throws {
+    @Test func notificationKeepsTheRequestsDetailsAndKey() throws {
         var board = StatusBoard()
         let leaf = UUID()
         let ask = hook(.notification, "permission_prompt", HookDetail(text: "Allow?"))
         _ = board.apply(hook(.permissionRequest, nil, HookDetail(tool: "Bash", command: "ls")), leaf: leaf, agent: .claude, now: t0)
-        _ = board.apply(ask, leaf: leaf, agent: .claude, now: t0.addingTimeInterval(1))
         let first = try #require(board.status(leaf).attention)
-        #expect(first.tool == "Bash" && first.command == "ls")
-
-        #expect(board.apply(ask, leaf: leaf, agent: .claude, now: t0.addingTimeInterval(60)) == nil)
+        #expect(first.requestKey != placeholderRequestKey)
+        #expect(board.apply(ask, leaf: leaf, agent: .claude, now: t0.addingTimeInterval(6)) == nil)
         #expect(board.status(leaf).attention == first)
-
-        _ = board.apply(hook(.notification, "permission_prompt", HookDetail(text: "Allow rm?")), leaf: leaf, agent: .claude, now: t0.addingTimeInterval(61))
+        // It is sent once per dialog: a second one is another dialog, e.g. the sandbox's network prompt.
+        _ = board.apply(ask, leaf: leaf, agent: .claude, now: t0.addingTimeInterval(61))
         let other = try #require(board.status(leaf).attention)
         #expect(other.requestKey != first.requestKey && other.tool == nil)
+        #expect(!board.status(leaf).canAllow(first.requestKey) && !board.status(leaf).canAllow(other.requestKey))
     }
 
     @Test func dismissDoneOnlyForDone() {

@@ -226,6 +226,8 @@ extension AppState {
     private let center: NoticeCenter
     /// The post each id may still add; a remove or a newer post replaces it (posts wait for authorization first).
     private var current: [String: UUID] = [:]
+    /// The last end (done, failed, limit) announced per leaf: a request answered after it uncovers it again, and that is no news.
+    private var announced: [UUID: UUID] = [:]
     /// Tests await it.
     private(set) var lastPost: Task<Void, Never>?
 
@@ -269,9 +271,14 @@ extension AppState {
 
     /// Banners for attention out of sight; withdrawn when the attention goes, a newer request stays quiet, or the leaf is seen.
     func attach(to app: AppState, leafVisible: @escaping (UUID) -> Bool, appActive: @escaping () -> Bool) {
-        // onAttention fires only on a change, and the same request keeps its whole Attention: non-nil = a new requestKey.
+        // onAttention fires only on a change; non-nil = a new request or end, or an older one uncovered by an answer (HD-181).
         app.onAttention = { [weak self, weak app] leaf, attention in
             guard let self, let app else { return }
+            if let attention, [.done, .failed, .limit].contains(attention.reason),
+               announced.updateValue(attention.requestKey, forKey: leaf) == attention.requestKey {
+                self.remove(leaf: leaf)
+                return
+            }
             guard attention != nil, let item = app.attentionItems.first(where: { $0.leafId == leaf }),
                   bannerAllowed(item, app: app, leafVisible: leafVisible(leaf), appActive: appActive())
             else { self.remove(leaf: leaf); return }  // a newer request not to be shown makes the old banner stale too

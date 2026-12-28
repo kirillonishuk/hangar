@@ -320,6 +320,57 @@ import Workspace
         #expect(shown.notices.isEmpty)
     }
 
+    /// «Готово» was already announced; a background subagent's request after it is answered: no second «готово» (HD-181).
+    @Test func anAnnouncedEndIsNotPostedAgain() async throws {
+        for (kind, reason) in [(HookKind.stop, AttentionReason.done), (.stopFailure, .limit)] {
+            let f = make()
+            let shown = Shown()
+            let n = notifier(shown)
+            n.attach(to: f.app, leafVisible: { _ in false }, appActive: { false })
+            let leaf = f.tab0.root.leaves[0].id
+            func ask() async throws {
+                var m = EventMessage(tab: f.tab0.id, leaf: leaf, kind: .permissionRequest)
+                (m.tool, m.command, m.fingerprint, m.fromAgent, m.inSubagent) = ("Bash", "make", "0123456789abcdef", "bg", true)
+                f.app.handle(.event(m))
+                await n.lastPost?.value
+                #expect(shown.notices.map(\.requestKey) == [try item(f, leaf).attention.requestKey])
+                m.kind = .tool  // allowed in the terminal: the command ran
+                f.app.handle(.event(m))
+                await n.lastPost?.value
+            }
+            send(f, f.tab0, .prompt)
+            send(f, f.tab0, kind, message: "Ready")
+            await n.lastPost?.value
+            #expect(shown.added.count == 1)
+            try await ask()
+            #expect(f.app.statuses.status(leaf).attention?.reason == reason)
+            #expect(shown.added.count == 2 && shown.notices.isEmpty)
+            // The next end is news again.
+            send(f, f.tab0, .prompt)
+            send(f, f.tab0, kind, message: "Ready")
+            await n.lastPost?.value
+            #expect(shown.added.count == 3)
+        }
+    }
+
+    /// An end hidden behind a request was never announced: it is posted once the request is over.
+    @Test func anEndHiddenByARequestIsPostedAfterIt() async throws {
+        let f = make()
+        let shown = Shown()
+        let n = notifier(shown)
+        n.attach(to: f.app, leafVisible: { _ in false }, appActive: { false })
+        let leaf = f.tab0.root.leaves[0].id
+        var m = EventMessage(tab: f.tab0.id, leaf: leaf, kind: .permissionRequest)
+        (m.tool, m.command, m.fingerprint, m.fromAgent, m.inSubagent) = ("Bash", "make", "0123456789abcdef", "bg", true)
+        send(f, f.tab0, .prompt)
+        f.app.handle(.event(m))
+        send(f, f.tab0, .stop, message: "Ready")
+        m.kind = .tool
+        f.app.handle(.event(m))
+        await n.lastPost?.value
+        #expect(shown.notices.map(\.category) == [.open] && f.app.statuses.status(leaf).attention?.reason == .done)
+    }
+
     /// Only an agent exiting non-zero has failed; a shell's `npm test` or Ctrl-C is not news.
     @Test func shellExitIsNoFailure() async {
         let f = make()

@@ -344,6 +344,7 @@
 "copyKept" = "The copy of “%1$@” was kept: %2$@";
 "keptNotACopy" = "the folder is no longer a copy of this project";
 "keptNoMark" = "nothing confirms it may be deleted";
+"keptDeclined" = "its chat or project was removed without it";
 "keptForgotten" = "git no longer knows it, its files are in %@";
 "keptChanged" = "its git state changed";
 "keptChangedFile" = "“%@” changed";

@@ -153,8 +153,9 @@ func reviveWorktree(_ path: String, branch: String, git: Git, runner: Runner) as
         default: return .failed("\(path) has no .git and could not be moved aside, left in place")
         }
     }
-    // A folder deleted by hand leaves a registration that blocks `worktree add`.
-    try await git.pruneWorktrees()
+    // A folder deleted by hand leaves a registration that blocks `worktree add`. Only this path's: `worktree prune` would
+    // take those of copies moved aside too (HD-178).
+    try await git.forgetWorktree(path: path, unlock: false)
     try await git.addWorktree(path: path, existingBranch: branch)
     return orphan.map { .restoredKeeping($0) } ?? .restored
 }

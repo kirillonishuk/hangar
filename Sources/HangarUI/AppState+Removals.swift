@@ -104,6 +104,8 @@ extension AppState {
             }
             saveNow()
         }
+        // Their rows go until it is known how it ends: «Повторить» on one would take the request back.
+        for id in claimed { worktreeRemovals.finish(id) }
         for id in chats + mine { runningChecks[id]?() }
         return { [weak self] in
             guard let self else { return }
@@ -356,8 +358,16 @@ extension AppState {
             perform { s in s.pendingRemovals.firstIndex { $0.id == r.id }.map { s.pendingRemovals[$0].keptReason = nil } }
             Task { await self.runRemoval(r.id) }
         }
-        worktreeRemovals.keep(r.id, name: r.name, path: r.folder, local: r.host == nil, reason: reason, retry: r.canRetry ? retry : nil) { [weak self] in
-            self?.dropRemoval(r.id)
+        let shown = reason == PendingRemoval.declined ? L10n.keptDeclined : reason
+        worktreeRemovals.keep(r.id, name: r.name, path: r.folder, local: r.host == nil, reason: shown, retry: r.canRetry ? retry : nil) { [weak self] in
+            guard let self else { return }
+            guard r.keptAside == true else { return dropRemoval(r.id) }
+            // The user's folder from here on, and a new copy may take over the git record it names.
+            let runner = runner(host: r.host)
+            Task {
+                try? await putGitLinkAway(r.movedAside, runner: runner)
+                self.dropRemoval(r.id)
+            }
         }
     }
 

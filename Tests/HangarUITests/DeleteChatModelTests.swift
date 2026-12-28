@@ -196,7 +196,7 @@ import TestSupport
         var (m, ends) = open(w)
         m.start()
         #expect(m.phase == .refused(text: L10n.deleteCopyWaits, path: nil) && !m.canDelete)
-        w.app.perform { $0.pendingRemovals[0].keptReason = "changed" }
+        w.app.perform { $0.pendingRemovals[0].refuse(.changed) }
         (m, ends) = open(w)
         #expect(m.phase == .refused(text: L10n.deleteCopyKept, path: "/x"))
         m.cancel()

@@ -248,6 +248,51 @@ extension Git {
         """#, path, mark?.uuidString ?? "", unlock ? "unlock" : "")
     }
 
+    /// Before `worktree add` at `path` for `branch`: git's records that would block it though their folder is deleted go — this
+    /// path's own, and any that holds the branch. Nothing else goes (`worktree prune` takes every missing folder's), and never one
+    /// of a removal (`keeping`), of a copy moved aside, or when the folder may only be out of reach: locked, or on a disk that is
+    /// not mounted (its place then is not there, or an empty folder). Returns the path of such a one.
+    public func forgetDeleted(path: String, branch: String, keeping: [UUID] = []) async throws -> String? {
+        let out = try await sh(#"""
+        real() (
+          p=$1; rest=
+          while [ ! -d "$p" ]; do rest=/$(basename "$p")$rest; p=$(dirname "$p"); done
+          p=$(cd "$p" && pwd -P) || exit 1
+          printf '%s%s' "${p%/}" "$rest"
+        )
+        gone() (
+          if [ -e "$1" ] || [ -L "$1" ]; then exit 1; fi
+          p=$(dirname "$1"); direct=1
+          while [ ! -d "$p" ]; do [ ! -L "$p" ] || exit 1; direct=; p=$(dirname "$p"); done
+          [ -r "$p" ] && p=$(cd "$p" && pwd -P) || exit 1
+          case "$p" in /media/*/*) ;; /Volumes|/mnt|/media|/media/*|/run/media|/run/media/*) exit 1 ;; esac
+          # Next to the project or in it: reachable for sure.
+          case "$p" in "$near"|"$main"*) exit 0 ;; esac
+          [ -n "$direct" ] && [ -n "$(ls -A "$p")" ]
+        )
+        main=$(cd "$2" && pwd -P) && near=$(dirname "$main") && want=$(real "$1") || exit 1
+        common=$(cd "$main" && d=$(git rev-parse --git-common-dir) && cd "$d" && pwd -P) && cd "$main" || exit 1
+        for a in "$common"/worktrees/*; do
+          [ -f "$a/gitdir" ] || continue
+          g=$(cat "$a/gitdir"); g=${g%/.git}
+          case "$g" in /*) ;; *) g=$(real "$a/$g") ;; esac
+          own=
+          if [ "$(real "$g")" = "$want" ] || { [ "$(basename "$g")" = "$(basename "$1")" ] && [ "$(dirname "$g")" -ef "$(dirname "$1")" ]; }; then own=1; fi
+          [ -n "$own" ] || [ "$(cat "$a/HEAD")" = "ref: refs/heads/$3" ] || continue
+          if [ -e "$g" ] || [ -L "$g" ]; then continue; fi
+          id=$(cat "$a/\#(markName)" 2>/dev/null)
+          case " $4 " in *" ${id:-none} "*) continue ;; esac
+          if [ -z "$own" ]; then
+            aside=; for k in "$g".*.hangar-kept-aside; do [ ! -e "$k/.git" ] || aside=1; done
+            [ -z "$aside" ] || continue
+          fi
+          if [ -e "$a/locked" ] || ! gone "$g"; then printf '%s' "$g"; exit 0; fi
+          git worktree remove "$g" || exit 1
+        done
+        """#, path, branch, keeping.map(\.uuidString).joined(separator: " "))
+        return out.isEmpty ? nil : out
+    }
+
     /// The one step that lets a copy moved aside be deleted: git forgets it, and in the same command it gets the name `tombstone`.
     /// Cut short anywhere, the folder still has its old name and stays. Throws when git's record is not the one this removal
     /// marked, or something sits at `path` again.

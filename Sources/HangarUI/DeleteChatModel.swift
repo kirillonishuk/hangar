@@ -65,7 +65,7 @@ import Workspace
         guard let copy = app.waitingCopy(of: chat) else {
             return app.archivingTasks.contains(id) ? .refused(text: L10n.deleteCopyWaits, path: nil) : nil
         }
-        return copy.keptReason == nil ? .refused(text: L10n.deleteCopyWaits, path: nil) : .refused(text: L10n.deleteCopyKept, path: copy.folder)
+        return copy.isKept ? .refused(text: L10n.deleteCopyKept, path: copy.folder) : .refused(text: L10n.deleteCopyWaits, path: nil)
     }
 
     private var chat: HangarTask? { app.state.tasks.first { $0.id == id && $0.archived } }

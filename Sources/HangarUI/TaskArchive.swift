@@ -168,7 +168,7 @@ extension AppState {
                 case .missing: missing.append(copy)
                 case .refused(let why):
                     showRefused(copy.task, path: copy.path, local: runner.isLocal, why)
-                    refused = why
+                    refused = keptText(why, at: copy.path)
                 case .atRisk where !left(copy): continue
                 case .atRisk(let check):
                     await undoMarks()
@@ -273,7 +273,7 @@ extension AppState {
                 let cancelled = try await cancelRemoval(host: project.host, path: path)
                 // A folder still registered (kept by a failed removal) is found by its path, whatever its branch is called now.
                 branch = await followRegisteredBranch(id, path: path, git: git, project: project) ?? branch
-                var outcome = try await reviveWorktree(path, branch: branch, git: git, runner: runner)
+                var outcome = try await reviveWorktree(path, branch: branch, keeping: state.pendingRemovals.map(\.id), git: git, runner: runner)
                 switch outcome {
                 case .restored:
                     if cancelled == .tooLate { outcome = .restoredTooLate(branch: branch) }

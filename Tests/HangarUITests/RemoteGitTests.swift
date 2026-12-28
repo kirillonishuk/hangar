@@ -361,7 +361,7 @@ import TestSupport
         h.app.resumeRemovals(host: "dev")
         #expect(await waitUntil { FileManager.default.fileExists(atPath: copy) || h.app.state.pendingRemovals.isEmpty })
         #expect(await waitUntil { h.app.state.pendingRemovals.first?.stage == .waiting })
-        #expect(h.app.state.pendingRemovals.first?.keptReason == L10n.keptRestoreFailed)
+        #expect(h.app.state.pendingRemovals.first?.keptReason == .restoreFailed)
         #expect(await h.app.restoreFromArchive(id) == .restored)
         #expect(FileManager.default.fileExists(atPath: copy + "/.env"))
     }
@@ -403,7 +403,7 @@ import TestSupport
         #expect(await h.remote.connect("dev") == .connected)
         h.app.resumeRemovals(host: "dev")
         #expect(await waitUntil { h.app.state.pendingRemovals.first?.stage != .removing && !FileManager.default.fileExists(atPath: r.movedAside) })
-        #expect(h.app.state.pendingRemovals.first?.keptReason == L10n.keptRestoreFailed)
+        #expect(h.app.state.pendingRemovals.first?.keptReason == .restoreFailed)
         #expect(FileManager.default.fileExists(atPath: copy + "/.env"))
         #expect(await h.app.restoreFromArchive(id) == .restored)
     }

@@ -407,12 +407,9 @@ import TestSupport
         for shared in [false, true] {
             let w = try World()
             w.waitForCopy(shared ? [w.chat, w.app.state.tasks[2].id] : [w.chat])
-            let id = w.app.state.pendingRemovals[0].id
-            w.app.afterRemoval[id] = {}
             try w.app.saveState()
             let before = w.app.state, files = World.files(w.claude)
             for ids in [[], [w.own]] { #expect(await w.remove(ids) == .skipped(.copyWaits)) }
-            #expect(w.app.afterRemoval[id] != nil)
             w.expectUntouched(before, files, "shared \(shared)")
         }
     }

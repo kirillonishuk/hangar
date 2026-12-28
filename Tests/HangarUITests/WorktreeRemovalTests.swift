@@ -229,16 +229,14 @@ import TestSupport
         else { Issue.record("not prepared"); return }
         try app.addRemovals([removal])
         #expect(await app.removeChat(id, moving: [], shown: []) == .skipped(.copyWaits))
-        app.keep(removal.id, "changed", retry: true)
+        app.keepFailed(removal.id, CocoaError(.fileWriteNoPermission))
         #expect(await app.removeChat(id, moving: [], shown: []) == .skipped(.copyWaits))
         // Being moved aside: it may still come back.
-        app.perform { $0.pendingRemovals[0].keptReason = nil; $0.pendingRemovals[0].stage = .removing }
+        app.perform { $0.pendingRemovals[0].failure = nil; $0.pendingRemovals[0].stage = .removing }
         #expect(await app.removeChat(id, moving: [], shown: []) == .skipped(.copyWaits))
         app.perform { $0.pendingRemovals[0].stage = .waiting }
-        var outcome: ChatRemovalOutcome?
-        app.afterRemoval[removal.id] = { outcome = await app.removeChat(id, moving: [], shown: []) }
         #expect(await app.runRemoval(removal.id))
-        #expect(outcome == .removed && !app.state.tasks.contains { $0.id == id })
+        #expect(await app.removeChat(id, moving: [], shown: []) == .removed && !app.state.tasks.contains { $0.id == id })
         // The wipe itself goes on without the chat.
         #expect(await waitUntil { app.state.pendingRemovals.isEmpty })
         #expect(!FileManager.default.fileExists(atPath: wt) && !FileManager.default.fileExists(atPath: removal.movedAside))

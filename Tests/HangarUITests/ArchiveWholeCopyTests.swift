@@ -415,7 +415,7 @@ import TestSupport
         #expect(!archived(x.app, x.id) && archived(x.app, x.child))
         #expect(x.calls.errors.count == 1 && x.calls.errors.first?.0 == L10n.undoIncomplete && x.calls.errors.first?.1.hasPrefix("sub: ") == true)
         #expect(await !x.app.wipeNow())
-        #expect(read(x.own + "/child.txt") == "mine" && x.app.state.pendingRemovals.first?.keptReason == L10n.keptRestoreFailed)
+        #expect(read(x.own + "/child.txt") == "mine" && x.app.state.pendingRemovals.first?.keptReason == .restoreFailed)
     }
 
     /// While one chat is being brought back, the other's time may come. Asked back, its folder is never wiped by itself again.

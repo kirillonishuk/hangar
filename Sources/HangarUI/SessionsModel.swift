@@ -334,6 +334,7 @@ let chatsGroupId = UUID(uuidString: "00000000-0000-0000-0000-00000000C4A7")!
     /// Everything the rows depend on; reading it also registers the view's observation of each part.
     private struct ListKey: Equatable {
         var found: Int
+        var language: Language
         var state: WorkspaceState
         var agents: Set<HistoryAgent>
         var states: Set<SessionsRowState>
@@ -351,7 +352,7 @@ let chatsGroupId = UUID(uuidString: "00000000-0000-0000-0000-00000000C4A7")!
     }
 
     private var list: List {
-        let key = ListKey(found: foundVersion, state: app.state, agents: agents, states: states, query: query,
+        let key = ListKey(found: foundVersion, language: L10n.language, state: app.state, agents: agents, states: states, query: query,
                           projects: projects.map(\.id), scope: scope, textQuery: textQuery, textMatches: textMatches, offline: offlineHosts, connecting: connectingHosts, pending: pendingHosts,
                           failures: failures)
         _ = found.count  // observed: a rescan's rows redraw the list

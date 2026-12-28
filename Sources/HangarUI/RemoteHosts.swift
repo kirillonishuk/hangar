@@ -27,6 +27,12 @@ public struct HostInfo: Equatable {
         guard state == .connected, let r = report else { return false }
         return !r.missingRequired.isEmpty || r.remoteOutdated(current: hangarRemoteVersion) || r.socketClient == nil || !forwarding
     }
+
+    /// The dot on the server's row and on the «Серверы» tab: `needsAttention`, or the connection was given up.
+    public var hasProblem: Bool {
+        if case .unreachable = state { return true }
+        return needsAttention
+    }
 }
 
 public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible {

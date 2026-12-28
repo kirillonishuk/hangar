@@ -16,7 +16,7 @@ enum ChatNotice: Equatable {
 /// ⌘N and every «+»: a chat at once, no sheet (HD-183).
 extension AppState {
     /// A «Чат N» with the default agent in the project's own folder, selected; its first prompt names it (HD-116).
-    /// nil: the selected tab's project, on «Общее» a chat without one. The sheet's remembered choice stays as it was.
+    /// nil: the selected tab's project, on «Чаты» and «Серверы» a chat without one, on «Чаты». The sheet's remembered choice stays as it was.
     /// No folder or no connection: nothing is created, the reason is shown.
     @discardableResult func newChat(in projectId: UUID? = nil) -> UUID? {
         guard let project = (projectId ?? state.selectedProjectId).flatMap({ project($0) }) else { return newFreeChat() }

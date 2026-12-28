@@ -27,7 +27,7 @@ import Workspace
         let states: [UUID: AgentState] = [waiting: .waiting, working: .working, failed: .failed, pinned: .waiting, archived: .waiting, free: .failed, asleep: .waiting]
 
         let groups = attentionGroups(s) { states[$0.id] ?? .done }
-        #expect(groups.map(\.project) == [nil, app, web])
+        #expect(groups.map(\.tab) == [.chats, .project(app), .project(web)])
         #expect(groups.map(\.title) == [L10n.sectionChats, "app", "web"])
         #expect(groups.map { $0.tasks.map(\.id) } == [[free], [waiting, failed], [pinned]])
     }
@@ -64,13 +64,13 @@ import Workspace
         all += free + [shell]
         let groups = attentionGroups(s) { _ in state }
         #expect(Set(groups.flatMap(\.tasks).map(\.id)) == Set(all))
-        for tab in [shown, closed, nil] {
+        for tab in [WindowTab.project(shown), .project(closed), .chats, .servers] {
             let below = waitingElsewhere(groups, selected: tab).map(\.id)
-            let own = tab.map { s.tasks(in: $0).map(\.id) } ?? free + [shell] + s.tasks.filter { $0.pinned }.map(\.id)
+            let own = s.tasks.filter { s.tab(of: $0) == tab || (tab == .chats && $0.pinned) }.map(\.id)
             #expect(Set(below).isDisjoint(with: own) && Set(below).union(own) == Set(all))
             #expect(below.count == Set(below).count)
         }
-        #expect(waitingElsewhere(attentionGroups(s) { _ in .working }, selected: shown).isEmpty)
+        #expect(waitingElsewhere(attentionGroups(s) { _ in .working }, selected: .project(shown)).isEmpty)
     }
 
     @Test func nothingWaitingIsEmpty() {

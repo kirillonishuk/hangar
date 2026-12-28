@@ -1244,8 +1244,10 @@
 "explorerErrChanged" = "Not undone: “%@” was changed since";
 "explorerErrStillInTrash" = "Couldn’t put “%@” back: it is still in the Trash, restore it in Finder";
 "explorerErrSystem" = "Failed: %@";
-"commonTab" = "Common";
-"commonTabHelp" = "Common: pinned chats, chats without a project, servers";
+"chatsTabHelp" = "Chats: pinned and without a project";
+"serversTabHelp" = "Servers: connections and terminals";
+"freeChatsHint" = "For questions and work without a project folder";
+"emptyServers" = "Select a server or connect to a new one";
 "closeProjectTab" = "Close Tab";
 "closeProjectTabHelp" = "Close the tab: its chats keep working";
 "allProjects" = "All Projects";

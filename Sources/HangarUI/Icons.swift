@@ -6,7 +6,7 @@ import Workspace
 /// Every icon in the UI (icons-v2.html, decision HD-056): line glyphs drawn in code on a 16 grid, 1.5 pt stroke at every
 /// size, round caps and joins; only the agents keep their brand logos. No glyph data outside this file.
 enum Icon: CaseIterable {
-    case sidebarLeft, sidebarRight, add, project, projectOpen, common, branch, sshHost, mac, editor, shell, diff, keepAwake, cupEmpty, cupFull, limits, settings
+    case sidebarLeft, sidebarRight, add, project, projectOpen, chats, branch, sshHost, mac, editor, shell, diff, keepAwake, cupEmpty, cupFull, limits, settings
     case archive, splitRight, splitDown, close, pin, chevronDown, chevronUp, chevronLeft, chevronRight, more
     case rename, finder, copy, openExternal, restore, trash, remove, refresh, reconnect, disconnect, checkServer
     case history
@@ -39,8 +39,8 @@ enum Icon: CaseIterable {
         case .projectOpen:  // expanded project (HD-125): the back of `.project` and a front flap tilted open
             [.line(p(3.25, 11), p(5.1, 7.25, r: 1.25), p(14.5, 7.25, r: 1.25), p(12.85, 13.25, r: 1.5), p(1.75, 13.25, r: 2),
                    p(1.75, 2.75, r: 2), p(6.35, 2.75), p(7.95, 4.5), p(12.25, 4.5, r: 1.5), p(12.25, 6.5))]
-        case .common:  // «Общее», the first project tab (HD-184)
-            [.rect(2, 2, 5, 5, 1.25), .rect(9, 2, 5, 5, 1.25), .rect(2, 9, 5, 5, 1.25), .rect(9, 9, 5, 5, 1.25)]
+        case .chats:  // «Чаты», the first tab of the window (HD-184): a speech bubble
+            [.shape(p(1.75, 2.75, r: 2), p(14.25, 2.75, r: 2), p(14.25, 11.25, r: 2), p(8, 11.25), p(4.75, 14), p(4.75, 11.25), p(1.75, 11.25, r: 2))]
         case .branch:
             [.line(p(4, 2.25), p(4, 10.25)), .circle(p(4, 12), 1.75), .circle(p(12, 4), 1.75),
              .arc(from: p(12, 5.75), to: p(5.75, 12), r: 6.25, large: false, sweep: true)]

@@ -120,7 +120,7 @@ import Workspace
         #expect(app.unseenProjects(visible: [shown]) == nil)
         #expect(app.projectMenu("").compactMap(\.item?.title) == ["shown", "hidden"])
         app.handle(.event(EventMessage(tab: tab, leaf: leaf, kind: .stopFailure, error: "boom")))
-        #expect(app.tabBadge(hidden)?.state == .failed && app.tabBadge(shown) == nil)
+        #expect(app.tabBadge(.project(hidden))?.state == .failed && app.tabBadge(.project(shown)) == nil)
         let failed = app.unseenProjects(visible: [shown])
         #expect(failed?.count == 1 && failed?.state == .failed)
         app.handle(.event(EventMessage(tab: tab, leaf: leaf, kind: .notification, notificationType: "permission_prompt", message: "p")))
@@ -162,6 +162,44 @@ import Workspace
         #expect(seen == [nil, shown, third, nil])
         app.cycleProject(-1)
         #expect(app.state.selectedProjectId == third && app.project(hidden)?.tabHidden == true)
+        // With a server its tab is between «Чаты» and the projects.
+        app.configHostList = ["dev"]
+        app.cycleProject(1)
+        app.cycleProject(1)
+        #expect(app.state.selectedTab == .servers)
+        app.cycleProject(1)
+        #expect(app.state.selectedProjectId == shown)
+    }
+
+    /// «Серверы» is there only while there is a server; when the last one goes with the tab open, «Чаты» take its place.
+    @Test func theServersTabComesAndGoesWithTheServers() throws {
+        let (app, shown, _, _, _) = try makeApp()
+        defer { cleanup() }
+        #expect(!app.windowTabs.contains(.servers))
+        app.openHostShell("dev")
+        #expect(app.windowTabs == [.chats, .servers, .project(shown)] && app.state.selectedTab == .servers)
+        app.perform { $0.closeHostShell(host: "dev") }
+        #expect(app.state.selectedTab == .chats && !app.windowTabs.contains(.servers))
+        // The server of a removed project too.
+        let remote = app.addRemoteProject(host: "box", path: "/srv", select: false)
+        app.selectTab(.servers)
+        #expect(app.state.selectedTab == .servers)
+        app.perform { $0.removeProject(id: remote) }
+        #expect(app.state.selectedTab == .chats)
+        // ⌘N on «Серверы» makes a chat without a project and shows it on «Чаты».
+        app.openHostShell("dev")
+        app.newChat()
+        #expect(app.state.selectedTab == .chats && app.selectedTask.map(app.state.isFreeChatTask) == true)
+    }
+
+    @Test func aServersProblemMarksItsTab() {
+        var info = HostInfo()
+        for state in [HostState.disconnected, .connecting, .reconnecting(attempt: 2)] { info.state = state; #expect(!info.hasProblem) }
+        info.state = .unreachable("refused")
+        #expect(info.hasProblem)
+        info.state = .connected
+        info.report = nil
+        #expect(!info.hasProblem)
     }
 
     /// History covers the window: a click on any tab, the selected one too, leaves it.
@@ -169,15 +207,47 @@ import Workspace
         let (app, shown, _, _, _) = try makeApp()
         defer { cleanup() }
         let chat = app.state.selectedTaskId
-        for tab in [shown, nil] as [UUID?] {
+        for tab in [.project(shown), .chats, .servers] as [WindowTab] {
             app.showSessionsView()
             #expect(app.sessionsViewVisible)
-            app.selectProject(tab)
+            app.selectTab(tab)
             #expect(!app.sessionsViewVisible)
         }
         app.selectProject(shown)
         #expect(app.state.selectedTaskId == chat)
     }
+
+    #if DEBUG
+    /// The selected tab scrolled out of sight comes back when it is chosen again, and when a drag of it ends.
+    @Test func theBarScrollsBackToTheChosenTab() async throws {
+        let (app, shown, _, _, _) = try makeApp()
+        defer { cleanup() }
+        for n in 0..<12 { app.addProject(path: try folder("project-\(n)"), select: false) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: ProjectTabsView(app: app, ctx: ActionContext(app: app)))
+        defer { window.contentView = nil; window.close() }
+        func settle() async throws {
+            for _ in 0..<4 { window.contentView?.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(30)) }
+        }
+        try await settle()
+        let scroll = try #require(app.debugProjectScroll), drag = try #require(app.debugProjectDrag)
+        #expect(app.state.selectedProjectId == shown && scroll(nil) == 0)
+        _ = scroll(400)
+        try await settle()
+        #expect(scroll(nil) == 400)  // nothing chosen: it stays where it was scrolled
+        app.selectProject(shown)
+        try await settle()
+        #expect(scroll(nil) == 0)
+        _ = scroll(400)
+        drag(shown, 1)
+        try await settle()
+        #expect(scroll(nil) == 400)
+        drag(shown, nil)
+        try await settle()
+        #expect(scroll(nil) == 0)
+    }
+    #endif
 
     /// «×» only hides; the project's name is edited on its tab, in the rail too, and in the sidebar while the tab is closed.
     @Test func closeAndRenameFromTheMenu() throws {
@@ -189,7 +259,7 @@ import Workspace
         app.autoRailsSidebar = true
         #expect(Action.rename.isEnabled(for: .project(shown), app: app) && !Action.rename.isEnabled(for: .project(hidden), app: app))
         Action.closeProjectTab.perform(.project(shown), ctx)
-        #expect(app.project(shown)?.tabHidden == true && app.state.selectedProjectId == nil && app.state.tasks(in: shown).count == 1)
+        #expect(app.project(shown)?.tabHidden == true && app.state.selectedTab == .chats && app.state.tasks(in: shown).count == 1)
     }
 
     // MARK: Geometry
@@ -197,13 +267,13 @@ import Workspace
     /// 1, 8 and 30 projects at 1280 and 640: the selected tab is always whole, a full bar scrolls, one long name fits.
     @Test func theSelectedTabIsAlwaysWhole() {
         for bar in [107, 225, 393, 900] as [CGFloat] {
-            let room = ProjectStrip.room(width: bar)
+            let room = ProjectStrip.room(width: bar, fixed: 2)
             #expect(room >= 0 && room <= bar)
             for count in [1, 8, 30] {
                 let widths = ProjectStrip.widths(natural: (0..<count).map { 90 + CGFloat($0 * 37 % 160) }, room: room)
                 let content = TabStrip.content(widths), port = min(content, room)
                 #expect(widths.allSatisfy { $0 <= Theme.ProjectTabs.maxWidth })
-                guard room >= Theme.ProjectTabs.commonWidth else { continue }
+                guard room >= Theme.ProjectTabs.iconWidth else { continue }
                 var offset: CGFloat = 0
                 for i in widths.indices.reversed() {
                     offset = TabStrip.reveal(index: i, widths: widths, offset: offset, viewport: port, margin: 0)
@@ -212,9 +282,9 @@ import Workspace
             }
         }
         // The empty place for dragging the window is there unless one tab needs it.
-        let fixed = Theme.ProjectTabs.commonWidth + Theme.ProjectTabs.moreWidth + Theme.Height.controlRegular + 3 * Theme.tabGap
-        #expect(ProjectStrip.room(width: fixed + 300) == 300 - Theme.ProjectTabs.dragGap)
-        #expect(ProjectStrip.room(width: fixed + 120) == Theme.ProjectTabs.minWidth)
+        let fixed = 2 * Theme.ProjectTabs.iconWidth + Theme.ProjectTabs.moreWidth + Theme.Height.controlRegular + 4 * Theme.tabGap
+        #expect(ProjectStrip.room(width: fixed + 300, fixed: 2) == 300 - Theme.ProjectTabs.dragGap)
+        #expect(ProjectStrip.room(width: fixed + 120, fixed: 2) == Theme.ProjectTabs.minWidth)
     }
 
     /// Renames and other tabs' «×» or additions: the selected tab stays in sight if it was, and a bar scrolled away
@@ -243,7 +313,7 @@ import Workspace
         // Chosen again, and the first layout of the window.
         #expect(scroll(end, old, 0, chosen: true) == 0)
         #expect(ProjectStrip.scroll(0, from: .init(ids: ids, widths: old.widths, room: 0), to: old, tab: ids[7], chosen: false) == end)
-        // «Общее» has no place in the strip.
+        // «Чаты» have no place in the strip.
         #expect(ProjectStrip.scroll(end + 500, from: old, to: old, tab: nil, chosen: true) == end)
     }
 
@@ -299,7 +369,7 @@ import Workspace
         let bar = root.titleBar, y = bar.frame.midY
         let moves = { (x: CGFloat) in bar.hitTest(NSPoint(x: x, y: y)) is WindowDragArea.DragView }
         let toggle = root.metrics.leading, common = toggle + Theme.Height.controlRegular + Theme.Space.s2
-        let first = common + Theme.ProjectTabs.commonWidth + Theme.tabGap
+        let first = common + Theme.ProjectTabs.iconWidth + Theme.tabGap
         for x in [toggle + 14, common + 4, common + 28, first + 4, first + 40, first + 70, 802, 830, 880] { #expect(!moves(x), "\(x)") }
         for x in [toggle - 6, 600, 700, 780, 896] { #expect(moves(x), "\(x)") }
         window.contentViewController = nil
@@ -331,19 +401,18 @@ import Workspace
     /// «Обновить до X» gives up its words before the selected tab goes under its least or the drag place goes, with the
     /// traffic lights and without them (full screen).
     @Test func theUpdateOfferGivesWayBeforeTheTab() {
-        #expect(!ProjectStrip.namesUpdate(width: 640, leading: 90, offer: 130, icons: 3))
-        #expect(ProjectStrip.namesUpdate(width: 900, leading: 90, offer: 130, icons: 3))
-        #expect(ProjectStrip.namesUpdate(width: 1440, leading: 90, offer: 130, icons: 3))
+        #expect(!ProjectStrip.namesUpdate(width: 640, leading: 90, offer: 130, icons: 3, fixed: 2))
+        #expect(ProjectStrip.namesUpdate(width: 900, leading: 90, offer: 130, icons: 3, fixed: 2))
+        #expect(ProjectStrip.namesUpdate(width: 1440, leading: 90, offer: 130, icons: 3, fixed: 2))
         for leading in [Theme.Space.s2, 90] {
             for width in stride(from: CGFloat(640), through: 1440, by: 10) {
                 let button = Theme.Height.controlRegular + Theme.Space.s2
-                let named = ProjectStrip.namesUpdate(width: width, leading: leading, offer: 130, icons: 3)
+                let named = ProjectStrip.namesUpdate(width: width, leading: leading, offer: 130, icons: 3, fixed: 2)
                 let offer = named ? 130 : Theme.Icon.row + 2 * Theme.Space.s2
                 let strip = width - leading - Theme.Space.s3 - 4 * button - offer - Theme.Space.s2
-                let room = ProjectStrip.room(width: strip)
+                let room = ProjectStrip.room(width: strip, fixed: 2)
                 #expect(room >= Theme.ProjectTabs.minWidth)
-                let controls = Theme.ProjectTabs.commonWidth + Theme.ProjectTabs.moreWidth + Theme.Height.controlRegular + 3 * Theme.tabGap
-                #expect(strip - controls - room >= Theme.ProjectTabs.dragGap, "\(width)")
+                #expect(strip - ProjectStrip.controls(2) - room >= Theme.ProjectTabs.dragGap, "\(width)")
             }
         }
     }

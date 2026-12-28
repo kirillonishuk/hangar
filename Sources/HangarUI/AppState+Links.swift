@@ -72,12 +72,8 @@ extension AppState {
         }
     }
 
-    /// A host link: its terminal, else the tab of one of its projects. Never a new ssh shell or a connect; a host from the
-    /// ssh config with neither is just its row in «Общее».
+    /// A host link: its terminal, else the «Серверы» tab where its row is. Never a new ssh shell or a connect.
     private func showHost(_ host: String) {
-        if let task = state.hostShellTask(host: host) { select(taskId: task.id); return }
-        let projects = state.projects.filter { $0.host == host }
-        let shown = projects.first { $0.id == state.selectedProjectId } ?? projects.first { !$0.tabHidden }
-        if let project = shown ?? projects.first { selectProject(project.id) }
+        if let task = state.hostShellTask(host: host) { select(taskId: task.id) } else { selectTab(.servers) }
     }
 }

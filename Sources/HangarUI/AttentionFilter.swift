@@ -2,21 +2,20 @@ import AgentStatus
 import SwiftUI
 import Workspace
 
-/// Chats of one tab that need the user; «Общее» has two: chats without a project and servers' terminals.
+/// Chats of one tab that need the user.
 struct AttentionGroup: Equatable, Identifiable {
-    /// nil: «Общее».
-    var project: UUID?
+    var tab: WindowTab
     var title: String
     var tasks: [HangarTask]
-    var id: String { project?.uuidString ?? title }
+    var id: WindowTab { tab }
 }
 
 /// «Все, кто ждёт» (HD-067): per tab in their order, closed ones too, its open chats that wait, failed or hit the limit;
 /// groups left empty are dropped.
 @MainActor func attentionGroups(_ state: WorkspaceState, status: (HangarTask) -> AgentState) -> [AttentionGroup] {
-    let all = [AttentionGroup(project: nil, title: L10n.sectionChats, tasks: state.freeChatTasks.filter { !$0.archived }),
-               AttentionGroup(project: nil, title: L10n.sectionSSHHosts, tasks: state.hostShells.flatMap { state.tasks(in: $0.id) })]
-        + state.projects.map { AttentionGroup(project: $0.id, title: $0.name, tasks: state.tasks(in: $0.id)) }
+    let all = [AttentionGroup(tab: .chats, title: L10n.sectionChats, tasks: state.freeChatTasks.filter { !$0.archived }),
+               AttentionGroup(tab: .servers, title: L10n.sectionSSHHosts, tasks: state.hostShells.flatMap { state.tasks(in: $0.id) })]
+        + state.projects.map { AttentionGroup(tab: .project($0.id), title: $0.name, tasks: state.tasks(in: $0.id)) }
     return all.compactMap { group in
         var group = group
         group.tasks.removeAll { !needsAction(status($0)) }
@@ -24,10 +23,12 @@ struct AttentionGroup: Equatable, Identifiable {
     }
 }
 
-/// «Ждут в других проектах» (HD-185): everyone of `groups` whose row is not on the selected tab. «Общее» lists the pinned
-/// chats of every project itself.
-func waitingElsewhere(_ groups: [AttentionGroup], selected: UUID?) -> [HangarTask] {
-    groups.filter { $0.project != selected }.flatMap(\.tasks).filter { selected != nil || !$0.pinned }
+/// «Ждут в других проектах» (HD-185): everyone of `groups` whose row is not on the selected tab. «Чаты» list the pinned
+/// chats of every project themselves.
+func waitingElsewhere(_ groups: [AttentionGroup], selected: WindowTab) -> [HangarTask] {
+    groups.filter { $0.tab != selected }.flatMap { group in
+        group.tasks.filter { selected != .chats || group.tab == .servers || !$0.pinned }
+    }
 }
 
 extension AppState {
@@ -43,7 +44,7 @@ extension AppState {
 
     /// Who waits first, then who failed, then who stopped on the limit; in each the longest first, so «Ещё N» never hides it.
     func waitingElsewhere() -> [HangarTask] {
-        let tasks = HangarUI.waitingElsewhere(attentionGroups(), selected: state.selectedProjectId)
+        let tasks = HangarUI.waitingElsewhere(attentionGroups(), selected: state.selectedTab)
         let since = Dictionary(attentionItems.filter { $0.attention.reason != .done }.map { ($0.taskId, $0.attention.since) }, uniquingKeysWith: min)
         func key(_ i: Int) -> (Int, Date, Int) {
             let urgency = [AgentState.waiting, .failed, .limit].firstIndex(of: displayState(of: tasks[i])) ?? 0

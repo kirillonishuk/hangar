@@ -161,7 +161,7 @@ extension MainWindowController {
             "inspectorChanges": .inspectorChanges, "inspectorGit": .inspectorGit, "revealInFinder": .revealInFinder, "copyPath": .copyPath,
             "quickOpen": .quickOpen, "commandPalette": .commandPalette, "sessions": .sessions, "findInFiles": .findInFiles,
             "nextAttention": .nextAttention, "runAction": .runAction, "shortcuts": .shortcuts, "chatOnly": .chatOnly,
-            "commonTab": .commonTab, "prevProject": .prevProject, "nextProject": .nextProject, "allProjects": .allProjects,
+            "chatsTab": .chatsTab, "prevProject": .prevProject, "nextProject": .nextProject, "allProjects": .allProjects,
             "keepScreenOn": .keepScreenOn, "attentionFilter": .attentionFilter,
         ]
         switch parts.first ?? "" {
@@ -311,7 +311,8 @@ extension MainWindowController {
             } else if let target, let frame = window?.frame {
                 PopoverMenu.show(actionMenu(for: target, ctx: ctx), at: NSPoint(x: frame.minX + 200, y: frame.maxY - 120))
             }
-        case "projectTab":  // projectTab <index> | hide <index> | drag <index> <dx> | drop <index>: the window bar's tabs (HD-184)
+        case "projectTab":  // projectTab <index> | servers | hide <index> | drag <index> <dx> | drop <index>: the window bar's tabs (HD-184)
+            if arg == "servers" { app.selectTab(.servers); return }
             let f = arg.split(separator: " ").map(String.init)
             guard let n = f.last.flatMap(Int.init) ?? Int(arg), let i = f.count > 1 ? Int(f[1]) : n, app.state.projects.indices.contains(i) else { return }
             let id = app.state.projects[i].id

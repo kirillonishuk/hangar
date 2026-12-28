@@ -20,7 +20,7 @@ struct EmptyPrompt<Buttons: View>: View {
     }
 }
 
-/// The chat area's empties: no project yet, or no chat chosen; each with its one primary button.
+/// The chat area's empties: no project yet, or no chat (on «Серверы» no terminal) chosen; each with its one primary button.
 enum EmptyArea { case noProject, noChat }
 
 /// Hosted for the AppKit terminal area (SwiftUI's `Tab` would clash with `Workspace.Tab` there).
@@ -39,14 +39,15 @@ private struct EmptyAreaView: View {
 
     var body: some View {
         let _ = app.language
-        let (text, title, shortcut): (String, String, Shortcut) = switch area {
+        let (text, title, shortcut): (String, String, Shortcut?) = switch area {
         case .noProject: (L10n.s(.emptyNoProject), L10n.addProject, .addProject)
+        case .noChat where app.state.selectedTab == .servers: (L10n.emptyServers, L10n.connectToHost, nil)
         case .noChat: (L10n.emptyNoTask, L10n.newTask, .newTask)
         }
         EmptyPrompt(text: text) {
             Button(title, action: action)
                 .buttonStyle(.hangar(.primary))
-                .help(L10n.help(title, shortcut))
+                .help(shortcut.map { L10n.help(title, $0) } ?? title)
             // No project yet: a chat without one needs none.
             if area == .noProject {
                 Button(L10n.newFreeChat) { app.newFreeChat() }

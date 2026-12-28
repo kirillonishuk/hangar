@@ -365,7 +365,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             }
         }
         column.terminalArea.onAddProject = { [weak self] in self?.chooseProjectKind() }
-        column.terminalArea.onNewTask = { [weak self] in self?.app.newChat() }
+        column.terminalArea.onNewTask = { [weak self] in
+            guard let self else { return }
+            if app.state.selectedTab == .servers { presentConnectHost() } else { app.newChat() }
+        }
         app.onIntegrationAsk = { [weak self] in self?.presentIntegrationAsk() }
         app.editActions = { [weak self] id in self?.presentProjectSettings(id) }
         app.actionFailed = { [weak self] title, details in self?.showError(title, details) }
@@ -829,7 +832,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         case .toggleSidebar: toggleSidebar()
         case .addProject: if window?.attachedSheet == nil { app.showAddProjectMenu?() }
         case .projectTab(let n): app.selectProject(number: n)
-        case .commonTab: app.selectProject(nil)
+        case .chatsTab: app.selectTab(.chats)
         case .prevProject: app.cycleProject(-1)
         case .nextProject: app.cycleProject(1)
         case .allProjects: if window?.attachedSheet == nil { app.showProjectsMenu?() }

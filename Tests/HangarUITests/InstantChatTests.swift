@@ -51,14 +51,14 @@ import Workspace
         #expect(app.newChat(in: p) != id && app.selectedTask?.name == L10n.chatNumbered(2))
     }
 
-    @Test func commonTabMakesAChatWithoutAProject() async throws {
+    @Test func chatsTabMakesAChatWithoutAProject() async throws {
         let t = try await TempRepo.offMain { try TempRepo() }
         defer { t.cleanup() }
         let (app, p, _, _) = make(t)
-        app.perform { $0.selectProject(nil) }
+        app.perform { $0.select(tab: .chats) }
         let free = try #require(app.newChat())
         #expect(app.state.isFreeChatTask(app.state.tasks.first { $0.id == free }!) && app.freshChats.isEmpty)
-        // «+» of a project from there, then its tab and the only other one are gone: «Общее» again.
+        // «+» of a project from there, then its tab and the only other one are gone: «Чаты» again.
         app.perform { _ = $0.addProject(name: "other", path: t.root) }
         app.newChat(in: p)
         #expect(app.state.selectedProjectId == p)

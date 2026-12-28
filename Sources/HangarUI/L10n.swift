@@ -209,7 +209,7 @@ import Workspace
         case existingBranchesHelp, existingBranch, existingLocalBranch, existingBranchTracksHelp
         case actionNotRunning, actionRunHint, actionFinished, actionStopped, actionRun, actionsMenuHelp, actionStop, actionsEdit, actionRunningNote, actionPalette, cmdRunAction, actionConfirmTitle, actionConfirmInfo, actionConfirmButton, sectionActions, actionName, actionCommand, actionRestart, actionRestartHelp, actionRemove, actionAdd, actionFromRepo, actionFromRepoHelp, actionsHint, actionIncomplete, actionDuplicate, actionNotStarted, actionFolderMissing, actionFolder, actionFolderPlaceholder, actionFolderHelp, actionFolderInvalid, actionMoveUp, actionMoveDown, actionEditOwn, actionHide, actionShow, actionHiddenNote, actionBlank, actionSearch, actionDiscovering, actionNoSuggestions, actionRootGroup, actionRowMenu
         case menuChat, menuTab, menuView, menuWindow, menuHelp, menuMinimize, menuZoom, menuFullScreen, menuBringAllToFront, menuGoToTab, menuTabNumber, menuFocusPane, paneLeft, paneRight, paneAbove, paneBelow, cmdShortcuts, shortcutsSearch, shortcutsNothing, shortcutsTabs, shortcutsDone
-        case commonTab, commonTabHelp, closeProjectTab, closeProjectTabHelp, allProjects, projectsUnseen, findProject
+        case chatsTabHelp, serversTabHelp, freeChatsHint, emptyServers, closeProjectTab, closeProjectTabHelp, allProjects, projectsUnseen, findProject
         case projectsUrgent, projectsRest, projectsClosed, projectIsOpen, cmdPrevProject, cmdNextProject, menuGoToProject, menuProjectNumber, shortcutsProjects
     }
 
@@ -1219,7 +1219,7 @@ import Workspace
         case .sessions: sessionsTitle
         case .findInFiles: s(.cmdFindInFiles)
         case .shortcuts: s(.cmdShortcuts)
-        case .commonTab: s(.commonTab)
+        case .chatsTab: s(.sectionChats)
         case .prevProject: s(.cmdPrevProject)
         case .nextProject: s(.cmdNextProject)
         case .allProjects: allProjects
@@ -1282,7 +1282,10 @@ extension L10n {
 
 /// Project tabs of the window bar (HD-184).
 extension L10n {
-    static var commonTabHelp: String { s(.commonTabHelp) }
+    static var chatsTabHelp: String { s(.chatsTabHelp) }
+    static var serversTabHelp: String { s(.serversTabHelp) }
+    static var freeChatsHint: String { s(.freeChatsHint) }
+    static var emptyServers: String { s(.emptyServers) }
     static var closeProjectTab: String { s(.closeProjectTab) }
     static var closeProjectTabHelp: String { s(.closeProjectTabHelp) }
     static var allProjects: String { s(.allProjects) }

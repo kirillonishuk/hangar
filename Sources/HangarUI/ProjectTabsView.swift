@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 import Workspace
 
-/// Projects as tabs of the window bar (design system §3.1, HD-184): «Общее» first and always in sight, then the projects
+/// Projects as tabs of the window bar (design system §3.1, HD-184): «Чаты» and «Серверы» as icons, always in sight, then the projects
 /// in their order, «⌄» with all of them and «+». Tabs keep their width; what doesn't fit scrolls, only whole tabs are
 /// drawn, the selected one is always whole.
 struct ProjectTabsView: View {
@@ -31,9 +31,10 @@ struct ProjectTabsView: View {
     var body: some View {
         GeometryReader { geo in
             let shown = app.shownProjects
-            let width = ProjectStrip.room(width: geo.size.width)
+            let width = ProjectStrip.room(width: geo.size.width, fixed: app.hasServers ? 2 : 1)
             HStack(spacing: Theme.tabGap) {
-                CommonTab(app: app)
+                IconTab(app: app, tab: .chats)
+                if app.hasServers { IconTab(app: app, tab: .servers) }
                 if !shown.isEmpty { strip(shown, room: width) }
                 if !app.state.projects.isEmpty { moreButton(shown, room: width) }
                 IconButton(icon: .add, size: .regular, help: L10n.help(L10n.addProject, .addProject), action: showAdd)
@@ -52,6 +53,10 @@ struct ProjectTabsView: View {
             app.showProjectsMenu = showAll
             app.showAddProjectMenu = showAdd
             #if DEBUG
+            app.debugProjectScroll = { offset in
+                if let offset { scroll = offset }
+                return scroll
+            }
             app.debugProjectDrag = { id, dx in
                 let shown = app.shownProjects
                 let w = widths(shown, room: room)
@@ -163,6 +168,8 @@ struct ProjectTabsView: View {
         withTransaction(t) {
             finishDrag()
             if let slot { app.moveProjectTab(id, to: slot) }
+            // The drag's own scrolling may have left it out of sight.
+            if id == app.state.selectedProjectId { app.projectChoice += 1 }
         }
     }
 
@@ -225,11 +232,12 @@ private struct ProjectTabBox: ViewModifier {
     }
 }
 
-/// The folder (or «Общее») with the tab's most urgent status on its corner: a shape of its own per state (HD-144).
+/// The tab's icon with the tab's most urgent status on its corner: a shape of its own per state (HD-144).
 private struct ProjectTabIcon: View {
     let icon: Icon
     let active: Bool
     let badge: ProjectBadge?
+    var problem = false
     let fill: Color
 
     var body: some View {
@@ -240,24 +248,28 @@ private struct ProjectTabIcon: View {
                         .offset(x: Theme.ProjectTabs.statusOffset, y: Theme.ProjectTabs.statusOffset)
                 }
             }
+            .overlay(alignment: .topTrailing) { if problem { AttentionDot(border: fill) } }
     }
 }
 
-/// «Общее»: chats without a project and servers. Can't be closed or moved.
-private struct CommonTab: View {
+/// «Чаты» and «Серверы»: an icon, no word — it would move the project tabs on every choice; the sidebar names the tab.
+/// Can't be closed or moved.
+private struct IconTab: View {
     let app: AppState
+    let tab: WindowTab
     @State private var hover = false
 
     var body: some View {
-        let selected = app.state.selectedProjectId == nil
+        let selected = app.state.selectedTab == tab
         let fill = ProjectTabBox.fill(selected: selected, hover: hover)
-        ProjectTabIcon(icon: .common, active: selected || hover, badge: app.tabBadge(nil), fill: fill)
-            .frame(width: Theme.ProjectTabs.commonWidth)
+        ProjectTabIcon(icon: tab == .servers ? .sshHost : .chats, active: selected || hover, badge: app.tabBadge(tab),
+                       problem: tab == .servers && app.serversHaveProblem, fill: fill)
+            .frame(width: Theme.ProjectTabs.iconWidth)
             .modifier(ProjectTabBox(fill: fill, edge: selected))
-            .onTapGesture { app.selectProject(nil) }
+            .onTapGesture { app.selectTab(tab) }
             .onHover { hover = $0 }
             .pointingHand()
-            .help(L10n.help(L10n.commonTabHelp, .commonTab))
+            .help(tab == .servers ? L10n.serversTabHelp : L10n.help(L10n.chatsTabHelp, .chatsTab))
     }
 }
 
@@ -295,7 +307,7 @@ private struct ProjectTabItem: View {
         let fill = ProjectTabBox.fill(selected: selected, hover: hover, lifted: lifted)
         let lit = selected || hover || lifted
         HStack(spacing: 0) {
-            ProjectTabIcon(icon: selected ? .projectOpen : .project, active: lit, badge: app.tabBadge(project.id), fill: fill)
+            ProjectTabIcon(icon: selected ? .projectOpen : .project, active: lit, badge: app.tabBadge(.project(project.id)), fill: fill)
                 .padding(.trailing, Theme.Space.s2)
             if renaming {
                 RenameField(app: app, target: target)

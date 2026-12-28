@@ -7,8 +7,8 @@ extension Theme {
         /// A longer name is cut at the end; a tab is narrower than its name only when the bar has no room for one tab.
         public static let maxWidth: CGFloat = 200
         public static let minWidth: CGFloat = tabMinWidth
-        /// «Общее»: the icon with 8 on both sides.
-        public static let commonWidth: CGFloat = Icon.toolbar + 2 * Space.s2
+        /// «Чаты» and «Серверы»: the icon with 8 on both sides.
+        public static let iconWidth: CGFloat = Icon.toolbar + 2 * Space.s2
         /// «⌄» keeps this width with and without its number, so a number never moves the tabs.
         public static let moreWidth: CGFloat = 56
         /// The box of «×» on hover.

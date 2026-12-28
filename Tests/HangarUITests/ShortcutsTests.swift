@@ -120,7 +120,7 @@ import Testing
             #expect(shortcut(keyCode: code, modifiers: mods) == .projectTab(i + 1))
             #expect(shortcut(keyCode: code, modifiers: .command) == .tab(i + 1))
         }
-        #expect(shortcut(keyCode: 29, modifiers: mods) == .commonTab && shortcut(keyCode: 29, modifiers: .command) == .toggleSidebar)
+        #expect(shortcut(keyCode: 29, modifiers: mods) == .chatsTab && shortcut(keyCode: 29, modifiers: .command) == .toggleSidebar)
         #expect(shortcut(keyCode: 33, modifiers: mods) == .prevProject && shortcut(keyCode: 30, modifiers: mods) == .nextProject)
         #expect(shortcut(keyCode: 35, modifiers: mods) == .allProjects && shortcut(keyCode: 35, modifiers: .command) == .quickOpen)
         #expect(shortcut(keyCode: 3, modifiers: mods) == nil)  // ⌃⌘F is the system's full screen

@@ -45,6 +45,8 @@ struct SectionHeader: View {
     let title: String
     let collapsed: Bool
     var top = Theme.sectionHeaderTop
+    /// Nothing above it: no line in the rail.
+    var first = false
     var buttonIcon: Icon = .add
     var buttonHelp = ""
     /// Without hover too (nothing else says how to add the first one, or how to leave).
@@ -73,7 +75,7 @@ struct SectionHeader: View {
                 Rectangle().fill(Theme.ui.line)
                     .frame(width: Theme.railHeaderLine, height: Theme.railHeaderLineWidth)
                     .padding(.leading, (Theme.sidebarRailWidth - Theme.railHeaderLine) / 2)
-                    .opacity(collapsed ? 1 : 0)
+                    .opacity(collapsed && !first ? 1 : 0)
             }
         }
         .allowsHitTesting(!collapsed)

@@ -1,8 +1,8 @@
 import SwiftUI
 import Workspace
 
-/// «Общее» (§3.3, HD-185): pinned chats of every project, chats without a project (spec free-chats §4), servers.
-struct CommonSidebar: View {
+/// The «Чаты» tab (§3.3, HD-185): pinned chats of every project, then chats without a project (spec free-chats §4).
+struct ChatsSidebar: View {
     let ctx: ActionContext
     let collapsed: Bool
 
@@ -11,25 +11,34 @@ struct CommonSidebar: View {
     var body: some View {
         pinnedSection
         chatsSection
-        hostsSection
     }
 
     /// A click goes to the chat's project tab.
     @ViewBuilder private var pinnedSection: some View {
         let pinned = app.pinnedTasks
         if !pinned.isEmpty {
-            SectionHeader(title: L10n.sectionPinned, collapsed: collapsed)
+            SectionHeader(title: L10n.sectionPinned, collapsed: collapsed, first: true)
             ForEach(pinned) { task in ChatRow(ctx: ctx, task: task, place: app.placeName(of: task), nests: false, collapsed: collapsed) }
         }
     }
 
-    /// Pinned, open and recent chats, «Все чаты (N)…» when some aren't listed; empty — the header with its «+».
+    /// Pinned, open and recent chats, «Все чаты (N)…» when some aren't listed; none yet — what they are for and «+ Новый чат».
     @ViewBuilder private var chatsSection: some View {
         let rows = app.state.withSubSessions(app.sidebarFreeChats())
         if !rows.isEmpty || !collapsed {
-            SectionHeader(title: L10n.sectionChats, collapsed: collapsed, buttonHelp: L10n.help(L10n.newFreeChat, .newFreeChat),
+            SectionHeader(title: L10n.sectionChats, collapsed: collapsed, first: app.pinnedTasks.isEmpty, buttonHelp: L10n.help(L10n.newFreeChat, .newFreeChat),
                           buttonAlwaysVisible: app.state.freeChats.isEmpty) { app.newFreeChat() }
             ForEach(rows, id: \.task.id) { row in ChatBlock(ctx: ctx, task: row.task, depth: row.depth, collapsed: collapsed) }
+            if rows.isEmpty, app.state.freeChats.isEmpty {
+                Text(L10n.freeChatsHint)
+                    .foregroundStyle(Theme.ui.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, Theme.sectionHeaderX)
+                    .padding(.vertical, Theme.Space.s1)
+                SidebarLinkRow(icon: .add, tint: Theme.ui.accentText, title: L10n.newTask, help: L10n.help(L10n.newFreeChat, .newFreeChat), collapsed: false) {
+                    app.newFreeChat()
+                }
+            }
             if app.freeChatsBeyond(rows.map(\.task)) {
                 SidebarLinkRow(title: L10n.allFreeChats(app.state.freeChats.count), help: L10n.help(L10n.sessionsViewHelp, .sessions), collapsed: collapsed) {
                     app.showSessionsView(scope: .chats)
@@ -38,19 +47,22 @@ struct CommonSidebar: View {
         }
     }
 
-    // MARK: Servers
+}
 
-    /// Hosts of remote projects, typed-in terminals and the ssh config (HD-064); hidden when there are none.
-    /// A row: server icon, host, state `text3` (project hosts only); a waiting dot when the server needs attention.
-    /// A host's terminal («<host> · терминал») sits right under its row.
-    @ViewBuilder private var hostsSection: some View {
-        let hosts = app.sidebarHosts
-        if !hosts.isEmpty {
-            SectionHeader(title: L10n.sectionSSHHosts, collapsed: collapsed, buttonHelp: L10n.connectToHost, button: ctx.connectHost)
-            ForEach(hosts, id: \.self) { host in
-                hostRow(host)
-                if let task = app.state.hostShellTask(host: host) { ChatRow(ctx: ctx, task: task, collapsed: collapsed) }
-            }
+/// The «Серверы» tab (HD-184): hosts of remote projects, typed-in terminals and the ssh config (HD-064).
+/// A row: server icon, host, state `text3` (project hosts only); a waiting dot when the server has a problem.
+/// A host's terminal («<host> · терминал») sits right under its row.
+struct ServersSidebar: View {
+    let ctx: ActionContext
+    let collapsed: Bool
+
+    private var app: AppState { ctx.app }
+
+    var body: some View {
+        SectionHeader(title: L10n.sectionSSHHosts, collapsed: collapsed, first: true, buttonHelp: L10n.connectToHost, buttonAlwaysVisible: true, button: ctx.connectHost)
+        ForEach(app.sidebarHosts, id: \.self) { host in
+            hostRow(host)
+            if let task = app.state.hostShellTask(host: host) { ChatRow(ctx: ctx, task: task, collapsed: collapsed) }
         }
     }
 
@@ -64,7 +76,7 @@ struct CommonSidebar: View {
                 IconView(icon: .sshHost, size: Theme.Icon.toolbar)
                     .overlay(alignment: .topTrailing) {
                         // The same corner dot as a rail monogram's: visible in both modes, nothing moves.
-                        AttentionDot().opacity(info?.needsAttention == true ? 1 : 0)
+                        AttentionDot().opacity(info?.hasProblem == true ? 1 : 0)
                     }
             } expanded: {
                 HStack(spacing: Theme.inlineGap) {
@@ -102,10 +114,12 @@ struct CommonSidebar: View {
 
 /// On the corner of a server's or a project's icon: something there needs the user.
 struct AttentionDot: View {
+    var border = Theme.ui.bg1
+
     var body: some View {
         Circle().fill(Theme.ui.waiting)
             .frame(width: Theme.railDot, height: Theme.railDot)
-            .background(Circle().fill(Theme.ui.bg1).padding(-Theme.railDotBorder))
+            .background(Circle().fill(border).padding(-Theme.railDotBorder))
             .offset(x: Theme.railDotOffset, y: -Theme.railDotOffset)
     }
 }

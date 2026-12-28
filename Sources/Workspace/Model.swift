@@ -403,10 +403,11 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     public var tasks: [HangarTask]
     /// Always a chat of the selected tab (`ProjectTabs.swift`), or none; changed only by `select` and the tab methods.
     public internal(set) var selectedTaskId: UUID?
-    /// The project tab in front; nil — «Общее» (chats without a project, servers).
-    public internal(set) var selectedProjectId: UUID?
-    /// The chat last shown in «Общее».
-    public internal(set) var lastCommonTaskId: UUID?
+    /// The tab in front.
+    public internal(set) var selectedTab = WindowTab.chats
+    /// The chat without a project and the server's terminal shown last.
+    public internal(set) var lastChatId: UUID?
+    public internal(set) var lastServerId: UUID?
     public var inspectorVisible: Bool
     /// Last expanded sidebar width; kept while collapsed so expanding restores it.
     public var sidebarWidth: Double
@@ -459,7 +460,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case projects, tasks, selectedTaskId, inspectorVisible, sidebarWidth, sidebarCollapsed, inspectorWidth, hostShells
         case attentionOnly, diffInline, diffWrap, editorMinimap, renderPreview, richTextSource, htmlAsCode, freeChats, chatOnly, newChatPromptOpen
-        case pendingRemovals, selectedProjectId, lastCommonTaskId
+        case pendingRemovals, selectedTab, lastChatId, lastServerId
     }
 
     /// Keys added after the first release decode with defaults so older state.json files still load.
@@ -487,8 +488,9 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         assignMissingPorts()
         splitEditorTabs()
         selectedTaskId = try c.decodeIfPresent(UUID.self, forKey: .selectedTaskId)
-        selectedProjectId = try? c.decodeIfPresent(UUID.self, forKey: .selectedProjectId)
-        lastCommonTaskId = try? c.decodeIfPresent(UUID.self, forKey: .lastCommonTaskId)
+        selectedTab = (try? c.decodeIfPresent(WindowTab.self, forKey: .selectedTab)) ?? .chats
+        lastChatId = try? c.decodeIfPresent(UUID.self, forKey: .lastChatId)
+        lastServerId = try? c.decodeIfPresent(UUID.self, forKey: .lastServerId)
         settleSelection()
     }
 
@@ -521,7 +523,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         return task.id
     }
 
-    /// The project the «Новый чат» sheet (⇧⌘N) opens for: the selected tab's; from «Общее» the one of the latest chat
+    /// The project the «Новый чат» sheet (⇧⌘N) opens for: the selected tab's; from «Чаты» and «Серверы» the one of the latest chat
     /// (tasks are appended) among the shown tabs, else the last shown tab, else the last project.
     public func newChatProjectId() -> UUID? {
         if let selectedProjectId { return selectedProjectId }

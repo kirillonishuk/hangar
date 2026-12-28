@@ -2,29 +2,34 @@ import AgentStatus
 import Foundation
 import Workspace
 
-/// The project tabs of the window bar (HD-184): what they show and what a click or a key does. nil is «Общее».
+/// The tabs of the window bar (HD-184): what they show and what a click or a key does.
 extension AppState {
     var shownProjects: [Project] { state.projects.filter { !$0.tabHidden } }
 
-    /// Open chats of a tab; «Общее»: chats without a project and servers' terminals.
-    func tabChats(_ project: UUID?) -> [HangarTask] {
-        if let project { return state.tasks(in: project) }
-        return state.tasks.filter { t in !t.archived && !state.projects.contains { $0.id == t.projectId } }
+    /// Open chats of a tab.
+    func tabChats(_ tab: WindowTab) -> [HangarTask] { state.tasks.filter { !$0.archived && state.tab(of: $0) == tab } }
+
+    func tabBadge(_ tab: WindowTab) -> ProjectBadge? {
+        projectBadge(tabChats(tab).map { (displayState(of: $0), doneSeen($0)) })
     }
 
-    func tabBadge(_ project: UUID?) -> ProjectBadge? {
-        projectBadge(tabChats(project).map { (displayState(of: $0), doneSeen($0)) })
-    }
+    /// The dot of «Серверы»: some server's row has it.
+    var serversHaveProblem: Bool { sidebarHosts.contains { remote.hosts[$0]?.hasProblem == true } }
+
+    /// The tabs of the bar in order: «Чаты», «Серверы» while there is one, the projects.
+    var windowTabs: [WindowTab] { [.chats] + (hasServers ? [.servers] : []) + shownProjects.map { .project($0.id) } }
 
     /// A click on a tab, also on the selected one: History and «Все, кто ждёт» close.
-    func selectProject(_ id: UUID?) {
+    func selectTab(_ tab: WindowTab) {
         sessionsViewVisible = false
         projectChoice += 1
         perform { s in
             s.attentionOnly = false
-            s.selectProject(id)
+            s.select(tab: tab)
         }
     }
+
+    func selectProject(_ id: UUID) { selectTab(.project(id)) }
 
     /// ⌃⌘1…8: the n-th shown tab; ⌃⌘9: the last one.
     func selectProject(number n: Int) {
@@ -32,11 +37,11 @@ extension AppState {
         if let i = tabIndex(number: n, count: shown.count) { selectProject(shown[i].id) }
     }
 
-    /// ⌃⌘[ and ⌃⌘]: the neighbour tab, «Общее» included, wrapping around.
+    /// ⌃⌘[ and ⌃⌘]: the neighbour tab, «Чаты» and «Серверы» included, wrapping around.
     func cycleProject(_ offset: Int) {
-        let tabs: [UUID?] = [nil] + shownProjects.map(\.id)
-        let i = tabs.firstIndex(of: state.selectedProjectId) ?? 0
-        selectProject(tabs[(i + offset + tabs.count) % tabs.count])
+        let tabs = windowTabs
+        let i = tabs.firstIndex(of: state.selectedTab) ?? 0
+        selectTab(tabs[(i + offset + tabs.count) % tabs.count])
     }
 
     func moveProjectTab(_ id: UUID, to slot: Int) {
@@ -45,9 +50,9 @@ extension AppState {
 
     /// The word of a project in the «⌄» menu: «ждёт 12 м» of its longest wait, «ошибка», «на лимите»; nil when nobody needs an answer.
     func projectWord(_ project: UUID, now: Date = Date()) -> (text: String, tone: PopoverMenuNote.Tone)? {
-        guard let badge = tabBadge(project), needsAction(badge.state) else { return nil }
+        guard let badge = tabBadge(.project(project)), needsAction(badge.state) else { return nil }
         if badge.state == .waiting {
-            let since = tabChats(project).compactMap { longestWait(of: $0)?.attention.since }.min()
+            let since = tabChats(.project(project)).compactMap { longestWait(of: $0)?.attention.since }.min()
             return (rowWaitingWord(since: since, now: now), .waiting)
         }
         return (L10n.rowStatus(badge.state), badge.state == .failed ? .failed : .waiting)
@@ -65,7 +70,7 @@ extension AppState {
     }
 
     func projectItem(_ project: Project, now: Date = Date()) -> PopoverMenuItem {
-        let badge = tabBadge(project.id), word = projectWord(project.id, now: now)
+        let badge = tabBadge(.project(project.id)), word = projectWord(project.id, now: now)
         var item = PopoverMenuItem(title: project.name, note: word?.text ?? (project.id == state.selectedProjectId ? L10n.projectIsOpen : nil),
                                    help: projectPlace(project)) { [weak self] in self?.selectProject(project.id) }
         item.status = badge ?? ProjectBadge(state: .idle)
@@ -79,7 +84,7 @@ extension AppState {
     /// The number on «⌄»: projects out of sight — past the edge or with a closed tab — whose chats need an answer.
     /// The state is the most urgent of them, in the tabs' own order.
     func unseenProjects(visible: Set<UUID>) -> (count: Int, state: AgentState)? {
-        let states = state.projects.filter { !visible.contains($0.id) || $0.tabHidden }.compactMap { tabBadge($0.id)?.state }.filter(needsAction)
+        let states = state.projects.filter { !visible.contains($0.id) || $0.tabHidden }.compactMap { tabBadge(.project($0.id))?.state }.filter(needsAction)
         return projectBadge(states.map { ($0, false) }).map { (states.count, $0.state) }
     }
 }
@@ -95,28 +100,30 @@ extension AppState {
 
 /// Geometry of the project tabs; scrolling and reordering are `TabStrip`'s.
 enum ProjectStrip {
-    /// What is left for the tabs in a bar of `width` after «Общее», «⌄» and «+». The empty place to drag the window by is
+    /// What is left for the tabs in a bar of `width` after the `fixed` icon tabs («Чаты», «Серверы»), «⌄» and «+». The empty place to drag the window by is
     /// kept too, unless a single narrow tab needs it.
-    static func room(width: CGFloat) -> CGFloat {
-        let rest = width - controls
+    static func room(width: CGFloat, fixed: Int) -> CGFloat {
+        let rest = width - controls(fixed)
         return max(rest - Theme.ProjectTabs.dragGap, min(rest, Theme.ProjectTabs.minWidth), 0)
     }
 
-    /// «Общее», «⌄» and «+» with the gaps around the tabs.
-    private static let controls = Theme.ProjectTabs.commonWidth + Theme.ProjectTabs.moreWidth + Theme.Height.controlRegular + 3 * Theme.tabGap
+    /// The icon tabs, «⌄» and «+» with the gaps around the tabs.
+    static func controls(_ fixed: Int) -> CGFloat {
+        CGFloat(fixed) * (Theme.ProjectTabs.iconWidth + Theme.tabGap) + Theme.ProjectTabs.moreWidth + Theme.Height.controlRegular + 2 * Theme.tabGap
+    }
 
     /// Whether «Обновить до X» (`offer` wide) keeps its words in a window bar of `width`, its content starting at
     /// `leading`, with `icons` buttons at the right: they go before the selected tab gets narrower than its least and
     /// before the place to drag the window by.
-    static func namesUpdate(width: CGFloat, leading: CGFloat, offer: CGFloat, icons: Int) -> Bool {
+    static func namesUpdate(width: CGFloat, leading: CGFloat, offer: CGFloat, icons: Int, fixed: Int) -> Bool {
         let button = Theme.Height.controlRegular + Theme.Space.s2
         let strip = width - leading - Theme.Space.s3 - button * CGFloat(1 + icons) - offer - Theme.Space.s2
-        return strip - controls - Theme.ProjectTabs.dragGap >= Theme.ProjectTabs.minWidth
+        return strip - controls(fixed) - Theme.ProjectTabs.dragGap >= Theme.ProjectTabs.minWidth
     }
 
     /// Tabs don't shrink as the terminal's do; one alone wider than the room does, so the selected tab always shows whole.
     static func widths(natural: [CGFloat], room: CGFloat) -> [CGFloat] {
-        natural.map { min($0, Theme.ProjectTabs.maxWidth, max(room, Theme.ProjectTabs.commonWidth)) }
+        natural.map { min($0, Theme.ProjectTabs.maxWidth, max(room, Theme.ProjectTabs.iconWidth)) }
     }
 
     /// The strip as laid out: its tabs in order and the room it was given.

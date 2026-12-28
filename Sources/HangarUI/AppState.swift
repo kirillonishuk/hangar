@@ -64,9 +64,9 @@ enum ProjectEndRow: Hashable {
     var sidebarRail: Bool { state.sidebarCollapsed || state.chatOnly || autoRailsSidebar }
     /// Set while a project tab is dragged: Esc puts it back.
     @ObservationIgnored var cancelProjectDrag: (() -> Void)?
-    /// ⌃⌘P and ⌘O: the menus of the window bar's «⌄» and «+» (set by `ProjectTabsView`).
     /// Grows with every explicit choice of a project, also of the selected one: its tab scrolls into sight.
     var projectChoice = 0
+    /// ⌃⌘P and ⌘O: the menus of the window bar's «⌄» and «+» (set by `ProjectTabsView`).
     @ObservationIgnored var showProjectsMenu: (() -> Void)?
     @ObservationIgnored var showAddProjectMenu: (() -> Void)?
     /// Row or tab currently edited inline (F2 / double-click).
@@ -219,6 +219,8 @@ enum ProjectEndRow: Hashable {
     /// Debug hook: a tab drag fed to the tab strip as its gesture would (tab, x translation, pointer; nil pointer = end).
     /// An inactive window drops synthetic clicks, so `mouse` can't start one.
     @ObservationIgnored var debugProjectDrag: ((UUID, CGFloat?) -> Void)?
+    /// Scrolls the project tabs when given an offset; the offset they stand at.
+    @ObservationIgnored var debugProjectScroll: ((CGFloat?) -> CGFloat)?
     @ObservationIgnored var debugTabDrag: ((UUID, CGFloat, CGPoint?) -> Void)?
     #endif
     /// The inspector's Git tab (fed by `InspectorWatch` like the inspector).
@@ -524,6 +526,8 @@ enum ProjectEndRow: Hashable {
         let selectedBefore = state.selectedTaskId
         let removalsBefore = state.pendingRemovals.map(\.id)
         mutate(&state)
+        // The last server went while its tab was open (HD-184).
+        if state.selectedTab == .servers, !hasServers { state.select(tab: .chats) }
         // A chat or project gone with its waiting removal (HD-178): the folder stays, the row about it goes.
         for id in removalsBefore where pendingRemoval(id) == nil {
             worktreeRemovals.finish(id)
@@ -608,7 +612,7 @@ enum ProjectEndRow: Hashable {
         } + state.pendingRemovals.filter { $0.host == host }.map(\.path)
     }
 
-    /// Pinned chats of every project: «Закреплённые» of «Общее».
+    /// Pinned chats of every project: «Закреплённые» of «Чаты».
     var pinnedTasks: [HangarTask] { state.projects.flatMap { state.tasks(in: $0.id).filter(\.pinned) } }
 
     /// Unpinned active tasks of a project, in order.
@@ -624,9 +628,11 @@ enum ProjectEndRow: Hashable {
         return (state.tasks(in: projectId).isEmpty ? [.newChat] : []) + (archived > 0 ? [.archive(count: archived)] : [])
     }
 
-    /// The selected tab's chats as its sidebar lists them (⇧⌘[ and ⇧⌘]): a project's, or on «Общее» those without a project.
-    /// Pinned chats of projects are not «Общее»'s own, and an asleep chat is only woken by a click.
+    /// The selected tab's chats as its sidebar lists them (⇧⌘[ and ⇧⌘]): a project's, or on «Чаты» those without a project.
+    /// Pinned chats of projects are not its own, and an asleep chat is only woken by a click; so are servers' terminals,
+    /// which would start connecting.
     var orderedTasks: [HangarTask] {
+        if state.selectedTab == .servers { return [] }
         guard let id = state.selectedProjectId else { return state.withSubSessions(sidebarFreeChats()).map(\.task).filter { !$0.archived } }
         let rows = projectRows(id)
         return (rows.pinned + rows.rest).map(\.task)

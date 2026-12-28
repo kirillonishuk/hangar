@@ -666,7 +666,7 @@ import Testing
         #expect(back == s)
     }
 
-    /// ⇧⌘N: the selected tab's project; from «Общее» the latest chat's among the shown tabs, else the last shown, else the last.
+    /// ⇧⌘N: the selected tab's project; from «Чаты» the latest chat's among the shown tabs, else the last shown, else the last.
     @Test func newChatProjectFollowsSelectionThenLatestChat() {
         var s = WorkspaceState()
         let a = s.addProject(name: "a", path: "/a")
@@ -689,7 +689,7 @@ import Testing
         s.selectProject(b)
         s.select(taskId: nil)
         #expect(s.newChatProjectId() == b)
-        s.selectProject(nil)
+        s.select(tab: .chats)
         s.hideTab(a)
         #expect(s.newChatProjectId() == b)
         s.archiveTask(id: inB)

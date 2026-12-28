@@ -76,7 +76,7 @@ import Workspace
         #expect(names(app.projectRows(p).rest) == ["d", "b", "c", "-c1"])
     }
 
-    /// ⇧⌘[ and ⇧⌘] stay in the tab: a project's chats, or on «Общее» those without a project — never a pinned one of a project.
+    /// ⇧⌘[ and ⇧⌘] stay in the tab: a project's chats, or on «Чаты» those without a project — never a pinned one of a project.
     @Test func keysWalkTheSelectedTab() {
         var a: [UUID] = [], b = UUID(), free: [UUID] = []
         let app = make { s in
@@ -96,7 +96,7 @@ import Workspace
         app.selectTask(offset: 1)
         #expect(app.state.selectedTaskId == b)
         app.select(taskId: free[0])
-        for _ in 0..<4 { app.selectTask(offset: -1); #expect(free.prefix(2).contains(app.state.selectedTaskId!) && app.state.selectedProjectId == nil) }
+        for _ in 0..<4 { app.selectTask(offset: -1); #expect(free.prefix(2).contains(app.state.selectedTaskId!) && app.state.selectedTab == .chats) }
         // No chat selected on the tab: the first one, or the last.
         app.perform { $0.select(taskId: nil) }
         app.selectTask(offset: 1)
@@ -124,8 +124,8 @@ import Workspace
             app.selectProject(id)
             #expect(Set(app.orderedTasks.map(\.id)) == Set(app.state.tasks(in: id).map(\.id)))
         }
-        app.selectProject(nil)
-        #expect(Set(app.orderedTasks.map(\.id)) == Set(app.tabChats(nil).map(\.id)))
+        app.selectTab(.chats)
+        #expect(Set(app.orderedTasks.map(\.id)) == Set(app.tabChats(.chats).map(\.id)))
         #expect(app.pinnedTasks.count == 2)
     }
 

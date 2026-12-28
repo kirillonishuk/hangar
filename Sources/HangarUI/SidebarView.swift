@@ -32,7 +32,7 @@ func dropIndex(heights: [CGFloat], from: Int, dy: CGFloat) -> Int {
     return centers.indices.filter { $0 != from && centers[$0] < dragged }.count
 }
 
-/// The left panel: what the selected tab holds (HD-185) — a project's chats or «Общее» — or, while «Все, кто ждёт» is on,
+/// The left panel: what the selected tab holds (HD-185) — «Чаты», «Серверы» or a project's chats — or, while «Все, кто ждёт» is on,
 /// everyone who needs an answer, whatever the tab.
 struct SidebarView: View {
     let app: AppState
@@ -54,8 +54,10 @@ struct SidebarView: View {
                             WaitingList(ctx: ctx, collapsed: collapsed)
                         } else if let project = app.selectedProject {
                             ProjectSidebar(ctx: ctx, project: project, collapsed: collapsed)
+                        } else if app.state.selectedTab == .servers {
+                            ServersSidebar(ctx: ctx, collapsed: collapsed)
                         } else {
-                            CommonSidebar(ctx: ctx, collapsed: collapsed)
+                            ChatsSidebar(ctx: ctx, collapsed: collapsed)
                         }
                     }
                     .padding(.top, app.state.attentionOnly || app.selectedProject == nil ? 0 : Theme.sectionHeaderTop)
@@ -63,7 +65,7 @@ struct SidebarView: View {
                 }
                 .scrollIndicators(collapsed ? .never : .automatic)
                 // Another tab is another list: it starts from its top.
-                .id(app.state.attentionOnly ? "waiting" : app.state.selectedProjectId?.uuidString ?? "")
+                .id(app.state.attentionOnly ? nil : app.state.selectedTab)
                 bottomBar
             }
             .environment(\.rowHighlight, RowHighlight(leading: inset, trailing: width - geo.size.width + inset, radius: Theme.rowRadius))

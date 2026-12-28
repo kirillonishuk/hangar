@@ -72,7 +72,8 @@ struct WindowTitleBar: View {
         if let offer = app.updates.pill {
             let title = L10n.updateTo(offer.version)
             let own = ceil((title as NSString).size(withAttributes: [.font: Theme.Typography.secondary.nsFont()]).width) + 2 * Theme.Space.s2
-            let named = ProjectStrip.namesUpdate(width: width, leading: metrics.leading, offer: own, icons: app.sessionsViewVisible ? 2 : 3)
+            let named = ProjectStrip.namesUpdate(width: width, leading: metrics.leading, offer: own, icons: app.sessionsViewVisible ? 2 : 3,
+                                                  fixed: app.hasServers ? 2 : 1)
             Button { app.updates.onShow?() } label: {
                 Group {
                     if named { Text(verbatim: title).font(Theme.Typography.secondary.font()).lineLimit(1) } else { IconView(icon: .refresh, size: Theme.Icon.row) }

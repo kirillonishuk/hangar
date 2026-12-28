@@ -40,18 +40,45 @@ extension AppState {
         return leaves.contains { needsAction(state(ofLeaf: $0.id)) } ? displayState(of: task) : .idle
     }
 
-    func waitingElsewhere() -> [HangarTask] { HangarUI.waitingElsewhere(attentionGroups(), selected: state.selectedProjectId) }
+
+    /// Who waits first, then who failed, then who stopped on the limit; in each the longest first, so «Ещё N» never hides it.
+    func waitingElsewhere() -> [HangarTask] {
+        let tasks = HangarUI.waitingElsewhere(attentionGroups(), selected: state.selectedProjectId)
+        let since = Dictionary(attentionItems.filter { $0.attention.reason != .done }.map { ($0.taskId, $0.attention.since) }, uniquingKeysWith: min)
+        func key(_ i: Int) -> (Int, Date, Int) {
+            let urgency = [AgentState.waiting, .failed, .limit].firstIndex(of: displayState(of: tasks[i])) ?? 0
+            return (urgency, since[tasks[i].id] ?? .distantFuture, i)
+        }
+        return tasks.indices.map(key).sorted(by: <).map { tasks[$0.2] }
+    }
 }
 
 /// Above the limits, only while somebody waits: up to three rows, the rest a number. It grows upwards, so the chats above
-/// don't move under the pointer. A click opens the chat and its tab.
+/// don't move under the pointer. A click opens the chat and its tab. In the rail: the first one's icon and how many; a
+/// click opens that first one, and then the next.
 struct WaitingElsewhere: View {
     let ctx: ActionContext
+    let collapsed: Bool
 
     var body: some View {
         let app = ctx.app
         let waiting = app.waitingElsewhere()
-        if !waiting.isEmpty {
+        if collapsed, let first = waiting.first {
+            let state = app.displayState(of: first)
+            HoverRow(action: { app.select(taskId: first.id) }) { _ in
+                HStack(spacing: Theme.Space.s1) {
+                    StatusDot(state: state)
+                    Text(verbatim: "\(waiting.count)").monospacedDigit()
+                        .font(Theme.Typography.caption.font(.semibold))
+                        .foregroundStyle(state == .failed ? Theme.ui.failedText : Theme.ui.waiting)
+                }
+                .fixedSize()
+                .frame(width: Theme.sidebarRailWidth, height: Theme.Height.rowSidebar)
+            }
+            .help(railHelp(waiting))
+            .padding(.vertical, Theme.Space.s1)
+            .overlay(alignment: .top) { Rectangle().fill(Theme.ui.line).frame(height: 1) }
+        } else if !waiting.isEmpty {
             let all = { app.perform { $0.attentionOnly = true } }
             let help = L10n.help(L10n.allWaiting, .attentionFilter)
             VStack(spacing: 0) {
@@ -66,6 +93,15 @@ struct WaitingElsewhere: View {
             .padding(.vertical, Theme.Space.s1)
             .overlay(alignment: .top) { Rectangle().fill(Theme.ui.line).frame(height: 1) }
         }
+    }
+
+    /// The block's rows as text: the rail has no room for names.
+    private func railHelp(_ waiting: [HangarTask]) -> String {
+        let app = ctx.app, shown = waiting.prefix(Theme.waitingElsewhereRows)
+        let rows = shown.map { task in
+            [app.placeName(of: task), task.name].filter { !$0.isEmpty }.joined(separator: " › ") + " · " + L10n.rowStatus(app.displayState(of: task))
+        }
+        return ([L10n.waitingElsewhere] + rows + (waiting.count > shown.count ? [L10n.waitingMore(waiting.count - shown.count)] : [])).joined(separator: "\n")
     }
 }
 

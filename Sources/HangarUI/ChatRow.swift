@@ -68,7 +68,7 @@ struct ChatRow: View {
                     actions(shown: showActions, selected: selected).offset(x: Theme.rowActionsOverhang)
                 }
             } rail: {
-                RailTile(text: monogram(host ?? task.name), state: asleep ? nil : dot, seen: seen, selected: selected, hover: hover,
+                RailTile(text: monogram(host ?? task.name), state: asleep ? nil : railState(dot), seen: seen, selected: selected, hover: hover,
                          style: asleep && !selected ? RailTileStyle(fill: Theme.ui.hover2, border: .clear, text: Theme.ui.text3) : nil)
             }
             .font(Theme.Typography.body.font())
@@ -121,12 +121,20 @@ struct ChatRow: View {
             .fixedSize()
     }
 
+    /// The rail has no words: a folded parent's tile carries what its sub-chats need, unless it needs something itself.
+    private func railState(_ own: AgentState) -> AgentState {
+        needsAction(own) || !nests ? own : app.foldedSubChats(of: task)?.state ?? own
+    }
+
     private func color(_ state: AgentState) -> Color { state == .failed ? Theme.ui.failedText : Theme.ui.waiting }
 
     // MARK: Tooltip, menu
 
     private func help(_ name: String, now: Date) -> String {
-        if collapsed { return host == nil ? "\(app.placeName(of: task)) › \(name)" : name }
+        if collapsed {
+            guard host == nil else { return name }
+            return Self.help(name: "\(app.placeName(of: task)) › \(name)", status: nests ? app.foldedSubChats(of: task)?.text ?? "" : "", note: nil)
+        }
         if host != nil { return L10n.plainSSHHint }
         // The row's end has room for one word: its own comes first, a sub-chat's is here too.
         let status = [app.sessionStatus(of: task, now: now).text, nests ? app.foldedSubChats(of: task)?.text : nil].compactMap { $0 }.joined(separator: "\n")

@@ -119,6 +119,34 @@ import Workspace
         #expect(TabStrip.bar(width: 520, branch: long, action: long).branch == long)
     }
 
+    /// The chat's name beside a rail: whole while the tabs fit, cut to its least before the branch gives anything up, gone
+    /// only when even that has no room; nothing sticks out.
+    @Test func theChatsNameGivesWayFirst() throws {
+        let long = Theme.branchNameMax, name = Theme.chatNameMax
+        for width in stride(from: CGFloat(300), through: 1400, by: 20) {
+            for tabs in [CGFloat(0), 400, 2000] {
+                for (branch, action) in [(long, long), (long, nil), (nil, nil)] as [(CGFloat?, CGFloat?)] {
+                    let bar = TabStrip.bar(width: width, chat: name, tabs: tabs, branch: branch, action: action)
+                    #expect(bar.strip >= Theme.tabStripMin)
+                    var used = bar.strip + Theme.tabTitleTrailing + (bar.chat.map { $0 + TabStrip.chatNameChrome } ?? 0)
+                    if branch != nil { used += Theme.Space.s1 + BranchButton.width(name: bar.branch) }
+                    if let action { used += Theme.Space.s1 + RunActionButton.width(name: bar.action ? action : nil) }
+                    #expect(abs(used - max(width, used)) < 0.01 && (bar.chat == nil || abs(used - width) < 0.01), "\(width) \(tabs)")
+                    if let chat = bar.chat {
+                        #expect(chat >= Theme.chatNameMin && chat <= name)
+                        // More than its least only from what the tabs leave.
+                        if chat > Theme.chatNameMin { #expect(bar.strip >= tabs - 0.01) }
+                    }
+                }
+            }
+        }
+        // The narrowest window: 640 less the rail. The name is there, with a branch and an action of any length.
+        #expect(try #require(TabStrip.bar(width: 595, chat: name, tabs: 2000, branch: long, action: long).chat) == Theme.chatNameMin)
+        #expect(TabStrip.bar(width: 420, chat: name, tabs: 2000, branch: long, action: long).chat != nil)
+        #expect(TabStrip.bar(width: 1200, chat: 90, tabs: 300, branch: 100, action: nil).chat == 90)
+        #expect(TabStrip.bar(width: 595, branch: nil, action: nil).chat == nil)
+    }
+
     /// The least strip draws one tab whole, a file's long name too: with only «⌄» and «+» left there is no chat to click.
     @Test func theLeastStripShowsTheActiveTab() {
         let l = TabStrip.layout(natural: [400, 150, 380], whole: [true, false, true], width: Theme.tabStripMin - Theme.tabTitleLeading - Theme.tabTitleTrailing)

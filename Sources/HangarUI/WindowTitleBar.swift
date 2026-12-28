@@ -46,30 +46,38 @@ struct WindowTitleBar: View {
     var openSettings: (SettingsCategory) -> Void = { _ in }
 
     var body: some View {
+        GeometryReader { geo in bar(width: geo.size.width) }
+            .frame(maxWidth: .infinity, minHeight: Theme.Height.barTabs, maxHeight: Theme.Height.barTabs)
+            .background(WindowDragArea())
+            .background { Theme.ui.bg1.overlay(alignment: .bottom) { Rectangle().fill(Theme.ui.line).frame(height: 1) } }
+            .ignoresSafeArea()
+    }
+
+    private func bar(width: CGFloat) -> some View {
         HStack(spacing: Theme.Space.s2) {
             IconButton(icon: .sidebarLeft, size: .regular,
                        help: L10n.help(app.sidebarRail ? L10n.expandSidebarHelp : L10n.collapseSidebarHelp, .toggleSidebar),
                        action: toggleSidebar)
             ProjectTabsView(app: app, ctx: ctx)
-            trailing
+            trailing(width: width)
         }
         .padding(.leading, metrics.leading)
         .padding(.trailing, Theme.Space.s3)
         .offset(y: metrics.offsetY)
-        .frame(maxWidth: .infinity, minHeight: Theme.Height.barTabs, maxHeight: Theme.Height.barTabs)
-        .background(WindowDragArea())
-        .background { Theme.ui.bg1.overlay(alignment: .bottom) { Rectangle().fill(Theme.ui.line).frame(height: 1) } }
-        .ignoresSafeArea()
+        .frame(maxHeight: .infinity)
     }
 
-    @ViewBuilder private var trailing: some View {
-        // «Обновить до 0.9.0» (HD-086): only while there is an offer; opens the update sheet.
+    @ViewBuilder private func trailing(width: CGFloat) -> some View {
+        // «Обновить до 0.9.0» (HD-086): only while there is an offer; opens the update sheet. An icon in a narrow bar.
         if let offer = app.updates.pill {
+            let title = L10n.updateTo(offer.version)
+            let own = ceil((title as NSString).size(withAttributes: [.font: Theme.Typography.secondary.nsFont()]).width) + 2 * Theme.Space.s2
+            let named = ProjectStrip.namesUpdate(width: width, leading: metrics.leading, offer: own, icons: app.sessionsViewVisible ? 2 : 3)
             Button { app.updates.onShow?() } label: {
-                Text(verbatim: L10n.updateTo(offer.version))
-                    .font(Theme.Typography.secondary.font())
+                Group {
+                    if named { Text(verbatim: title).font(Theme.Typography.secondary.font()).lineLimit(1) } else { IconView(icon: .refresh, size: Theme.Icon.row) }
+                }
                     .foregroundStyle(Theme.ui.accentText)
-                    .lineLimit(1)
                     .padding(.horizontal, Theme.Space.s2)
                     .frame(height: Theme.Height.controlSmall)
                     .background(RoundedRectangle(cornerRadius: Theme.Radius.control).fill(Theme.ui.accent.opacity(Theme.Opacity.fill)))
@@ -77,7 +85,7 @@ struct WindowTitleBar: View {
             }
             .buttonStyle(.plain)
             .pointingHand()
-            .help(L10n.updateAvailableHelp)
+            .help(named ? L10n.updateAvailableHelp : "\(title)\n\(L10n.updateAvailableHelp)")
         }
         KeepAwakeButton(app: app, openSettings: openSettings)
         InboxBell(app: app, act: inboxAction)

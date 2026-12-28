@@ -98,8 +98,20 @@ enum ProjectStrip {
     /// What is left for the tabs in a bar of `width` after «Общее», «⌄» and «+». The empty place to drag the window by is
     /// kept too, unless a single narrow tab needs it.
     static func room(width: CGFloat) -> CGFloat {
-        let rest = width - Theme.ProjectTabs.commonWidth - Theme.ProjectTabs.moreWidth - Theme.Height.controlRegular - 3 * Theme.tabGap
+        let rest = width - controls
         return max(rest - Theme.ProjectTabs.dragGap, min(rest, Theme.ProjectTabs.minWidth), 0)
+    }
+
+    /// «Общее», «⌄» and «+» with the gaps around the tabs.
+    private static let controls = Theme.ProjectTabs.commonWidth + Theme.ProjectTabs.moreWidth + Theme.Height.controlRegular + 3 * Theme.tabGap
+
+    /// Whether «Обновить до X» (`offer` wide) keeps its words in a window bar of `width`, its content starting at
+    /// `leading`, with `icons` buttons at the right: they go before the selected tab gets narrower than its least and
+    /// before the place to drag the window by.
+    static func namesUpdate(width: CGFloat, leading: CGFloat, offer: CGFloat, icons: Int) -> Bool {
+        let button = Theme.Height.controlRegular + Theme.Space.s2
+        let strip = width - leading - Theme.Space.s3 - button * CGFloat(1 + icons) - offer - Theme.Space.s2
+        return strip - controls - Theme.ProjectTabs.dragGap >= Theme.ProjectTabs.minWidth
     }
 
     /// Tabs don't shrink as the terminal's do; one alone wider than the room does, so the selected tab always shows whole.

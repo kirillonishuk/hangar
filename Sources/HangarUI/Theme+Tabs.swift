@@ -18,6 +18,9 @@ extension Theme {
     /// The branch button right of the tabs: its name up to this; with less room than the least, only the icon.
     public static let branchNameMax: CGFloat = 160
     public static let branchNameMin: CGFloat = 40
+    /// The chat's name before the tabs while the sidebar is a rail: up to this; the least it is cut to.
+    public static let chatNameMax: CGFloat = 200
+    public static let chatNameMin: CGFloat = 64
     /// The strip is never narrower than one tab with its controls and the paddings around them.
     public static let tabStripMin: CGFloat = tabTitleLeading + tabMinWidth + 2 * (tabGap + Height.controlRegular) + tabTitleTrailing
 

@@ -64,11 +64,7 @@ struct CommonSidebar: View {
                 IconView(icon: .sshHost, size: Theme.Icon.toolbar)
                     .overlay(alignment: .topTrailing) {
                         // The same corner dot as a rail monogram's: visible in both modes, nothing moves.
-                        Circle().fill(Theme.ui.waiting)
-                            .frame(width: Theme.railDot, height: Theme.railDot)
-                            .background(Circle().fill(Theme.ui.bg1).padding(-Theme.railDotBorder))
-                            .offset(x: Theme.railDotOffset, y: -Theme.railDotOffset)
-                            .opacity(info?.needsAttention == true ? 1 : 0)
+                        AttentionDot().opacity(info?.needsAttention == true ? 1 : 0)
                     }
             } expanded: {
                 HStack(spacing: Theme.inlineGap) {
@@ -101,5 +97,15 @@ struct CommonSidebar: View {
         if info?.needsAttention == true { return L10n.serverTitle(host) + " · " + L10n.checkServer }
         guard let info, info.state != .connected else { return host }
         return host + " · " + hostFailure(host, info).text
+    }
+}
+
+/// On the corner of a server's or a project's icon: something there needs the user.
+struct AttentionDot: View {
+    var body: some View {
+        Circle().fill(Theme.ui.waiting)
+            .frame(width: Theme.railDot, height: Theme.railDot)
+            .background(Circle().fill(Theme.ui.bg1).padding(-Theme.railDotBorder))
+            .offset(x: Theme.railDotOffset, y: -Theme.railDotOffset)
     }
 }

@@ -327,4 +327,24 @@ import Workspace
             }
         }
     }
+
+    /// «Обновить до X» gives up its words before the selected tab goes under its least or the drag place goes, with the
+    /// traffic lights and without them (full screen).
+    @Test func theUpdateOfferGivesWayBeforeTheTab() {
+        #expect(!ProjectStrip.namesUpdate(width: 640, leading: 90, offer: 130, icons: 3))
+        #expect(ProjectStrip.namesUpdate(width: 900, leading: 90, offer: 130, icons: 3))
+        #expect(ProjectStrip.namesUpdate(width: 1440, leading: 90, offer: 130, icons: 3))
+        for leading in [Theme.Space.s2, 90] {
+            for width in stride(from: CGFloat(640), through: 1440, by: 10) {
+                let button = Theme.Height.controlRegular + Theme.Space.s2
+                let named = ProjectStrip.namesUpdate(width: width, leading: leading, offer: 130, icons: 3)
+                let offer = named ? 130 : Theme.Icon.row + 2 * Theme.Space.s2
+                let strip = width - leading - Theme.Space.s3 - 4 * button - offer - Theme.Space.s2
+                let room = ProjectStrip.room(width: strip)
+                #expect(room >= Theme.ProjectTabs.minWidth)
+                let controls = Theme.ProjectTabs.commonWidth + Theme.ProjectTabs.moreWidth + Theme.Height.controlRegular + 3 * Theme.tabGap
+                #expect(strip - controls - room >= Theme.ProjectTabs.dragGap, "\(width)")
+            }
+        }
+    }
 }

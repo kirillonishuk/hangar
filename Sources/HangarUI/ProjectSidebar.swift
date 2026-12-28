@@ -86,14 +86,17 @@ struct ProjectSidebar: View {
 struct ProjectProblemRow: View {
     let ctx: ActionContext
     let project: Project
+    let collapsed: Bool
 
     var body: some View {
         let app = ctx.app
         if !app.isAvailable(project) {
             let info = project.host.map { app.remote.hosts[$0] } ?? nil
             HoverRow(action: { popUp() }) { _ in
-                GutterRow(collapsed: false, textX: Theme.chatTextX, indent: Theme.chatIndent, trailing: Theme.sessionRowTrailing) {
-                    IconView(icon: project.host == nil ? .project : .sshHost, size: Theme.Icon.row, tint: Theme.ui.text3)
+                GutterRow(collapsed: collapsed, textX: Theme.chatTextX, indent: collapsed ? 0 : Theme.chatIndent, trailing: Theme.sessionRowTrailing) {
+                    // Without words the icon alone says nothing: the server row's corner dot says that something is wrong.
+                    IconView(icon: project.host == nil ? .project : .sshHost, size: collapsed ? Theme.Icon.toolbar : Theme.Icon.row, tint: Theme.ui.text3)
+                        .overlay(alignment: .topTrailing) { if collapsed { AttentionDot() } }
                 } expanded: {
                     HStack(spacing: Theme.rowEndGap) {
                         Text(verbatim: project.host ?? L10n.folderMissing).lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.ui.text2)

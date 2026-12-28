@@ -31,15 +31,15 @@ extension AppState {
     func sendAnswer(leafId: UUID, requestKey: UUID?, text: String?, keys: [SendKey]) {
         terminals?.send(leafId, text, keys)
         guard let requestKey, statuses.clearAnswered(leafId, requestKey: requestKey) else { return }
-        onAttention?(leafId, nil)
+        // An older request or a «готово» it hid is on top now, and no hook will tell of it again.
+        onAttention?(leafId, statuses.status(leafId).attention)
     }
 
     /// Input went into the leaf's terminal: maybe an answer. The request stays, only «Разрешить» goes (HD-181).
     func typed(leafId: UUID) {
         guard statuses.leaves[leafId]?.requests.contains(where: \.sure) == true else { return }
+        // The delivered banner stays, for the request still waits; its «Разрешить» only opens the chat from now on.
         statuses.typed(leafId)
-        // The delivered banner still shows the button; whoever types here has seen the dialog.
-        onAttention?(leafId, nil)
     }
 
     func clearDone() {

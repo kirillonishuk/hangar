@@ -442,8 +442,31 @@ import Workspace
         #expect(f.app.notificationAction(leaf: leaf, requestKey: key, .allow) == .reveal)
     }
 
-    /// An answer typed in the terminal takes the button away; the request stays until its hook.
-    @Test func typingWithdrawsAllow() async throws {
+    /// The main agent stopped while a subagent asked, then «Разрешить»: the hidden «готово» comes now, once (HD-181).
+    @Test func allowingUncoversTheHiddenEnd() async throws {
+        let f = make(config { $0.allowFromNotification = true })
+        let shown = Shown()
+        let n = notifier(shown)
+        n.attach(to: f.app, leafVisible: { _ in false }, appActive: { false })
+        let leaf = f.tab0.root.leaves[0].id
+        var m = EventMessage(tab: f.tab0.id, leaf: leaf, kind: .permissionRequest)
+        (m.tool, m.command, m.fingerprint, m.fromAgent, m.inSubagent) = ("Bash", "make", "0123456789abcdef", "bg", true)
+        send(f, f.tab0, .prompt)
+        f.app.handle(.event(m))
+        send(f, f.tab0, .stop, message: "Ready")
+        await n.lastPost?.value
+        #expect(shown.added.count == 1)
+        f.app.sendAnswer(leafId: leaf, requestKey: try item(f, leaf).attention.requestKey, text: nil, keys: [.enter])
+        await n.lastPost?.value
+        #expect(shown.notices.map(\.body) == ["Ready"] && shown.added.count == 2)
+        m.kind = .tool
+        f.app.handle(.event(m))
+        await n.lastPost?.value
+        #expect(shown.notices.map(\.body) == ["Ready"] && shown.added.count == 2)
+    }
+
+    /// Input in the terminal takes «Разрешить» away, not the banner: the request still waits. Its button only opens now.
+    @Test func typingKeepsTheBannerButNotAllow() async throws {
         let f = make(config { $0.allowFromNotification = true })
         let shown = Shown()
         let n = notifier(shown)
@@ -454,7 +477,7 @@ import Workspace
         let key = try item(f, leaf).attention.requestKey
         #expect(notice(for: try item(f, leaf), app: f.app).category == .permissionAllow && shown.notices.count == 1)
         f.app.typed(leafId: leaf)
-        #expect(shown.notices.isEmpty && f.app.state(ofLeaf: leaf) == .waiting)
+        #expect(shown.notices.map(\.requestKey) == [key] && shown.added.count == 1 && f.app.state(ofLeaf: leaf) == .waiting)
         #expect(notice(for: try item(f, leaf), app: f.app).category == .permission)
         #expect(f.app.notificationAction(leaf: leaf, requestKey: key, .allow) == .reveal)
     }

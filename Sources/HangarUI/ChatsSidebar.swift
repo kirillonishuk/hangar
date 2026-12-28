@@ -18,7 +18,7 @@ struct ChatsSidebar: View {
         let pinned = app.pinnedTasks
         if !pinned.isEmpty {
             SectionHeader(title: L10n.sectionPinned, collapsed: collapsed, first: true)
-            ForEach(pinned) { task in ChatRow(ctx: ctx, task: task, place: app.placeName(of: task), nests: false, collapsed: collapsed) }
+            ForEach(pinned) { task in ChatRow(ctx: ctx, task: task, place: app.placeName(of: task), namesake: hasNamesake(task, in: pinned), nests: false, collapsed: collapsed) }
         }
     }
 

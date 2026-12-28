@@ -12,6 +12,8 @@ struct ChatRow: View {
     var depth = 0
     /// The project's name after the chat's: the row stands outside its own tab, and a click goes there.
     var place: String?
+    /// Another chat of the list has the same name: only the place tells them apart, so it stays (HD-197).
+    var namesake = false
     /// In its own list: its sub-chats fold here.
     var nests = true
     let collapsed: Bool
@@ -51,15 +53,7 @@ struct ChatRow: View {
                     if app.renaming == target {
                         RenameField(app: app, target: target)
                     } else {
-                        Text(verbatim: name).lineLimit(1).truncationMode(.tail)
-                            .foregroundStyle(selected ? Theme.ui.onAccent : asleep ? Theme.ui.text2 : Theme.ui.text1)
-                        if let place {
-                            Text(verbatim: place).lineLimit(1).truncationMode(.middle)
-                                .font(Theme.Typography.secondary.font())
-                                .foregroundStyle(selected ? Theme.ui.onAccent : Theme.ui.text3)
-                                .frame(minWidth: Theme.rowPlaceMin, alignment: .leading)
-                                .layoutPriority(-1)
-                        }
+                        label(name, selected: selected).layoutPriority(1)
                     }
                     Spacer(minLength: 0)
                     end(dot, selected: selected, now: now).opacity(showActions ? 0 : 1)
@@ -97,6 +91,36 @@ struct ChatRow: View {
     }
 
     static func indent(_ depth: Int) -> CGFloat { CGFloat(min(depth, Theme.subChatMaxDepth)) * Theme.subChatIndent }
+
+    // MARK: Name and place
+
+    /// The name gets the room first: the place is cut, then goes; it is in the tooltip. Between namesakes it is the name that is cut.
+    @ViewBuilder private func label(_ name: String, selected: Bool) -> some View {
+        let title = Text(verbatim: name).lineLimit(1).truncationMode(.tail)
+            .foregroundStyle(selected ? Theme.ui.onAccent : asleep ? Theme.ui.text2 : Theme.ui.text1)
+        if let place {
+            let origin = Text(verbatim: place).lineLimit(1).truncationMode(.middle)
+                .font(Theme.Typography.secondary.font())
+                .foregroundStyle(selected ? Theme.ui.onAccent : Theme.ui.text3)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: Theme.rowEndGap) { title; origin }
+                if namesake {
+                    HStack(spacing: Theme.rowEndGap) {
+                        title.frame(minWidth: Theme.rowPlaceMin, alignment: .leading)
+                        origin.layoutPriority(1)
+                    }
+                } else {
+                    HStack(spacing: Theme.rowEndGap) {
+                        title.fixedSize()
+                        origin.frame(minWidth: Theme.rowPlaceMin, idealWidth: Theme.rowPlaceMin, maxWidth: .infinity, alignment: .leading)
+                    }
+                    title
+                }
+            }
+        } else {
+            title
+        }
+    }
 
     // MARK: The row's end
 

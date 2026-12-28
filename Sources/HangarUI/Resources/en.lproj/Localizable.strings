@@ -590,6 +590,7 @@
 "subagentsWorkingFew" = "%d subagents running";
 "subagentsWorkingMany" = "%d subagents running";
 "backgroundLine" = "running: %@";
+"backgroundShort" = "running:";
 "backgroundHelp" = "The agent has answered; this keeps running";
 "backgroundCommandOne" = "%d command";
 "backgroundCommandFew" = "%d commands";

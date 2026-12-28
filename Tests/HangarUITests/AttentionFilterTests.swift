@@ -46,6 +46,14 @@ import Workspace
     }
 
     /// Whoever needs the user is either on the selected tab or in the block under it: any state, any place, any tab.
+    /// Only chats of one name need their projects beside them (HD-197).
+    @Test func namesakesAreFound() {
+        var s = WorkspaceState()
+        let p = s.addProject(name: "p", path: "/p"), q = s.addProject(name: "q", path: "/q")
+        for (project, name) in [(p, "Чат 1"), (q, "Чат 1"), (q, "Чат 2")] { _ = s.addTask(projectId: project, name: name) }
+        #expect(s.tasks.map { hasNamesake($0, in: s.tasks) } == [true, true, false])
+    }
+
     @Test(arguments: [AgentState.waiting, .failed, .limit]) func nobodyWaitsUnseen(state: AgentState) {
         var s = WorkspaceState()
         let shown = s.addProject(name: "shown", path: "/a"), closed = s.addProject(name: "closed", path: "/b")

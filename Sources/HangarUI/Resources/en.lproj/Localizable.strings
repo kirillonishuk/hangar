@@ -291,6 +291,7 @@
 "quitSubagents" = "subagents: %ld";
 "quitCommands" = "background commands: %ld";
 "quitProcesses" = "background processes: %ld";
+"quitScheduled" = "scheduled prompts: %ld";
 "agentsWorkingInfo" = "Their processes will be terminated.";
 
 "limitSession" = "5-hour";

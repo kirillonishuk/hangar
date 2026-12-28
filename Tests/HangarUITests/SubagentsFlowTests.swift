@@ -559,6 +559,23 @@ import Workspace
         #expect(app.keepAwake.working == 0 && app.quitWork == QuitWork(commands: 1))
     }
 
+    /// A turn ended by a limit or an API error lists nothing, and its subagents may have died of the same without a word: they
+    /// must not hold the Mac awake for ever. Heard to go on, they do.
+    @Test(arguments: ["rate_limit", "server_error"]) func subagentsOfAFailedTurnDoNotHoldSleep(error: String) throws {
+        let (app, task, tab, leaf) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        background(app, tab, leaf, ["a0"])
+        #expect(app.keepAwake.working == 1)
+        hook(app, tab, leaf, .stopFailure) { $0.error = error }
+        #expect(app.subagentRows(of: task).count == 1 && app.workingLeafCount == 0 && app.keepAwake.working == 0)
+        hook(app, tab, leaf, .prompt)
+        #expect(app.keepAwake.working == 1)
+        hook(app, tab, leaf, .stop) { $0.backgroundTasks = [BackgroundTask(id: "a0", kind: .subagent)] }
+        #expect(app.keepAwake.working == 1)
+        hook(app, tab, leaf, .stop) { $0.backgroundTasks = []; $0.scheduled = 1 }
+        #expect(app.keepAwake.working == 0)
+    }
+
     @Test func quitNamesWhatStops() throws {
         defer { L10n.language = .system }
         L10n.language = .ru
@@ -571,10 +588,13 @@ import Workspace
             $0.backgroundTasks = [BackgroundTask(id: "a0", kind: .subagent), BackgroundTask(id: "s1", kind: .command), BackgroundTask(id: "w", kind: .other)]
             $0.scheduled = 1
         }
-        #expect(app.quitWork == QuitWork(subagents: 1, commands: 1, others: 1) && app.quitWork.count == 3)
-        #expect(quitConfirmation(app.quitWork)?.message == "Работают субагенты: 1, фоновые команды: 1, фоновые процессы: 1. Выйти?")
+        #expect(app.quitWork == QuitWork(subagents: 1, commands: 1, others: 1, scheduled: 1) && app.quitWork.count == 4)
+        #expect(quitConfirmation(app.quitWork)?.message == "Работают субагенты: 1, фоновые команды: 1, фоновые процессы: 1, запросы по расписанию: 1. Выйти?")
         L10n.language = .en
-        #expect(quitConfirmation(app.quitWork)?.message == "Subagents: 1, background commands: 1, background processes: 1 still running. Quit?")
+        #expect(quitConfirmation(app.quitWork)?.message == "Subagents: 1, background commands: 1, background processes: 1, scheduled prompts: 1 still running. Quit?")
+        L10n.language = .ru
+        hook(app, tab, leaf, .stop) { $0.backgroundTasks = []; $0.scheduled = 1 }
+        #expect(quitConfirmation(app.quitWork)?.message == "Работают запросы по расписанию: 1. Выйти?")
     }
 
     /// Its prompt, then `agents` in the background.

@@ -243,6 +243,7 @@ extension AppState {
             w.subagents += subagents[id]?.shown.count ?? 0
             w.commands += background.commands
             w.others += background.others
+            w.scheduled += background.scheduled
         }
         return w
     }

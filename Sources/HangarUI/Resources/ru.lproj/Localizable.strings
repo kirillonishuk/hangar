@@ -291,6 +291,7 @@
 "quitSubagents" = "субагенты: %ld";
 "quitCommands" = "фоновые команды: %ld";
 "quitProcesses" = "фоновые процессы: %ld";
+"quitScheduled" = "запросы по расписанию: %ld";
 "agentsWorkingInfo" = "Их процессы будут завершены.";
 
 "limitSession" = "5 часов";

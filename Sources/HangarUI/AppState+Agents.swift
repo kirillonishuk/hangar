@@ -188,8 +188,11 @@ extension AppState {
     }
 
     /// Agents that keep the Mac awake: in a turn, or answered with listed subagents still running (HD-190). Background commands
-    /// do not: a dev server never ends.
-    var workingLeafCount: Int { statuses.working.union(subagents.filter { !$0.value.shown.isEmpty }.keys).count }
+    /// and schedules do not: a dev server never ends. Nor do subagents of a turn that a limit or an error ended: they may have
+    /// died of the same, and nothing would tell.
+    var workingLeafCount: Int {
+        statuses.working.union(subagents.filter { !$0.value.shown.isEmpty && ![.limit, .failed].contains(statuses.status($0.key).turn) }.keys).count
+    }
 
     private func apply(_ signal: AgentSignal, leaf: Leaf) {
         var board = statuses
@@ -337,8 +340,8 @@ extension AppState {
 
 /// What quitting stops, by kind (HD-190).
 struct QuitWork: Equatable {
-    var agents = 0, subagents = 0, commands = 0, others = 0
-    var count: Int { agents + subagents + commands + others }
+    var agents = 0, subagents = 0, commands = 0, others = 0, scheduled = 0
+    var count: Int { agents + subagents + commands + others + scheduled }
 }
 
 public enum QuitDecision: Equatable, Sendable {

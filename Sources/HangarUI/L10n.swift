@@ -119,7 +119,7 @@ import Workspace
         case branchNamePrompt, branchFromCurrent, branchSwitching, branchCreating, branchesLoading, branchSwitchHint
         case branchDirtyRepo, branchSwitched, branchCreated
         case updatedAgo, justNow, minutesAgo, hoursAgo, daysAgo
-        case quitWork, quitAgents, quitSubagents, quitCommands, quitProcesses, agentsWorkingInfo
+        case quitWork, quitAgents, quitSubagents, quitCommands, quitProcesses, quitScheduled, agentsWorkingInfo
         case keepAwakeTitle
         case keepAwakeOffHelp, keepAwakeActiveHelp, keepAwakeGraceHelp, keepAwakeScreenHelp, keepScreenOn, cmdKeepScreenOn
         case limitSession, limitSessionShort, limitWeekShort, limitNoData, limitWeekAll, limitWeek, limitWeekModel, resetIn, durationMin, durationHourMin, durationDayHour, durationUnderMin, durationHour
@@ -649,7 +649,7 @@ import Workspace
     static var noticeOpenLimits: String { s(.noticeOpenLimits) }
     /// «Работают агенты: 1, субагенты: 2, фоновые команды: 1. Выйти?»
     static func quitWork(_ w: QuitWork) -> String {
-        let parts = [(w.agents, Key.quitAgents), (w.subagents, .quitSubagents), (w.commands, .quitCommands), (w.others, .quitProcesses)]
+        let parts = [(w.agents, Key.quitAgents), (w.subagents, .quitSubagents), (w.commands, .quitCommands), (w.others, .quitProcesses), (w.scheduled, .quitScheduled)]
             .filter { $0.0 > 0 }.map { f($0.1, $0.0) }.joined(separator: ", ")
         let text = f(.quitWork, parts)
         return text.prefix(1).uppercased() + text.dropFirst()

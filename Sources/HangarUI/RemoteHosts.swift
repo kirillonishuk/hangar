@@ -44,6 +44,8 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
     @ObservationIgnored public var onConnected: ((String) -> Void)?
     /// Reconnect gave up or was refused (auth, unsupported shell): the host's leaves are no longer running anything we see.
     @ObservationIgnored public var onUnreachable: ((String) -> Void)?
+    /// A connected host's link broke or was closed by the user: its agents go on unseen.
+    @ObservationIgnored public var onLost: ((String) -> Void)?
     /// Any change of a host's info (AppKit views that don't observe, e.g. a leaf's «connecting» bar).
     @ObservationIgnored public var onChange: ((String) -> Void)?
 
@@ -148,6 +150,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         guard let link = links[host] else { return }
         close(link, host)
         set(host) { $0.state = .disconnected }
+        onLost?(host)
     }
 
     /// The host's last project went away (Task 9): disconnect and forget it; repeating is harmless.
@@ -324,6 +327,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
             return
         }
         set(host) { $0.forwarding = false }
+        onLost?(host)
         link.reconnecting = true
         link.attempts = 0
         switch f {

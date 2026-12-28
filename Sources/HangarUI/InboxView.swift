@@ -105,11 +105,12 @@ private struct InboxRow: View {
     var body: some View {
         let n = notice(for: item, app: app)
         let a = item.attention
-        let lines = inboxLines(subtitle: n.subtitle, body: n.body, agent: item.agent, title: n.title)
+        let mark = item.uncertain ? app.inboxLostMark(item) : nil
+        let lines = inboxLines(subtitle: n.subtitle, body: [mark, n.body].compactMap { $0 }.joined(separator: " · "), agent: item.agent, title: n.title)
         VStack(alignment: .leading, spacing: Theme.Inbox.lineGap) {
             HoverRow(action: { act(item.leafId, a.requestKey, .open) }) { hover in
                 HStack(alignment: .top, spacing: Theme.Inbox.rowGap) {
-                    IconView(icon: inboxIcon(a.reason), size: Theme.Inbox.reasonIcon, tint: Theme.Inbox.reasonTint(a.reason))
+                    IconView(icon: inboxIcon(a.reason), size: Theme.Inbox.reasonIcon, tint: item.uncertain ? Theme.ui.text3 : Theme.Inbox.reasonTint(a.reason))
                         .frame(height: Theme.Inbox.firstLine)
                     VStack(alignment: .leading, spacing: Theme.Inbox.lineGap) {
                         HStack(spacing: Theme.Inbox.rowGap) {
@@ -137,7 +138,7 @@ private struct InboxRow: View {
                 .padding(.horizontal, Theme.Inbox.rowPaddingH)
             }
             .environment(\.rowHighlight, RowHighlight(radius: Theme.Radius.control))
-            .help(n.title)
+            .help([n.title, mark].compactMap { $0 }.joined(separator: "\n"))
             if replying {
                 // Several lines: ↩ is a new line, ⌘↩ or «Отправить» sends.
                 VStack(alignment: .trailing, spacing: Theme.Inbox.lineGap) {

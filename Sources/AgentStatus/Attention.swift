@@ -106,6 +106,8 @@ public struct OpenRequest: Equatable, Sendable {
     var notified = false
     /// Nothing came since that could mean another dialog is on screen: only then may «Разрешить» press ↩.
     public internal(set) var sure = true
+    /// Asked before the agent went out of sight (HD-191): maybe answered since.
+    public internal(set) var stale = false
 }
 
 /// A subagent's hook without a usable `agent_id`.
@@ -117,15 +119,18 @@ public struct AttentionItem: Equatable, Sendable, Identifiable {
     public var host: String?
     public var agent: String
     public var attention: Attention
+    /// The agent is out of sight since (HD-191): the request may be answered by now.
+    public var uncertain: Bool
     public var id: UUID { leafId }
 
-    public init(leafId: UUID, taskId: UUID, projectId: UUID, host: String?, agent: String, attention: Attention) {
+    public init(leafId: UUID, taskId: UUID, projectId: UUID, host: String?, agent: String, attention: Attention, uncertain: Bool = false) {
         self.leafId = leafId
         self.taskId = taskId
         self.projectId = projectId
         self.host = host
         self.agent = agent
         self.attention = attention
+        self.uncertain = uncertain
     }
 }
 

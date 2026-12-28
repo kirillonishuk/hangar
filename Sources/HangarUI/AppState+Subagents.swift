@@ -127,7 +127,7 @@ extension AppState {
     /// one's, and what it named may be over) or when the last turn told nothing: no number rather than an old one.
     func backgroundWork(ofLeaf id: UUID) -> BackgroundWork {
         let s = statuses.status(id)
-        return s.inTurn || s.backgroundStale ? BackgroundWork() : s.background
+        return s.turnOn || s.backgroundStale ? BackgroundWork() : s.background
     }
 
     func backgroundWork(of task: HangarTask) -> BackgroundWork {

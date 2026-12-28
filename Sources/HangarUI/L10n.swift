@@ -175,6 +175,8 @@ import Workspace
         case updateOtherInstance, updateUntrusted, updateBadSignature
         case agentCountOne, agentCountFew, agentCountMany, subagentCountOne, subagentCountFew, subagentCountMany
         case subagentsWorkingOne, subagentsWorkingFew, subagentsWorkingMany
+        case statusUnknown, unknownNoConnection, unknownWasLost, unknownRelaunched, unknownLast, inboxNoConnection, inboxWasLost
+        case lastWorking, lastPermission, lastQuestion, lastDone, lastFailed, lastLimit, lastIdle
         case backgroundLine, backgroundHelp, backgroundCommandOne, backgroundCommandFew, backgroundCommandMany
         case backgroundProcessOne, backgroundProcessFew, backgroundProcessMany, backgroundScheduled
         case subagentProgress, subagentRemove, subagentRemoveAll, subagentRemoveHelp
@@ -392,8 +394,27 @@ import Workspace
         case .failed: s(.statusFailed)
         case .idle: s(.statusIdle)
         case .limit: s(.statusLimit)
+        case .unknown: s(.statusUnknown)
         }
     }
+    // Out of sight (HD-191).
+    static var unknownNoConnection: String { s(.unknownNoConnection) }
+    static var unknownWasLost: String { s(.unknownWasLost) }
+    static var unknownRelaunched: String { s(.unknownRelaunched) }
+    /// «Последнее: ждал разрешения, 14:02».
+    static func unknownLast(_ state: AgentState, permission: Bool, at clock: String) -> String {
+        let word: Key = switch state {
+        case .working: .lastWorking
+        case .waiting: permission ? .lastPermission : .lastQuestion
+        case .done: .lastDone
+        case .failed: .lastFailed
+        case .limit: .lastLimit
+        case .idle, .unknown: .lastIdle
+        }
+        return f(.unknownLast, s(word), clock)
+    }
+    static var inboxNoConnection: String { s(.inboxNoConnection) }
+    static var inboxWasLost: String { s(.inboxWasLost) }
     /// «лимит · до 20:20»: the state word with the reset time.
     static func limitUntil(_ clock: String) -> String { f(.limitUntil, clock) }
     static func rowWithStatus(_ name: String, _ state: AgentState) -> String { f(.rowWithStatus, name, statusLabel(state)) }

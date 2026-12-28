@@ -113,6 +113,7 @@ extension AppState {
             updateSubagents(leaf.id, .reset)
             // The new process starts in the tab's folder; a server's agent may live on in tmux where it was.
             if remoteLeafHost(leaf.id) == nil { agentCwds[leaf.id] = nil }
+        case .lost: if statuses.status(leaf.id).lost != nil { updateSubagents(leaf.id, .lost) }
         default: break
         }
     }
@@ -138,6 +139,7 @@ extension AppState {
     /// one that stopped on a limit which has since reset is idle again.
     func displayState(ofLeaf id: UUID, kind: LeafKind) -> AgentState {
         let st = state(ofLeaf: id)
+        if st == .unknown { return st }
         let agent: UsageAgent? = kind == .claude ? .claude : kind == .codex ? .codex : nil
         if let agent, usage.level(agent, now: usageClock) == .full { return .limit }
         return st == .limit ? .idle : st
@@ -156,8 +158,19 @@ extension AppState {
 
     /// The state as a tooltip: «лимит · до 20:20» for a reached limit, else the state word.
     func statusText(_ state: AgentState, leaves: [Leaf]) -> String {
+        if state == .unknown { return unknownText(leaves) }
         guard state == .limit, let clock = limitClock(of: leaves) else { return L10n.statusLabel(state) }
         return L10n.limitUntil(clock)
+    }
+
+    /// «неизвестно: нет связи», below «Последнее: ждал разрешения, 14:02» (after a relaunch nothing earlier is known).
+    func unknownText(_ leaves: [Leaf]) -> String {
+        guard let leaf = leaves.first(where: { state(ofLeaf: $0.id) == .unknown }) else { return L10n.statusLabel(.unknown) }
+        let s = statuses.status(leaf.id)
+        guard let lost = s.lost, lost.reason == .connection else { return L10n.unknownRelaunched }
+        let connected = remoteLeafHost(leaf.id).map { remote.hosts[$0]?.state == .connected } ?? true
+        return (connected ? L10n.unknownWasLost : L10n.unknownNoConnection) + "\n"
+            + L10n.unknownLast(s.lastKnown, permission: s.attention?.reason == .permission, at: resetClock(lost.at, now: clock(), calendar: .current))
     }
 
     func displayState(of tab: Tab) -> AgentState {

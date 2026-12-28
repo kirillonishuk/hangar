@@ -24,6 +24,8 @@ public struct Subagent: Equatable, Sendable, Identifiable {
     public var waiting = false
     /// «Убрать из списка»: not shown and holds nothing until it starts again. The subagent itself runs on.
     public var hidden = false
+    /// Its agent went out of sight (HD-191): not shown until a Stop lists it or it starts again.
+    public var unchecked = false
     /// The conversation it was launched in, once another one took over (`/clear`): its transcript stays in that folder.
     public var session: String?
     public var started: Date
@@ -70,6 +72,8 @@ public enum SubagentEvent: Equatable, Sendable {
     case cleared(session: String?)
     /// «Убрать из списка» (row id).
     case hidden(id: String)
+    /// Hooks may have been missed (HD-191).
+    case lost
     /// A new process (SessionStart startup, relaunch): nothing carries over.
     case reset
 }
@@ -93,7 +97,7 @@ public struct SubagentList: Equatable, Sendable {
     public init() {}
 
     /// The rows to show: running and not taken off the list.
-    public var shown: [Subagent] { items.filter { $0.state == .running && !$0.hidden } }
+    public var shown: [Subagent] { items.filter { $0.state == .running && !$0.hidden && !$0.unchecked } }
 
     /// Linked subagents that run, shown or not.
     public var runningAgents: Set<String> { Set(items.filter { $0.state == .running }.compactMap(\.agentId)) }
@@ -119,6 +123,7 @@ public struct SubagentList: Equatable, Sendable {
                 if items[i].state != .running { items[i].state = .running; items[i].ended = nil }
                 items[i].waiting = false
                 items[i].hidden = false
+                items[i].unchecked = false
                 break
             }
             // shortcut: parallel launches of one type are paired in arrival order; the tool's result corrects a wrong guess.
@@ -179,6 +184,8 @@ public struct SubagentList: Equatable, Sendable {
         case let .hidden(id):
             guard let i = items.firstIndex(where: { $0.id == id }) else { break }
             items[i].hidden = true
+        case .lost:
+            for i in items.indices where items[i].state == .running { items[i].unchecked = true }
         case .reset:
             self = SubagentList()
         }
@@ -224,6 +231,7 @@ public struct SubagentList: Equatable, Sendable {
             alive.formUnion(more)
         }
         endAll(but: alive, now: now)
+        for i in items.indices { items[i].unchecked = false }
         for t in tasks where pending[t.id] == nil && !items.contains(where: { $0.agentId == t.id }) {
             let type = t.type ?? Self.defaultType
             var item = Subagent(id: t.id, agentId: t.id, type: type, title: t.title ?? type, started: now)

@@ -87,6 +87,12 @@ import TestSupport
         @MainActor func stays() async -> [String: StayReason] {
             Dictionary(uniqueKeysWithValues: await check().compactMap { c in c.stays.map { (c.conversation.id, $0) } })
         }
+        @MainActor func waitForCopy(_ tasks: [UUID]) {
+            app.removalTimer = { _, _ in }
+            let removal = PendingRemoval(id: UUID(), projectId: project, taskIds: tasks, name: "x", host: nil, path: "/x", realPath: "/x",
+                                         mainFolder: "/p", deadline: Date(timeIntervalSince1970: 4e9), fingerprint: "f", lockAgreed: false)
+            app.perform { $0.pendingRemovals = [removal] }
+        }
         /// Looks, agrees to what it was told, and deletes with `ids`.
         @MainActor func remove(_ ids: [String]) async -> ChatRemovalOutcome {
             await app.removeChat(chat, moving: Set(ids), shown: await check())
@@ -342,28 +348,139 @@ import TestSupport
         #expect(now.first?.stays == .usedSince && w.app.state == before)
     }
 
+    /// A chat somebody still counts on is left alone, whether its conversations go or not.
+    @Test func automaticSkips() async throws {
+        let cases: [(ChatSkip, @MainActor (World) -> Void)] = [
+            (.pinned, { w in w.app.perform { $0.tasks[1].pinned = true } }),
+            (.subChats, { w in w.app.perform { $0.tasks[2].parentTaskId = w.chat } }),
+            (.busy, { w in _ = w.app.statuses.apply(.hook(.prompt, session: w.own, notificationType: nil), leaf: w.task!.tabs[0].root.leaves[0].id, agent: .claude) }),
+            (.busy, { w in _ = w.app.statuses.apply(.hook(.permissionRequest, session: w.own, notificationType: nil), leaf: w.task!.tabs[0].root.leaves[0].id, agent: .claude) }),
+            (.copyWaits, { w in w.waitForCopy([w.chat]) }),
+        ]
+        for (n, (why, arrange)) in cases.enumerated() {
+            for withConversations in [false, true] {
+                let w = try World()
+                arrange(w)
+                let before = w.app.state, files = World.files(w.claude)
+                #expect(await w.app.removeChatAutomatically(w.chat, withConversations: withConversations, agents: ClaudeAgentsAnswer(list: [])) == .skipped(why), "\(n)")
+                #expect(w.app.state == before && World.files(w.claude) == files, "\(n)")
+            }
+        }
+    }
+
+    /// The same, when it comes up while the files are being prepared.
+    @Test func automaticLooksAgainBeforeTheMove() async throws {
+        let w = try World(), app = w.app, chat = w.chat
+        let files = World.files(w.claude)
+        w.app.removalStep = { step in
+            guard step == .folder else { return }
+            DispatchQueue.main.sync { MainActor.assumeIsolated { app.perform { $0.tasks[2].parentTaskId = chat } } }
+        }
+        #expect(await app.removeChatAutomatically(chat, withConversations: true, agents: ClaudeAgentsAnswer(list: [])) == .skipped(.subChats))
+        #expect(w.task != nil && World.files(w.claude) == files && !FileManager.default.fileExists(atPath: w.state + "/Removing"))
+    }
+
+    /// Its copy waits to be wiped (HD-178), alone or with another chat: that wait can't be taken out and put back.
+    @Test func chatWhoseCopyWaitsIsRefused() async throws {
+        for shared in [false, true] {
+            let w = try World()
+            w.waitForCopy(shared ? [w.chat, w.app.state.tasks[2].id] : [w.chat])
+            let id = w.app.state.pendingRemovals[0].id
+            w.app.afterRemoval[id] = {}
+            try w.app.saveState()
+            let before = w.app.state, files = World.files(w.claude)
+            for ids in [[], [w.own]] { #expect(await w.remove(ids) == .skipped(.copyWaits)) }
+            #expect(w.app.afterRemoval[id] != nil)
+            w.expectUntouched(before, files, "shared \(shared)")
+        }
+    }
+
+    // MARK: Something changes between the look and the move
+
+    /// Runs `change` on the main actor once the folder is prepared, before anything is moved.
+    private func whenPrepared(_ w: World, _ change: @escaping @MainActor (AppState) -> Void) {
+        let app = w.app
+        w.app.removalStep = { step in
+            if step == .folder { DispatchQueue.main.sync { MainActor.assumeIsolated { change(app) } } }
+        }
+    }
+
+    @Test func anotherChatTakesItBeforeTheMove() async throws {
+        let w = try World(), own = w.own
+        let files = World.files(w.claude)
+        whenPrepared(w) { app in app.perform { s in _ = s.addResumeTab(taskId: s.tasks[0].id, kind: .claude, cwd: "/tmp", sessionId: own) } }
+        guard case .changed(let now) = await w.remove([own]) else { Issue.record("removed"); return }
+        #expect(now.first { $0.conversation.id == own }?.stays == .otherChat("before"))
+        #expect(w.task != nil && World.files(w.claude) == files && !FileManager.default.fileExists(atPath: w.state + "/Removing"))
+    }
+
+    @Test func chatChangesBeforeTheMove() async throws {
+        for reopened in [false, true] {
+            let w = try World(), chat = w.chat
+            let files = World.files(w.claude)
+            whenPrepared(w) { app in app.perform { s in if reopened { s.restoreTask(id: chat) } else { s.tasks[1].note = "keep" } } }
+            let outcome = await w.remove([w.own])
+            if reopened { #expect(outcome == .notClosed) } else if case .changed = outcome {} else { Issue.record("\(outcome)") }
+            #expect(w.task != nil && World.files(w.claude) == files && !FileManager.default.fileExists(atPath: w.state + "/Removing"))
+        }
+    }
+
+    /// It left, but by the second answer the conversation is open again: the first answer does not count any more.
+    @Test func secondAnswerDecides() async throws {
+        for second in [[RunningClaude(pid: 5, session: "?")], nil] as [[RunningClaude]?] {
+            let w = try World(), own = w.own
+            var asked = 0
+            w.app.askClaudeAgents = {
+                asked += 1
+                return asked == 1 ? [RunningClaude(pid: 4, session: own)] : second.map { _ in [RunningClaude(pid: 5, session: own)] }
+            }
+            w.app.processAlive = { _ in false }
+            #expect(await w.stays()[own] == (second == nil ? .unknownIfRunning : .running))
+            #expect(asked == 2)
+        }
+    }
+
+    /// While one removal is under way, the chat takes no second one and no tab opens the conversation; afterwards both are free.
+    @Test func oneRemovalAtATime() async throws {
+        let w = try World(), app = w.app, chat = w.chat, own = w.own
+        let shown = await w.check()
+        var second: ChatRemovalOutcome?
+        app.askClaudeAgents = {
+            if second == nil {
+                second = .changed([])  // not again from inside
+                second = await app.removeChat(chat, moving: [], shown: shown)
+            }
+            return []
+        }
+        nonisolated(unsafe) var refused = false
+        app.removalStep = { step in
+            guard step == .moved(0) else { return }
+            DispatchQueue.main.sync { MainActor.assumeIsolated {
+                var s = app.state
+                let leaf = s.addResumeTab(taskId: s.tasks[0].id, kind: .claude, cwd: "/tmp", sessionId: own)!
+                app.perform { $0 = s }
+                let place = app.location(ofLeaf: leaf)!
+                do { _ = try app.spec(for: app.leaf(id: leaf)!, tabId: place.tab, context: .restored) }
+                catch { refused = error as? LaunchError == .conversationMoving }
+                app.perform { $0.closeLeaf(taskId: place.task, tabId: place.tab, leafId: leaf) }
+            } }
+        }
+        #expect(await app.removeChat(chat, moving: [own], shown: shown) == .removed)
+        #expect(second == .notClosed && refused)
+        #expect(app.movingConversations.isEmpty && app.removingChats.isEmpty)
+    }
+
     // MARK: Failures: everything comes back
 
     /// An error after every step of the move, before the Trash.
     @Test func failureAtEveryStepBringsEverythingBack() async throws {
         for stop: ChatRemovalStep in [.folder, .state, .moved(0), .moved(1), .moved(2), .verified, .dated] {
             let w = try World()
-            // Its copy still waits for its removal (HD-178), alone and with another chat.
-            w.app.removalTimer = { _, _ in }
-            let removals = [[w.chat], [w.chat, w.app.state.tasks[2].id]].enumerated().map { n, tasks in
-                PendingRemoval(id: UUID(), projectId: w.project, taskIds: tasks, name: "x", host: nil, path: "/x\(n)", realPath: "/x\(n)",
-                               mainFolder: "/p", deadline: Date(timeIntervalSince1970: 4e9), fingerprint: "f", lockAgreed: false)
-            }
-            w.app.perform { $0.pendingRemovals = removals }
-            try w.app.saveState()
             let before = w.app.state, files = World.files(w.claude), found = await w.check()
             nonisolated(unsafe) var reached = false
             w.app.removalStep = { if $0 == stop { reached = true; throw ChatFilesError.otherVolume("t") } }
             guard case .failed(_, [], nil) = await w.remove([w.own]) else { Issue.record("\(stop): not failed"); continue }
             #expect(reached, "\(stop)")
-            #expect(Set(w.app.state.pendingRemovals.map(\.id)) == Set(removals.map(\.id)))
-            w.app.perform { $0.pendingRemovals = before.pendingRemovals }  // the same records, whatever their order
-            try w.app.saveState()
             w.expectUntouched(before, files, "\(stop)")
             #expect(await w.check() == found, "\(stop): the files' times")
             // And nothing stands in the way of another try.

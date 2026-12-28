@@ -5,25 +5,19 @@ public struct DeletedChat: Sendable {
     let task: HangarTask
     let index: Int
     let freeChat: FreeChat?
-    /// Its waiting folder removals that went with it.
-    public let removals: [PendingRemoval]
-    /// Those that stayed, for the other chats of the folder.
-    let sharedRemovals: Set<UUID>
     /// The deletion added its copy to the project's `formerFolders`.
     let leftFolder: Bool
 }
 
 extension WorkspaceState {
-    /// Deletes the closed chat; nil, nothing changed — no such chat, or it is open.
+    /// Deletes the closed chat; nil, nothing changed — no such chat, it is open, or its copy waits to be wiped (HD-178).
     public mutating func takeOutChat(_ id: UUID) -> DeletedChat? {
-        guard let index = tasks.firstIndex(where: { $0.id == id && $0.archived }) else { return nil }
+        guard let index = tasks.firstIndex(where: { $0.id == id && $0.archived }),
+              !pendingRemovals.contains(where: { $0.taskIds.contains(id) }) else { return nil }
         let task = tasks[index], chat = freeChat(ofTask: id)
         let project = projects.first { $0.id == task.projectId }
-        let removals = pendingRemovals.filter { $0.taskIds.contains(id) }
         if chat != nil { removeFreeChat(taskId: id) } else { deleteTask(id: id) }
-        let staying = Set(pendingRemovals.map(\.id))
-        return DeletedChat(task: task, index: index, freeChat: chat, removals: removals.filter { !staying.contains($0.id) },
-                           sharedRemovals: Set(removals.map(\.id)).intersection(staying),
+        return DeletedChat(task: task, index: index, freeChat: chat,
                            leftFolder: projects.first { $0.id == task.projectId }?.formerFolders != project?.formerFolders)
     }
 
@@ -41,10 +35,6 @@ extension WorkspaceState {
             }
         }
         tasks.insert(chat.task, at: min(chat.index, tasks.count))
-        for removal in chat.removals where !pendingRemovals.contains(where: { $0.id == removal.id }) { pendingRemovals.append(removal) }
-        for i in pendingRemovals.indices where chat.sharedRemovals.contains(pendingRemovals[i].id) && !pendingRemovals[i].taskIds.contains(chat.task.id) {
-            pendingRemovals[i].taskIds.append(chat.task.id)
-        }
         return true
     }
 

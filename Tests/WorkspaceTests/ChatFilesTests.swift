@@ -107,7 +107,7 @@ import Testing
         let move = try prepared(w)
         try move.run()
         try w.write("projects/-a/\(id).jsonl", "new")
-        #expect(throws: ChatFilesError.occupied("projects/-a/\(id).jsonl")) { try move.checkOldPlaces() }
+        #expect(throws: ChatFilesError.occupied("projects/-a/\(id).jsonl")) { try move.checkUnused() }
         #expect(move.putBack() == ["projects/-a/\(id).jsonl"])
         #expect(w.tree(w.claude)["projects/-a/\(id).jsonl"] == "new")
         #expect(w.tree(move.folder) == ["note.txt": "how", "projects/-a/\(id).jsonl": "one"])
@@ -129,6 +129,52 @@ import Testing
             try late.run { step in if step == .moved(late.items.count - 1) { try writer.seekToEnd(); try writer.write(contentsOf: Data("!".utf8)) } }
         }
         #expect(late.putBack().isEmpty && w.tree(w.claude)[path] == "one more!")
+    }
+
+    /// Written to during the move, so it is in use: it comes back with that time and the next look finds it recent. The rest
+    /// comes back as it was. In place too: the size alone does not tell.
+    @Test func whatWasWrittenKeepsItsTime() throws {
+        let path = "projects/-a/\(id).jsonl", quiet = "projects/-b/\(id).jsonl"
+        for text in ["one more", "eno"] {
+            for dated in [false, true] {
+                let w = try World()
+                try full(w)
+                let found = try #require(w.files.find([id])[id]).get(), move = try prepared(w)
+                func write() throws {
+                    let writer = try #require(FileHandle(forWritingAtPath: move.folder + "/" + path))
+                    try writer.write(contentsOf: Data(text.utf8))
+                    try writer.close()
+                    // A clock tick later than any date the move itself sets.
+                    try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSinceNow: 1)], ofItemAtPath: move.folder + "/" + path)
+                }
+                if dated {
+                    try move.run()
+                    try write()
+                    #expect(throws: ChatFilesError.changed(path)) { try move.checkUnused() }
+                } else {
+                    #expect(throws: ChatFilesError.changed(path)) {
+                        try move.run { if $0 == .moved(move.items.count - 1) { try write() } }
+                    }
+                }
+                #expect(move.putBack().isEmpty)
+                let now = try #require(w.files.find([id])[id]).get()
+                #expect(now.first { $0.path == path }.map { $0.newest.timeIntervalSinceNow > -60 } == true, "\(text), dated \(dated)")
+                #expect(now.first { $0.path == quiet } == found.first { $0.path == quiet })
+            }
+        }
+    }
+
+    /// A name taken in the folder of the move is not written over.
+    @Test func runNeverReplaces() throws {
+        let w = try World()
+        try full(w)
+        let move = try prepared(w), path = "projects/-b/\(id).jsonl"
+        try FileManager.default.createDirectory(atPath: move.folder + "/projects/-b", withIntermediateDirectories: true)
+        try "stranger".write(toFile: move.folder + "/" + path, atomically: false, encoding: .utf8)
+        #expect(throws: ChatFilesError.system(path, code: EEXIST)) { try move.run() }
+        #expect(w.tree(w.claude)[path] == "two" && w.tree(move.folder)[path] == "stranger")
+        #expect(move.putBack() == [path])
+        #expect(w.tree(w.claude)[path] == "two" && w.tree(w.claude)["projects/-a/\(id).jsonl"] == "one")
     }
 
     /// A new file inside the conversation's folder counts too.
@@ -245,5 +291,17 @@ import Testing
         try FileManager.default.createDirectory(atPath: w.root + "/half", withIntermediateDirectories: true)
         try FileManager.default.createSymbolicLink(atPath: w.root + "/half/projects", withDestinationPath: w.claude + "/projects")
         #expect(ChatFiles(claude: w.root + "/half", protected: [w.claude]).find([id])[id] == .failure(.protected(w.root + "/half/projects")))
+    }
+
+    /// Another name of the same folder that `realpath` would leave as it is; here a link stands in for it.
+    @Test func sameFolderByIdentity() throws {
+        let w = try World()
+        try w.write("projects/-a/x")
+        try FileManager.default.createSymbolicLink(atPath: w.root + "/alias", withDestinationPath: w.claude)
+        for path in ["", "/projects", "/projects/-a/x", "/not/there/yet"] {
+            #expect(isInsideByIdentity(w.root + "/alias" + path, w.claude), "\(path)")
+        }
+        #expect(!isInsideByIdentity(w.state, w.claude) && !isInsideByIdentity(w.root, w.claude))
+        #expect(!isInsideByIdentity(w.claude, w.root + "/missing") && !isInsideByIdentity("", w.claude))
     }
 }

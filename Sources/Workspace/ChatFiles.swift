@@ -25,6 +25,21 @@ struct FileStamp: Equatable, Sendable {
         isFolder = st.st_mode & S_IFMT == S_IFDIR
     }
 
+    init?(at path: String) {
+        var st = stat()
+        guard lstat(path, &st) == 0 else { return nil }
+        self.init(st)
+    }
+
+    var time: timespec { timespec(tv_sec: seconds, tv_nsec: nanoseconds) }
+
+    /// The same file, given `date` and not written to.
+    func dated(_ date: timespec) -> FileStamp {
+        var out = self
+        (out.seconds, out.nanoseconds) = (date.tv_sec, date.tv_nsec)
+        return out
+    }
+
     /// A folder is the same by itself; what is in it has its own stamps.
     func same(as other: FileStamp) -> Bool {
         isFolder && other.isFolder ? device == other.device && inode == other.inode : self == other
@@ -161,7 +176,7 @@ public struct ChatFiles: Sendable {
         let move = ChatMove(files: self, items: items.filter { !$0.isTranscript } + items.filter(\.isTranscript).sorted { a, b in
             // `<id>.jsonl` itself after what Claude set aside from it.
             (a.isMain ? 1 : 0, a.path) < (b.isMain ? 1 : 0, b.path)
-        }, folder: folder, note: folder + "/" + note.name)
+        }, folder: folder, note: folder + "/" + note.name, date: Date())
         do {
             for item in items { try checkMovable(item, to: st.st_dev) }
             try writeDurably(Data(note.text.utf8), to: URL(fileURLWithPath: move.note))
@@ -196,6 +211,7 @@ public struct ChatFiles: Sendable {
         for folder in protected {
             let own = nearestRealPath(folder)
             if [path, real].contains(where: { p in [folder, own].contains { isWithin(p, $0) } }) { throw ChatFilesError.protected(path) }
+            if isInsideByIdentity(path, folder) || isInsideByIdentity(real, folder) { throw ChatFilesError.protected(path) }
         }
     }
 }
@@ -215,6 +231,14 @@ public struct ChatMove: Sendable {
     let items: [ChatItem]
     public let folder: String
     let note: String
+    /// What `run` dates the files with: any other time on one means somebody wrote to it.
+    let date: timespec
+
+    init(files: ChatFiles, items: [ChatItem], folder: String, note: String, date: Date) {
+        (self.files, self.items, self.folder, self.note) = (files, items, folder, note)
+        let seconds = date.timeIntervalSince1970
+        self.date = timespec(tv_sec: Int(seconds), tv_nsec: Int((seconds - seconds.rounded(.down)) * 1e9))
+    }
 
     /// Moves everything, checks it is what was looked at, and gives it today's date. After an error: `putBack`.
     public func run(step: (ChatRemovalStep) throws -> Void = { _ in }) throws {
@@ -233,19 +257,32 @@ public struct ChatMove: Sendable {
         for item in items where !item.matches(try files.stamps(folder + "/" + item.path, of: item)) { throw ChatFilesError.changed(item.path) }
         try step(.verified)
         // Claude deletes conversations by age: one brought back should not look old. Not a promise (HD-192).
-        for item in items { try setTimes(item, original: false) }
+        for item in items {
+            for (path, stamp) in entries(item) {
+                guard let now = FileStamp(at: path), stamp.isFolder || now == stamp else { throw ChatFilesError.changed(item.path) }
+                guard setTime(path, date) else { throw ChatFilesError.system(item.path, code: errno) }
+            }
+        }
         try step(.dated)
     }
 
-    /// Something at an old place means the conversation is in use again: it must not go to the Trash.
-    public func checkOldPlaces() throws {
+    /// Something at an old place, or written into the folder since `run`, means the conversation is in use again: it must not
+    /// go to the Trash.
+    public func checkUnused() throws {
         for item in items {
             var st = stat()
             if lstat(files.claude + "/" + item.path, &st) == 0 { throw ChatFilesError.occupied(item.path) }
         }
+        for item in items {
+            let now = try files.stamps(folder + "/" + item.path, of: item)
+            guard now.count == item.entries.count, now.allSatisfy({ inside, stamp in
+                item.entries[inside].map { stamp.isFolder && $0.isFolder || stamp == $0.dated(date) } == true
+            }) else { throw ChatFilesError.changed(item.path) }
+        }
     }
 
-    /// Everything still in the folder goes back with its own time, never over anything. Returns what could not: it stays in
+    /// Everything still in the folder goes back, never over anything: with its own time, or with the time somebody wrote to it
+    /// during the move, so that the next look finds it recent. Returns what could not: it stays in
     /// the folder with the note. Goes by what is on disk, so it is right after a stop at any point.
     public func putBack() -> [String] {
         var left: [String] = []
@@ -256,7 +293,9 @@ public struct ChatMove: Sendable {
                 if lstat(to, &st) != 0 { left.append(item.path) }
                 continue
             }
-            try? setTimes(item, original: true)
+            for (path, stamp) in entries(item) {
+                if let now = FileStamp(at: path), now == stamp.dated(date) { _ = setTime(path, stamp.time) }
+            }
             try? FileManager.default.createDirectory(atPath: (to as NSString).deletingLastPathComponent, withIntermediateDirectories: true,
                                                      attributes: [.posixPermissions: 0o700])
             if renamex_np(from, to, UInt32(RENAME_EXCL)) != 0 { left.append(item.path) }
@@ -279,13 +318,13 @@ public struct ChatMove: Sendable {
         rmdir((folder as NSString).deletingLastPathComponent)  // `Removing`, once nothing else is in it
     }
 
-    private func setTimes(_ item: ChatItem, original: Bool) throws {
-        // Deepest first: a folder's own time last.
-        for (inside, stamp) in item.entries.sorted(by: { $0.key.count > $1.key.count }) {
-            let path = folder + "/" + item.path + (inside.isEmpty ? "" : "/" + inside)
-            let time = original ? timespec(tv_sec: stamp.seconds, tv_nsec: stamp.nanoseconds) : timespec(tv_sec: 0, tv_nsec: Int(UTIME_NOW))
-            guard utimensat(AT_FDCWD, path, [time, time], AT_SYMLINK_NOFOLLOW) == 0 else { throw ChatFilesError.system(item.path, code: errno) }
-        }
+    /// Where each entry is in the folder, deepest first: a folder's own time last.
+    private func entries(_ item: ChatItem) -> [(path: String, stamp: FileStamp)] {
+        item.entries.sorted { $0.key.count > $1.key.count }.map { (folder + "/" + item.path + ($0.key.isEmpty ? "" : "/" + $0.key), $0.value) }
+    }
+
+    private func setTime(_ path: String, _ time: timespec) -> Bool {
+        utimensat(AT_FDCWD, path, [time, time], AT_SYMLINK_NOFOLLOW) == 0
     }
 }
 
@@ -335,6 +374,23 @@ let realFolders: [String] = {
 private func isWithin(_ path: String, _ folder: String) -> Bool {
     let (path, folder) = (path.lowercased(), folder.lowercased())  // the disk usually ignores case
     return path == folder || path.hasPrefix(folder + "/")
+}
+
+/// The same by device and inode: `realpath` leaves firmlinks as they are (`/System/Volumes/Data/Users/…`).
+func isInsideByIdentity(_ path: String, _ folder: String) -> Bool {
+    guard let own = stamp(folder) else { return false }
+    var head = path
+    while !head.isEmpty {
+        if let here = stamp(head), here.device == own.device, here.inode == own.inode { return true }
+        if head == "/" { return false }
+        head = (head as NSString).deletingLastPathComponent
+    }
+    return false
+
+    func stamp(_ path: String) -> FileStamp? {
+        var st = stat()
+        return stat(path, &st) == 0 ? FileStamp(st) : nil
+    }
 }
 
 /// `path` with every link resolved, also when its last parts don't exist yet.

@@ -49,8 +49,18 @@ enum ChatRemovalError: Error, Equatable {
     case takenBack
 }
 
+/// Why a chat is left alone whatever its conversations are.
+enum ChatSkip: Equatable {
+    /// Its copy waits to be wiped (HD-178): the wait belongs to the chat and would go with it.
+    case copyWaits
+    /// Automatic only.
+    case pinned, busy, subChats
+}
+
 enum ChatRemovalOutcome: Equatable {
     case removed
+    /// Nothing is done, and asking again won't help until this changes.
+    case skipped(ChatSkip)
     /// Nothing is done: it is not as the user was told. Ask again with this.
     case changed([ConversationState])
     /// Automatic: nothing is done, a conversation that should go can't now.
@@ -75,8 +85,9 @@ extension AppState {
     /// Every conversation known of the chat: its list, and a tab's one that never got on it. Shown before the deletion;
     /// `removeChat` moves only what of it the caller names. `agents`: a batch's shared answer.
     func checkConversations(of task: HangarTask, agents: ClaudeAgentsAnswer? = nil) async -> [ConversationState] {
-        var out = task.conversations.map { ConversationState(conversation: $0) }
         let remote = project(task.projectId)?.host != nil
+        if !remote, conversationRemovalAllowed { await learnClaudeFolder() }
+        var out = task.conversations.map { ConversationState(conversation: $0) }
         let looked = task.tabConversations.filter { $0.agent == .claude && task.conversation(.claude, $0.id) == nil }
         for i in out.indices {
             let c = out[i].conversation
@@ -171,22 +182,26 @@ extension AppState {
     /// Deletes the closed chat; conversations `moving` go to the Trash, the others stay on disk. `shown`: what the caller was
     /// told by `checkConversations`; one more that stays, or one it was not told of, and nothing is done.
     func removeChat(_ id: UUID, moving: Set<String>, shown: [ConversationState]) async -> ChatRemovalOutcome {
-        guard let task = closedChat(id), removingChats.insert(id).inserted else { return .notClosed }
+        guard let task = closedChat(id), !removingChats.contains(id) else { return .notClosed }
+        if let why = skip(task, automatic: false) { return .skipped(why) }
+        removingChats.insert(id)
         defer { removingChats.remove(id) }
         let now = await checkConversations(of: task)
         let asShown = now.allSatisfy { c in
             moves(c, moving) ? c.stays == nil : shown.contains { $0.conversation == c.conversation }
         } && moving.allSatisfy { id in now.contains { $0.conversation.agent == .claude && $0.conversation.id == id } }
         guard asShown else { return .changed(now) }
-        return await remove(task, items: now.filter { moves($0, moving) }.flatMap(\.items), ids: moving, checked: now)
+        return await remove(task, items: now.filter { moves($0, moving) }.flatMap(\.items), ids: moving, automatic: false)
     }
 
     /// The automatic removal of one closed chat. `withConversations`: those begun here go to the Trash — all of them, or the
     /// chat stays; any other one stays on disk. Without it nothing on disk is touched.
     func removeChatAutomatically(_ id: UUID, withConversations: Bool, agents: ClaudeAgentsAnswer) async -> ChatRemovalOutcome {
-        guard let task = closedChat(id), removingChats.insert(id).inserted else { return .notClosed }
+        guard let task = closedChat(id), !removingChats.contains(id) else { return .notClosed }
+        if let why = skip(task, automatic: true) { return .skipped(why) }
+        removingChats.insert(id)
         defer { removingChats.remove(id) }
-        guard withConversations else { return await remove(task, items: [], ids: [], checked: []) }
+        guard withConversations else { return await remove(task, items: [], ids: [], automatic: true) }
         var now = await checkConversations(of: task, agents: agents)
         for i in now.indices where now[i].conversation.origin == .here && now[i].stays == nil {
             guard let newest = now[i].items.map(\.newest).max() else { continue }
@@ -194,7 +209,15 @@ extension AppState {
         }
         let own = now.filter { $0.conversation.origin == .here }
         guard own.allSatisfy({ $0.stays == nil }) else { return .postponed(now) }
-        return await remove(task, items: own.flatMap(\.items), ids: Set(own.map(\.conversation.id)), checked: now)
+        return await remove(task, items: own.flatMap(\.items), ids: Set(own.map(\.conversation.id)), automatic: true)
+    }
+
+    private func skip(_ task: HangarTask, automatic: Bool) -> ChatSkip? {
+        if state.pendingRemovals.contains(where: { $0.taskIds.contains(task.id) }) { return .copyWaits }
+        guard automatic else { return nil }
+        if task.pinned { return .pinned }
+        if [.working, .waiting, .unknown].contains(state(of: task)) { return .busy }
+        return state.tasks.contains { $0.parentTaskId == task.id } ? .subChats : nil
     }
 
     private func moves(_ c: ConversationState, _ moving: Set<String>) -> Bool {
@@ -203,7 +226,7 @@ extension AppState {
 
     private func closedChat(_ id: UUID) -> HangarTask? { state.tasks.first { $0.id == id && $0.archived } }
 
-    private func remove(_ task: HangarTask, items: [ChatItem], ids: Set<String>, checked: [ConversationState]) async -> ChatRemovalOutcome {
+    private func remove(_ task: HangarTask, items: [ChatItem], ids: Set<String>, automatic: Bool) async -> ChatRemovalOutcome {
         let files = chatFiles, step = removalStep
         var move: ChatMove?
         if !items.isEmpty {
@@ -219,10 +242,13 @@ extension AppState {
             } catch { return .failed(removalError(error), left: [], folder: nil) }
         }
         // No await from here to the save: the chat is still the one that was checked, and nobody else has its conversations.
-        guard closedChat(task.id) == task, transcriptSyncs.isEmpty || items.isEmpty,
+        guard let current = closedChat(task.id) else { move?.discard(); return .notClosed }
+        if let why = skip(current, automatic: automatic) { move?.discard(); return .skipped(why) }
+        guard current == task, transcriptSyncs.isEmpty || items.isEmpty,
               !ids.contains(where: { state.conversationHolder(.claude, $0, besides: task.id) != nil }) else {
             move?.discard()
-            return closedChat(task.id) == nil ? .notClosed : .changed(checked)
+            let now = await checkConversations(of: current)
+            return automatic ? .postponed(now) : .changed(now)
         }
         movingConversations.formUnion(ids)
         defer { movingConversations.subtract(ids) }
@@ -243,7 +269,7 @@ extension AppState {
             try await Task.detached { try move.run(step: step) }.value
             guard !ids.contains(where: { state.conversationHolder(.claude, $0, besides: task.id) != nil }) else { throw ChatRemovalError.takenBack }
             try await Task.detached {
-                try move.checkOldPlaces()
+                try move.checkUnused()
                 do { try trash(move.folder) } catch { throw ChatRemovalError.trash(error.localizedDescription) }
                 var st = stat()
                 guard lstat(move.folder, &st) != 0 else { throw ChatRemovalError.trash(move.folder) }
@@ -258,11 +284,10 @@ extension AppState {
         return .removed
     }
 
-    /// The chat returns from memory with its name, tabs and list, and its folder's waiting removal goes on.
+    /// The chat returns from memory with its name, tabs and list.
     private func putBack(_ chat: DeletedChat) {
         perform { $0.putBackChat(chat) }
         do { try saveState() } catch { uiLog.error("state after an undone removal: \(String(describing: error), privacy: .public)") }
-        if !chat.removals.isEmpty { resumeRemovals(host: chat.removals[0].host) }
     }
 
     private func removalError(_ error: Error) -> ChatRemovalError {

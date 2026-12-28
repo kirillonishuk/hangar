@@ -573,11 +573,17 @@ import Workspace
     }
 
     /// An agent writes all the time, so loads never stop: operations still finish, one after another, on a fresh tree.
-    @Test(.timeLimit(.minutes(1))) func operationsEndWhileTheTreeKeepsReloading() async throws {
+    /// The bound is a number of loads, not a time: an operation waiting for quiet would see them go on for ever, and the
+    /// parallel suites stretch each one to seconds.
+    @Test func operationsEndWhileTheTreeKeepsReloading() async throws {
         let w = try await World(["a.ts"])
         defer { w.close() }
-        var writing = true
-        w.model.onStatusLoad = { [weak model = w.model] _ in Task { if writing { model?.refresh(.all) } } }
+        var writing = true, loads = 0
+        w.model.onStatusLoad = { [weak model = w.model] _ in
+            loads += 1
+            if loads == 500 { writing = false; Issue.record("the operation waits for the loads to stop") }
+            Task { if writing { model?.refresh(.all) } }
+        }
         w.model.refresh(.all)
         for name in ["b.ts", "c.ts", "d.ts"] {
             w.app.beginRename(w.model.cursor ?? "a.ts")
@@ -622,7 +628,8 @@ import Workspace
         let host = EditorHost(minimap: false, appearance: EditorAppearance(w.app.config))
         defer { host.tearDown() }
         let pane = EditorPane(leafId: leaf, app: w.app, host: host)
-        defer { pane.tearDown() }
+        let window = OpenWindow(showing: pane)
+        defer { pane.tearDown(); window.close() }
         w.app.editorPane = { $0 == leaf ? pane : nil }
         host.show(pane, page: 0)
         func shows(_ name: String) async -> Bool {
@@ -649,6 +656,8 @@ import Workspace
         w.app.editorPane = { $0 == leaf ? pane : nil }
         w.app.editorUnsaved = { $0 == leaf ? pane.unsaved : [] }
         let page = host.page(0), old = w.root + "/a.ts", new = w.root + "/b.txt"
+        let window = OpenWindow(showing: page.webView)
+        defer { window.close() }
         try #require(await waitUntil { page.isReady })
         try #require(await waitUntil { await page.text(of: leaf.uuidString) == "text of a.ts" })
         pane.session.adopt(path: old, text: "unsaved", file: EditorSession.File(stamp: pane.session.files[old]?.stamp, dirty: true), line: nil, column: nil)
@@ -684,7 +693,7 @@ import Workspace
     }
 
     /// A window that is key without the app being in front, off the screen.
-    fileprivate final class KeyWindow: HangarWindow {
+    fileprivate final class KeyWindow: OpenWindow {
         override var isKeyWindow: Bool { true }
         override var isMainWindow: Bool { true }
         override var canBecomeKey: Bool { true }
@@ -699,14 +708,15 @@ import Workspace
 
     /// The panes and the tree in a key window, the keyboard in the shown pane.
     @MainActor fileprivate final class Panes {
-        let window = KeyWindow(contentRect: NSRect(x: -3000, y: 0, width: 1000, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        let window = KeyWindow(width: 1000, height: 600)
         let area: TerminalArea
         let list: NSView
+        private let model: InspectorModel
 
         init(_ w: World) {
+            model = w.model
             w.app.keepAwake = .inert()
             w.app.perform { $0.addTab(taskId: w.task, kind: .choose) }
-            window.isReleasedWhenClosed = false
             area = TerminalArea(app: w.app)
             list = NSHostingView(rootView: FilesList(app: w.app, model: w.model))
             area.frame = NSRect(x: 0, y: 0, width: 700, height: 600)
@@ -719,6 +729,17 @@ import Workspace
         }
 
         func inside(_ view: NSView) -> Bool { (window.firstResponder as? NSView)?.isDescendant(of: view) == true }
+
+        /// The keyboard comes where `there` says and stays: Monaco and SwiftUI move it some turns after they were asked, later
+        /// under load, so one look after a fixed pause may see the moment in between. No request to the tree is on its way.
+        func keeps(_ there: () -> Bool) async -> Bool {
+            var held = 0
+            return await waitUntil {
+                held = model.listFocusServed == model.listFocusRequest && there() ? held + 1 : 0
+                return held == 50
+            }
+        }
+        func keeps(_ view: NSView) async -> Bool { await keeps { inside(view) } }
     }
 }
 
@@ -784,8 +805,7 @@ extension ExplorerFlowTests {
                 w.app.openTreeFile(name, double: false)  // what a click runs: SwiftUI takes no mouse events in a test process
                 #expect(w.app.activeDiff == nil)
                 try #require(await waitUntil { area.shownEditor?.session.files[w.root + "/" + name]?.refused == false })
-                try await Task.sleep(for: .milliseconds(300))  // Monaco's own focus call comes after the text
-                #expect(await waitUntil(polls: 250) { inside(list) }, "\(name): \(String(describing: window.firstResponder))")
+                #expect(await p.keeps(list), "\(name): \(String(describing: window.firstResponder))")
                 w.app.beginRename()
                 #expect(await waitUntil(polls: 500) { (window.firstResponder as? NSTextView)?.string == name },
                         "\(name): \(String(describing: window.firstResponder)) \(String(describing: w.model.explorer.edit))")
@@ -851,36 +871,32 @@ extension ExplorerFlowTests {
                 guard let pane = p.area.shownEditor, pane.keyView !== pane.webView else { return false }
                 return (p.window.firstResponder as? NSView)?.isDescendant(of: pane.keyView) == true
             }
-            func settled() async throws { await w.done(); try await Task.sleep(for: .milliseconds(300)) }
+            func settled(_ there: () -> Bool) async -> Bool { await w.done(); return await p.keeps(there) }
+            func inTree() -> Bool { p.inside(p.list) }
 
             w.app.openTreeFile("a.wav", double: false)
             try #require(await waitUntil { p.area.shownEditor?.media?.view.playerView != nil })
-            try await settled()
-            #expect(p.inside(p.list))
+            try #require(await settled(inTree))
             let player = try #require(p.area.shownEditor?.media?.view.playerView?.player)
             player.isMuted = true
             player.play()
             w.app.beginRename("a.wav")
             await w.commit("c.wav")
             try #require(await waitUntil { p.area.shownEditor?.media?.path == path("c.wav") && p.area.shownEditor?.media?.view.playerView != nil })
-            try await settled()
-            #expect(player.rate == 0 && player.currentItem == nil && p.inside(p.list))
+            #expect(await settled(inTree) && player.rate == 0 && player.currentItem == nil)
             // «Вернуть» with the keyboard in the player: it goes on to the player of the old name.
             w.app.openTreeFile("c.wav", double: true)
             #expect(await waitUntil { inPreview() })
             w.app.undoFiles(w.model.explorer.undoEntry(nil, root: w.root)?.id, root: w.root)
             try #require(await waitUntil { p.area.shownEditor?.media?.path == path("a.wav") && p.area.shownEditor?.media?.view.playerView != nil })
-            try await settled()
-            #expect(inPreview(), "\(String(describing: p.window.firstResponder))")
+            #expect(await settled(inPreview), "\(String(describing: p.window.firstResponder))")
             let last = try #require(p.area.shownEditor?.media?.view.playerView?.player)
             w.app.requestDelete(["a.wav"])
-            try await settled()
-            #expect(last.currentItem == nil && w.files.isEmpty && p.inside(p.list))
+            #expect(await settled(inTree) && last.currentItem == nil && w.files.isEmpty)
 
             w.app.openTreeFile("b.pdf", double: false)
             try #require(await waitUntil { p.area.shownEditor?.document?.view.pdf?.document?.pageCount == 6 })
-            try await settled()
-            #expect(p.inside(p.list))
+            try #require(await settled(inTree))
             let view = try #require(p.area.shownEditor?.document?.view.pdf), third = try #require(view.document?.page(at: 3))
             view.layoutDocumentView()
             view.go(to: PDFDestination(page: third, at: CGPoint(x: 0, y: 400)))
@@ -889,11 +905,9 @@ extension ExplorerFlowTests {
             w.app.beginRename("b.pdf")
             await w.commit("d.pdf")
             try #require(await waitUntil { p.area.shownEditor?.document?.path == path("d.pdf") })
-            try await settled()
-            #expect(p.area.shownEditor?.document?.view.place?.page == page && p.inside(p.list))
+            #expect(await settled(inTree) && p.area.shownEditor?.document?.view.place?.page == page)
             w.app.requestDelete(["d.pdf"])
-            try await settled()
-            #expect(view.document == nil && w.files.isEmpty && p.inside(p.list))
+            #expect(await settled(inTree) && view.document == nil && w.files.isEmpty)
         }
 
         /// The field selects the name before the extension however late it gets the keyboard: from the tree (F2) and from a
@@ -978,20 +992,18 @@ extension ExplorerFlowTests {
             defer { w.close() }
             let p = Panes(w)
             defer { p.window.close() }
-            /// Monaco and the list take the keyboard a moment later: `view` has it, and still has it after a while.
             func settled(_ view: NSView) async throws -> Bool {
                 await w.done()
-                _ = await waitUntil(polls: 250) { p.inside(view) }
-                try await Task.sleep(for: .seconds(1))
-                return p.inside(view)
+                return await p.keeps(view)
             }
             func open(_ path: String) async throws {
                 w.app.openTreeFile(path, double: false)
-                try #require(await waitUntil { p.area.shownEditor?.session.files[w.root + "/" + path]?.refused == false && p.inside(p.list) }, "\(path): \(w.files), \(String(describing: p.window.firstResponder))")
+                try #require(await waitUntil { p.area.shownEditor?.session.files[w.root + "/" + path]?.refused == false }, "\(path): \(w.files)")
+                try #require(await p.keeps(p.list), "\(path): \(String(describing: p.window.firstResponder))")  // before the next click asks for it elsewhere
             }
             func toTree() async throws {
                 w.model.requestListFocus(.files)
-                try #require(await waitUntil { p.inside(p.list) })
+                try #require(await p.keeps(p.list))
             }
             try await open("a.ts")
             #expect(w.app.perform(.delete, repeated: false))

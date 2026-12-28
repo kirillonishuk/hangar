@@ -108,7 +108,8 @@ import Workspace
     /// The page already holds the doc (a pane moved back, a load racing the move): the adopted buffer replaces it.
     @Test func adoptOntoPageHoldingDocShowsAdoptedText() async throws {
         let page = MonacoPage(mode: .editor, inline: false, minimap: false, appearance: EditorAppearance(HangarConfig()))
-        defer { page.tearDown() }
+        let window = OpenWindow(showing: page.webView)
+        defer { page.tearDown(); window.close() }
         try #require(await waitUntil { page.isReady })
         let doc = UUID()
         page.send(.open(EditorOpen(path: "/r/a.ts", text: "disk", readOnly: false, notice: nil, line: 1, column: 1)), doc: doc)

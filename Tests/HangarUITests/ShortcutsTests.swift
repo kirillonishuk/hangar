@@ -26,7 +26,7 @@ import Testing
 
     /// A held key makes one chat, one sheet, one tab; stepping through tabs and chats goes on.
     @Test func heldKeyActsOnce() {
-        for sc: Shortcut in [.newTask, .newTaskSheet, .newFreeChat, .addProject, .newTab, .closeTab, .splitRight, .splitDown] {
+        for sc: Shortcut in [.newTask, .newTaskSheet, .newFreeChat, .addProject, .newTab, .closeTab, .splitRight, .splitDown, .allProjects] {
             #expect(sc.firesOnce, "\(sc)")
         }
         for sc: Shortcut in [.nextTab, .prevTab, .nextTask, .prevTask] { #expect(!sc.firesOnce, "\(sc)") }

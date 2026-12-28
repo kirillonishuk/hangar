@@ -200,7 +200,7 @@ import Workspace
         case freeChatsScope, freeChatsSearch, freeChatsEmpty, today, freeTimeNow, freeTimeMinutes, freeTimeHours, removeFreeChatButton
         case subChatsOne, subChatsFew, subChatsMany, subChatsWorking, subChatsShow, subChatsHide
         case subagentsShow, subagentsHide, subagentRunning, subagentDone, subagentFailed, subagentUnderMinute, subagentMinutes
-        case subagentHours, subagentPrompt, subagentReport, subagentRemoteNote, subagentPendingNote, subagentRow
+        case subagentHours, subagentPrompt, subagentReport, subagentRemoteNote, subagentPendingNote, subagentUnavailableNote, subagentRow
         case subagentPanelTitle, subagentPanelClose
         case subChatDone, newSubChat, newSubChatTitle, subChatTask, subChatTaskPlaceholder, subChatAgent, subChatWhereSame, subChatHint, subChatStart, subChatFailed
         case subChatWhereSameHint, newTaskProjectHelp, remoteFoldersHelp, remoteFoldersNeedConnect, remoteFoldersNone, remoteFoldersFailed
@@ -1257,6 +1257,7 @@ extension L10n {
     static var subagentReport: String { s(.subagentReport) }
     static var subagentRemoteNote: String { s(.subagentRemoteNote) }
     static var subagentPendingNote: String { s(.subagentPendingNote) }
+    static var subagentUnavailableNote: String { s(.subagentUnavailableNote) }
     static var subagentPanelTitle: String { s(.subagentPanelTitle) }
     static var subagentPanelClose: String { s(.subagentPanelClose) }
     /// Accessibility / tooltip: «Implement Task 2.2, Explore, работает, 3 мин».

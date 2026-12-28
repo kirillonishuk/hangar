@@ -9,35 +9,49 @@ extension AppState {
     /// An accepted claude hook (a tab's, or of one run by hand in a shell); any other leaves the lists (and the sidebar) alone.
     /// `before`: the status it found; `interrupted`: it ended the turn (Esc).
     func subagentHook(leaf: UUID, _ e: EventMessage, before: LeafStatus, interrupted: Bool) {
-        let event: SubagentEvent
+        if let event = subagentEvent(e, before: before, interrupted: interrupted) { updateSubagents(leaf, event) }
+        // Its transcript may be written after SubagentStart: any later event of the leaf looks again while the view waits for it.
+        if let panel = subagentPanel, panel.leaf == leaf, panel.url == nil { panel.itemChanged() }
+    }
+
+    /// Which subagents an end or a start of the turn leaves running and which it ends: their requests follow the rows (HD-181).
+    func subagentFates(leaf: UUID, _ e: EventMessage, before: LeafStatus) -> (alive: Set<String>, ended: Set<String>) {
+        guard [.prompt, .stop, .stopFailure, .interrupt].contains(e.kind), var list = subagents[leaf],
+              let event = subagentEvent(e, before: before, interrupted: true) else { return ([], []) }
+        let was = list.runningAgents
+        list.apply(event, now: clock())
+        return (list.runningAgents, was.subtracting(list.runningAgents))
+    }
+
+    private func subagentEvent(_ e: EventMessage, before: LeafStatus, interrupted: Bool) -> SubagentEvent? {
         switch e.kind {
         case .subagentStart:
-            guard let id = e.toolUseId else { return }
-            event = .launch(toolUseId: id, type: e.agentType, title: e.title, prompt: e.message, parent: e.fromAgent)
+            guard let id = e.toolUseId else { return nil }
+            return .launch(toolUseId: id, type: e.agentType, title: e.title, prompt: e.message, parent: e.fromAgent)
         case .subagentRun:
-            guard let id = e.agentId else { return }
-            event = .started(agentId: id, type: e.agentType)
+            guard let id = e.agentId else { return nil }
+            return .started(agentId: id, type: e.agentType)
         case .subagentStop:
-            guard let id = e.agentId else { return }
-            event = .stopped(agentId: id, result: e.message)
+            guard let id = e.agentId else { return nil }
+            return .stopped(agentId: id, result: e.message)
         case .tool:
-            guard let id = e.toolUseId else { return }
-            event = .returned(toolUseId: id, agentId: e.agentId, background: e.backgrounded == true)
+            guard let id = e.toolUseId else { return nil }
+            return .returned(toolUseId: id, agentId: e.agentId, background: e.backgrounded == true)
         case .toolFailure:
-            guard let id = e.toolUseId else { return }
-            event = .launchFailed(toolUseId: id)
-        case .prompt where e.inSubagent != true: event = .turnStart
-        case .stop: event = .turnEnd(tasks: e.backgroundTasks)
-        case .stopFailure where e.inSubagent != true: event = .turnEnd(tasks: nil)  // a subagent's error ends no turn (HD-166)
-        case .interrupt where interrupted: event = .turnInterrupted
+            guard let id = e.toolUseId else { return nil }
+            return .launchFailed(toolUseId: id)
+        // The tab's own hook (HD-119) tells of the same prompt first: the rows wait for the installed one, as the status does.
+        case .prompt where e.inSubagent != true && e.agentPid == nil: return .turnStart
+        case .stop: return .turnEnd(tasks: e.backgroundTasks)
+        case .stopFailure where e.inSubagent != true: return .turnEnd(tasks: nil)  // a subagent's error ends no turn (HD-166)
+        case .interrupt where interrupted: return .turnInterrupted
         case .sessionStart:
             // compact keeps the conversation and its subagents.
-            guard e.source != "compact" else { return }
-            event = e.source == nil || e.source == "startup" ? .reset : .cleared(session: before.sessionId)
-        case .sessionEnd where !["clear", "resume"].contains(e.source): event = .exited
-        default: return
+            guard e.source != "compact" else { return nil }
+            return e.source == nil || e.source == "startup" ? .reset : .cleared(session: before.sessionId ?? before.shellSession)
+        case .sessionEnd where !["clear", "resume"].contains(e.source): return .exited
+        default: return nil
         }
-        updateSubagents(leaf, event)
     }
 
     func updateSubagents(_ leaf: UUID, _ event: SubagentEvent) {
@@ -99,10 +113,10 @@ extension AppState {
         for row in rows { updateSubagents(row.leaf, .hidden(id: row.item.id)) }
     }
 
-    /// What runs on behind the chat's answer besides its subagents.
+    /// What runs on behind the chat's answer besides its subagents; an agent whose last turn told nothing adds nothing.
     func backgroundWork(of task: HangarTask) -> BackgroundWork {
-        (task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 }).map { statuses.status($0.id).background }
-            .reduce(BackgroundWork(), +)
+        (task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 }).map { statuses.status($0.id) }
+            .filter { !$0.backgroundStale }.map(\.background).reduce(BackgroundWork(), +)
     }
 
     func subagent(leaf: UUID, id: String) -> Subagent? { subagents[leaf]?.items.first { $0.id == id } }
@@ -115,7 +129,8 @@ extension AppState {
     func subagentTranscriptURL(leaf leafId: UUID, agentId: String) -> URL? {
         let leaves = state.tasks.lazy.flatMap { t in t.tabs.flatMap(\.root.leaves) + [t.drawer.leaf].compactMap { $0 } }
         guard remoteLeafHost(leafId) == nil, let leaf = leaves.first(where: { $0.id == leafId }),
-              let session = validSessionId(subagents[leafId]?.items.first { $0.agentId == agentId }?.session ?? statuses.status(leafId).sessionId ?? leaf.agentSessionId) else { return nil }
+              let session = validSessionId(subagents[leafId]?.items.first { $0.agentId == agentId }?.session ?? statuses.status(leafId).sessionId
+                                            ?? statuses.status(leafId).shellSession ?? leaf.agentSessionId) else { return nil }
         return subagentTranscript(configDir: claudeConfigDir, cwd: leaf.cwd, session: session, agentId: agentId)
     }
 }

@@ -29,6 +29,9 @@ public struct HookDetail: Equatable, Sendable {
     public var going: [String]?
     /// Stop's other background work.
     public var background: BackgroundWork?
+    /// By `agent_id`: the subagents whose rows (`SubagentList`) outlive this event, and those it ends. Their requests do as they do.
+    public var aliveRows: Set<String> = []
+    public var endedRows: Set<String> = []
     /// `CLAUDE_PID` of the agent that ran the hook: who leads a shell. Not `agentPid`, which only Hangar's own hooks carry.
     public var claudePid: Int32?
 

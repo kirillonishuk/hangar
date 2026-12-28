@@ -369,6 +369,80 @@ import Workspace
         #expect(app.subagentTranscriptURL(leaf: leaf, agentId: "a1") == nil)  // no file
     }
 
+    /// A shell's claude keeps its conversation id apart from the tab's; it may have been started in any folder.
+    @Test func aShellsSubagentHasItsTranscript() throws {
+        let (app, task, _, _) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        app.perform { $0.toggleDrawer(taskId: task.id); $0.selectedTaskId = task.id }
+        let leaf = try #require(app.state.tasks.first { $0.id == task.id }?.drawer.leaf?.id)
+        hook(app, leaf, leaf, .prompt)
+        hook(app, leaf, leaf, .subagentStart) { $0.toolUseId = "t1"; $0.title = "Scan" }
+        app.openSubagentPanel(leaf: leaf, id: "t1")
+        app.syncSubagentPanel(windowVisible: true)
+        let model = try #require(app.subagentPanel)
+        #expect(model.note == L10n.subagentPendingNote)
+        // It runs, but its transcript is nowhere to be found (another CLAUDE_CONFIG_DIR).
+        hook(app, leaf, leaf, .tool) { $0.tool = "Agent"; $0.toolUseId = "t1"; $0.agentId = "a1"; $0.backgrounded = true }
+        #expect(model.url == nil && model.note == L10n.subagentUnavailableNote)
+        let subs = app.claudeConfigDir.appendingPathComponent("projects/-elsewhere/sess-1/subagents")
+        try FileManager.default.createDirectory(at: subs, withIntermediateDirectories: true)
+        try (#"{"type":"user","message":{"role":"user","content":"Go"}}"# + "\n").write(to: subs.appendingPathComponent("agent-a1.jsonl"), atomically: true, encoding: .utf8)
+        // Written after its start: the subagent's next event finds it.
+        hook(app, leaf, leaf, .tool) { $0.tool = "Read"; $0.inSubagent = true; $0.fromAgent = "a1" }
+        #expect(model.prompt == "Go" && model.note == nil)
+        hook(app, leaf, leaf, .sessionStart) { $0.session = "sess-2"; $0.source = "clear" }
+        #expect(app.subagentTranscriptURL(leaf: leaf, agentId: "a1") != nil)
+        app.closeSubagentPanel()
+    }
+
+    /// Row and request follow one rule: a foreground subagent of a background one outlives the main turn, one of the main agent does not.
+    @Test func aRequestLivesAsLongAsItsRow() throws {
+        for kind in [HookKind.stop, .stopFailure, .interrupt, .prompt] {
+            let (app, task, tab, leaf) = try makeApp()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            func ask(_ agent: String) {
+                hook(app, tab, leaf, .permissionRequest) {
+                    ($0.tool, $0.command, $0.fingerprint) = ("Bash", agent, "0123456789abcdef")
+                    ($0.fromAgent, $0.inSubagent) = (agent, true)
+                }
+            }
+            hook(app, tab, leaf, .prompt)
+            hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "p"; $0.title = "Parent" }
+            hook(app, tab, leaf, .subagentRun) { $0.agentId = "P" }
+            hook(app, tab, leaf, .tool) { $0.tool = "Agent"; $0.toolUseId = "p"; $0.agentId = "P"; $0.backgrounded = true }
+            hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "c"; $0.title = "Child"; $0.fromAgent = "P"; $0.inSubagent = true }
+            hook(app, tab, leaf, .subagentRun) { $0.agentId = "C" }
+            hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "m"; $0.title = "Main's" }
+            hook(app, tab, leaf, .subagentRun) { $0.agentId = "M" }
+            ask("C")
+            ask("M")
+            if kind == .prompt { hook(app, tab, leaf, .prompt) { $0.agentPid = 7; $0.tabAgent = true } }  // Hangar's own hook comes too
+            hook(app, tab, leaf, kind) { if kind == .stop { $0.backgroundTasks = [BackgroundTask(id: "P", kind: .subagent)] } }
+            #expect(app.subagentRows(of: task).map(\.item.title) == ["Parent", "Child"], "\(kind)")
+            #expect(app.statuses.status(leaf).requests.map(\.owner) == ["C"], "\(kind)")
+            hook(app, tab, leaf, .stop) { $0.backgroundTasks = [] }
+            #expect(app.subagentRows(of: task).isEmpty && app.statuses.status(leaf).requests.isEmpty, "\(kind)")
+        }
+    }
+
+    /// Without a list nobody knows what still runs: no count rather than an old one.
+    @Test func backgroundCountsAreNeverStale() throws {
+        let (app, task, tab, leaf) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func listed() {
+            hook(app, tab, leaf, .prompt)
+            hook(app, tab, leaf, .stop) { $0.backgroundTasks = [BackgroundTask(id: "sh", kind: .command)] }
+            #expect(app.backgroundWork(of: task) == BackgroundWork(commands: 1))
+        }
+        for kind in [HookKind.stop, .stopFailure, .interrupt] {
+            listed()
+            hook(app, tab, leaf, .prompt)
+            hook(app, tab, leaf, kind)
+            #expect(app.backgroundWork(of: task) == BackgroundWork(), "\(kind)")
+        }
+        listed()
+    }
+
     @Test func elapsedIsInMinutes() {
         defer { L10n.language = .system }
         L10n.language = .ru

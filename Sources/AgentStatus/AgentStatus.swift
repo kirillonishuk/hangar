@@ -59,8 +59,10 @@ public struct LeafStatus: Equatable, Sendable {
     var backgroundAgents: Set<String> = []
     /// Subagents not known to have ended: while there are any, a Notification (it names no agent) may be theirs.
     var livingAgents: Set<String> = []
-    /// Commands, schedules and other tasks the last Stop listed; subagents have their own rows.
+    /// Commands, schedules and other tasks the last list of a Stop named; subagents have their own rows.
     public internal(set) var background = BackgroundWork()
+    /// The last turn ended without a list: `background` is history, not to be shown; a command in it may still run.
+    public internal(set) var backgroundStale = false
     var alone: Bool { livingAgents.isEmpty && activeSubagents == 0 }
     /// Whose dialog a Notification alone is about: nil — the main agent's, `unknownSubagent` — cannot be told.
     var asker: String? {
@@ -82,7 +84,7 @@ public struct LeafStatus: Equatable, Sendable {
 
     /// A new process: whatever ran behind the old one is gone.
     mutating func forgetBackground() {
-        (startedAgents, backgroundAgents, livingAgents, background) = ([], [], [], BackgroundWork())
+        (startedAgents, backgroundAgents, livingAgents, background, backgroundStale) = ([], [], [], BackgroundWork(), false)
     }
 
     mutating func notePrompt(_ id: String?) {
@@ -293,6 +295,7 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
         s.turn = .working
         s.turnAttention = nil
     }
+    func endRows() { s.requests.removeAll { $0.owner.map(detail.endedRows.contains) == true } }
     func ends(_ state: AgentState, _ a: Attention?) {
         // A network prompt of unknown owner has no other sure end.
         s.requests.removeAll { $0.owner == nil || $0.source == .prompt }
@@ -309,6 +312,7 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
     case .prompt:
         guard !sub else { return }  // a prompt to a subagent
         s.requests.removeAll { $0.owner == nil || $0.source == .prompt }
+        endRows()
         s.activeSubagents = 0
         s.interrupted = nil
         works()
@@ -343,8 +347,9 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
         case "permission_prompt":
             if let i = s.requests.firstIndex(where: { $0.source == .permissionRequest && !$0.notified }) {
                 s.requests[i].notified = true
-                // It names no dialog: a subagent's own network prompt sends the same. «Разрешить» must not answer that one.
-                if s.requests[i].owner != nil || !s.alone { s.requests[i].sure = false }
+                // It names no dialog: a network prompt of a subagent or of a command left in the background sends the same.
+                // «Разрешить» must not answer that one.
+                if s.requests[i].owner != nil || !s.alone || s.background.commands > 0 { s.requests[i].sure = false }
             } else if !s.requests.contains(where: { $0.source == .prompt && $0.attention.text == detail.text }) {
                 ask(.prompt, .permission, owner: s.asker, notified: true)
             }
@@ -363,27 +368,37 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
         if let i = s.requests.firstIndex(where: { $0.source == .elicitation }) { s.requests.remove(at: i) }
     case .stop, .codexNotify:
         if let going = detail.going {
-            s.requests.removeAll { r in r.owner.map { $0 == unknownSubagent ? going.isEmpty : !going.contains($0) } ?? true }
-            s.livingAgents = Set(going)
+            s.requests.removeAll { r in
+                r.owner.map { $0 == unknownSubagent ? going.isEmpty : !going.contains($0) && !detail.aliveRows.contains($0) } ?? true
+            }
+            s.livingAgents = detail.aliveRows.union(going)
         }
+        endRows()
         if let background = detail.background { s.background = background }
+        s.backgroundStale = detail.background == nil
         ends(.done, attention(.done, nil, nil, detail.text))
         s.unseen = true
     case .stopFailure:
         // A subagent's API error ends only its own run: the main agent gets it as a tool result and goes on (HD-166).
         if sub { s.requests.removeAll { $0.owner == owner }; return }
+        endRows()
+        s.backgroundStale = true
         let limit = detail.error == nil || detail.error == "rate_limit"
         ends(limit ? .limit : .failed, attention(limit ? .limit : .failed, nil, nil, limit ? detail.text : detail.text ?? detail.error))
     case .interrupt:
         // It does not hold the input back, so it may come after the next prompt; an id never seen is not a reason to miss Esc.
         if let id = detail.promptId, id != s.promptId, s.pastPrompts.contains(id) { return }
         s.interrupted = detail.promptId ?? s.promptId
-        // Esc sends no SubagentStop for the foreground subagents it ends; background ones go on.
-        s.requests.removeAll { r in r.owner.map { s.startedAgents.contains($0) } ?? true }
+        // Esc sends no SubagentStop for the foreground subagents it ends; background ones go on, with those they run.
+        let ended = s.startedAgents.subtracting(detail.aliveRows).union(detail.endedRows)
+        s.requests.removeAll { r in r.owner.map(ended.contains) ?? true }
         s.activeSubagents = 0
-        s.livingAgents.subtract(s.startedAgents)
-        s.startedAgents = []
-        if s.turn == .working || s.turn == .waiting { ends(.idle, nil) }
+        s.livingAgents.subtract(ended)
+        s.startedAgents.subtract(ended)
+        if s.turn == .working || s.turn == .waiting {
+            s.backgroundStale = true
+            ends(.idle, nil)
+        }
     case .sessionEnd:
         if !["clear", "resume"].contains(source) { s.requests = []; s.forgetBackground() }
     }

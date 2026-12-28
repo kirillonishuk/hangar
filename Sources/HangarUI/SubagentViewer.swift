@@ -36,6 +36,13 @@ import SwiftUI
     func remember() {
         if let live = app?.subagent(leaf: leaf, id: id) { last = live }
     }
+    /// Why there are no steps.
+    var note: String? {
+        guard url == nil else { return nil }
+        if remote { return L10n.subagentRemoteNote }
+        // A claude run by hand may keep its files elsewhere: once its subagent runs, no file means no promise either.
+        return item?.agentId != nil && app?.leaf(id: leaf)?.kind != .claude ? L10n.subagentUnavailableNote : L10n.subagentPendingNote
+    }
     var remote: Bool { app?.remoteLeafHost(leaf) != nil }
 
     /// Opens (or re-resolves after the row got its agent id): reads what is there and watches the file.
@@ -112,8 +119,8 @@ struct SubagentPanel: View {
                         if let item = model.item { title(item) }
                         if let prompt = model.prompt { block(L10n.subagentPrompt, prompt) }
                         ForEach(model.steps) { entry in row(entry) }
-                        if model.url == nil {
-                            Text(model.remote ? L10n.subagentRemoteNote : L10n.subagentPendingNote)
+                        if let note = model.note {
+                            Text(note)
                                 .font(Theme.Typography.secondary.font()).foregroundStyle(Theme.ui.text3)
                                 .fixedSize(horizontal: false, vertical: true)
                         }

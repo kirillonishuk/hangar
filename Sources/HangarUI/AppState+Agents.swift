@@ -18,7 +18,7 @@ extension AppState {
         case let .event(e):
             guard let leaf = liveLeaf(e.leaf, tab: e.tab) else { return }
             var status = statuses.status(leaf.id)
-            let detail = HookDetail(tool: e.tool, command: e.command, text: e.message, error: e.error, agentPid: e.agentPid,
+            var detail = HookDetail(tool: e.tool, command: e.command, text: e.message, error: e.error, agentPid: e.agentPid,
                                     tabAgent: e.tabAgent == true, subagent: e.inSubagent == true, owner: e.fromAgent,
                                     agentId: e.agentId, backgrounded: e.backgrounded == true, promptId: e.promptId,
                                     fingerprint: e.fingerprint, going: e.backgroundTasks?.filter { $0.kind != .command }.map(\.id),
@@ -27,6 +27,7 @@ extension AppState {
                               agent: sessionAgent(leaf.kind), known: leaf.agentSessionId),
                   leadsShell(e, leaf: leaf, status: status) else { return }
             status = statuses.status(leaf.id)  // a dead leader's status is gone by now
+            if leaf.kind != .codex { (detail.aliveRows, detail.endedRows) = subagentFates(leaf: leaf.id, e, before: status) }
             apply(.hook(e.kind, session: e.session, notificationType: e.notificationType, source: e.source, detail: detail), leaf: leaf)
             let after = statuses.status(leaf.id)
             let asked = after.requests.count > status.requests.count

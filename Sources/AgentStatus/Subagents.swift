@@ -95,6 +95,9 @@ public struct SubagentList: Equatable, Sendable {
     /// The rows to show: running and not taken off the list.
     public var shown: [Subagent] { items.filter { $0.state == .running && !$0.hidden } }
 
+    /// Linked subagents that run, shown or not.
+    public var runningAgents: Set<String> { Set(items.filter { $0.state == .running }.compactMap(\.agentId)) }
+
     /// Applies one event; false — nothing changed (callers skip the redraw).
     @discardableResult
     public mutating func apply(_ event: SubagentEvent, now: Date) -> Bool {

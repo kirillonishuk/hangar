@@ -1092,6 +1092,7 @@
 "subagentReport" = "Result";
 "subagentRemoteNote" = "Progress is shown only for chats on this Mac.";
 "subagentPendingNote" = "Progress appears once the subagent starts.";
+"subagentUnavailableNote" = "Progress isn't available for this chat.";
 "subagentPanelTitle" = "Subagent";
 "subagentPanelClose" = "Close (Esc)";
 "subagentRow" = "%@ · %@ · %@ · %@";

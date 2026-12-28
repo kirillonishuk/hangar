@@ -24,6 +24,58 @@ import Workspace
         h.app.handle(.event(m))
     }
 
+    /// A background subagent's row, which only its own claude's hooks (or its end) can take away.
+    private func launch(_ h: Harness, _ s: (tab: UUID, leaf: UUID), _ session: String, pid: Int32?) {
+        for kind in [HookKind.subagentStart, .tool] {
+            var m = EventMessage(tab: s.tab, leaf: s.leaf, kind: kind, session: session, tool: kind == .tool ? "Agent" : nil)
+            (m.claudePid, m.toolUseId, m.agentId, m.title) = (pid, "t-\(session)", "a-\(session)", session)
+            m.backgrounded = kind == .tool
+            h.app.handle(.event(m))
+        }
+    }
+
+    /// Another claude leads: the rows of the dead one go, whichever way the shell changed hands.
+    @Test func aTakeoverClearsTheRows() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        h.app.processAlive = { _ in false }
+        for pid: (Int32?, Int32?) in [(7, 9), (nil, nil)] {  // a dead pid; claude without pids
+            let s = try shell(h, "local")
+            send(h, s, .prompt, "s1", pid: pid.0)
+            launch(h, s, "s1", pid: pid.0)
+            send(h, s, .stop, "s1", pid: pid.0)
+            #expect(h.app.subagents[s.leaf]?.shown.map(\.title) == ["s1"])
+            send(h, s, .sessionStart, "s2", pid: pid.1, source: "startup")
+            #expect(h.app.statuses.status(s.leaf).shellSession == "s2" && h.app.subagents[s.leaf] == nil)
+        }
+        // SessionStart was lost: its first prompt takes over just the same.
+        let s = try shell(h, "local")
+        send(h, s, .prompt, "s1", pid: 7)
+        launch(h, s, "s1", pid: 7)
+        send(h, s, .prompt, "s2", pid: 9)
+        #expect(h.app.statuses.status(s.leaf).shellSession == "s2" && h.app.subagents[s.leaf] == nil)
+        let t = try shell(h, "local")
+        send(h, t, .prompt, "s1", pid: nil)
+        launch(h, t, "s1", pid: nil)
+        for _ in 0..<2 { send(h, t, .prompt, "s2", pid: nil) }
+        #expect(h.app.statuses.status(t.leaf).shellSession == "s2" && h.app.subagents[t.leaf] == nil)
+    }
+
+    @Test func aRemoteTakeoverClearsTheRows() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        #expect(await h.remote.connect("dev") == .connected)
+        let s = try shell(h, "dev")
+        let dead = try await deadPid()
+        send(h, s, .prompt, "s1", pid: dead)
+        launch(h, s, "s1", pid: dead)
+        // Under parallel load the fake ssh may miss the bounded wait: each prompt asks again.
+        for _ in 0..<5 where h.app.statuses.status(s.leaf).shellSession == "s1" {
+            #expect(h.app.subagents[s.leaf]?.shown.count == 1)
+            send(h, s, .prompt, "s2", pid: 9)
+            #expect(await waitUntil { h.app.heldHooks[s.leaf] == nil })
+        }
+        #expect(h.app.statuses.status(s.leaf).shellSession == "s2" && h.app.subagents[s.leaf] == nil)
+    }
+
     /// A pid nobody has (any more).
     private func deadPid() async throws -> Int32 {
         try await RemoteHostsTests.offMain {

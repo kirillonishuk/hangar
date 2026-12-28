@@ -222,6 +222,12 @@ private func board(_ signals: [AgentSignal], _ leaf: UUID, agent: SessionAgent? 
         #expect(!allowed([started, back, own, notice]))
         #expect(!allowed([hook(.subagentStart), own, notice]))  // launched, not reported yet
         #expect(!allowed([started, back, hook(.stop, HookDetail(going: ["bg"])), hook(.prompt), own, notice]))
+        // A command left in the background may ask for the network too, until a Stop lists none.
+        func left(_ n: Int) -> AgentSignal { hook(.stop, HookDetail(background: BackgroundWork(commands: n))) }
+        #expect(allowed([left(1), hook(.prompt), own]))
+        #expect(!allowed([left(1), hook(.prompt), own, notice]))
+        #expect(!allowed([left(1), hook(.prompt), hook(.stopFailure), hook(.prompt), own, notice]))
+        #expect(allowed([left(1), hook(.prompt), left(0), hook(.prompt), own, notice]))
         // None lives: the notification is this dialog's.
         #expect(allowed([started, back, gone, own, notice]))
         #expect(allowed([started, back, hook(.stop, HookDetail(going: [])), hook(.prompt), own, notice]))

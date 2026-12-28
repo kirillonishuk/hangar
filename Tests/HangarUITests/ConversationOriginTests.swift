@@ -291,4 +291,53 @@ import Workspace
         hook(other, .prompt, found)
         #expect(list(other) == [found + ":?"])
     }
+
+    /// Six restored tabs and a silent shell: one login shell at a time, its answer is everybody's.
+    @Test func oneShellForAllTabs() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = makeApp(Leaf(kind: .claude, cwd: "/tmp", agentSessionId: uuid()))
+        app.findAgentDirs = { nil }
+        _ = await app.integrationFiles()
+        var asked = 0, running = 0, most = 0
+        let real = root.appendingPathComponent("real").path
+        app.findAgentDirs = {
+            asked += 1; running += 1; most = max(most, running)
+            try? await Task.sleep(for: .milliseconds(50))
+            running -= 1
+            return (real, nil)
+        }
+        for _ in 0..<6 { _ = try launch(app, .restored) }
+        async let one = app.integrationFiles(), two: Void = app.learnClaudeFolder()
+        let file = await one.claude.path
+        await two
+        #expect(await waitUntil { app.claudeFolderKnown })
+        #expect(file == real + "/settings.json" && app.claudeConfigDir.path == real)
+        // Also after the waiting launches had their turn.
+        for _ in 0..<20 { await Task.yield() }
+        #expect(asked == 1 && most == 1)
+    }
+
+    /// The shell stays silent and claude finds nothing to resume: one line, then ↩ starts a new one. A conversation that did
+    /// resume here goes on being resumed, whatever its agent ended with.
+    @Test func failedResumeUnderASilentShellHasAWayOn() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        for resumed in [false, true] {
+            let id = uuid(), app = makeApp(Leaf(kind: .claude, cwd: "/tmp", agentSessionId: id))
+            app.perform { $0.recordConversation(taskId: $0.tasks[0].id, ChatConversation(agent: .claude, id: id, origin: .here)) }
+            app.findAgentDirs = { nil }
+            _ = await app.integrationFiles()
+            let first = try launch(app, .restored)
+            #expect(first.restoring)
+            if resumed { hook(app, .sessionStart, id, source: "resume") }
+            #expect(try launch(app, .relaunch(previous: first, exitCode: 0)).restoring)
+            if resumed {
+                #expect(try launch(app, .relaunch(previous: first, exitCode: 1)).restoring)
+                continue
+            }
+            #expect(throws: LaunchError.conversationNotResumed) { try launch(app, .relaunch(previous: first, exitCode: 1)) }
+            #expect(leaf(app).agentSessionId == id)
+            let new = try launch(app, .retryOrNew)
+            #expect(new.lost == .notResumed && !new.restoring && leaf(app).agentSessionId != id && list(app) == [id + ":here"])
+        }
+    }
 }

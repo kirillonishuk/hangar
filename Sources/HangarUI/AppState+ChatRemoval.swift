@@ -213,7 +213,7 @@ extension AppState {
     }
 
     private func skip(_ task: HangarTask, automatic: Bool) -> ChatSkip? {
-        if state.pendingRemovals.contains(where: { $0.taskIds.contains(task.id) }) { return .copyWaits }
+        if state.pendingRemovals.contains(where: { $0.taskIds.contains(task.id) && isPromise($0) }) { return .copyWaits }
         guard automatic else { return nil }
         if task.pinned { return .pinned }
         if [.working, .waiting, .unknown].contains(state(of: task)) { return .busy }

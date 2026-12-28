@@ -29,6 +29,10 @@ extension AppState {
         state.pendingRemoval(host: host, path: path) ?? (host == nil ? state.pendingRemoval(host: nil, path: realPath(path)) : nil)
     }
 
+    /// The record is still a promise to the user: the folder waits, is kept with a row, or may yet come back. Only once it is
+    /// given up is the record Hangar's own, there to finish the wipe, however often that fails.
+    func isPromise(_ r: PendingRemoval) -> Bool { !givenUpRemovals.contains(r.id) }
+
     private func runner(host: String?) -> Runner { host.map(remote.runner) ?? .local }
 
     /// Marks the copy, then checks it: whatever changes afterwards shows against the mark at the end of the wait.
@@ -204,6 +208,7 @@ extension AppState {
             keep(id, error.localizedDescription, retry: true)
             return false
         }
+        givenUpRemovals.insert(id)
         let finish = afterRemoval.removeValue(forKey: id)
         Task { await deleteMovedAside(r, runner: runner) }
         await finish?()

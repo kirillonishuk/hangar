@@ -49,7 +49,9 @@
 "conversationNotLinked" = "The previous conversation wasn’t linked — open it from History";
 "conversationLost" = "The conversation’s record is gone. Claude deletes old ones, usually after 30 days. A new one was started";
 "conversationLostUnknown" = "No record of the conversation: nothing was said in it, or Claude deleted it. A new one was started";
-"conversationLostUnreadable" = "%@ can’t be read, so the previous conversation can’t be opened. A new one was started";
+"conversationLostUnreadable" = "The previous conversation wasn’t found, and %@ can’t be read. A new one was started. If the previous one is intact, it will be in History (⌘Y)";
+"conversationLostNotResumed" = "Claude couldn’t continue the previous conversation. A new one was started. If the previous one is intact, it will be in History (⌘Y)";
+"conversationNotResumed" = "Claude couldn’t continue the previous conversation. Enter to try again; if it still can’t, a new one starts";
 "conversationsUnreadable" = "Couldn’t read %@, where the conversation is. Enter to try again; if it still can’t be read, a new conversation starts";
 "conversationMoving" = "The conversation is being moved to the Trash";
 "removalFolder" = "Hangar — %@ — %@";

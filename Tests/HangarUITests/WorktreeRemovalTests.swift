@@ -214,4 +214,32 @@ import TestSupport
         await #expect(throws: (any Error).self) { try await deleteTombstone(t.repo, runner: .local) }
         #expect(exists(t.repo + "/a.txt"))
     }
+
+    /// «First the copy, then the chat» (HD-192): the chat may go once its folder is given up, though the wipe still runs or
+    /// fails; while the folder may yet stay, waits or was kept, its record holds the chat.
+    @Test func chatGoesOnceItsFolderIsGivenUp() async throws {
+        let (t, app, id, wt) = try await make()
+        defer { t.cleanup() }
+        app.findAgentDirs = nil
+        app.removalTimer = { _, _ in }
+        app.perform { $0.archiveTask(id: id) }
+        let task = try #require(app.state.tasks.first { $0.id == id })
+        guard case .ready(let removal) = try await app.prepareRemoval(task, path: wt, leaving: [id], accepted: nil, delay: 0, git: Git(repo: t.repo), runner: .local)
+        else { Issue.record("not prepared"); return }
+        try app.addRemovals([removal])
+        #expect(await app.removeChat(id, moving: [], shown: []) == .skipped(.copyWaits))
+        app.keep(removal.id, "changed", retry: true)
+        #expect(await app.removeChat(id, moving: [], shown: []) == .skipped(.copyWaits))
+        // Being moved aside: it may still come back.
+        app.perform { $0.pendingRemovals[0].keptReason = nil; $0.pendingRemovals[0].stage = .removing }
+        #expect(await app.removeChat(id, moving: [], shown: []) == .skipped(.copyWaits))
+        app.perform { $0.pendingRemovals[0].stage = .waiting }
+        var outcome: ChatRemovalOutcome?
+        app.afterRemoval[removal.id] = { outcome = await app.removeChat(id, moving: [], shown: []) }
+        #expect(await app.runRemoval(removal.id))
+        #expect(outcome == .removed && !app.state.tasks.contains { $0.id == id })
+        // The wipe itself goes on without the chat.
+        #expect(await waitUntil { app.state.pendingRemovals.isEmpty })
+        #expect(!FileManager.default.fileExists(atPath: wt) && !FileManager.default.fileExists(atPath: removal.movedAside))
+    }
 }

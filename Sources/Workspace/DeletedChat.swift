@@ -10,10 +10,10 @@ public struct DeletedChat: Sendable {
 }
 
 extension WorkspaceState {
-    /// Deletes the closed chat; nil, nothing changed — no such chat, it is open, or its copy waits to be wiped (HD-178).
+    /// Deletes the closed chat; nil, nothing changed — no such chat, or it is open. A copy of it still waiting to be wiped (HD-178) is the
+    /// caller's to look at: that wait would not come back.
     public mutating func takeOutChat(_ id: UUID) -> DeletedChat? {
-        guard let index = tasks.firstIndex(where: { $0.id == id && $0.archived }),
-              !pendingRemovals.contains(where: { $0.taskIds.contains(id) }) else { return nil }
+        guard let index = tasks.firstIndex(where: { $0.id == id && $0.archived }) else { return nil }
         let task = tasks[index], chat = freeChat(ofTask: id)
         let project = projects.first { $0.id == task.projectId }
         if chat != nil { removeFreeChat(taskId: id) } else { deleteTask(id: id) }

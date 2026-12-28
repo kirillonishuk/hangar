@@ -304,4 +304,19 @@ import Testing
         #expect(!isInsideByIdentity(w.state, w.claude) && !isInsideByIdentity(w.root, w.claude))
         #expect(!isInsideByIdentity(w.claude, w.root + "/missing") && !isInsideByIdentity("", w.claude))
     }
+
+    /// `refuse` sees through a firmlink, which leaves nothing in the path to compare. A temporary folder has such a name too.
+    @Test func refusalSeesThroughAFirmlink() throws {
+        let w = try World()
+        try w.write("projects/-a/x")
+        let real = try #require(realpath(w.claude, nil).map { p in defer { free(p) }; return String(cString: p) })
+        let alias = "/System/Volumes/Data" + real
+        try #require(FileManager.default.fileExists(atPath: alias))
+        #expect(realpath(alias, nil).map { p in defer { free(p) }; return String(cString: p) } == alias, "the path alone tells nothing")
+        let guarded = ChatFiles(claude: "/x", protected: [w.claude])
+        for path in ["", "/projects/-a/x", "/not/there"] {
+            #expect(throws: ChatFilesError.protected(alias + path)) { try guarded.refuse(alias + path) }
+        }
+        #expect(throws: Never.self) { try guarded.refuse("/System/Volumes/Data" + w.state) }
+    }
 }

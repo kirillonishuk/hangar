@@ -376,6 +376,8 @@ enum ProjectEndRow: Hashable {
     /// Pending wipes (HD-178): timers armed, running now, asked back by a restore; and what a finished one goes on with.
     @ObservationIgnored var scheduledRemovals: Set<UUID> = []
     @ObservationIgnored var runningRemovals: Set<UUID> = []
+    /// Their folders left for good in this run; only the wipe goes on.
+    @ObservationIgnored var givenUpRemovals: Set<UUID> = []
     @ObservationIgnored var cancelledRemovals: Set<UUID> = []
     @ObservationIgnored var afterRemoval: [UUID: @MainActor () async -> Void] = [:]
     /// Runs the block once after the seconds (tests run it by hand).
@@ -423,6 +425,8 @@ enum ProjectEndRow: Hashable {
     @ObservationIgnored var integrationPathsCache: (claude: URL, codex: URL, claudeJSON: URL)?
     /// The login shell gave no answer: the paths above are a guess.
     @ObservationIgnored var agentDirsSilent = false
+    /// The question to the login shell under way: whoever needs the answer waits for this one.
+    @ObservationIgnored var askingAgentDirs: Task<(claude: URL, codex: URL, claudeJSON: URL), Never>?
     /// The agent's executable on this Mac (login shell, `agentExecutable`); injectable for tests.
     @ObservationIgnored lazy var findAgentCLI: (MCPAgent) async -> String? = { [weak self, userShell] agent in
         let command = await MainActor.run { self?.config.agentCommands[agent == .claude ? .claude : .codex] } ?? agent.rawValue
@@ -765,8 +769,15 @@ enum ProjectEndRow: Hashable {
             let choice = transcriptChoice(id: id, cwd: leaf.cwd, configDir: claudeConfigDir)
             if choice != .resume, !claudeFolderKnown {
                 // It may be in a folder Hangar doesn't know: claude looks there itself, and the tab keeps its id.
-                if listed == nil, choice != .foreign { startSame() }
                 if integrationPathsCache != nil { Task { await learnClaudeFolder() } }
+                if listed == nil, choice != .foreign {
+                    startSame()
+                } else if context == .retryOrNew {
+                    mode.lost = .notResumed
+                    startNew()
+                } else if case .relaunch(let previous, let code?) = context, previous.restoring, code != 0, conversationStarts[leaf.id]?.id != id {
+                    throw LaunchError.conversationNotResumed  // no SessionStart came from it: claude did not find it
+                }
             } else {
                 switch choice {
                 case .resume: break

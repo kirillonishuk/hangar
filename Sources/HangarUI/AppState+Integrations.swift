@@ -182,6 +182,16 @@ extension AppState {
     /// Settings files of this Mac (the login shell's `CLAUDE_CONFIG_DIR` / `CODEX_HOME` once per run).
     func integrationFiles() async -> (claude: URL, codex: URL, claudeJSON: URL) {
         if let cached = integrationPathsCache { return cached }
+        if let asking = askingAgentDirs { return await asking.value }
+        let asking = Task {
+            defer { askingAgentDirs = nil }
+            return await readIntegrationFiles()
+        }
+        askingAgentDirs = asking
+        return await asking.value
+    }
+
+    private func readIntegrationFiles() async -> (claude: URL, codex: URL, claudeJSON: URL) {
         var claudeDir: String?
         let paths: (claude: URL, codex: URL)
         let dirs = await findAgentDirs?()

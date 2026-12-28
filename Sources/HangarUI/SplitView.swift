@@ -318,6 +318,9 @@ final class PaneFrameView: NSView {
         } catch LaunchError.conversationsUnreadable(let folder) {
             missingFolder = .retryOrNew
             setBar(L10n.conversationsUnreadable(folder))
+        } catch LaunchError.conversationNotResumed {
+            missingFolder = .retryOrNew
+            setBar(L10n.conversationNotResumed)
         } catch LaunchError.conversationMoving {
             missingFolder = context
             setBar("\(L10n.conversationMoving) · \(L10n.relaunchHint)")

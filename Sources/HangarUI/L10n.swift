@@ -86,7 +86,7 @@ import Workspace
         case folderMissingPath, more, settings, settingsHelp, settingsEllipsis
         case collapseSidebarHelp, expandSidebarHelp, inspectorHelp, diffUnavailable, newTabHelp, closeTabHelp, allTabsHelp
         case taskNamePlaceholder, escCancel, cancel, create, configNotApplied
-        case usingDefaults, launchFailed, terminalCreateFailed, exited, exitedWithCode, relaunchHint, hostNotConnected, hostRefused, hostOffline, remoteNoGit, sessionDetached, conversationNotLinked, conversationLost, conversationLostUnknown, conversationLostUnreadable, conversationsUnreadable, conversationMoving, removalFolder, removalNoteFile, removalNoteText
+        case usingDefaults, launchFailed, terminalCreateFailed, exited, exitedWithCode, relaunchHint, hostNotConnected, hostRefused, hostOffline, remoteNoGit, sessionDetached, conversationNotLinked, conversationLost, conversationLostUnknown, conversationLostUnreadable, conversationLostNotResumed, conversationNotResumed, conversationsUnreadable, conversationMoving, removalFolder, removalNoteFile, removalNoteText
         case emptyNoTask, emptyNoTabs, terminalTab, ghosttyFailed, retry, quit, menuHide
         case menuQuit, menuEdit, undo, redo, cut, copy
         case paste, selectAll, languageTitle, languageSystem, languageRu, languageEn
@@ -442,9 +442,11 @@ import Workspace
         case .spoken: s(.conversationLost)
         case .unknown: s(.conversationLostUnknown)
         case .unreadable(let folder): f(.conversationLostUnreadable, tildePath(folder))
+        case .notResumed: s(.conversationLostNotResumed)
         }
     }
     static func conversationsUnreadable(_ folder: String) -> String { f(.conversationsUnreadable, tildePath(folder)) }
+    static var conversationNotResumed: String { s(.conversationNotResumed) }
     static var conversationMoving: String { s(.conversationMoving) }
     /// The folder of a deleted chat's conversations in the Trash, and the note in it (HD-192).
     static func removalFolder(_ chat: String, _ date: Date) -> String {

@@ -20,6 +20,8 @@ public enum LaunchError: Error, Equatable {
     case actionNotStarted
     /// The folder the tab's conversation should be in could not be read (HD-192): ↩ tries again, then starts a new one.
     case conversationsUnreadable(String)
+    /// Claude could not resume it, and Hangar doesn't know where Claude's folder is; ↩ looks again, then starts a new one.
+    case conversationNotResumed
     /// The conversation is on its way to the Trash with another chat, or back; ↩ tries again.
     case conversationMoving
 }
@@ -218,8 +220,10 @@ public struct LaunchMode: Equatable, Sendable {
 /// `spoken`: something was said in it; `unknown`: a chat from before HD-192, where maybe nothing was.
 public enum LostConversation: Equatable, Sendable {
     case spoken, unknown
-    /// It may be in this folder, which can't be read.
+    /// Not found, and this folder can't be read.
     case unreadable(String)
+    /// Claude itself did not find it.
+    case notResumed
 }
 
 public enum LaunchContext: Equatable, Sendable {

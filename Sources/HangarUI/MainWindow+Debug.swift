@@ -424,6 +424,11 @@ extension MainWindowController {
             let onSurface = window?.firstResponder === leaf?.surface
             let text = "open=\(find != nil) needle=\(find?.model.needle ?? "") counter=\(find?.model.counter ?? "-") total=\(find?.model.total.map(String.init) ?? "nil") selected=\(find?.model.selected.map(String.init) ?? "nil") fieldFocused=\(inBar) surfaceFocused=\(onSurface) barY=\(find.map { Int($0.view.frame.minY) } ?? -1) surfaceY=\(leaf?.surface.map { Int($0.frame.minY) } ?? -1)\n"
             try? text.write(toFile: arg, atomically: true, encoding: .utf8)
+        case "wheel":  // wheel <lines>: a scroll wheel turn over the focused terminal (the pointer stays put)
+            if let n = Int32(arg), let surface = column.terminalArea.focusedLeaf?.surface,
+               let e = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: n, wheel2: 0, wheel3: 0).flatMap(NSEvent.init(cgEvent:)) {
+                surface.scrollWheel(with: e)
+            }
         case "keys":
             // keys <chars>: real key presses into the focused terminal ("␣" = space, "⎋" = Esc).
             guard let surface = column.terminalArea.focusedLeaf?.surface, let w = surface.window else { return }

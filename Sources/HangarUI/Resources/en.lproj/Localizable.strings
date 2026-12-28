@@ -575,7 +575,7 @@
 "subagentsWorkingOne" = "%d subagent running";
 "subagentsWorkingFew" = "%d subagents running";
 "subagentsWorkingMany" = "%d subagents running";
-"backgroundLine" = "in background: %@";
+"backgroundLine" = "running: %@";
 "backgroundHelp" = "The agent has answered; this keeps running";
 "backgroundCommandOne" = "%d command";
 "backgroundCommandFew" = "%d commands";

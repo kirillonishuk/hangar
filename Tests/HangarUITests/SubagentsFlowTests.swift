@@ -505,7 +505,7 @@ import Workspace
         app.toggleSubagents(task.id)
         #expect(app.backgroundLines(of: task) == 3)
         L10n.language = .en
-        #expect(app.backgroundLine(of: task) == "in background: 2 subagents, 1 command, 1 process, 1 scheduled")
+        #expect(app.backgroundLine(of: task) == "running: 2 subagents, 1 command, 1 process, 1 scheduled")
         L10n.language = .ru
         hook(app, tab, leaf, .prompt)
         #expect(app.backgroundLine(of: task) == "2 субагента работают")

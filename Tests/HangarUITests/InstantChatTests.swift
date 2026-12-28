@@ -78,16 +78,21 @@ import Workspace
         #expect(app.state.tasks.count == 1 && app.selectedTask?.id == old && said == [L10n.newChatNoFolder(abbreviatedHomePath(t.repo))])
     }
 
-    @Test func serverWithoutConnectionMakesNothingAndSaysWhy() async throws {
+    /// Never dialled, connecting or given up: no chat, the reason, and a connect in the background; ⌘N again is the retry.
+    @Test func serverWithoutConnectionMakesNothingAndConnects() async throws {
         let h = try await RemoteHostsTests.Harness()
         defer { h.cleanup() }
         let dev = h.app.state.projects.first { $0.host == "dev" }!, before = h.app.state.tasks.count
         var said: [String] = []
         h.app.showToast = { said.append($0) }
         try h.flag("fail", "auth")
-        _ = await h.remote.connect("dev")
+        #expect(h.remote.hosts["dev"]?.state != .connected && h.app.newChat(in: dev.id) == nil)
+        #expect(await waitUntil { if case .unreachable = h.remote.hosts["dev"]?.state { true } else { false } })
+        try FileManager.default.removeItem(atPath: h.fakeDir + "/fail")
         #expect(h.app.newChat(in: dev.id) == nil)
-        #expect(h.app.state.tasks.count == before && said == [L10n.hostOffline("dev")])
+        #expect(h.app.state.tasks.count == before && said == [L10n.hostNotConnected("dev"), L10n.hostNotConnected("dev")])
+        #expect(await waitUntil { h.remote.hosts["dev"]?.state == .connected })
+        #expect(h.app.newChat(in: dev.id) != nil && said.count == 2)
     }
 
     @Test func menuOpensTheSheet() async throws {
@@ -138,6 +143,38 @@ import Workspace
         #expect(app.selectedNotice != nil)
         app.freshChats[id] = nil  // «Скрыть»
         #expect(app.selectedNotice == nil && app.state.tasks.contains { $0.id == id })
+    }
+
+    /// The other chat's agent moved to its own copy (HD-134): this folder is free, the row's own rule is not.
+    @Test func agentInItsOwnCopyLeavesTheFolderFree() async throws {
+        let t = try await TempRepo.offMain { try TempRepo() }
+        defer { t.cleanup() }
+        let (app, _, old, _) = make(t)
+        hook(app, old, .prompt, message: "work")
+        app.newChat()
+        #expect(app.selectedNotice != nil)
+        app.agentElsewhere[old] = WorktreeEntry(path: t.root + "/copy", branch: "x")
+        #expect(app.selectedNotice == nil)
+        app.agentElsewhere[old] = nil
+        #expect(app.selectedNotice != nil)
+    }
+
+    /// The chat's own agent at work is not «another chat»; a hook of a nested agent is not the chat's first prompt.
+    @Test func ownAgentIsNotAnotherChat() async throws {
+        let t = try await TempRepo.offMain { try TempRepo() }
+        defer { t.cleanup() }
+        let (app, _, old, _) = make(t)
+        let id = try #require(app.newChat())
+        hook(app, id, .prompt, message: "hello", pid: 7)  // who it is …
+        hook(app, id, .prompt, message: "hello")  // … and the installed hook, which moves the state
+        #expect(app.state(ofLeaf: app.selectedTask!.tabs[0].root.leaves[0].id) == .working)
+        app.freshChats[id] = false
+        #expect(app.selectedNotice == nil)
+        hook(app, old, .prompt, message: "work")
+        #expect(app.selectedNotice != nil)
+        let leaf = app.selectedTask!.tabs[0].root.leaves[0], tab = app.selectedTask!.tabs[0].id
+        app.handle(.event(EventMessage(tab: tab, leaf: leaf.id, kind: .prompt, session: "nested", message: "x")))
+        #expect(app.freshChats[id] != nil && app.selectedNotice != nil)
     }
 
     /// A copy needs a repository with a commit: elsewhere the row has no button.

@@ -16,10 +16,6 @@ extension AppState {
                                 onMessage: { [weak self] in self?.handleRemote(host: $0, $1) })
         hosts.onConnected = { [weak self] host in
             guard let self else { return }
-            // Unknown from before, and nothing can end it now.
-            if remote.hosts[host]?.hears != true {
-                for (id, s) in statuses.leaves where s.lost != nil && remoteLeafHost(id) == host { signal(.relaunched, leaf: id) }
-            }
             flushKills(host)
             inspectorHostConnected(host)
             refreshHeads(host: host)
@@ -46,8 +42,9 @@ extension AppState {
         hosts.onUnreachable = { [weak self] host in
             guard let self else { return }
             for id in liveLeafIds where remoteLeafHost(id) == host {
-                // Without hooks nothing would ever end «неизвестно».
-                signal(leaf(id: id).map { self.hooksTell($0, host: host) } == true ? .lost(.connection) : .relaunched, leaf: id)
+                // Without hooks nothing would ever end «неизвестно»; what is unknown already is no idle for all that.
+                let unknown = statuses.status(id).lost != nil || leaf(id: id).map { self.hooksTell($0, host: host) } == true
+                signal(unknown ? .lost(.connection) : .relaunched, leaf: id)
             }
         }
         hosts.onLost = { [weak self] host in
@@ -80,8 +77,10 @@ extension AppState {
                     && leaf(id: id).map { hooksTell($0, host: host) } == true
             }
         }
-        guard remote.hosts[host]?.report?.tmux == true, !unheard().isEmpty,
-              let r = try? await remote.runner(host).run(listSessionsArgs, ""), r.status == 0 else { return }
+        guard remote.hosts[host]?.report?.tmux == true, !unheard().isEmpty else { return }
+        let runner = remote.runner(host)
+        // The tabs wait for it. Unread, `handleRemote` finds the survivors by their hooks.
+        guard let r = await withTimeout(survivorsTimeout, { try? await runner.run(listSessionsArgs, "") }), r.status == 0 else { return }
         let alive = Set(r.stdout.split(separator: "\n").map(String.init))
         for id in unheard() where alive.contains(remoteSessionName(id)) { signal(.lost(.relaunch), leaf: id) }
     }
@@ -124,7 +123,11 @@ extension AppState {
     /// must name a leaf of this host's own projects (`handle` then checks the tab).
     func handleRemote(host: String, _ m: ControlMessage) {
         switch m {
-        case let .event(e): if remoteLeafHost(e.leaf) == host { handle(m) }
+        case let .event(e):
+            guard remoteLeafHost(e.leaf) == host else { return }
+            // The first word of a restored tab is not a start: its agent lived on in tmux, and a dialog may be open (HD-191).
+            if restoredLeaves.contains(e.leaf), statuses.leaves[e.leaf] == nil, e.kind != .sessionStart { signal(.lost(.relaunch), leaf: e.leaf) }
+            handle(m)
         case .usage: handle(m)
         case .request: break
         }

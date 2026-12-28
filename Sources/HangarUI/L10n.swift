@@ -132,7 +132,7 @@ import Workspace
         case fileCountOne, fileCountFew, fileCountMany, statusShowChanges
         case segmentFiles, segmentChanges, segmentChangesTitle, changesWholeBranch, changesHintToBase, changesHintUncommitted, changesHintToUncommitted
         case openInEditorTab, copyRelativePath, taskArchived, undoArchive, keepAwakeShort
-        case chatsArchivedMany, undoIncomplete, removeProjectCopies, archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
+        case chatsArchivedMany, undoIncomplete, chatBack, removeProjectCopies, archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
         case riskHidden, riskSubmodules, riskUnchecked, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
         case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreOtherRepoHere, restoreNoProject, restoreNoProjectInfo, restoreHeldDetached, restoreHeldByRemovalDetached, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
         case keepAwakeHint, limitNotificationsHelp, dockBadgeHelpQuiet, sshTerminalBellHelpQuiet, intCodexLater
@@ -865,6 +865,7 @@ import Workspace
     static var undoArchive: String { s(.undoArchive) }
     static func chatsArchived(_ n: Int) -> String { n == 1 ? taskArchived : f(.chatsArchivedMany, Int32(clamping: n)) }
     static var undoIncomplete: String { s(.undoIncomplete) }
+    static func chatBack(_ chat: String, in place: String) -> String { f(.chatBack, chat, place) }
     static var removeProjectCopies: String { s(.removeProjectCopies) }
     static func archiveRiskTitle(_ chat: String) -> String { f(.archiveRiskTitle, chat) }
     static func deleteRiskTitle(_ chat: String) -> String { f(.deleteRiskTitle, chat) }

@@ -81,6 +81,40 @@ import TestSupport
         #expect(calls.errors.isEmpty)
     }
 
+    /// «Отменить» after going to another tab: with nothing open there the chat's own tab comes back, its closed one too;
+    /// a chat open there stays, and a toast says where the other one is (HD-184).
+    @Test(arguments: ["empty tab", "closed tab", "open chat", "same tab"]) func undoFromAnotherTab(_ now: String) async throws {
+        let (t, app, id, _, calls, ctx) = try await make()
+        defer { t.cleanup() }
+        var said: [String] = [], toast: ArchivedChats?, own = UUID(), other = UUID(), reading = UUID()
+        app.showToast = { said.append($0) }
+        app.perform { s in
+            own = s.projects[0].id
+            other = s.addProject(name: "other", path: t.root)
+            reading = s.addTask(projectId: now == "same tab" ? own : other, name: "y")
+        }
+        app.select(taskId: id)
+        var ctx1 = ctx
+        ctx1.didArchive = { toast = $0 }
+        await archiveTask(id, ctx: ctx1)
+        try #require(await waitUntil { toast != nil && app.archivingTasks.isEmpty })
+        if now == "closed tab" { app.perform { $0.hideTab(own) } }
+        switch now {
+        case "open chat", "same tab": app.select(taskId: reading)
+        default:
+            app.selectProject(other)
+            app.perform { $0.select(taskId: nil) }
+        }
+        await undoArchive(try #require(toast), ctx: ctx1)
+        #expect(!archived(app, id) && calls.errors.isEmpty)
+        if ["open chat", "same tab"].contains(now) {
+            #expect(app.state.selectedTaskId == reading)
+            #expect(said == (now == "same tab" ? [] : [L10n.chatBack("x", in: "app")]))
+        } else {
+            #expect(app.state.selectedTaskId == id && app.state.selectedTab == .project(own) && app.project(own)?.tabHidden == false && said.isEmpty)
+        }
+    }
+
     @Test func workingAgentIsAskedAbout() async throws {
         let (t, app, id, wt, calls, ctx) = try await make(answer: false)
         defer { t.cleanup() }

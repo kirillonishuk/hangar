@@ -323,9 +323,15 @@ extension AppState {
 }
 
 /// The toast's «Отменить»: every chat that archive took comes back into its own folder (HD-178), then the one that was on
-/// screen is selected. One that can't is named with the reason, and its folder is not wiped any more.
+/// screen is selected, in its own tab; another chat open by now stays, and a toast says where the first one is (HD-184).
+/// One that can't is named with the reason, and its folder is not wiped any more.
 @MainActor func undoArchive(_ chats: ArchivedChats, ctx: ActionContext) async {
     let app = ctx.app, reselect = app.selectedTask == nil
+    defer {
+        if !reselect, let back = app.state.tasks.first(where: { chats.ids.contains($0.id) && !$0.archived }), app.state.tab(of: back) != app.state.selectedTab {
+            app.showToast?(L10n.chatBack(back.name, in: app.placeName(of: back)))
+        }
+    }
     if chats.ids.count == 1, let id = chats.ids.first { return await restoreArchivedTask(id, ctx: ctx, reselect: reselect) }
     // All at once and on disk: a quit while one chat is brought back (seconds over ssh) must not cost another its folder.
     let release = app.claimRemovals(of: chats.ids)

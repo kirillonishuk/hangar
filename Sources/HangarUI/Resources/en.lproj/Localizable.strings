@@ -478,6 +478,7 @@
 "taskArchived" = "Chat archived";
 "chatsArchivedMany" = "%d chats archived";
 "undoIncomplete" = "Not everything came back as it was";
+"chatBack" = "Chat “%1$@” is back in “%2$@”";
 "undoArchive" = "Undo";
 "archiveRiskTitle" = "Archive the chat “%@”?";
 "deleteRiskTitle" = "Delete the copy of the chat “%@”?";

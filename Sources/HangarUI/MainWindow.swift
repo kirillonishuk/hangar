@@ -276,7 +276,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         window.appearance = NSAppearance(named: .darkAqua)
         window.minSize = Theme.windowMinSize
 
-        let splitView = HangarSplitView()
+        let splitView = HangarSplitView(frame: .zero)
         splitView.isVertical = true
         splitView.dividerStyle = .thin
         split.splitView = splitView
@@ -537,25 +537,14 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         syncInspector()
     }
 
-    /// Animates only the width (ease-in-out); the rows keep their markers in place. In a window too narrow for the
-    /// expanded sidebar it expands anyway (the inspector goes first, HD-162); «Только чат» ends.
+    /// Animates only the width (ease-in-out); the rows keep their markers in place.
     private func toggleSidebar() {
         sidebarAnimation?.invalidate()
         sidebarAnimation = nil
         let from = sidebarItem.viewController.view.frame.width
         togglingSidebar = true
         defer { togglingSidebar = false }
-        if app.sidebarRail {
-            app.keepsSidebar = true  // dropped by `syncPanels` when it isn't needed
-            app.keepsInspector = false  // the last panel asked for wins the room
-            app.perform {
-                $0.sidebarCollapsed = false
-                $0.chatOnly = false
-            }
-        } else {
-            app.keepsSidebar = false
-            app.perform { $0.sidebarCollapsed = true }
-        }
+        app.toggleSidebar()
         if Motion.reduced { applySidebarWidth(); return }
         let to = targetSidebarWidth
         sidebarItem.minimumThickness = min(from, to, Theme.sidebarRailWidth)
@@ -1319,6 +1308,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         quitQuestion.isOpen = true
         // Quit from Settings («Обновить до …» there): the question would hide behind that window.
         if NSApp.isActive, !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+        comeForwardToAsk()
         topSheet(of: window).beginHangarSheet({ end in  // on the window it would queue unseen behind an open sheet
             ConfirmSheet(message: text.message, info: text.info, button: L10n.quit,
                          onConfirm: { _ in end(.OK) }, onCancel: { end(.cancel) })
@@ -1332,6 +1322,17 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             }
             then(true)
         })
+    }
+
+    /// Asked to quit from the Dock or a script while another app is in front: an unseen question looks like an app that won't
+    /// quit. macOS may refuse to bring it forward, then its Dock icon bounces until it is.
+    public func comeForwardToAsk() {
+        guard !NSApp.isActive else { return }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["HANGAR_DEBUG_NO_ACTIVATE"] != nil { return }  // a verification run beside the user's work
+        #endif
+        bringUp()
+        NSApp.requestUserAttention(.criticalRequest)
     }
 
     /// A worktree is being made, from «Новый чат» or for the CLI/MCP.

@@ -308,8 +308,20 @@ import Workspace
         f.app.handle(.event(EventMessage(tab: b.tab, leaf: b.leaf, kind: .stopFailure, error: "rate_limit")))
         #expect(folded()?.text == L10n.subChatLimit && folded()?.state == .limit)
         #expect(f.app.attentionGroups().flatMap(\.tasks).map(\.id) == [a.task, b.task])
+        #expect(f.app.displayState(of: f.app.state.tasks.first { $0.id == f.parent }!) == .limit)
+        f.app.handle(.event(EventMessage(tab: b.tab, leaf: b.leaf, kind: .permissionRequest, tool: "Bash", command: "make")))
+        #expect(rail() == .waiting)  // the account's limit on the parent does not hide who waits under it
         f.app.archive(taskId: a.task)
         f.app.archive(taskId: b.task)
         #expect(folded() == nil)
+    }
+
+    /// The row's one word: the chat's own need comes first, the account's limit alone gives way to a folded sub-chat's (HD-196).
+    @Test func theAccountsLimitGivesWayToASubChat() {
+        #expect(ChatRow.showsOwnWord(.limit, own: .idle, folded: nil))
+        #expect(!ChatRow.showsOwnWord(.limit, own: .idle, folded: .waiting))
+        #expect(ChatRow.showsOwnWord(.limit, own: .limit, folded: .waiting))
+        #expect(ChatRow.showsOwnWord(.waiting, own: .waiting, folded: .failed))
+        #expect(!ChatRow.showsOwnWord(.working, own: .working, folded: nil))
     }
 }

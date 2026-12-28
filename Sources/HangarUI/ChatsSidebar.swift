@@ -15,10 +15,10 @@ struct ChatsSidebar: View {
 
     /// A click goes to the chat's project tab.
     @ViewBuilder private var pinnedSection: some View {
-        let pinned = app.pinnedTasks
+        let pinned = app.pinnedTasks, listed = pinned + selectedTabChats(app.state)
         if !pinned.isEmpty {
             SectionHeader(title: L10n.sectionPinned, collapsed: collapsed, first: true)
-            ForEach(pinned) { task in ChatRow(ctx: ctx, task: task, place: app.placeName(of: task), nests: false, collapsed: collapsed) }
+            ForEach(pinned) { task in ChatRow(ctx: ctx, task: task, place: app.placeName(of: task), namesake: hasNamesake(task, in: listed), nests: false, collapsed: collapsed) }
         }
     }
 

@@ -46,6 +46,30 @@ import Workspace
     }
 
     /// Whoever needs the user is either on the selected tab or in the block under it: any state, any place, any tab.
+    /// Only chats of one name need their projects beside them (HD-197).
+    @Test func namesakesAreFound() {
+        var s = WorkspaceState()
+        let p = s.addProject(name: "p", path: "/p"), q = s.addProject(name: "q", path: "/q")
+        for (project, name) in [(p, "Чат 1"), (q, "Чат 1"), (q, "Чат 2")] { _ = s.addTask(projectId: project, name: name) }
+        #expect(s.tasks.map { hasNamesake($0, in: s.tasks) } == [true, true, false])
+    }
+
+    /// A row of another tab is compared with the selected tab's own rows too: its open chats, in «Чаты» the pinned ones.
+    @Test func namesakesOnTheSelectedTab() {
+        var s = WorkspaceState()
+        let p = s.addProject(name: "p", path: "/p"), q = s.addProject(name: "q", path: "/q")
+        let open = s.addTask(projectId: p, name: "Чат 1"), archived = s.addTask(projectId: p, name: "Чат 2")
+        let other = s.addTask(projectId: q, name: "Чат 1"), pinned = s.addTask(projectId: q, name: "Чат 2")
+        s.archiveTask(id: archived)
+        s.setPinned(taskId: pinned, true)
+        let free = s.addFreeChat(name: "Чат 1", kind: .claude, autoNamed: false).task
+        s.select(tab: .project(p))
+        #expect(selectedTabChats(s).map(\.id) == [open])
+        #expect(s.tasks.filter { [other, pinned].contains($0.id) }.map { hasNamesake($0, in: selectedTabChats(s)) } == [true, false])
+        s.select(tab: .chats)
+        #expect(Set(selectedTabChats(s).map(\.id)) == [pinned, free])
+    }
+
     @Test(arguments: [AgentState.waiting, .failed, .limit]) func nobodyWaitsUnseen(state: AgentState) {
         var s = WorkspaceState()
         let shown = s.addProject(name: "shown", path: "/a"), closed = s.addProject(name: "closed", path: "/b")

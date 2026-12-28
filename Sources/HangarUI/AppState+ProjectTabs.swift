@@ -9,8 +9,9 @@ extension AppState {
     /// Open chats of a tab.
     func tabChats(_ tab: WindowTab) -> [HangarTask] { state.tasks.filter { !$0.archived && state.tab(of: $0) == tab } }
 
+    /// Its chats' own states: the account's limit marks no tab, the meter shows it once (HD-196).
     func tabBadge(_ tab: WindowTab) -> ProjectBadge? {
-        projectBadge(tabChats(tab).map { (displayState(of: $0), doneSeen($0)) })
+        projectBadge(tabChats(tab).map { (ownState(of: $0), doneSeen($0)) })
     }
 
     /// The dot of «Серверы»: some server's row has it.

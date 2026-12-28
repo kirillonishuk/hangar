@@ -608,6 +608,7 @@
 "subagentsWorkingFew" = "%d субагента работают";
 "subagentsWorkingMany" = "%d субагентов работают";
 "backgroundLine" = "в фоне: %@";
+"backgroundShort" = "в фоне:";
 "backgroundHelp" = "Агент ответил, а это работает дальше";
 "backgroundCommandOne" = "%d команда";
 "backgroundCommandFew" = "%d команды";

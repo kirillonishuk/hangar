@@ -18,6 +18,20 @@ class HangarSplitView: NSSplitView {
 
     override var dividerColor: NSColor { Theme.line }
 
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        observeTheme(#selector(recolorDividers))
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// AppKit reads `dividerColor` once per divider and a redraw doesn't ask again; setting the style anew does, panes stay put.
+    @objc private func recolorDividers() {
+        let style = dividerStyle
+        dividerStyle = style == .thick ? .thin : .thick
+        dividerStyle = style
+    }
+
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         draggedDivider = (0..<max(0, arrangedSubviews.count - 1)).first { dividerHitRect($0).contains(p) }

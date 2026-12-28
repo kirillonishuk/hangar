@@ -81,7 +81,7 @@ import Workspace
         #expect(sub.result.link == "hangar://task/\(sub.task.uuidString.lowercased())")
         #expect(f.app.pendingPrompts[sub.leaf] == "ship it" + AppState.subSessionPromptSuffix)
         #expect(f.app.state.selectedTaskId != sub.task)
-        #expect(f.app.groupRows(task.projectId).map(\.depth) == [0, 1])
+        #expect(f.app.projectRows(task.projectId).rest.map(\.depth) == [0, 1])
         // By session name too; an unknown caller is refused.
         let other = await f.app.respond(2, .tasksSpawn(parent: UUID().uuidString, name: "x", prompt: "p", agent: nil, worktree: false, base: nil))
         if case .failure(let e) = other.body { #expect(e.code == .notFound) } else { Issue.record("spawned under nobody") }

@@ -183,8 +183,8 @@ import TestSupport
         #expect(Self.snapshot(h.root + "/mac") == before)
     }
 
-    /// Window focus: one HEAD load for the selected chat (shared by its folder's twin) and one worktree list per
-    /// expanded project, selected or not (HD-134, HD-141); none for a collapsed one, all throttled; nothing with a lost host.
+    /// Window focus: one HEAD load for the selected chat (shared by its folder's twin) and the worktree
+    /// list of the selected project (HD-134, HD-185); none for the others, all throttled; nothing with a lost host.
     @Test func remoteHeadsOnFocus() async throws {
         let h = try await Harness(); defer { h.cleanup() }
         let s = try await setUp(h)
@@ -218,7 +218,7 @@ import TestSupport
         var l = lists(), heads = calls("symbolic-ref")
         await focus(0)
         #expect(calls("symbolic-ref") == heads + 1)  // one folder, one `symbolic-ref`
-        #expect(lists() == [l[0] + 1, l[1] + 1, l[2]])
+        #expect(lists() == [l[0] + 1, l[1], l[2]])  // the selected project only
         var n = gitCalls(h)
         await focus(1)
         #expect(gitCalls(h) == n)
@@ -226,7 +226,7 @@ import TestSupport
         l = lists(); heads = calls("symbolic-ref")
         await focus(10)
         #expect(calls("symbolic-ref") == heads)
-        #expect(lists() == [l[0] + 1, l[1] + 1, l[2]])
+        #expect(lists() == [l[0] + 1, l[1], l[2]])  // its tab is still selected, without a chat
         h.app.perform { $0.select(taskId: s.task) }
         h.app.remote.disconnect("dev")
         n = gitCalls(h)

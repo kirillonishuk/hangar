@@ -142,6 +142,12 @@ extension MainWindowController {
         return .leaf(task: task.id, tab: tab.id, leaf: tab.root.leaves[n].id)
     }
 
+    /// Every listed chat, whatever the tab, in the order the scenarios count them: without a project, pinned, then per project.
+    private var debugChats: [HangarTask] {
+        app.state.withSubSessions(app.sidebarFreeChats()).map(\.task).filter { !$0.archived } + app.pinnedTasks
+            + app.state.projects.flatMap { app.state.withSubSessions(app.groupTasks($0.id)).map(\.task) }
+    }
+
     private func debugCommand(_ command: String) {
         uiLog.info("debug command: \(command, privacy: .public)")
         let parts = command.split(separator: " ", maxSplits: 1).map(String.init)
@@ -193,11 +199,11 @@ extension MainWindowController {
             else if app.showsNoTabs { app.openConversation(rows[n]) }
         case "key":
             if let sc = shortcuts[arg] { perform(sc) } else if let n = Int(arg) { perform(.tab(n)) }
-        case "select": if let n = Int(arg), app.orderedTasks.indices.contains(n) { app.select(taskId: app.orderedTasks[n].id) }
+        case "select": if let n = Int(arg), debugChats.indices.contains(n) { app.select(taskId: debugChats[n].id) }
         case "hook":  // hook <task index> <kind> [error | {hook payload json}]: a hook event on the chat's first leaf (no agent)
             let f = arg.split(separator: " ", maxSplits: 2).map(String.init)
-            guard f.count >= 2, let n = Int(f[0]), app.orderedTasks.indices.contains(n), let kind = HookKind(rawValue: f[1]),
-                  let tab = app.orderedTasks[n].tabs.first, let leaf = tab.root.leaves.first else { return }
+            guard f.count >= 2, let n = Int(f[0]), debugChats.indices.contains(n), let kind = HookKind(rawValue: f[1]),
+                  let tab = debugChats[n].tabs.first, let leaf = tab.root.leaves.first else { return }
             let rest = f.count > 2 ? f[2] : nil
             let m = rest?.hasPrefix("{") == true
                 ? eventMessage(kind: kind.rawValue, tab: tab.id, leaf: leaf.id, args: [], payload: rest.map { Data($0.utf8) })
@@ -206,7 +212,7 @@ extension MainWindowController {
         case "type":
             column.terminalArea.focusedLeaf?.surface?.sendText(arg)
             column.terminalArea.focusedLeaf?.surface?.sendEnter()
-        case "pin": if let n = Int(arg), app.orderedTasks.indices.contains(n) { app.setPinned(app.orderedTasks[n].id, true) }
+        case "pin": if let n = Int(arg), debugChats.indices.contains(n) { app.setPinned(debugChats[n].id, true) }
         // search <text>: the Search tab's query (HD-091); searchToggle case|word|regex.
         case "search": app.search.text = arg
         case "searchExclude": app.search.exclude = arg
@@ -252,7 +258,7 @@ extension MainWindowController {
             default: m.resetFilters()
             }
         case "sessionsProject": if let n = Int(arg), app.state.projects.indices.contains(n) { app.showSessionsView(projectId: app.state.projects[n].id) }
-        case "archive": if let n = Int(arg), app.orderedTasks.indices.contains(n) { app.archive(taskId: app.orderedTasks[n].id) }
+        case "archive": if let n = Int(arg), debugChats.indices.contains(n) { app.archive(taskId: debugChats[n].id) }
         case "retryRemoval":  // as «Повторить» on the first failed worktree removal row (HD-132)
             app.worktreeRemovals.items.first { $0.failure != nil }.map { app.worktreeRemovals.retry($0.id) }
         case "closeSubagent": app.closeSubagentPanel()
@@ -269,14 +275,13 @@ extension MainWindowController {
                 let rows = app.subagentRows(of: t)
                 if rows.indices.contains(n) { app.openSubagentPanel(leaf: rows[n].leaf, id: rows[n].item.id) }
             }
-        case "fold": if let p = app.state.projects.first { app.setCollapsed(projectId: p.id, !p.collapsed) }
         case "hover", "menu":
             // hover task|project <n> | hover none: the sidebar row drawn as hovered (snapshots can't hover).
             // menu task|project <n>: its «⋯» menu, 200/120 pt into the window.
             let f = arg.split(separator: " ").map(String.init)
             let n = f.count > 1 ? Int(f[1]) ?? -1 : -1
             let target: ActionTarget? = switch f.first {
-            case "task": app.orderedTasks.indices.contains(n) ? .task(app.orderedTasks[n].id) : nil
+            case "task": debugChats.indices.contains(n) ? .task(debugChats[n].id) : nil
             case "project": app.state.projects.indices.contains(n) ? .project(app.state.projects[n].id) : nil
             case "leaf": debugLeafTarget(n)
             case "chat": app.state.freeChatTasks.indices.contains(n) ? .task(app.state.freeChatTasks[n].id) : nil
@@ -285,7 +290,7 @@ extension MainWindowController {
             // menu chatsnap <n> <png>: the n-th chat without a project's «⋯» menu, drawn like `menu snap`.
             let snapChat = f.first == "chatsnap" && f.count > 2 && app.state.freeChatTasks.indices.contains(n)
             if parts[0] == "menu", snapChat || f.first == "snap", f.count > 1,
-               let first = snapChat ? app.state.freeChatTasks[n] : app.orderedTasks.first {
+               let first = snapChat ? app.state.freeChatTasks[n] : debugChats.first {
                 let f = snapChat ? [f[0], f[2]] : f
                 // menu snap <png>: the first task's «⋯» menu drawn offscreen (an inactive app's menu closes at once).
                 // The first item highlighted, as under the pointer.
@@ -442,7 +447,7 @@ extension MainWindowController {
             let f = arg.split(separator: " ").map(String.init)
             guard f.count == 3, let action = Action.allCases.first(where: { "\($0)" == f[0] }), let n = Int(f[2]) else { return }
             let target: ActionTarget? = switch f[1] {
-            case "task": app.orderedTasks.indices.contains(n) ? .task(app.orderedTasks[n].id) : nil
+            case "task": debugChats.indices.contains(n) ? .task(debugChats[n].id) : nil
             case "archived": app.archivedTasks.indices.contains(n) ? .task(app.archivedTasks[n].id) : nil
             case "project": app.state.projects.indices.contains(n) ? .project(app.state.projects[n].id) : nil
             case "leaf": debugLeafTarget(n)
@@ -553,7 +558,7 @@ extension MainWindowController {
             let f = arg.split(separator: " ").map(String.init)
             guard f.count == 2, let n = Int(f[1]) else { return }
             if f[0] == "project", app.state.projects.indices.contains(n) { app.chromeClicked(.project(app.state.projects[n].id)) }
-            if f[0] == "task", app.orderedTasks.indices.contains(n) { app.chromeClicked(.task(app.orderedTasks[n].id)) }
+            if f[0] == "task", debugChats.indices.contains(n) { app.chromeClicked(.task(debugChats[n].id)) }
             if f[0] == "leaf", let target = debugLeafTarget(n) { app.chromeClicked(target) }
         case "activate": NSApp.activate(ignoringOtherApps: true)  // an inactive window drops synthetic first clicks
         case "typeText": ((popoverWindow ?? window?.attachedSheet ?? window)?.firstResponder as? NSTextView)?.insertText(arg, replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -719,7 +724,7 @@ extension MainWindowController {
             app.refreshSeen()
         case "rowHelp":  // rowHelp <file>: each sidebar chat's tooltip and VoiceOver label (snapshots can't hover)
             let now = Date()
-            let lines = app.orderedTasks.map { t in
+            let lines = debugChats.map { t in
                 "\(t.name)\t\(app.sessionStatus(of: t, now: now).text)\t\(app.rowAccessibility(t.name, task: t, state: app.displayState(of: t), now: now))"
             }
             try? lines.joined(separator: "\n").write(toFile: arg, atomically: true, encoding: .utf8)

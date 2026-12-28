@@ -1,6 +1,5 @@
 /* Hangar UI strings (en). Keys = L10n.Key cases; every key must exist in ru and en (L10nTests). */
 "sectionPinned" = "Pinned";
-"sectionProjects" = "Projects";
 "sectionArchived" = "Archive";
 "sectionSSHHosts" = "Servers";
 "newTask" = "New Chat";
@@ -104,6 +103,8 @@
 "linkNotFound" = "Link leads nowhere: its target is not in Hangar";
 "terminalLinkMissing" = "File not found: %@";
 "attentionOnly" = "Waiting only";
+"allWaiting" = "Everyone Waiting";
+"allWaitingClose" = "Back to the tab";
 "nobodyWaiting" = "Nobody is waiting";
 "openIn" = "Open in %@";
 "openFailed" = "Couldn't open in %@";
@@ -229,8 +230,6 @@
 "limitNotificationsTitle" = "Limit notifications";
 "toggleOn" = "On";
 "toggleOff" = "Off";
-"projectExpanded" = "expanded";
-"projectCollapsed" = "collapsed";
 "agentPermission" = "%@ asks for permission";
 "agentQuestion" = "%@ asks";
 "agentDone" = "%@ finished";
@@ -1241,7 +1240,7 @@
 "explorerErrStillInTrash" = "Couldn’t put “%@” back: it is still in the Trash, restore it in Finder";
 "explorerErrSystem" = "Failed: %@";
 "commonTab" = "Common";
-"commonTabHelp" = "Common: chats without a project and servers";
+"commonTabHelp" = "Common: pinned chats, chats without a project, servers";
 "closeProjectTab" = "Close Tab";
 "closeProjectTabHelp" = "Close the tab: its chats keep working";
 "allProjects" = "All Projects";

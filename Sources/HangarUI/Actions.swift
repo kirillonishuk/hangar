@@ -184,7 +184,7 @@ enum Action: CaseIterable {
         case .rename:
             switch target {
             case .tab: app.renameable(target)
-            case .project(let id): app.project(id)?.tabHidden == false || !app.sidebarRail
+            case .project(let id): app.project(id)?.tabHidden == false
             default: !app.sidebarRail
             }
         case .newTask: app.isAvailable(target)

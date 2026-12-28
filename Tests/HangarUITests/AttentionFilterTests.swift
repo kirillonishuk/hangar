@@ -5,9 +5,9 @@ import Testing
 @testable import HangarUI
 import Workspace
 
-/// Sidebar «Требуют внимания» (HD-067).
+/// «Все, кто ждёт» (HD-067): the list over every tab.
 @MainActor @Suite struct AttentionFilterTests {
-    @Test func keepsWaitingAndFailedGroupedByProjectAndDropsEmptyProjects() {
+    @Test func everyTabsWaitingAndFailedInTabOrder() {
         var s = WorkspaceState()
         let app = s.addProject(name: "app", path: "/a")
         let quiet = s.addProject(name: "quiet", path: "/q")
@@ -20,12 +20,16 @@ import Workspace
         s.setPinned(taskId: pinned, true)
         let archived = s.addTask(projectId: web, name: "archived")
         s.archiveTask(id: archived)
-        s.setProjectCollapsed(id: web, true)
-        let states: [UUID: AgentState] = [waiting: .waiting, working: .working, failed: .failed, pinned: .waiting, archived: .waiting]
+        s.hideTab(web)
+        let free = s.addFreeChat(name: "free", kind: .claude, autoNamed: false).task
+        let asleep = s.addFreeChat(name: "asleep", kind: .claude, autoNamed: false).task
+        s.sleepFreeChat(taskId: asleep)
+        let states: [UUID: AgentState] = [waiting: .waiting, working: .working, failed: .failed, pinned: .waiting, archived: .waiting, free: .failed, asleep: .waiting]
 
         let groups = attentionGroups(s) { states[$0.id] ?? .done }
-        #expect(groups.map(\.project.id) == [app, web])
-        #expect(groups.map { $0.tasks.map(\.id) } == [[waiting, failed], [pinned]])
+        #expect(groups.map(\.project) == [nil, app, web])
+        #expect(groups.map(\.title) == [L10n.sectionChats, "app", "web"])
+        #expect(groups.map { $0.tasks.map(\.id) } == [[free], [waiting, failed], [pinned]])
     }
 
     @Test func nothingWaitingIsEmpty() {

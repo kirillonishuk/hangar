@@ -11,9 +11,9 @@ import Workspace
 
     /// The row tooltip leads with the full name (the row may cut it), then the status and the note; empty parts drop.
     @Test func rowHelpStartsWithFullName() {
-        #expect(SidebarView.rowHelp(name: "очень длинное имя чата", status: "работает · 1 агент", note: "чинит тесты")
+        #expect(ChatRow.help(name: "очень длинное имя чата", status: "работает · 1 агент", note: "чинит тесты")
                 == "очень длинное имя чата\nработает · 1 агент\nчинит тесты")
-        #expect(SidebarView.rowHelp(name: "a", status: "", note: nil) == "a")
+        #expect(ChatRow.help(name: "a", status: "", note: nil) == "a")
     }
 
     // MARK: Plurals and status text

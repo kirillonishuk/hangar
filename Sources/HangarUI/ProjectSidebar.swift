@@ -1,0 +1,133 @@
+import SwiftUI
+import Workspace
+
+/// The selected project's chats (§3.3, HD-185): pinned ones first, a line, the rest in their order, «Архив · N» last. The
+/// project itself is the tab above; its menu, «+» and order live there.
+struct ProjectSidebar: View {
+    let ctx: ActionContext
+    let project: Project
+    let collapsed: Bool
+    /// The chat being reordered and its vertical translation.
+    @State private var drag: (chat: UUID, dy: CGFloat)?
+
+    private var app: AppState { ctx.app }
+
+    var body: some View {
+        let rows = app.projectRows(project.id)
+        ForEach(rows.pinned, id: \.task.id) { row in ChatBlock(ctx: ctx, task: row.task, depth: row.depth, collapsed: collapsed) }
+        if !rows.pinned.isEmpty, !rows.rest.isEmpty {
+            Rectangle().fill(Theme.ui.line)
+                .frame(height: Theme.railHeaderLineWidth)
+                .padding(.horizontal, collapsed ? (Theme.sidebarRailWidth - Theme.railHeaderLine) / 2 : Theme.sectionHeaderX)
+                .frame(maxWidth: collapsed ? Theme.sidebarRailWidth : .infinity)
+                .padding(.vertical, Theme.Space.s1)
+        }
+        ForEach(rows.rest, id: \.task.id) { row in
+            let chat = row.task.id
+            VStack(spacing: 0) {
+                ChatBlock(ctx: ctx, task: row.task, depth: row.depth, collapsed: collapsed,
+                          onDrag: row.depth > 0 ? nil : { drag = (chat, $0) }, onDragEnd: { drop(chat, dy: $0) })
+            }
+            .modifier(DragLook(dy: drag?.chat == chat ? drag?.dy ?? 0 : 0, line: dropSlot?.row == chat ? dropSlot?.edge : nil))
+        }
+        ForEach(app.projectEndRows(project.id), id: \.self) { end in
+            switch end {
+            case .newChat:
+                let available = app.isAvailable(project)
+                SidebarLinkRow(icon: .add, tint: Theme.ui.accentText, title: L10n.newTask, help: available ? L10n.help(L10n.newTaskHelp, .newTask) : reason,
+                               collapsed: collapsed, action: available ? { app.newChat(in: project.id) } : nil)
+            case .archive(let count):
+                SidebarLinkRow(icon: .archive, title: L10n.projectArchive(count), help: L10n.help(L10n.sessionsViewHelp, .sessions),
+                               collapsed: collapsed, action: { app.showSessionsView(projectId: project.id) })
+            }
+        }
+        // Its worktree list (nested copies for settings and search, HD-134): asked once when first shown, then with its chats' checks.
+        Color.clear.frame(height: 0).onAppear {
+            if app.isAvailable(project), app.worktreeLists[project.id] == nil { app.checkWorktrees(projectId: project.id) }
+        }
+    }
+
+    private var reason: String { project.host.map(L10n.hostOffline) ?? L10n.folderMissing(project.path) }
+
+    // MARK: Reorder
+
+    /// Where the dragged chat would land: index among the others, plus the row the insertion line is drawn on.
+    private var dropSlot: (index: Int, row: UUID, edge: VerticalEdge)? {
+        guard let drag else { return nil }
+        // A parent moves with its sub-chats: one slot per top-level row, as tall as the rows under it.
+        var ids: [UUID] = [], heights: [CGFloat] = []
+        for row in app.projectRows(project.id).rest {
+            let h = Theme.Height.rowSidebar * CGFloat(1 + subagentLines(row.task))
+            if row.depth == 0 { ids.append(row.task.id); heights.append(h) } else if !heights.isEmpty { heights[heights.count - 1] += h }
+        }
+        guard let from = ids.firstIndex(of: drag.chat) else { return nil }
+        let to = dropIndex(heights: heights, from: from, dy: drag.dy)
+        let others = ids.filter { $0 != drag.chat }
+        guard to != from, let last = others.last else { return nil }
+        return to < others.count ? (to, others[to], .top) : (to, last, .bottom)
+    }
+
+    private func drop(_ chat: UUID, dy: CGFloat) {
+        drag = (chat, dy)
+        let slot = dropSlot
+        drag = nil
+        if let slot { app.moveTask(chat, toGroupIndex: slot.index) }
+    }
+
+    /// Lines the subagents take under a chat: the folded line, plus each row while unfolded.
+    private func subagentLines(_ task: HangarTask) -> Int {
+        let n = collapsed ? 0 : app.subagentRows(of: task).count
+        return n == 0 ? 0 : 1 + (app.subagentsExpanded.contains(task.id) ? n : 0)
+    }
+}
+
+/// Why nothing can be started in the selected project: its folder is gone or its server is not connected. Above the limits,
+/// so the chats don't move when it comes and goes; a click opens what can be done about it.
+struct ProjectProblemRow: View {
+    let ctx: ActionContext
+    let project: Project
+
+    var body: some View {
+        let app = ctx.app
+        if !app.isAvailable(project) {
+            let info = project.host.map { app.remote.hosts[$0] } ?? nil
+            HoverRow(action: { popUp() }) { _ in
+                GutterRow(collapsed: false, textX: Theme.chatTextX, indent: Theme.chatIndent, trailing: Theme.sessionRowTrailing) {
+                    IconView(icon: project.host == nil ? .project : .sshHost, size: Theme.Icon.row, tint: Theme.ui.text3)
+                } expanded: {
+                    HStack(spacing: Theme.rowEndGap) {
+                        Text(verbatim: project.host ?? L10n.folderMissing).lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.ui.text2)
+                        Spacer(minLength: 0)
+                        if project.host != nil {
+                            Text(hostStatusLabel(info)).font(Theme.Typography.caption.font()).foregroundStyle(Theme.ui.text3).lineLimit(1).fixedSize()
+                        }
+                    }
+                } rail: { EmptyView() }
+            }
+            .help(project.host.map { "\($0) · \(hostFailure($0, info).text)" } ?? L10n.folderMissing(project.path))
+            .padding(.vertical, Theme.Space.s1)
+            .overlay(alignment: .top) { Rectangle().fill(Theme.ui.line).frame(height: 1) }
+        }
+    }
+
+    private func popUp() {
+        if let host = project.host { popUpMenu(hostMenuItems(host, app: ctx.app, ctx: ctx)) } else {
+            PopoverMenu.show(actionMenu(for: .project(project.id), ctx: ctx), at: NSEvent.mouseLocation)
+        }
+    }
+}
+
+/// Dragged row follows the pointer; the drop target gets a 2 pt `accent` line on the insertion edge.
+private struct DragLook: ViewModifier {
+    let dy: CGFloat
+    let line: VerticalEdge?
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: line == .bottom ? .bottom : .top) {
+                if line != nil { Rectangle().fill(Theme.ui.accent).frame(height: Theme.dropLineWidth) }
+            }
+            .offset(y: dy)
+            .zIndex(dy == 0 ? 0 : 1)
+    }
+}

@@ -1,6 +1,5 @@
 /* Hangar UI strings (ru). Keys = L10n.Key cases; every key must exist in ru and en (L10nTests). */
 "sectionPinned" = "Закреплённые";
-"sectionProjects" = "Проекты";
 "sectionArchived" = "Архив";
 "sectionSSHHosts" = "Серверы";
 "newTask" = "Новый чат";
@@ -104,6 +103,8 @@
 "linkNotFound" = "Ссылка никуда не ведёт: её цели в Hangar нет";
 "terminalLinkMissing" = "Файл не найден: %@";
 "attentionOnly" = "Только ждущие";
+"allWaiting" = "Все, кто ждёт";
+"allWaitingClose" = "Вернуться к вкладке";
 "nobodyWaiting" = "Никто не ждёт";
 "openIn" = "Открыть в %@";
 "openFailed" = "Не удалось открыть в %@";
@@ -229,8 +230,6 @@
 "limitNotificationsTitle" = "Уведомления о лимитах";
 "toggleOn" = "Вкл";
 "toggleOff" = "Выкл";
-"projectExpanded" = "развёрнут";
-"projectCollapsed" = "свёрнут";
 "agentPermission" = "%@ просит разрешение";
 "agentQuestion" = "%@ спрашивает";
 "agentDone" = "%@ закончил";
@@ -1241,7 +1240,7 @@
 "explorerErrStillInTrash" = "Не удалось вернуть «%@»: он остался в Корзине, верните его в Finder";
 "explorerErrSystem" = "Не получилось: %@";
 "commonTab" = "Общее";
-"commonTabHelp" = "Общее: чаты без проекта и серверы";
+"commonTabHelp" = "Общее: закреплённые, чаты без проекта, серверы";
 "closeProjectTab" = "Закрыть вкладку";
 "closeProjectTabHelp" = "Закрыть вкладку: чаты продолжат работать";
 "allProjects" = "Все проекты";

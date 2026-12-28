@@ -15,8 +15,13 @@ extension AppState {
 
     func subSessionLink(_ id: UUID) -> String { LinkTarget.task(id).link.url.absoluteString }
 
-    /// Sidebar rows of a project: its unpinned chats with their sub-chats under them (folded ones hidden).
-    func groupRows(_ projectId: UUID) -> [(task: HangarTask, depth: Int)] { state.withSubSessions(groupTasks(projectId)) }
+    /// A project's sidebar rows, each chat with its sub-chats under it (folded ones hidden): the pinned chats' block, then the rest.
+    func projectRows(_ projectId: UUID) -> (pinned: [(task: HangarTask, depth: Int)], rest: [(task: HangarTask, depth: Int)]) {
+        let chats = state.tasks(in: projectId)
+        let rows = state.withSubSessions(chats.filter(\.pinned) + chats.filter { !$0.pinned })
+        let rest = rows.firstIndex { $0.depth == 0 && !$0.task.pinned } ?? rows.count
+        return (Array(rows[..<rest]), Array(rows[rest...]))
+    }
 
     func toggleSubsCollapsed(_ id: UUID) {
         guard let task = state.tasks.first(where: { $0.id == id }) else { return }

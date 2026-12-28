@@ -77,7 +77,7 @@ import Workspace
         case remoteFilesReplace, remoteFilesMerge, remoteFilesCancel, remoteFilesDismiss, remoteFilesLogIn, remoteFilesUnknownFolder
         case remoteFilesNoAccess, remoteFilesMissing, remoteFilesFailed, uploadUnreadable, uploadOffline, uploadNoAccess
         case uploadKindClash, uploadNoTar, uploadIncomplete, uploadFailed, uploadNameTooLong
-        case sectionPinned, sectionProjects, sectionArchived, sectionSSHHosts, newTask, newTaskHelp
+        case sectionPinned, sectionArchived, sectionSSHHosts, newTask, newTaskHelp
         case newTaskIn, newTaskSheet, newChatNoFolder, folderBusy, newChatInCopy, newChatInCopyHelp, addProject, addProjectEllipsis, restore, rename
         case pin, unpin, archive, folderMissing
         case statusWorking, statusWaiting, statusDone, statusFailed, statusIdle, statusLimit, limitUntil, rowWithStatus
@@ -93,7 +93,7 @@ import Workspace
         case appearance, themeTitle, themeGraphite, saveFailed, integrationSaveFailed
         case settingsGeneral, settingsNotifications, settingsIntegrations, settingsAdvanced, configFile, showInFinder
         case pillInstalled, pillMissing, pillOutdated, pillUnavailable, pillChecking, pillError, sectionProjectTitle, sectionToolsTitle
-        case notificationsTitle, limitNotificationsTitle, toggleOn, toggleOff, projectExpanded, projectCollapsed, agentPermission, agentQuestion, agentDone, agentFailed, agentLimit
+        case notificationsTitle, limitNotificationsTitle, toggleOn, toggleOff, agentPermission, agentQuestion, agentDone, agentFailed, agentLimit
         case noticeOpen, noticeAllow, noticeReply, noticeOpenLimits, noticeRelaunch, agentExited, agentExitedCode
         case notifyPermissionTitle, notifyQuestionTitle, notifyDoneTitle, notifyFailedTitle, soundTitle, soundNone, soundDefault
         case allowFromNotificationTitle, allowFromNotificationHelp, notifyWhenActiveTitle, notifyWhenActiveHelp, sshTerminalBellTitle, sshTerminalBellHelp
@@ -101,7 +101,7 @@ import Workspace
         case urgentNotice, muteSession, unmuteSession, projectNotificationsAll, projectNotificationsUrgent, projectNotificationsOff
         case projectNotificationsTitle, notifySegmentAll, notifySegmentUrgent, notifySegmentOff, mutedSessionHelp
         case revealInFinder, copyPath, openIn, openFailed, deletePermanently, deleteTaskConfirm, deleteTaskInfo, delete
-        case linkNotFound, terminalLinkMissing, attentionOnly, nobodyWaiting, inbox, inboxRecentDone, inboxDismiss, inboxClear, cmdNextAttention
+        case linkNotFound, terminalLinkMissing, attentionOnly, allWaiting, allWaitingClose, nobodyWaiting, inbox, inboxRecentDone, inboxDismiss, inboxClear, cmdNextAttention
         case alsoDeleteWorktree, deleteAnyway, worktreeRemoveFailed, branchKept
         case projectSettingsEllipsis, projectSettings, removeFromHangar, removeProjectConfirm, removeProjectInfo, remove, splitRight, splitDown
         case drawerTitle, drawerToggle, drawerHelp
@@ -360,7 +360,6 @@ import Workspace
 
     // Sidebar
     static var sectionPinned: String { s(.sectionPinned) }
-    static var sectionProjects: String { s(.sectionProjects) }
     static var sectionArchived: String { s(.sectionArchived) }
     static var sectionSSHHosts: String { s(.sectionSSHHosts) }
     static var newTask: String { s(.newTask) }
@@ -573,8 +572,6 @@ import Workspace
     static var limitNotificationsTitle: String { s(.limitNotificationsTitle) }
     static var toggleOn: String { s(.toggleOn) }
     static var toggleOff: String { s(.toggleOff) }
-    static var projectExpanded: String { s(.projectExpanded) }
-    static var projectCollapsed: String { s(.projectCollapsed) }
     static func agentPermission(_ agent: String) -> String { f(.agentPermission, agent) }
     static func agentQuestion(_ agent: String) -> String { f(.agentQuestion, agent) }
     static func agentDone(_ agent: String) -> String { f(.agentDone, agent) }
@@ -736,6 +733,8 @@ import Workspace
     static var linkNotFound: String { s(.linkNotFound) }
     static func terminalLinkMissing(_ a: String) -> String { f(.terminalLinkMissing, a) }
     static var attentionOnly: String { s(.attentionOnly) }
+    static var allWaiting: String { s(.allWaiting) }
+    static var allWaitingClose: String { s(.allWaitingClose) }
     static var nobodyWaiting: String { s(.nobodyWaiting) }
     static var inbox: String { s(.inbox) }
     static var inboxRecentDone: String { s(.inboxRecentDone) }

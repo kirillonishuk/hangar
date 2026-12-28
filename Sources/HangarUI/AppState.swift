@@ -32,8 +32,8 @@ func terminalTitle(_ raw: String) -> String {
 
 public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
 
-/// A row under an expanded project that has no chats in its list (`AppState.emptyProjectRows`).
-enum EmptyProjectRow: Hashable {
+/// A row under a project's chats (`AppState.projectEndRows`).
+enum ProjectEndRow: Hashable {
     case newChat
     case archive(count: Int)
 }
@@ -606,7 +606,7 @@ enum EmptyProjectRow: Hashable {
         } + state.pendingRemovals.filter { $0.host == host }.map(\.path)
     }
 
-    /// Pinned tasks (any project), shown only in the PINNED section.
+    /// Pinned chats of every project: «Закреплённые» of «Общее».
     var pinnedTasks: [HangarTask] { state.projects.flatMap { state.tasks(in: $0.id).filter(\.pinned) } }
 
     /// Unpinned active tasks of a project, in order.
@@ -614,18 +614,20 @@ enum EmptyProjectRow: Hashable {
 
     var archivedTasks: [HangarTask] { state.tasks.filter(\.archived) }
 
-    /// Under an expanded project with no chats in its list (never had any, or all archived), instead of nothing:
-    /// «+ Новый чат», then «Архив · N» when some are archived (HD-125).
-    func emptyProjectRows(_ projectId: UUID) -> [EmptyProjectRow] {
-        guard groupTasks(projectId).isEmpty else { return [] }
+    var selectedProject: Project? { state.selectedProjectId.flatMap(project) }
+
+    /// After a project's chats: «+ Новый чат» while it has none, «Архив · N» when some are archived.
+    func projectEndRows(_ projectId: UUID) -> [ProjectEndRow] {
         let archived = state.tasks.filter { $0.projectId == projectId && $0.archived }.count
-        return archived > 0 ? [.newChat, .archive(count: archived)] : [.newChat]
+        return (state.tasks(in: projectId).isEmpty ? [.newChat] : []) + (archived > 0 ? [.archive(count: archived)] : [])
     }
 
-    /// Visible tasks in sidebar order: pinned, then each expanded project's group.
+    /// The selected tab's chats as its sidebar lists them (⇧⌘[ and ⇧⌘]): a project's, or on «Общее» those without a project.
+    /// Pinned chats of projects are not «Общее»'s own, and an asleep chat is only woken by a click.
     var orderedTasks: [HangarTask] {
-        state.withSubSessions(sidebarFreeChats()).map(\.task).filter { !$0.archived } + pinnedTasks
-            + state.projects.filter { !$0.collapsed }.flatMap { groupRows($0.id).map(\.task) }
+        guard let id = state.selectedProjectId else { return state.withSubSessions(sidebarFreeChats()).map(\.task).filter { !$0.archived } }
+        let rows = projectRows(id)
+        return (rows.pinned + rows.rest).map(\.task)
     }
 
     func defaultTitle(_ kind: LeafKind) -> String {
@@ -899,7 +901,7 @@ enum EmptyProjectRow: Hashable {
     func moveTask(_ id: UUID, toGroupIndex index: Int) {
         guard let task = state.tasks.first(where: { $0.id == id }) else { return }
         // Sub-chats move with their parent: the slots are the top-level rows.
-        let others = groupRows(task.projectId).filter { $0.depth == 0 }.map(\.task).filter { $0.id != id }
+        let others = projectRows(task.projectId).rest.filter { $0.depth == 0 }.map(\.task).filter { $0.id != id }
         let all = state.tasks(in: task.projectId).map(\.id).filter { $0 != id }
         guard let last = others.last, let lastSlot = all.firstIndex(of: last.id) else { return }
         let slot = index < others.count ? all.firstIndex(of: others[max(index, 0)].id) ?? lastSlot + 1 : lastSlot + 1
@@ -1023,7 +1025,7 @@ enum EmptyProjectRow: Hashable {
         activate(tabId: task.tabs[i].id)
     }
 
-    /// ⌘⇧[ / ⌘⇧]: previous/next task in sidebar order, wrapping around.
+    /// ⌘⇧[ / ⌘⇧]: previous/next chat of the selected tab in sidebar order, wrapping around.
     func selectTask(offset: Int) {
         let tasks = orderedTasks
         guard !tasks.isEmpty else { return }

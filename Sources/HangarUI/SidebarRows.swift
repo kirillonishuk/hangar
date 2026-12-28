@@ -44,40 +44,21 @@ struct GutterRow<Marker: View, Expanded: View, Rail: View>: View {
 struct SectionHeader: View {
     let title: String
     let collapsed: Bool
-    var plusHelp = ""
-    /// `+` without hover (empty state: nothing else says how to add the first project).
-    var plusAlwaysVisible = false
-    var plus: (() -> Void)?
-    /// «Только ждущие» toggle (HD-067): a status dot, `waiting`-coloured and always shown while on.
-    var filterOn = false
-    var filterHelp = ""
-    var filter: (() -> Void)?
+    var buttonIcon: Icon = .add
+    var buttonHelp = ""
+    /// Without hover too (nothing else says how to add the first one, or how to leave).
+    var buttonAlwaysVisible = false
+    var button: (() -> Void)?
 
     var body: some View {
-        // No action → no hover fill; `hover` only reveals `+`.
+        // No action → no hover fill; `hover` only reveals the button.
         HoverRow { hover in
-            HStack(spacing: Theme.sectionActionGap) {
-                Text(title)
+            HStack(spacing: 0) {
+                Text(verbatim: title).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
-                if let filter {
-                    Button(action: filter) {
-                        // Off: a `text3` ring; on: a filled `waiting` dot (redesign-v1.html `.att`).
-                        Circle().strokeBorder(filterOn ? Theme.ui.waiting : Theme.ui.text3, lineWidth: Theme.sectionFilterRing)
-                            .background(Circle().fill(filterOn ? Theme.ui.waiting : .clear))
-                            .frame(width: Theme.Icon.statusDot, height: Theme.Icon.statusDot)
-                            .frame(width: Theme.Height.controlSmall, height: Theme.Height.controlSmall)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .pointingHand()
-                    .opacity(hover || filterOn ? 1 : 0)
-                    .help(filterHelp)
-                    .accessibilityLabel(filterHelp)
-                    .accessibilityAddTraits(filterOn ? .isSelected : [])
-                }
-                if let plus {
-                    IconButton(icon: .add, tint: Theme.ui.text3, help: plusHelp, action: plus)
-                        .opacity(hover || plusAlwaysVisible ? 1 : 0)
+                if let button {
+                    IconButton(icon: buttonIcon, tint: Theme.ui.text3, help: buttonHelp, action: button)
+                        .opacity(hover || buttonAlwaysVisible ? 1 : 0)
                 }
             }
             .font(Theme.Typography.caption.font(.semibold))
@@ -118,9 +99,6 @@ struct RailTileStyle: Equatable {
             : RailTileStyle(fill: Theme.ui.hover2, border: .clear, text: Theme.ui.text1)
     }
 
-    /// A project: outlined, no fill — calmer than its chats' filled tiles.
-    static var project: RailTileStyle { RailTileStyle(fill: .clear, border: Theme.ui.line2, text: Theme.ui.text3) }
-
     /// What the corner dot's ring blends into: the rail square's fill under the tile's corner.
     static func ring(selected: Bool, hover: Bool) -> Color {
         HoverPalette.standard.background(selected: selected, hover: hover, base: Theme.ui.bg1)
@@ -128,7 +106,7 @@ struct RailTileStyle: Equatable {
 }
 
 /// Rail tile: 20×20 monogram centred in the rail, status dot on its top-right corner ringed in what is under it
-/// (icons-sidebar.html `.mono`). Chats are filled, projects outlined (`RailTileStyle.project`).
+/// (icons-sidebar.html `.mono`).
 struct RailTile: View {
     let text: String
     let state: AgentState?

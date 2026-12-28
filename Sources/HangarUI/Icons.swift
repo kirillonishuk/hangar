@@ -555,6 +555,8 @@ extension EnvironmentValues {
     @Entry var rowHighlight = RowHighlight()
     /// Inside a selected `HoverRow` on `selectedFocus`: every text and icon of the row takes this colour.
     @Entry var rowSelectedText: Color?
+    /// A click can replace the whole list (the sidebar): the second click of a double-click counts only on the row that got the first.
+    @Entry var rowOwnsDoubleClick = false
 }
 
 /// Rows, tabs and small buttons: hover (lighter, 120 ms fade), pressed slightly darker, selection fades in 150 ms.
@@ -602,6 +604,8 @@ struct HoverRow<Content: View>: View {
     @ViewBuilder var content: (_ hover: Bool) -> Content
     @Environment(\.hoverPalette) private var palette
     @Environment(\.rowHighlight) private var highlight
+    @Environment(\.rowOwnsDoubleClick) private var ownsDoubleClick
+    @State private var clicked = false
     @State private var hover = false
     @State private var pressed = false
     @State private var dragging = false
@@ -645,7 +649,10 @@ struct HoverRow<Content: View>: View {
                         dragging = false
                         onDragEnd?(value.translation.height)
                     } else if abs(value.translation.width) < Theme.dragThreshold, abs(value.translation.height) < Theme.dragThreshold {
-                        if let doubleAction, (NSApp.currentEvent?.clickCount ?? 1) >= 2 { doubleAction() } else { action?() }
+                        let double = (NSApp.currentEvent?.clickCount ?? 1) >= 2
+                        if double, ownsDoubleClick, !clicked { return }
+                        clicked = true
+                        if let doubleAction, double { doubleAction() } else { action?() }
                     }
                 })
     }

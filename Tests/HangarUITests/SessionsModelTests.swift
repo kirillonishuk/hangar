@@ -790,21 +790,20 @@ import Workspace
         #expect(name.count <= 40 && name.hasPrefix("fix the"))
     }
 
-    /// Rows under an empty project (HD-125): «+ Новый чат» always, «Архив · N» only with archived chats; none while
-    /// it lists a chat.
-    @Test func emptyProjectRows() {
+    /// Under a project's chats: «+ Новый чат» while it has none, «Архив · N» while some are archived (HD-185).
+    @Test func projectEndRows() {
         let w = world()
-        #expect(w.app.emptyProjectRows(w.project).isEmpty)
+        #expect(w.app.projectEndRows(w.project) == [.archive(count: 1)])
         w.app.perform { $0.archiveTask(id: w.main, at: Date()) }
-        #expect(w.app.emptyProjectRows(w.project).isEmpty)  // one chat still listed
+        #expect(w.app.projectEndRows(w.project) == [.archive(count: 2)])  // one chat still listed
         w.app.perform { $0.archiveTask(id: w.feature, at: Date()) }
-        #expect(w.app.emptyProjectRows(w.project) == [.newChat, .archive(count: 3)])
+        #expect(w.app.projectEndRows(w.project) == [.newChat, .archive(count: 3)])
         var empty = UUID()
         w.app.perform { empty = $0.addProject(name: "new", path: "/work/new") }
-        #expect(w.app.emptyProjectRows(empty) == [.newChat])  // never had a chat: nothing archived to point at
+        #expect(w.app.projectEndRows(empty) == [.newChat])  // never had a chat: nothing archived to point at
         w.app.perform { $0.restoreTask(id: w.main) }
         w.app.setPinned(w.main, true)
-        #expect(w.app.emptyProjectRows(w.project) == [.newChat, .archive(count: 2)])  // pinned: listed above, not here
+        #expect(w.app.projectEndRows(w.project) == [.archive(count: 2)])  // a pinned chat is listed here too
     }
 
     @Test func nestedProjectOwnsItsConversations() async throws {

@@ -16,10 +16,13 @@ extension AppState {
         projectBadge(tabChats(project).map { (displayState(of: $0), doneSeen($0)) })
     }
 
-    /// A click on a tab, also on the selected one: History closes.
+    /// A click on a tab, also on the selected one: History and «Все, кто ждёт» close.
     func selectProject(_ id: UUID?) {
         sessionsViewVisible = false
-        perform { $0.selectProject(id) }
+        perform { s in
+            s.attentionOnly = false
+            s.selectProject(id)
+        }
     }
 
     /// ⌃⌘1…8: the n-th shown tab; ⌃⌘9: the last one.

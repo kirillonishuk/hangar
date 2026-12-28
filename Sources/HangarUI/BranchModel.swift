@@ -96,13 +96,13 @@ extension AppState {
         refreshHead(taskId: task.id)
     }
 
-    /// Back to the window, at most every `focusInterval`: the worktree list of every expanded project (copies removed
-    /// or moved outside — HD-122; nested copies — HD-134) and the selected chat's HEAD; remote ones only while connected.
+    /// Back to the window, at most every `focusInterval`: the worktree list of the selected project (copies removed
+    /// or moved outside — HD-122; nested copies — HD-134) and the selected chat's HEAD; a remote one only while connected.
+    /// Another project's copies are checked when one of its chats is selected.
     func refreshHeadsOnFocus(now: Date = Date()) {
         if let last = branchModel.lastFocusRefresh, now.timeIntervalSince(last) < BranchModel.focusInterval { return }
         branchModel.lastFocusRefresh = now
-        for project in state.projects where !project.collapsed && isAvailable(project) {
-            if let host = project.host, remote.hosts[host]?.state != .connected { continue }
+        if let project = selectedProject, isAvailable(project), project.host.map({ remote.hosts[$0]?.state == .connected }) ?? true {
             checkWorktrees(projectId: project.id)
         }
         let ids: Set<UUID> = state.selectedTaskId.map { [$0] } ?? []

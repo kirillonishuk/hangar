@@ -6,26 +6,24 @@ extension Theme {
     /// Row highlight (hover, selection) inset from the sidebar edges and its radius (§3.3: inset 8, `radius.control`).
     public static let rowInset: CGFloat = Space.s2
     public static let rowRadius: CGFloat = Radius.control
-    /// A chat row (§3.3): the dot 32 in from the highlight's edge (centre x 44), its name 8 after the dot.
-    public static let chatIndent: CGFloat = rowInset + Space.s8 + Icon.statusDot / 2 - gutterMarkerX
-    public static let chatTextX: CGFloat = gutterMarkerX + Icon.statusDot / 2 + Space.s2
-    /// Sub-chats (HD-128): each level 16 further in (at most two levels); the parent's disclosure triangle 16 left of its dot.
+    /// A row of the sidebar (§3.3): status icon at centre x 26, name at x 40; the footer's buttons stand on the same line.
+    public static let chatIndent: CGFloat = Space.s1
+    public static let chatTextX: CGFloat = gutterMarkerX + Icon.inline / 2 + Space.s2
+    /// Sub-chats (HD-128): each level 16 further in (at most two levels); the parent's disclosure triangle 14 left of its status, inside the highlight.
     public static let subChatIndent: CGFloat = Space.s4
     public static let subChatMaxDepth = 2
-    public static let subChatChevronDX: CGFloat = -Space.s4
+    public static let subChatChevronDX: CGFloat = -Icon.row
     public static let rowStatusGap: CGFloat = Space.s1
-    /// Project row: its actions end 4 before the highlight's edge (12 from the sidebar's).
+    /// Server row: its actions end 4 before the highlight's edge (12 from the sidebar's).
     public static let projectRowTrailing: CGFloat = Space.s3
     /// Session row: name and badge end 8 inside the highlight (16 from the sidebar's edge); the actions overhang it by 4.
     public static let sessionRowTrailing: CGFloat = Space.s4
     /// Inline row actions (`control.small` icon buttons) overhang the row's edge by this much.
     public static let rowActionsOverhang: CGFloat = Space.s1
-    /// Section header (§3.3, `bar.pane` high): 8 above, text at x 20, buttons 12 from the edge and 4 apart; filter ring 1.5.
+    /// Section header (§3.3, `bar.pane` high): 8 above, text at x 20, its button 12 from the edge.
     public static let sectionHeaderTop: CGFloat = Space.s2
     public static let sectionHeaderX: CGFloat = Space.s5
     public static let sectionHeaderTrailing: CGFloat = Space.s3
-    public static let sectionActionGap: CGFloat = Space.s1
-    public static let sectionFilterRing: CGFloat = 1.5
     /// Footer (§3.3): 44 high, icon buttons 28 at 12 from the edges, 4 apart; in the rail they stack, 8 above and below.
     public static let sidebarFooterHeight: CGFloat = 44
 

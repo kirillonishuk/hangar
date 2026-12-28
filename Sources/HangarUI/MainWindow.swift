@@ -101,12 +101,19 @@ final class TaskColumnController: NSViewController {
         height.isActive = true
         noticeHeight = height
         view = v
-        syncNotice()
+        trackNotice()
     }
 
-    /// Shows or hides the notice row; the terminals give it its height (only when the copy's state changes).
+    /// The row follows statuses too (another chat's agent starts or stops): observation, no polling.
+    private func trackNotice() {
+        withObservationTracking { syncNotice() } onChange: { [weak self] in
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.trackNotice() } }
+        }
+    }
+
+    /// Shows or hides the notice row; the terminals give it its height (only when a notice comes or goes).
     func syncNotice() {
-        let want: CGFloat = app.selectedWorktreeProblem == nil && app.selectedAgentElsewhere == nil ? 0 : Theme.Height.barPane
+        let want: CGFloat = app.selectedNotice == nil ? 0 : Theme.Height.barPane
         if noticeHeight?.constant != want { noticeHeight?.constant = want }
         worktreeNotice.isHidden = want == 0
     }
@@ -343,6 +350,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
                                                     self?.showSettings(nil)
                                                     self?.settings.model.category = category
                                                 })
+        column.worktreeNotice.rootView = WorktreeNoticeBar(app: app, newChatInCopy: { [weak self] in self?.presentNewTask(projectId: $0, copy: true) })
         column.sessions.rootView = SessionsHost(app: app, model: column.sessionsModel, ctx: ctx)
         // Undo selects the task again only if the archive left nothing selected (it was the selected one).
         app.branchModel.toast = { [weak self] in self?.column.archiveUndo.show(message: $0) }
@@ -385,7 +393,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             }
         }
         column.terminalArea.onAddProject = { [weak self] in self?.chooseProjectKind() }
-        column.terminalArea.onNewTask = { [weak self] in self?.presentNewTask(projectId: nil) }
+        column.terminalArea.onNewTask = { [weak self] in self?.app.newChat() }
         app.onIntegrationAsk = { [weak self] in self?.presentIntegrationAsk() }
         app.editActions = { [weak self] id in self?.presentProjectSettings(id) }
         app.actionFailed = { [weak self] title, details in self?.showError(title, details) }
@@ -714,7 +722,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         if let sc = shortcut(keyCode: event.keyCode, modifiers: event.modifierFlags) {
             if sc == .rename { return dispatch(sc, fromMenu: false) }
             // Held keys must not open/close/split dozens of tabs; the repeat is swallowed, not sent to the terminal.
-            let once: [Shortcut] = [.closeTab, .newTab, .splitRight, .splitDown, .toggleDrawer, .limits, .revealInFinder, .copyPath, .quickOpen, .commandPalette, .nextAttention, .shortcuts]
+            let once: [Shortcut] = [.newTask, .newTaskSheet, .newFreeChat, .addProject, .closeTab, .newTab, .splitRight, .splitDown, .toggleDrawer, .limits, .revealInFinder, .copyPath, .quickOpen, .commandPalette, .nextAttention, .shortcuts]
             app.hangarShortcutConsumed()
             if event.isARepeat && once.contains(sc) { return true }
             return dispatch(sc, fromMenu: false)
@@ -833,7 +841,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             return
         }
         switch sc {
-        case .newTask: presentNewTask(projectId: nil)
+        case .newTask: app.newChat()
+        case .newTaskSheet: presentNewTask(projectId: nil)
         case .newFreeChat: app.newFreeChat()
         case .newTab: app.addTab(.shell)
         case .closeTab, .splitRight, .splitDown, .rename, .archiveTask, .toggleDrawer, .revealInFinder, .copyPath, .newSubSession:
@@ -1191,11 +1200,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         }
     }
 
-    func presentNewTask(projectId: UUID?) {
+    /// The sheet; `copy`: with «В отдельной копии» chosen, whatever the project's default.
+    func presentNewTask(projectId: UUID?, copy: Bool = false) {
         guard let window, window.attachedSheet == nil else { return }
         let id = projectId ?? app.state.newChatProjectId()
         guard let id, let project = app.project(id) else { chooseProjectKind(thenNewTask: true); return }
-        withRepository(project, sheet: "newTask") { [weak self] known in self?.showNewTask(project, known: known) }
+        withRepository(project, sheet: "newTask") { [weak self] known in self?.showNewTask(project, known: known, copy: copy) }
     }
 
     /// Runs `then` with the project's repository answer, so a sheet never shows git-only parts that then vanish: a
@@ -1225,11 +1235,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         return app.repoProbes[project.id].map { var p = $0; p.cached = true; return p }
     }
 
-    private func showNewTask(_ project: Project, known: NewTaskModel.Probe?) {
+    private func showNewTask(_ project: Project, known: NewTaskModel.Probe?, copy: Bool) {
         guard let window, window.attachedSheet == nil else { return }
         let sheet = makeSheet(over: window)
         sheet.autorecalculatesKeyViewLoop = true  // Tab reaches the copy's fields, which appear after the sheet opens
-        let host = NSHostingController(rootView: newTaskSheet(project, known: known, carrying: nil))
+        let host = NSHostingController(rootView: newTaskSheet(project, known: known, carrying: nil, copy: copy))
         host.sizingOptions = [.preferredContentSize]
         sheet.contentViewController = host
         sheetWindow = sheet
@@ -1238,7 +1248,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
 
     /// «Новый чат» for `project` with a fresh model; `old`: the model of the project switched away from — its name,
     /// prompt, fold and agent carry over (HD-164).
-    private func newTaskSheet(_ project: Project, known: NewTaskModel.Probe?, carrying old: NewTaskModel?) -> NewTaskSheet {
+    private func newTaskSheet(_ project: Project, known: NewTaskModel.Probe?, carrying old: NewTaskModel?, copy: Bool = false) -> NewTaskSheet {
         let id = project.id
         newTaskLoad?.cancel()
         old?.cancelFetch()
@@ -1246,6 +1256,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
                                  chatNames: { [weak app] in app?.state.tasks.filter { $0.projectId == id }.map(\.name) ?? [] },
                                  branchHolder: { [weak app] in app?.branchHolder($0, at: $1, projectId: id) },
                                  copyPaths: { [weak app] in app?.copyPaths(host: project.host) ?? [] }, copyQueue: app.copyQueue)
+        if copy { model.worktree = true }
         model.agent = old?.agent ?? app.config.defaultAgent
         model.promptOpen = old?.promptOpen ?? app.state.newChatPromptOpen
         if let old {

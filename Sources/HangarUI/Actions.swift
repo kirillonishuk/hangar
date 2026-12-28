@@ -24,7 +24,7 @@ enum ActionTarget: Equatable {
     var connectHost: () -> Void = {}
     /// «Сервер <host>» sheet.
     var checkServer: (String) -> Void = { _ in }
-    var newTask: (UUID?) -> Void = { _ in }  // project id; nil = selected/last project
+    var newTask: (UUID?) -> Void = { _ in }  // the sheet; project id, nil = `newChatProjectId`
     /// «Новый подчат…» of this chat (HD-128).
     var newSubSession: (UUID) -> Void = { _ in }
     /// The read-only viewer of a chat's subagent (leaf, subagent id).
@@ -137,7 +137,7 @@ enum Action: CaseIterable {
 
     @MainActor func title(for target: ActionTarget, app: AppState) -> String {
         switch self {
-        case .newTask: L10n.newTask
+        case .newTask: L10n.newTaskSheet  // the menu opens the sheet; «+» makes a chat at once
         case .newSubSession: L10n.newSubChat
         case .rename: L10n.rename
         case .togglePin:

@@ -38,6 +38,8 @@ extension AppState {
                 noteAgentCwd(leaf: leaf.id, cwd)
             }
             if e.kind == .prompt, leaf.kind == .claude, own { nameAutoNamedChat(of: leaf, prompt: e.message) }
+            if own, leaf.kind == agent, e.kind == .prompt || e.kind == .codexNotify, !freshChats.isEmpty,
+               let task = location(ofLeaf: leaf.id)?.task { freshChats[task] = nil }
             // A chat without a project moves up on its agent's own turn, never on a click.
             if own, leaf.kind == agent, e.kind == .prompt || e.kind == .codexNotify, let task = location(ofLeaf: leaf.id)?.task,
                isFreeChatTask(task) {

@@ -98,8 +98,9 @@ Changes are additive: Hangar only adds and removes its own entries, leaves yours
 
 | Keys | Action |
 |---|---|
-| ⌘N | New chat |
-| ⇧⌘N | Add project |
+| ⌘N | New chat, at once in the current project |
+| ⇧⌘N | New chat with options: agent, separate copy, first message |
+| ⌘O | Add project |
 | ⌥⌘N | New chat without a project |
 | ⇧⌥⌘N | New sub-chat of the selected chat |
 | ⌘T / ⌘W | New tab / close tab (in a split: the focused pane) |

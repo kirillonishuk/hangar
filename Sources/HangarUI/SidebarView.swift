@@ -511,7 +511,7 @@ struct SidebarView: View {
                     HStack(spacing: 0) {
                         PopoverMenuButton { actionMenu(for: target, ctx: ctx) }
                         if exists {
-                            IconButton(icon: .add, help: L10n.newTaskIn(project.name)) { ctx.newTask(project.id) }
+                            IconButton(icon: .add, help: L10n.newTaskIn(project.name)) { app.newChat(in: project.id) }
                         }
                     }
                     .opacity(hover && !renaming ? 1 : 0)
@@ -554,7 +554,7 @@ struct SidebarView: View {
         case .newChat:
             (icon, tint, title, help) = (.add, Theme.ui.accentText, L10n.newTask,
                                          available ? L10n.newTaskIn(project.name) : unavailableReason(project))
-            action = available ? { ctx.newTask(project.id) } : nil
+            action = available ? { app.newChat(in: project.id) } : nil
         case .archive(let count):
             (icon, tint, title, help) = (.archive, Theme.ui.text3, L10n.projectArchive(count), L10n.help(L10n.sessionsViewHelp, .sessions))
             action = { app.showSessionsView(projectId: project.id) }
@@ -752,7 +752,7 @@ struct SidebarView: View {
     }
 
     @ViewBuilder private func footerButtons(spacer: Bool) -> some View {
-        IconButton(icon: .add, size: .regular, help: L10n.help(L10n.newTaskHelp, .newTask)) { ctx.newTask(nil) }
+        IconButton(icon: .add, size: .regular, help: L10n.help(L10n.newTaskHelp, .newTask)) { app.newChat() }
         IconButton(icon: .history, size: .regular, on: app.sessionsViewVisible, help: L10n.help(L10n.sessionsViewHelp, .sessions)) {
             app.showSessionsView()
         }

@@ -521,14 +521,12 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         return task.id
     }
 
-    /// The project «Новый чат» (⌘N) opens for (HD-164): the selected chat's, else the most recently created chat's
-    /// (tasks are appended), else the last added project. Chats without a project and ssh logins don't count.
+    /// The project the «Новый чат» sheet (⇧⌘N) opens for: the selected tab's; from «Общее» the one of the latest chat
+    /// (tasks are appended) among the shown tabs, else the last shown tab, else the last project.
     public func newChatProjectId() -> UUID? {
-        let ids = Set(projects.map(\.id))
-        if let selected = selectedTaskId, let task = tasks.first(where: { $0.id == selected }), ids.contains(task.projectId) {
-            return task.projectId
-        }
-        return tasks.last(where: { ids.contains($0.projectId) })?.projectId ?? projects.last?.id
+        if let selectedProjectId { return selectedProjectId }
+        let shown = projects.filter { !$0.tabHidden }.map(\.id)
+        return tasks.last(where: { shown.contains($0.projectId) })?.projectId ?? shown.last ?? projects.last?.id
     }
 
     /// Active tasks of the project sorted by `order`.

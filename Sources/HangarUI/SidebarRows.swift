@@ -158,7 +158,7 @@ struct RailTile: View {
     }
 }
 
-/// Key hint at a row's end («⌘N», «⌘0», «⇧⌘N»: `Shortcut.label`): one size and color everywhere.
+/// Key hint at a row's end («⌘N», «⌘0»: `Shortcut.label`): one size and color everywhere.
 struct ShortcutHint: View {
     let text: String
     @Environment(\.rowSelectedText) private var onSelected

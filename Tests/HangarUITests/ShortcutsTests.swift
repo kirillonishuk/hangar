@@ -18,7 +18,8 @@ import Testing
         #expect(shortcut(keyCode: 34, modifiers: [.command, .option]) == .toggleInspector)
         #expect(shortcut(keyCode: 29, modifiers: .command) == .toggleSidebar)
         #expect(shortcut(keyCode: 43, modifiers: .command) == .settings)
-        #expect(shortcut(keyCode: 45, modifiers: [.command, .shift]) == .addProject)
+        #expect(shortcut(keyCode: 45, modifiers: [.command, .shift]) == .newTaskSheet)
+        #expect(shortcut(keyCode: 31, modifiers: .command) == .addProject)  // ⌘O, any layout
         #expect(shortcut(keyCode: 45, modifiers: [.command, .option]) == .newFreeChat)  // ⌥⌘N, any layout
         #expect(Shortcut.newFreeChat.label == "⌥⌘N")
     }
@@ -71,7 +72,7 @@ import Testing
     }
 
     @Test func allCasesListsEveryShortcut() {
-        #expect(Shortcut.allCases.count == 46)  // + chatOnly ⇧⌘0 (HD-162) + shortcuts ⌘/ (HD-161) + runAction ⌘R (HD-133), newSubSession (HD-128)  // + inspectorGit (C), sessions (D), findInFiles (HD-091), nextAttention (HD-096), newFreeChat
+        #expect(Shortcut.allCases.count == 47)  // + chatOnly ⇧⌘0 (HD-162) + shortcuts ⌘/ (HD-161) + runAction ⌘R (HD-133), newSubSession (HD-128)  // + inspectorGit (C), sessions (D), findInFiles (HD-091), nextAttention (HD-096), newFreeChat
     }
 
     /// ⌥⌘1/2 inspector segments, ⌥⌘R reveal, ⌥⌘C copy path: by keyCode, so the Russian layout works too.
@@ -113,7 +114,8 @@ import Testing
     @Test func labelsUseMacModifierOrder() {
         #expect(Shortcut.toggleInspector.label == "⌥⌘I")
         #expect(Shortcut.limits.label == "⇧⌘L")
-        #expect(Shortcut.addProject.label == "⇧⌘N")
+        #expect(Shortcut.addProject.label == "⌘O")
+        #expect(Shortcut.newTaskSheet.label == "⇧⌘N")
         #expect(Shortcut.tab(1).label == "⌘1")
         #expect(Shortcut.toggleDrawer.label == "⌘J")
         #expect(Shortcut.rename.label == "F2")
@@ -142,7 +144,7 @@ import Testing
         #expect(L10n.help("Инспектор", .toggleInspector) == "Инспектор — ⌥⌘I")
         #expect(L10n.help(L10n.inspectorHelp, .toggleInspector) == "Инспектор — ⌥⌘I")
         #expect(L10n.help(L10n.newTabHelp, .newTab) == "Новая вкладка — ⌘T")
-        #expect(L10n.help(L10n.addProject, .addProject) == "Добавить проект — ⇧⌘N")
+        #expect(L10n.help(L10n.addProject, .addProject) == "Добавить проект — ⌘O")
         #expect(L10n.help("Закрепить", nil) == "Закрепить")
         L10n.language = .en
         #expect(L10n.help(L10n.limitsHelp, .limits) == "Subscription limits — ⇧⌘L")

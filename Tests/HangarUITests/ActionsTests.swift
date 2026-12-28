@@ -91,7 +91,7 @@ import Workspace
         #expect(shortcut(keyCode: 120, modifiers: .function) == .rename)
         #expect(shortcut(keyCode: 13, modifiers: [.command, .shift]) == .archiveTask)
         #expect(shortcut(keyCode: 11, modifiers: .command) == .toggleSidebar)  // B
-        #expect(shortcut(keyCode: 45, modifiers: [.command, .shift]) == .addProject)
+        #expect(shortcut(keyCode: 45, modifiers: [.command, .shift]) == .newTaskSheet)
         #expect(shortcut(keyCode: 126, modifiers: [.command, .option, .numericPad, .function]) == .focusSplit(.up))  // ↑: split, else task
         #expect(shortcut(keyCode: 125, modifiers: [.command, .option]) == .focusSplit(.down))  // ↓
         #expect(shortcut(keyCode: 126, modifiers: .command) == nil)  // ⌘↑ stays with the terminal

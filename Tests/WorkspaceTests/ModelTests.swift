@@ -666,7 +666,7 @@ import Testing
         #expect(back == s)
     }
 
-    /// ⌘N (HD-164): the selected chat's project, else the latest chat's, else the last project; a free chat doesn't count.
+    /// ⇧⌘N: the selected tab's project; from «Общее» the latest chat's among the shown tabs, else the last shown, else the last.
     @Test func newChatProjectFollowsSelectionThenLatestChat() {
         var s = WorkspaceState()
         let a = s.addProject(name: "a", path: "/a")
@@ -686,6 +686,16 @@ import Testing
         #expect(s.newChatProjectId() == a)
         s.select(taskId: UUID())
         #expect(s.newChatProjectId() == a)
+        s.selectProject(b)
+        s.select(taskId: nil)
+        #expect(s.newChatProjectId() == b)
+        s.selectProject(nil)
+        s.hideTab(a)
+        #expect(s.newChatProjectId() == b)
+        s.archiveTask(id: inB)
+        #expect(s.newChatProjectId() == b)
+        s.hideTab(b)
+        #expect(s.newChatProjectId() == b)
     }
 
     @Test func newChatPromptOpenRoundTrips() throws {

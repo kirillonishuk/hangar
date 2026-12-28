@@ -78,7 +78,7 @@ import Workspace
         case remoteFilesNoAccess, remoteFilesMissing, remoteFilesFailed, uploadUnreadable, uploadOffline, uploadNoAccess
         case uploadKindClash, uploadNoTar, uploadIncomplete, uploadFailed, uploadNameTooLong
         case sectionPinned, sectionProjects, sectionArchived, sectionSSHHosts, newTask, newTaskHelp
-        case newTaskIn, addProject, addProjectEllipsis, restore, rename
+        case newTaskIn, newTaskSheet, newChatNoFolder, folderBusy, newChatInCopy, newChatInCopyHelp, addProject, addProjectEllipsis, restore, rename
         case pin, unpin, archive, folderMissing
         case statusWorking, statusWaiting, statusDone, statusFailed, statusIdle, statusLimit, limitUntil, rowWithStatus
         case statusDoneSeen, statusDoneNew, markUnread, rowWaitingMin, rowWaitingHour, waitingFor
@@ -361,10 +361,16 @@ import Workspace
     static var sectionArchived: String { s(.sectionArchived) }
     static var sectionSSHHosts: String { s(.sectionSSHHosts) }
     static var newTask: String { s(.newTask) }
+    /// The sheet (⇧⌘N), where plain «Новый чат» makes one at once.
+    static var newTaskSheet: String { s(.newTaskSheet) }
     static var newTaskHelp: String { s(.newTaskHelp) }
     static var archiveToggleHelp: String { s(.archiveToggleHelp) }
     static var hostsMenuHelp: String { s(.hostsMenuHelp) }
     static func newTaskIn(_ project: String) -> String { f(.newTaskIn, project) }
+    static func newChatNoFolder(_ path: String) -> String { f(.newChatNoFolder, path) }
+    static var folderBusy: String { s(.folderBusy) }
+    static var newChatInCopy: String { s(.newChatInCopy) }
+    static var newChatInCopyHelp: String { s(.newChatInCopyHelp) }
     static var addProject: String { s(.addProject) }
     static var addProjectEllipsis: String { s(.addProjectEllipsis) }
     static var restore: String { s(.restore) }
@@ -1169,6 +1175,7 @@ import Workspace
     static func command(_ sc: Shortcut) -> String {
         switch sc {
         case .newTask: newTask
+        case .newTaskSheet: newTaskSheet
         case .newFreeChat: newFreeChat
         case .newSubSession: newSubChat
         case .addProject: addProject

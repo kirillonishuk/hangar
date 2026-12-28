@@ -61,7 +61,7 @@ struct NewTaskSheet: View {
         }
     }
 
-    /// The project as a pop-up button (§3.9): ⌘N may open the sheet for another project than meant (HD-164).
+    /// The project as a pop-up button (§3.9): ⇧⌘N may open the sheet for another project than meant (HD-164).
     private var projectButton: some View {
         let current = projects.first { $0.id == projectId }
         return PopupButton(title: current?.name ?? "—", help: L10n.newTaskProjectHelp) {

@@ -19,7 +19,7 @@ enum ShortcutGroup: CaseIterable {
         switch self {
         case .app: [[.settings]]  // the app menu's «Настройки…» is built by hand (a real key equivalent, other windows need it)
         case .chat:
-            [[.newTask, .newFreeChat, .newSubSession, .addProject], [.rename, .archiveTask],
+            [[.newTask, .newTaskSheet, .newFreeChat, .newSubSession, .addProject], [.rename, .archiveTask],
              [.prevTask, .nextTask, .nextAttention, .nextWorking, .attentionFilter], [.runAction, .revealInFinder, .copyPath]]
         case .tab:
             [[.newTab, .closeTab], [.splitRight, .splitDown], [.prevTab, .nextTab], (1...9).map { .tab($0) },

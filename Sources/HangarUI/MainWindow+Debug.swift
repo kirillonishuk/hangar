@@ -149,7 +149,7 @@ extension MainWindowController {
         let shortcuts: [String: Shortcut] = [
             "newTab": .newTab, "closeTab": .closeTab, "splitRight": .splitRight, "splitDown": .splitDown,
             "prevTask": .prevTask, "nextTask": .nextTask, "toggleSidebar": .toggleSidebar, "toggleInspector": .toggleInspector,
-            "rename": .rename, "archiveTask": .archiveTask, "newFreeChat": .newFreeChat, "newSubSession": .newSubSession, "toggleDrawer": .toggleDrawer, "limits": .limits,
+            "rename": .rename, "archiveTask": .archiveTask, "newTask": .newTask, "newTaskSheet": .newTaskSheet, "addProject": .addProject, "newFreeChat": .newFreeChat, "newSubSession": .newSubSession, "toggleDrawer": .toggleDrawer, "limits": .limits,
             "prevTab": .prevTab, "nextTab": .nextTab, "focusLeft": .focusSplit(.left), "focusRight": .focusSplit(.right),
             "focusUp": .focusSplit(.up), "focusDown": .focusSplit(.down), "inspectorFiles": .inspectorFiles,
             "inspectorChanges": .inspectorChanges, "inspectorGit": .inspectorGit, "revealInFinder": .revealInFinder, "copyPath": .copyPath,
@@ -433,7 +433,7 @@ extension MainWindowController {
             }
             if let target { action.perform(target, ctx) }
         case "post":
-            // post <keyCode> [cmd,shift,opt] — through NSApp, so the key monitor sees it like a real key.
+            // post <keyCode> [cmd,shift,opt[,repeat]] — through NSApp, so the key monitor sees it like a real key.
             // "post popover …" → the open popover's window.
             var f = arg.split(separator: " ").map(String.init)
             let toPopover = f.first == "popover"
@@ -443,11 +443,12 @@ extension MainWindowController {
             for m in (f.count > 1 ? f[1] : "").split(separator: ",") {
                 mods.insert(["cmd": .command, "shift": .shift, "opt": .option, "ctrl": .control][String(m)] ?? [])
             }
+            let held = f.count > 1 && f[1].split(separator: ",").contains("repeat")
             let chars = [36: "\r", 53: "\u{1b}", 125: "\u{F701}", 126: "\u{F700}"][Int(code)] ?? ""
             for type in [NSEvent.EventType.keyDown, .keyUp] {
                 if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
                                             windowNumber: window.windowNumber, context: nil, characters: chars,
-                                            charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) {
+                                            charactersIgnoringModifiers: chars, isARepeat: type == .keyDown && held, keyCode: code) {
                     NSApp.postEvent(e, atStart: false)
                 }
             }
@@ -620,8 +621,10 @@ extension MainWindowController {
                 try? text.write(toFile: f[1], atomically: true, encoding: .utf8)
             default: break
             }
-        case "sheet":  // sheet [<project index>]
-            presentNewTask(projectId: Int(arg).flatMap { app.state.projects.indices.contains($0) ? app.state.projects[$0].id : nil })
+        case "sheet":  // sheet [<project index>] [copy]
+            let f = arg.split(separator: " ")
+            presentNewTask(projectId: f.first.flatMap { Int($0) }.flatMap { app.state.projects.indices.contains($0) ? app.state.projects[$0].id : nil },
+                           copy: f.last == "copy")
         case "settings":  // settings [general|appearance|notifications|integrations|advanced]
             showSettings(nil)
             if let category = SettingsCategory(rawValue: arg) { settings.model.category = category }

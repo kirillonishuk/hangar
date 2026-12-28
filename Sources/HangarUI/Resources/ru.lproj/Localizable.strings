@@ -6,6 +6,11 @@
 "newTask" = "Новый чат";
 "newTaskHelp" = "Новый чат";
 "newTaskIn" = "Новый чат в %@";
+"newTaskSheet" = "Новый чат…";
+"newChatNoFolder" = "Папки нет: %@";
+"folderBusy" = "В этой папке уже работает агент другого чата";
+"newChatInCopy" = "Новый чат в копии…";
+"newChatInCopyHelp" = "Ещё один чат в отдельной копии проекта; этот останется как есть";
 "addProject" = "Добавить проект";
 "addProjectEllipsis" = "Добавить проект…";
 "restore" = "Восстановить";

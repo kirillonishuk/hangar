@@ -43,7 +43,7 @@ import Testing
             (35, cmd, .quickOpen), (35, [.shift, .command], .commandPalette), (38, cmd, .toggleDrawer), (17, cmd, .newTab),
             (18, cmd, .tab(1)), (25, cmd, .tab(9)), (48, .control, .nextTab), (48, [.control, .shift], .prevTab), (16, cmd, .sessions),
             (18, optCmd, .inspectorFiles), (19, optCmd, .inspectorChanges), (20, optCmd, .inspectorGit), (34, optCmd, .toggleInspector),
-            (29, cmd, .toggleSidebar), (45, cmd, .newTask), (43, cmd, .settings), (2, [.shift, .command], .splitDown),
+            (29, cmd, .toggleSidebar), (45, cmd, .newTask), (45, [.shift, .command], .newTaskSheet), (31, cmd, .addProject), (43, cmd, .settings), (2, [.shift, .command], .splitDown),
         ]
         for (code, mods, sc) in globals {
             for focus in [WebFocus.editor, .diff, .none] {

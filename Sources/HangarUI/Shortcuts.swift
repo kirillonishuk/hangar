@@ -1,7 +1,7 @@
 import AppKit
 
 public enum Shortcut: Equatable, CaseIterable {
-    case newTask, newFreeChat, newSubSession, newTab, closeTab, splitRight, splitDown, tab(Int), prevTask, nextTask, toggleInspector, toggleSidebar, addProject, settings
+    case newTask, newTaskSheet, newFreeChat, newSubSession, newTab, closeTab, splitRight, splitDown, tab(Int), prevTask, nextTask, toggleInspector, toggleSidebar, addProject, settings
     case rename, archiveTask, toggleDrawer, limits, prevTab, nextTab, focusSplit(SplitDirection)
     case inspectorFiles, inspectorChanges, inspectorGit, revealInFinder, copyPath, quickOpen, commandPalette
     case attentionFilter, sessions, findInFiles, nextAttention
@@ -15,7 +15,7 @@ public enum Shortcut: Equatable, CaseIterable {
     case nextWorking
 
     public static var allCases: [Shortcut] {
-        [.newTask, .newFreeChat, .newSubSession, .newTab, .closeTab, .splitRight, .splitDown] + (1...9).map { .tab($0) }
+        [.newTask, .newTaskSheet, .newFreeChat, .newSubSession, .newTab, .closeTab, .splitRight, .splitDown] + (1...9).map { .tab($0) }
             + [.prevTask, .nextTask, .toggleInspector, .toggleSidebar, .addProject, .settings, .rename, .archiveTask, .toggleDrawer, .limits]
             + [.prevTab, .nextTab] + [SplitDirection.left, .right, .up, .down].map { .focusSplit($0) }
             + [.inspectorFiles, .inspectorChanges, .inspectorGit, .revealInFinder, .copyPath, .quickOpen, .commandPalette]
@@ -26,10 +26,11 @@ public enum Shortcut: Equatable, CaseIterable {
     /// One table for matching and labels, so a tooltip can't show a key that does something else.
     var key: (mods: NSEvent.ModifierFlags, code: UInt16, symbol: String) {
         switch self {
-        case .newTask: (.command, 45, "N")
+        case .newTask: (.command, 45, "N")  // a chat at once (HD-183)
+        case .newTaskSheet: ([.command, .shift], 45, "N")  // its sheet: agent, copy, prompt
         case .newFreeChat: ([.command, .option], 45, "N")
         case .newSubSession: ([.command, .option, .shift], 45, "N")  // a sub-chat of the selected chat (HD-128)
-        case .addProject: ([.command, .shift], 45, "N")
+        case .addProject: (.command, 31, "O")  // as «Open…»; free in Ghostty and Monaco
         case .newTab: (.command, 17, "T")
         case .closeTab: (.command, 13, "W")
         case .archiveTask: ([.command, .shift], 13, "W")

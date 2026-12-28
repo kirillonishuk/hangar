@@ -192,6 +192,10 @@ enum EmptyProjectRow: Hashable {
     /// Chats whose agent works in another worktree of the project (HD-134), and the «Скрыть» clicks («<chat>|<path>»).
     var agentElsewhere: [UUID: WorktreeEntry] = [:]
     var hiddenAgentPlaces: Set<String> = []
+    /// Chats made at once (⌘N) and not yet asked anything: the only ones told that their folder is busy (HD-183). The value:
+    /// the project can have copies. «Скрыть» and the first prompt take a chat out.
+    /// shortcut: in memory only, a restart drops the hint; persist if it is missed.
+    var freshChats: [UUID: Bool] = [:]
     /// Worktrees inside each project's repository git doesn't ignore, relative to its top level (HD-134).
     var unignoredCopies: [UUID: [String]] = [:]
     /// Relinked claude tabs whose conversation is being copied before they launch (HD-122), and those whose copy failed

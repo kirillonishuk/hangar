@@ -6,6 +6,11 @@
 "newTask" = "New Chat";
 "newTaskHelp" = "New chat";
 "newTaskIn" = "New chat in %@";
+"newTaskSheet" = "New Chat…";
+"newChatNoFolder" = "No such folder: %@";
+"folderBusy" = "Another chat’s agent is already working in this folder";
+"newChatInCopy" = "New Chat in a Copy…";
+"newChatInCopyHelp" = "One more chat in a separate copy of the project; this one stays as it is";
 "addProject" = "Add Project";
 "addProjectEllipsis" = "Add Project…";
 "restore" = "Restore";

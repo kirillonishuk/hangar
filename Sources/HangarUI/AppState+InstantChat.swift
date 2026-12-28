@@ -1,0 +1,60 @@
+import AgentStatus
+import Foundation
+import Git
+import Workspace
+
+/// The one row over the selected chat's terminals, the most important first.
+enum ChatNotice: Equatable {
+    /// Its copy was moved or is gone (HD-122).
+    case worktree(HangarTask, WorktreePlace)
+    /// Its agent works in another copy of the project (HD-134).
+    case elsewhere(HangarTask, WorktreeEntry)
+    /// Another chat's agent works in the same folder (HD-183); `copy`: a copy can be made here.
+    case folderBusy(HangarTask, copy: Bool)
+}
+
+/// ⌘N and every «+»: a chat at once, no sheet (HD-183).
+extension AppState {
+    /// A «Чат N» with the default agent in the project's own folder, selected; its first prompt names it (HD-116).
+    /// nil: the selected tab's project, on «Общее» a chat without one. The sheet's remembered choice stays as it was.
+    /// No folder or no connection: nothing is created, the reason is shown.
+    @discardableResult func newChat(in projectId: UUID? = nil) -> UUID? {
+        guard let project = (projectId ?? state.selectedProjectId).flatMap({ project($0) }) else { return newFreeChat() }
+        guard isAvailable(project) else {
+            showToast?(project.host.map { L10n.hostOffline($0) } ?? L10n.newChatNoFolder(abbreviatedHomePath(project.path)))
+            return nil
+        }
+        let name = chatName(name: "", message: "", existing: state.tasks.filter { $0.projectId == project.id }.map(\.name))
+        var created = UUID()
+        sessionsViewVisible = false
+        perform { s in
+            created = s.addTask(projectId: project.id, name: name)
+            if let i = s.tasks.firstIndex(where: { $0.id == created }) { s.tasks[i].autoNamed = true }
+            s.select(taskId: created)
+            s.addTab(taskId: created, kind: config.defaultAgent)
+        }
+        let id = created
+        freshChats[id] = false
+        Task {
+            if await probeRepository(project)?.availability == .ready, freshChats[id] != nil { freshChats[id] = true }
+        }
+        return id
+    }
+
+    var selectedNotice: ChatNotice? {
+        if let problem = selectedWorktreeProblem { return .worktree(problem.task, problem.place) }
+        if let elsewhere = selectedAgentElsewhere { return .elsewhere(elsewhere.task, elsewhere.entry) }
+        guard let task = selectedTask, let copy = freshChats[task.id], folderIsBusy(besides: task) else { return nil }
+        return .folderBusy(task, copy: copy)
+    }
+
+    /// An agent of another open chat works or waits in this chat's folder.
+    private func folderIsBusy(besides task: HangarTask) -> Bool {
+        guard let project = project(task.projectId) else { return false }
+        return openSessions(at: [project.path], host: project.host).contains { other in
+            other.id != task.id && other.tabs.flatMap(\.root.leaves).contains {
+                ($0.kind == .claude || $0.kind == .codex) && [.working, .waiting].contains(state(ofLeaf: $0.id))
+            }
+        }
+    }
+}

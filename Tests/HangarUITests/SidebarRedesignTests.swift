@@ -120,7 +120,7 @@ import Workspace
         let h = try Harness()
         defer { h.cleanup() }
         let items = actionMenu(for: .project(h.project), ctx: ActionContext(app: h.app)).compactMap(\.item)
-        #expect(items.first?.title == L10n.newTask)
+        #expect(items.first?.title == L10n.newTaskSheet)
         #expect(items.last?.title == L10n.removeFromHangar)
         #expect(items.last?.destructive == true)
         #expect(items.filter(\.destructive).count == 1)

@@ -50,6 +50,8 @@ struct TsLaunch: Equatable, Sendable {
     var executable: String
     var args: [String]
     var cwd: String
+    /// What the server has to end by itself before SIGTERM; tests give a slow fake more.
+    var stopGrace: Duration = .seconds(3)
 }
 
 /// One tsserver process: JSON lines in, framed JSON out (`TsFramer`). Requests resolve with their response's body
@@ -128,7 +130,7 @@ struct TsLaunch: Equatable, Sendable {
         self.input = nil
         failPending()
         guard let p = process, p.isRunning else { return }
-        stopLater(p)
+        stopLater(p, grace: launch.stopGrace)
     }
 
     private func write(_ data: Data?) {

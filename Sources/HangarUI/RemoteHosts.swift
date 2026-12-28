@@ -60,6 +60,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
     @ObservationIgnored public var onChange: ((String) -> Void)?
 
     /// Test seams.
+    @ObservationIgnored var connectTimeout: Double = 30
     @ObservationIgnored var checkTimeout: Double = 30
     @ObservationIgnored var probeTimeout: Double = 10
     static let maxAttempts = 10
@@ -258,7 +259,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         do { try paths.prepare() } catch { return failed(host, link, .exited(-1, "\(error)")) }
         link.master.onExit = { [weak self] f in Task { @MainActor in self?.lost(host, f) } }
         let home: String
-        switch await link.master.connect() {
+        switch await link.master.connect(timeout: connectTimeout) {
         case let .success(h): home = h
         case let .failure(f):
             if gen == link.generation { failed(host, link, f) }

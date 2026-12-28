@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import TestSupport
 @testable import Exec
 
 /// `detachedChildren`: tool shells lead their own process group, MCP servers share the agent's (HD-128).
@@ -8,6 +9,7 @@ import Testing
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
         p.arguments = ["-c", script]
+        p.detachOutput()
         try p.run()
         return p
     }

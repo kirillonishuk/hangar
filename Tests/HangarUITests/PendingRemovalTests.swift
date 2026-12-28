@@ -316,9 +316,10 @@ import TestSupport
         let x = try await make(archive: false); defer { x.t.cleanup() }
         try FileManager.default.createDirectory(atPath: x.wt + "/node_modules", withIntermediateDirectories: true)
         let target = x.wt + (cache ? "/node_modules/log" : "/.env")
-        let p = Process()
+        let p = Process()  // ends by itself after minutes: a killed test run would leave it writing for good
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
-        p.arguments = ["-c", #"while [ -d "${1%/*}" ]; do echo x >> "$1"; sleep 0.05; done"#, "sh", target]
+        p.arguments = ["-c", #"i=0; while [ -d "${1%/*}" ] && [ $i -lt 2400 ]; do i=$((i + 1)); echo x >> "$1"; sleep 0.05; done"#, "sh", target]
+        p.detachOutput()
         try p.run()
         defer { p.terminate() }
         #expect(await waitUntil { exists(target) })

@@ -50,6 +50,7 @@ import Foundation
     private let dependencies: (LspLanguage) async -> [String]
     /// A crash this long after a successful `initialize` is a new first crash (restarted again), not a second one.
     private let stableAfter: Duration
+    private let stopGrace: Duration
     private let isExecutable: (String) -> Bool
     /// Languages whose extra dependency roots were looked up.
     private var dependenciesAsked: Set<String> = []
@@ -63,10 +64,10 @@ import Foundation
     /// Xcode developer folder), registered in `LspMap.dependencyRoots`.
     init(find: @escaping (LspLanguage, String) async -> LspFound?, path: @escaping () async -> String? = { nil },
          dependencies: @escaping (LspLanguage) async -> [String] = { _ in [] },
-         grace: Duration = .seconds(120), stableAfter: Duration = .seconds(60),
+         grace: Duration = .seconds(120), stableAfter: Duration = .seconds(60), stopGrace: Duration = .seconds(3),
          isExecutable: @escaping (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) {
         self.find = find; self.path = path; self.dependencies = dependencies; self.grace = grace; self.stableAfter = stableAfter
-        self.isExecutable = isExecutable
+        self.stopGrace = stopGrace; self.isExecutable = isExecutable
     }
 
     var runningCount: Int { entries.values.filter { $0.server.isRunning }.count }
@@ -247,7 +248,7 @@ import Foundation
         }
         let sk = ServerKey(language: doc.language.id, root: root, found: found)
         if entries[sk] == nil {
-            let launch = LspLaunch(executable: found.executable, args: found.args, cwd: root, path: await self.path())
+            let launch = LspLaunch(executable: found.executable, args: found.args, cwd: root, path: await self.path(), stopGrace: stopGrace)
             guard docs[path] === doc, doc.server == nil else { return }
             if entries[sk] == nil {
                 let entry = Entry(launch: launch)

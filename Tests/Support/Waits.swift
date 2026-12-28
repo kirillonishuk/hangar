@@ -26,3 +26,12 @@ public let offMainBound: Double = 60
 public func onThread<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
     await withCheckedContinuation { c in Thread { c.resume(returning: body()) }.start() }
 }
+
+public extension Process {
+    /// For a child that may outlive the test process (killed, crashed): with the inherited output it would hold the pipe of
+    /// whoever ran `swift test`, which then waits for hours. Such a child must also end by itself in a bounded time.
+    func detachOutput() {
+        standardOutput = FileHandle.nullDevice
+        standardError = FileHandle.nullDevice
+    }
+}

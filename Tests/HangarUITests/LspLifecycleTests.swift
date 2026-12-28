@@ -80,7 +80,7 @@ import TestSupport
         let lsp = LspLanguages(find: { _, _ in
             finds.n += 1
             return found ? LspFound(executable: executable?() ?? script, args: [log, mode]) : nil
-        }, grace: grace, stableAfter: stableAfter)
+        }, grace: grace, stableAfter: stableAfter, stopGrace: .seconds(600))  // the fake forks for every line: slow under load
         return Languages(lookup: { _, _, _ in .noTypeScript }, launch: { _, _ in nil }, lsp: lsp)
     }
 
@@ -221,7 +221,7 @@ import TestSupport
         let server = LspServer(launch: LspLaunch(executable: path, args: [], cwd: dir))
         try server.start()
         server.notify("big", ["pad": String(repeating: "x", count: 1 << 20)])  // more than the pipe holds: the write blocks
-        let started = ContinuousClock.now
+        let started = SuspendingClock.now
         server.stop()
         #expect(started.duration(to: .now) < .seconds(1))
         #expect(await waitUntil { !server.isRunning })

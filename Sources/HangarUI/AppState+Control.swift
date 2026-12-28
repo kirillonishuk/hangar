@@ -41,11 +41,9 @@ extension AppState {
                 return fail(ControlError(code: .notFound, message: "no such directory"))
             }
             // A remote project with the same path is another folder.
-            if let existing = state.projects.first(where: { $0.host == nil && ($0.path as NSString).standardizingPath == path }) {
-                return .ok(id, ProjectAddResult(project: projectInfo(existing), added: false))
-            }
-            let added = addProject(path: path)
-            return .ok(id, ProjectAddResult(project: projectInfo(project(added)!), added: true))
+            let known = localProject(at: path) != nil
+            let project = project(addProject(path: path))!
+            return .ok(id, ProjectAddResult(project: projectInfo(project), added: !known))
 
         case let .tasksList(ref, withGit):
             var projects = state.projects

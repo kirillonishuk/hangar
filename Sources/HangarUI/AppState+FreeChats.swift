@@ -57,6 +57,7 @@ extension AppState {
         deactivateDiff()
         perform { s in
             let task = s.addFreeChatTask(name: sessionName(c.title), autoNamed: false)
+            s.select(taskId: task)
             // Marked inside `perform`: the tab's first launch must already resume.
             if let leaf = s.addResumeTab(taskId: task, kind: c.agent == .claude ? .claude : .codex, cwd: s.chatsFolder, sessionId: id) {
                 restoredLeaves.insert(leaf)

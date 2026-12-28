@@ -199,7 +199,7 @@ import TestSupport
         for c in chats { h.app.selectedHead(c) }
         await h.app.branchModel.idle()
         #expect(h.app.head(of: chats.first { $0.id == twin }!) == .branch("main"))
-        h.app.perform { $0.selectedTaskId = s.task }
+        h.app.perform { $0.select(taskId: s.task) }
         await h.app.worktreeChecksIdle()
         let t0 = Date()
         func calls(_ kind: String, in path: String? = nil) -> Int {
@@ -222,12 +222,12 @@ import TestSupport
         var n = gitCalls(h)
         await focus(1)
         #expect(gitCalls(h) == n)
-        h.app.perform { $0.selectedTaskId = nil }
+        h.app.perform { $0.select(taskId: nil) }
         l = lists(); heads = calls("symbolic-ref")
         await focus(10)
         #expect(calls("symbolic-ref") == heads)
         #expect(lists() == [l[0] + 1, l[1] + 1, l[2]])
-        h.app.perform { $0.selectedTaskId = s.task }
+        h.app.perform { $0.select(taskId: s.task) }
         h.app.remote.disconnect("dev")
         n = gitCalls(h)
         await focus(20)

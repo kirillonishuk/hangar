@@ -72,7 +72,7 @@ import Workspace
         s.addTab(taskId: closed, kind: .shell)
         s.archiveTask(id: closed, at: date("2026-10-24T18:20:00Z"))
         s.setArchivedChanges(id: closed, LineChanges(added: 12, deleted: 3))
-        s.selectedTaskId = feature
+        s.select(taskId: feature)
         let fixture = Fixture()
         let app = AppState(state: s, store: StateStore(directory: fixture.root.appendingPathComponent("state")), config: HangarConfig(),
                            configURL: fixture.root.appendingPathComponent("c.toml"))

@@ -1184,7 +1184,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             guard response == .OK, let url = panel.url else { return }
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let id = self.app.addProject(path: url.path)
+                let id = self.app.addProject(path: url.path, select: true)
                 // The open panel is still attached until this handler returns.
                 if thenNewTask { DispatchQueue.main.async { self.presentNewTask(projectId: id) } }
             }
@@ -1428,7 +1428,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         let add: (String, String) -> Void = { [weak self] host, path in
             close()
             guard let self else { return }
-            let id = self.app.addRemoteProject(host: host, path: path)
+            let id = self.app.addRemoteProject(host: host, path: path, select: true)
             if thenNewTask { DispatchQueue.main.async { self.presentNewTask(projectId: id) } }
         }
         remoteProjectModel = model

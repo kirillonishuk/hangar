@@ -346,7 +346,7 @@ import Workspace
     /// The rows show what the agents do: agents on a full limit are «на лимите», neither working nor errors.
     @Test func limitedAgentsShowTheLimit() {
         let app = makeApp([.claude, .claude, .codex])
-        app.perform { $0.selectedTaskId = $0.tasks[0].id }
+        app.perform { $0.select(taskId: $0.tasks[0].id) }
         for n in 0...2 { event(app, tab: n, .prompt) }
         app.handle(.usage(UsageMessage(agent: "claude", windows: [WireWindow(name: "five_hour", usedPercent: 100, resetsAt: nil)])))
         #expect(app.usage.level(.claude, now: app.usageClock) == .full)

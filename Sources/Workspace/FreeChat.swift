@@ -36,17 +36,17 @@ extension WorkspaceState {
     @discardableResult
     public mutating func addFreeChat(name: String, kind: LeafKind, autoNamed: Bool, at date: Date = Date()) -> (task: UUID, tab: UUID) {
         let task = addFreeChatTask(name: name, autoNamed: autoNamed, at: date)
+        select(taskId: task)
         return (task, addTab(taskId: task, kind: kind))
     }
 
-    /// The chat alone, selected, without tabs (History's «Продолжить» adds a resuming one).
+    /// The chat alone, without tabs and not selected (a sub-chat; History's «Продолжить» adds a resuming tab).
     @discardableResult
     public mutating func addFreeChatTask(name: String, autoNamed: Bool, at date: Date = Date()) -> UUID {
         let chat = FreeChat(lastUsedAt: date)
         freeChats.append(chat)
         let task = addTask(projectId: chat.id, name: name)
         if autoNamed, let i = tasks.firstIndex(where: { $0.id == task }) { tasks[i].autoNamed = true }
-        select(taskId: task)
         return task
     }
 
@@ -87,7 +87,7 @@ extension WorkspaceState {
     /// Out of Hangar; the agent's transcript is never touched.
     public mutating func removeFreeChat(taskId: UUID) {
         guard let chat = freeChat(ofTask: taskId) else { return }
-        if selectedTaskId == taskId { selectedTaskId = nil }
+        if selectedTaskId == taskId { select(taskId: nil) }
         tasks.removeAll { $0.projectId == chat.id }
         freeChats.removeAll { $0.id == chat.id }
     }

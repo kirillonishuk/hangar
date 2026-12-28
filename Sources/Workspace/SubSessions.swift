@@ -19,11 +19,9 @@ extension WorkspaceState {
     public mutating func addSubSession(parent: UUID, name: String, kind: LeafKind, mode: TaskMode? = nil,
                                        at date: Date = Date()) -> (task: UUID, tab: UUID)? {
         guard let p = tasks.first(where: { $0.id == parent }) else { return nil }
-        let selected = selectedTaskId
         let task: UUID
         if isFreeChatTask(p) {
             task = addFreeChatTask(name: name, autoNamed: false, at: date)
-            selectedTaskId = selected
         } else {
             task = addTask(projectId: p.projectId, name: name, mode: mode ?? p.mode)
         }

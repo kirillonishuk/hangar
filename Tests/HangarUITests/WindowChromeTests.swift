@@ -10,7 +10,7 @@ import Workspace
         var s = WorkspaceState()
         let p = s.addProject(name: "acme-web", path: "/f")
         let t = s.addTask(projectId: p, name: "redesign-v1", mode: .worktree(path: "/f/.wt/r", branch: "feat/redesign-v1", base: "main"))
-        s.selectedTaskId = t
+        s.select(taskId: t)
         return (s, p, t)
     }
 
@@ -23,7 +23,7 @@ import Workspace
 
     @Test func noSelectionHasNoTitle() {
         var (s, _, _) = state()
-        s.selectedTaskId = nil
+        s.select(taskId: nil)
         #expect(windowTitle(s) == nil)
     }
 
@@ -31,7 +31,7 @@ import Workspace
     @Test func remoteChatSubtitleHasTheServer() {
         var s = WorkspaceState()
         let p = s.addRemoteProject(name: "api", host: "devbox", path: "/srv/api")
-        s.selectedTaskId = s.addTask(projectId: p, name: "deploy")
+        s.select(taskId: s.addTask(projectId: p, name: "deploy"))
         #expect(windowTitle(s) == WindowTitle(title: "deploy", subtitle: "devbox · api"))
     }
 
@@ -39,7 +39,7 @@ import Workspace
         defer { L10n.language = .system }
         L10n.language = .en
         var s = WorkspaceState()
-        s.selectedTaskId = s.openHostShell(host: "devbox").task
+        s.select(taskId: s.openHostShell(host: "devbox").task)
         #expect(windowTitle(s) == WindowTitle(title: "devbox · terminal"))
     }
 

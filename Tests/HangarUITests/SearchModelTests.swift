@@ -200,7 +200,7 @@ import TestSupport
         defer { try? FileManager.default.removeItem(at: dir) }
         var s = WorkspaceState()
         let p = s.addProject(name: "app", path: "/r/app")
-        s.selectedTaskId = s.addTask(projectId: p, name: "a")
+        s.select(taskId: s.addTask(projectId: p, name: "a"))
         let app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("c.toml"))
         #expect(!app.state.inspectorVisible)
         app.showSearch()

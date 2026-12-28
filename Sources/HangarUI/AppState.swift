@@ -777,9 +777,24 @@ enum EmptyProjectRow: Hashable {
 
     // MARK: Actions
 
-    @discardableResult func addProject(path: String) -> UUID {
+    /// This Mac's project in that folder, however either path is written (symlinks, a trailing `/`).
+    func localProject(at path: String) -> Project? {
+        let real = realPath(path)
+        return state.projects.first { $0.host == nil && realPath($0.path) == real }
+    }
+
+    /// A folder that is a project already gives that project, its closed tab back. `select`: the window also goes to it;
+    /// CLI/MCP leave the selection alone.
+    @discardableResult func addProject(path: String, select: Bool = false) -> UUID {
+        if let known = localProject(at: path)?.id {
+            perform { s in if select { s.selectProject(known) } else { s.showTab(known) } }
+            return known
+        }
         var id = UUID()
-        perform { id = $0.addProject(name: (path as NSString).lastPathComponent, path: path) }
+        perform { s in
+            id = s.addProject(name: (path as NSString).lastPathComponent, path: path)
+            if select { s.selectProject(id) }
+        }
         Task { await syncProjectStatuslines(host: nil) }
         return id
     }

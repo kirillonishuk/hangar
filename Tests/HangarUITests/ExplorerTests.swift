@@ -110,7 +110,7 @@ import Workspace
             }
             var s = WorkspaceState()
             task = s.addTask(projectId: s.addProject(name: "app", path: repo.repo), name: "a")
-            s.selectedTaskId = task
+            s.select(taskId: task)
             let dir = URL(fileURLWithPath: repo.root + "/state"), bin = repo.root + "/trash"
             for d in [dir.path, bin] { try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true) }
             app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("c.toml"))
@@ -520,7 +520,7 @@ import Workspace
             let p = s.addProject(name: "other", path: other.root)
             added = [s.addTask(projectId: p, name: "x"), s.addTask(projectId: s.projects[0].id, name: "twin")]
         }
-        w.app.perform { $0.selectedTaskId = w.task }
+        w.app.perform { $0.select(taskId: w.task) }
         let second = added[0], twin = added[1]
         func show(_ id: UUID, _ root: String) async {
             model.show(taskId: id, root: root, baseBranch: { nil })
@@ -605,7 +605,7 @@ import Workspace
         defer { try? FileManager.default.removeItem(at: dir) }
         var s = WorkspaceState()
         let t = s.addTask(projectId: s.addRemoteProject(name: "app", host: "box", path: "/srv/app"), name: "a")
-        s.selectedTaskId = t
+        s.select(taskId: t)
         let app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("c.toml"))
         app.inspector.show(taskId: t, root: "/srv/app", git: { Git(repo: $0, runner: Runner { _, _ in throw CancellationError() }) }, remote: true, baseBranch: { nil })
         #expect(app.explorerRoot == nil)

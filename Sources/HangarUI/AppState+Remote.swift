@@ -186,9 +186,12 @@ extension AppState {
         if !state.projects.contains(where: { $0.host == host }) { remote.remove(host) }
     }
 
-    @discardableResult func addRemoteProject(host: String, path: String) -> UUID {
+    @discardableResult func addRemoteProject(host: String, path: String, select: Bool = false) -> UUID {
         var id = UUID()
-        perform { id = $0.addRemoteProject(name: (path as NSString).lastPathComponent, host: host, path: path) }
+        perform { s in
+            id = s.addRemoteProject(name: (path as NSString).lastPathComponent, host: host, path: path)
+            if select { s.selectProject(id) } else { s.showTab(id) }
+        }
         Task { await syncProjectStatuslines(host: host) }
         return id
     }

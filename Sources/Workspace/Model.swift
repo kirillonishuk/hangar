@@ -33,6 +33,10 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
     public var lastAction: String?
     /// `.hangar/actions.json` actions (by name) the user took off this project's list.
     public var hiddenActions: [String]?
+    /// Its window tab was closed: the project and its chats stay, a chat of it opening brings the tab back.
+    public internal(set) var tabHidden = false
+    /// The chat last shown in it; may be archived or gone by now.
+    public internal(set) var lastTaskId: UUID?
 
     public init(id: UUID = UUID(), name: String, location: Location, lastBaseBranch: String? = nil, collapsed: Bool = false,
                 worktreeByDefault: Bool = false, worktreeRoot: String? = nil, worktreeCopy: [String]? = nil,
@@ -50,7 +54,7 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, location, lastBaseBranch, collapsed, worktreeByDefault, worktreeRoot, worktreeCopy, setupCommand, notifications
-        case actions, approvedActions, lastAction, hiddenActions
+        case actions, approvedActions, lastAction, hiddenActions, tabHidden, lastTaskId
     }
 
     /// `collapsed` and the worktree fields were added later; older files decode with the default.
@@ -69,8 +73,9 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
         approvedActions = try? c.decodeIfPresent([String].self, forKey: .approvedActions)
         lastAction = try? c.decodeIfPresent(String.self, forKey: .lastAction)
         hiddenActions = try? c.decodeIfPresent([String].self, forKey: .hiddenActions)
+        tabHidden = (try? c.decodeIfPresent(Bool.self, forKey: .tabHidden)) ?? false
+        lastTaskId = try? c.decodeIfPresent(UUID.self, forKey: .lastTaskId)
     }
-
 
     public var path: String {
         switch location {
@@ -396,7 +401,12 @@ public struct LineChanges: Codable, Equatable, Sendable {
 public struct WorkspaceState: Codable, Equatable, Sendable {
     public var projects: [Project]
     public var tasks: [HangarTask]
-    public var selectedTaskId: UUID?
+    /// Always a chat of the selected tab (`ProjectTabs.swift`), or none; changed only by `select` and the tab methods.
+    public internal(set) var selectedTaskId: UUID?
+    /// The project tab in front; nil — «Общее» (chats without a project, servers).
+    public internal(set) var selectedProjectId: UUID?
+    /// The chat last shown in «Общее».
+    public internal(set) var lastCommonTaskId: UUID?
     public var inspectorVisible: Bool
     /// Last expanded sidebar width; kept while collapsed so expanding restores it.
     public var sidebarWidth: Double
@@ -443,12 +453,13 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         self.sidebarCollapsed = sidebarCollapsed
         self.inspectorWidth = inspectorWidth
         self.attentionOnly = attentionOnly
+        settleSelection()
     }
 
     private enum CodingKeys: String, CodingKey {
         case projects, tasks, selectedTaskId, inspectorVisible, sidebarWidth, sidebarCollapsed, inspectorWidth, hostShells
         case attentionOnly, diffInline, diffWrap, editorMinimap, renderPreview, richTextSource, htmlAsCode, freeChats, chatOnly, newChatPromptOpen
-        case pendingRemovals
+        case pendingRemovals, selectedProjectId, lastCommonTaskId
     }
 
     /// Keys added after the first release decode with defaults so older state.json files still load.
@@ -456,7 +467,6 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(projects: try c.decode([Project].self, forKey: .projects),
                   tasks: try c.decode([HangarTask].self, forKey: .tasks),
-                  selectedTaskId: try c.decodeIfPresent(UUID.self, forKey: .selectedTaskId),
                   inspectorVisible: try c.decode(Bool.self, forKey: .inspectorVisible),
                   sidebarWidth: try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? 256,
                   sidebarCollapsed: try c.decodeIfPresent(Bool.self, forKey: .sidebarCollapsed) ?? false,
@@ -476,6 +486,10 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         pendingRemovals = (try? c.decodeIfPresent([PendingRemoval].self, forKey: .pendingRemovals)) ?? []
         assignMissingPorts()
         splitEditorTabs()
+        selectedTaskId = try c.decodeIfPresent(UUID.self, forKey: .selectedTaskId)
+        selectedProjectId = try? c.decodeIfPresent(UUID.self, forKey: .selectedProjectId)
+        lastCommonTaskId = try? c.decodeIfPresent(UUID.self, forKey: .lastCommonTaskId)
+        settleSelection()
     }
 
     // MARK: Projects / tasks
@@ -537,8 +551,6 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         }
     }
 
-    public mutating func select(taskId: UUID?) { selectedTaskId = taskId }
-
     /// The closed worktree's `+N −M`, measured just before its folder went away.
     public mutating func setArchivedChanges(id: UUID, _ changes: LineChanges) {
         guard let i = tasks.firstIndex(where: { $0.id == id && $0.archived }) else { return }
@@ -551,7 +563,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         tasks[i].archivedAt = date
         tasks[i].archivedChanges = nil
         tasks[i].openFolders = nil
-        if selectedTaskId == id { selectedTaskId = nil }
+        if selectedTaskId == id { select(taskId: nil) }
     }
 
     /// Open folders of the live chats among `folders`; the rest keep theirs. At most `openFoldersLimit` each.
@@ -945,12 +957,14 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         guard tasks.contains(where: { $0.id == id && $0.archived }) else { return }
         tasks.removeAll { $0.id == id }
         forgetRemovals(of: id)
-        if selectedTaskId == id { selectedTaskId = nil }
+        if selectedTaskId == id { select(taskId: nil) }
     }
 
     /// Removes the project and all its tasks from the state; the folder on disk is not touched.
     public mutating func removeProject(id: UUID) {
-        if let selected = selectedTaskId, tasks.contains(where: { $0.id == selected && $0.projectId == id }) {
+        // «Общее», not a neighbour: a new chat must not quietly go to another project.
+        if selectedProjectId == id {
+            selectedProjectId = nil
             selectedTaskId = nil
         }
         tasks.removeAll { $0.projectId == id }

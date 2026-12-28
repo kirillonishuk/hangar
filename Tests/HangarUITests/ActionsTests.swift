@@ -176,7 +176,9 @@ import Workspace
     @Test func taskSwitchingSkipsCollapsedProjects() throws {
         let (app, p, a, _) = try makeApp()
         defer { cleanup() }
-        let q = app.addProject(path: dir.path)
+        let second = dir.appendingPathComponent("second")
+        try FileManager.default.createDirectory(at: second, withIntermediateDirectories: true)
+        let q = app.addProject(path: second.path)
         app.createTask(projectId: q, name: "q", firstMessage: "", mode: .mainFolder)
         let qTask = app.state.tasks.last!.id
         app.select(taskId: a)

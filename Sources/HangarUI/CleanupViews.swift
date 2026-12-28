@@ -244,7 +244,7 @@ extension MainWindowController {
         case "list": showCleanupList()
         case "keep": cleaner.keepAnnounced()
         case "hide": cleaner.closeAnnouncement()
-        default: window?.attachedSheet.map { window?.endSheet($0) }
+        default: for w in [window, settings.window] { w?.attachedSheet.map { w?.endSheet($0) } }
         }
     }
 }

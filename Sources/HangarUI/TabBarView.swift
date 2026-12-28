@@ -76,7 +76,9 @@ enum TabStrip {
     /// the strip that shows them all) lack room, but keeps its least until the end. `chat`, `branch`, `action`: the names'
     /// own widths, nil without them.
     static func bar(width: CGFloat, chat: CGFloat? = nil, tabs: CGFloat = 0, branch: CGFloat?, action: CGFloat?) -> Bar {
-        var room = width - Theme.tabTitleTrailing - Theme.tabStripMin
+        // Tabs that all fit in less than the least strip need no «⌄» and no more room than their own.
+        let strip = tabs > 0 ? Swift.min(tabs, Theme.tabStripMin) : Theme.tabStripMin
+        var room = width - Theme.tabTitleTrailing - strip
         if branch != nil { room -= Theme.Space.s1 + BranchButton.width(name: nil) }
         if action != nil { room -= Theme.Space.s1 + RunActionButton.width(name: nil) }
         var name: CGFloat?
@@ -94,11 +96,11 @@ enum TabStrip {
             if cut >= Swift.min(branch, Theme.branchNameMin) { branchName = cut; room -= gap + cut }
         }
         if let chat, let least = name {
-            let more = Swift.max(Swift.min(chat - least, room - Swift.max(tabs - Theme.tabStripMin, 0)), 0)
+            let more = Swift.max(Swift.min(chat - least, room - Swift.max(tabs - strip, 0)), 0)
             name = least + more
             room -= more
         }
-        return Bar(chat: name, strip: Swift.max(Theme.tabStripMin + room, 0), branch: branchName, action: showsAction)
+        return Bar(chat: name, strip: Swift.max(strip + room, 0), branch: branchName, action: showsAction)
     }
 
     /// Around the chat's name: 12 from the bar's edge, 4 to the strip (which starts with its own 8).

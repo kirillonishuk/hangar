@@ -86,7 +86,7 @@ import Workspace
         case folderMissingPath, more, settings, settingsHelp, settingsEllipsis
         case collapseSidebarHelp, expandSidebarHelp, inspectorHelp, diffUnavailable, newTabHelp, closeTabHelp, allTabsHelp
         case taskNamePlaceholder, escCancel, cancel, create, configNotApplied
-        case usingDefaults, launchFailed, terminalCreateFailed, exited, exitedWithCode, relaunchHint, hostNotConnected, hostRefused, hostOffline, remoteNoGit, sessionDetached, conversationNotLinked, conversationLost, conversationLostUnknown, conversationsUnreadable
+        case usingDefaults, launchFailed, terminalCreateFailed, exited, exitedWithCode, relaunchHint, hostNotConnected, hostRefused, hostOffline, remoteNoGit, sessionDetached, conversationNotLinked, conversationLost, conversationLostUnknown, conversationsUnreadable, removalFolder, removalNoteFile, removalNoteText
         case emptyNoTask, emptyNoTabs, terminalTab, ghosttyFailed, retry, quit, menuHide
         case menuQuit, menuEdit, undo, redo, cut, copy
         case paste, selectAll, languageTitle, languageSystem, languageRu, languageEn
@@ -439,6 +439,12 @@ import Workspace
     static var conversationNotLinked: String { s(.conversationNotLinked) }
     static func conversationLost(_ lost: LostConversation) -> String { s(lost == .spoken ? .conversationLost : .conversationLostUnknown) }
     static var conversationsUnreadable: String { s(.conversationsUnreadable) }
+    /// The folder of a deleted chat's conversations in the Trash, and the note in it (HD-192).
+    static func removalFolder(_ chat: String, _ date: Date) -> String {
+        f(.removalFolder, chat, date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day()))
+    }
+    static var removalNoteFile: String { s(.removalNoteFile) }
+    static func removalNoteText(_ chat: String, _ date: String, _ list: String) -> String { f(.removalNoteText, chat, date, list) }
     static var more: String { s(.more) }
     static var settings: String { s(.settings) }
     static var settingsHelp: String { s(.settingsHelp) }

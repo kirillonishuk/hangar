@@ -76,6 +76,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         app.integrationCLI = hangarCLIPath(bundle: .main)
         app.tabHookCLI = app.integrationCLI
         app.openShim = OpenShim.install(in: stateDir, cli: app.tabHookCLI)
+        app.conversationRemovalAllowed = server != nil  // without the lock another Hangar may own this state
         app.holdIntegrationUntilLaunch()  // restored agent tabs wait for `integrateAtLaunch`'s migration
         Task { await app.sweepTombstones(host: nil) }  // an archive cut short by the last quit
         #if DEBUG
@@ -84,6 +85,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-debug")
         app.claudeSettingsURL = env["HANGAR_CLAUDE_SETTINGS"].map(URL.init(fileURLWithPath:)) ?? scratch.appendingPathComponent("claude/settings.json")
         app.codexConfigURL = env["HANGAR_CODEX_CONFIG"].map(URL.init(fileURLWithPath:)) ?? scratch.appendingPathComponent("codex/config.toml")
+        app.conversationRemovalAllowed = server != nil && env["HANGAR_CLAUDE_SETTINGS"] != nil
+        let debugTrash = stateDir.appendingPathComponent("DebugTrash")
+        app.chatTrash = { path in
+            try FileManager.default.createDirectory(at: debugTrash, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(atPath: path, toPath: debugTrash.path + "/" + (path as NSString).lastPathComponent)
+        }
         app.findAgentDirs = nil  // CLAUDE_CONFIG_DIR / CODEX_HOME would lead back to real files
         app.claudeJSONURL = env["HANGAR_CLAUDE_JSON"].map(URL.init(fileURLWithPath:)) ?? scratch.appendingPathComponent("claude.json")
         // A stand-in helper path, so a verification run writes its (temp) agent files like an installed app.

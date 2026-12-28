@@ -211,6 +211,24 @@ enum ProjectEndRow: Hashable {
     @ObservationIgnored var transcriptSyncFailed: Set<UUID> = []
     /// Where each claude tab's current conversation began, until its first prompt puts it on the chat's list (HD-192).
     @ObservationIgnored var conversationStarts: [UUID: (id: String, origin: ChatConversation.Origin?)] = [:]
+    /// Conversations may be moved to the Trash (HD-192): only the launcher that holds the single-instance lock turns it on.
+    @ObservationIgnored public var conversationRemovalAllowed = false
+    @ObservationIgnored var removingChats: Set<UUID> = []
+    /// On their way to the Trash right now: no tab starts on one.
+    @ObservationIgnored var movingConversations: Set<String> = []
+    /// Claude sessions running on this Mac; nil — no answer, which never means «none». Injectable for tests.
+    @ObservationIgnored lazy var askClaudeAgents: @MainActor () async -> [RunningClaude]? = { [weak self] in await self?.queryClaudeAgents() }
+    @ObservationIgnored var agentLeavePoll: Duration = .milliseconds(100)
+    /// Where a chat's conversations go; a DEBUG build has no way to the real Trash.
+    @ObservationIgnored public var chatTrash: @Sendable (String) throws -> Void = { path in
+        #if DEBUG
+        throw CocoaError(.featureUnsupported)
+        #else
+        _ = try FileOps.systemTrash(path)
+        #endif
+    }
+    /// Tests stop a removal after any step.
+    @ObservationIgnored var removalStep: @Sendable (ChatRemovalStep) throws -> Void = { _ in }
     /// A leaf's conversation copy finished: the window starts the waiting leaf again.
     @ObservationIgnored var onTranscriptSynced: ((UUID) -> Void)?
     /// A remote project's last definite repository probe: its sheets open with it at once, no ssh round trip first (HD-122).
@@ -730,6 +748,7 @@ enum ProjectEndRow: Hashable {
         // On this Mac the transcript decides (on a server, the launch command does): resumed only where claude finds it.
         if leaf.kind == .claude, mode.restoring, remoteLeafHost(leaf.id) == nil, let id = validSessionId(leaf.agentSessionId),
            UUID(uuidString: id) != nil {
+            if movingConversations.contains(id) { throw LaunchError.conversationsUnreadable }
             switch transcriptChoice(id: id, cwd: leaf.cwd, configDir: claudeConfigDir) {
             case .resume: break
             case .unreadable: throw LaunchError.conversationsUnreadable

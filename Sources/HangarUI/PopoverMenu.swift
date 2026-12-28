@@ -630,14 +630,19 @@ struct MenuAnchorView: NSViewRepresentable {
 
 /// Right-click (and ⌃-click) opens the custom menu at the pointer; every other event goes to the row underneath.
 private struct PopoverContextMenu: NSViewRepresentable {
+    let width: CGFloat
     let entries: () -> [PopoverMenuEntry]
 
     func makeNSView(context: Context) -> CatcherView { CatcherView() }
 
-    func updateNSView(_ view: CatcherView, context: Context) { view.entries = entries }
+    func updateNSView(_ view: CatcherView, context: Context) {
+        view.width = width
+        view.entries = entries
+    }
 
     final class CatcherView: NSView {
         var entries: (() -> [PopoverMenuEntry])?
+        var width = Theme.menuWidth
 
         override func hitTest(_ point: NSPoint) -> NSView? {
             guard let e = NSApp.currentEvent else { return nil }
@@ -652,15 +657,15 @@ private struct PopoverContextMenu: NSViewRepresentable {
 
         private func open() {
             guard let entries else { return }
-            MainActor.assumeIsolated { PopoverMenu.show(entries(), at: NSEvent.mouseLocation) }
+            MainActor.assumeIsolated { PopoverMenu.show(PopoverMenuContent(entries(), width: width), at: NSEvent.mouseLocation) }
         }
     }
 }
 
 extension View {
     /// Replaces `.contextMenu` with the custom menu.
-    func popoverContextMenu(_ entries: @escaping () -> [PopoverMenuEntry]) -> some View {
-        overlay(PopoverContextMenu(entries: entries))
+    func popoverContextMenu(width: CGFloat = Theme.menuWidth, _ entries: @escaping () -> [PopoverMenuEntry]) -> some View {
+        overlay(PopoverContextMenu(width: width, entries: entries))
     }
 }
 

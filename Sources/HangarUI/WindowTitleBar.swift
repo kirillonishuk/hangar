@@ -35,7 +35,7 @@ func titlebarOffset(lightsCenterY: CGFloat?, barHeight: CGFloat) -> CGFloat {
 }
 
 /// The window bar (design system §3.1): 36 across the whole window, over the sidebar too — the traffic lights, the sidebar
-/// toggle, the project tabs; on the right «Обновить до X» and «не спать» while they apply, the bell and the inspector
+/// toggle, the project tabs; on the right «Обновить до X» while it applies, the cup, the bell and the inspector
 /// toggle. Empty space drags the window; double-click follows the system setting.
 struct WindowTitleBar: View {
     let app: AppState
@@ -44,7 +44,6 @@ struct WindowTitleBar: View {
     let inboxAction: InboxAction
     let toggleSidebar: () -> Void
     var openSettings: (SettingsCategory) -> Void = { _ in }
-    @State private var keepAwakeAnchor = MenuAnchor()
 
     var body: some View {
         HStack(spacing: Theme.Space.s2) {
@@ -61,17 +60,6 @@ struct WindowTitleBar: View {
         .background(WindowDragArea())
         .background { Theme.ui.bg1.overlay(alignment: .bottom) { Rectangle().fill(Theme.ui.line).frame(height: 1) } }
         .ignoresSafeArea()
-    }
-
-    private func keepAwakeMenu() {
-        PopoverMenu.show([
-            .item(PopoverMenuItem(title: L10n.keepAwakeShort, checked: app.config.keepAwake) {
-                let on = !app.config.keepAwake
-                do { try app.setConfig("keep_awake", flag: on) { $0.keepAwake = on } } catch { app.beep() }
-            }),
-            .separator,
-            .item(PopoverMenuItem(title: L10n.settingsEllipsis) { openSettings(.general) }),
-        ], below: keepAwakeAnchor.view)
     }
 
     @ViewBuilder private var trailing: some View {
@@ -91,19 +79,7 @@ struct WindowTitleBar: View {
             .pointingHand()
             .help(L10n.updateAvailableHelp)
         }
-        // «Не спать» only while sleep is held; a click: turn it off or open its setting (Settings → Общие, HD-160).
-        // Its place is always kept: agents starting and stopping must not move the bar.
-        let keep = app.keepAwake
-        if !showsKeepAwake(enabled: app.config.keepAwake, held: keep.held) {
-            Color.clear.frame(width: Theme.Height.controlRegular, height: Theme.Height.controlRegular).allowsHitTesting(false)
-        } else {
-            IconButton(icon: .keepAwake, size: .regular, help: L10n.keepAwakeHelp(enabled: true, held: true, working: keep.working),
-                       action: keepAwakeMenu)
-                .background(MenuAnchorView(anchor: keepAwakeAnchor))
-                #if DEBUG
-                .onAppear { debugKeepAwakeOpen = keepAwakeMenu }
-                #endif
-        }
+        KeepAwakeButton(app: app, openSettings: openSettings)
         InboxBell(app: app, act: inboxAction)
         // History covers the chat and the inspector: no toggle for what is not there (HD-160).
         if !app.sessionsViewVisible {
@@ -113,14 +89,6 @@ struct WindowTitleBar: View {
         }
     }
 }
-
-/// The bar's «не спать»: only while the sleep assertion is actually held for working agents.
-func showsKeepAwake(enabled: Bool, held: Bool) -> Bool { enabled && held }
-
-#if DEBUG
-/// Debug channel `keepAwakeMenu`: as a click on the bar's «не спать».
-@MainActor var debugKeepAwakeOpen: (() -> Void)?
-#endif
 
 /// The bell (§3.1, §3.16): 16 in a 28 box; the count of what waits (permission, question, error — the Dock's number)
 /// is a red 14 badge on its corner. Opens the inbox.

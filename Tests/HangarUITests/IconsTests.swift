@@ -7,8 +7,8 @@ import Testing
     private var glyphs: [Icon] { Icon.allCases.filter { $0 != .claude && $0 != .codex } }
 
     @Test func fortyOneGlyphsAndTwoBrands() {
-        #expect(glyphs.count == 59)  // common («Общее», HD-184); web (localhost page tab, HD-176); newFile, newFolder, collapseAll (tree, HD-175); wrap (diff «Переносить строки», HD-150); spinner, questionMark, exclamation, hourglass (status icons, HD-144); play, stop (project actions, HD-133); projectOpen (expanded project, HD-125); chevronLeft (palette «Предыдущая вкладка»); mac («Сессии» scope); filter (Search filters); bellSlash (muted session); + history, search (redesign v1); appearance, bell, plug (settings categories); lock, question, alert, check (inbox reasons); popOut (pane → own tab)
-        #expect(Icon.allCases.count == 61)
+        #expect(glyphs.count == 61)  // cupEmpty, cupFull (cup states, HD-189); common («Общее», HD-184); web (localhost page tab, HD-176); newFile, newFolder, collapseAll (tree, HD-175); wrap (diff «Переносить строки», HD-150); spinner, questionMark, exclamation, hourglass (status icons, HD-144); play, stop (project actions, HD-133); projectOpen (expanded project, HD-125); chevronLeft (palette «Предыдущая вкладка»); mac («Сессии» scope); filter (Search filters); bellSlash (muted session); + history, search (redesign v1); appearance, bell, plug (settings categories); lock, question, alert, check (inbox reasons); popOut (pane → own tab)
+        #expect(Icon.allCases.count == 63)
     }
 
     @Test func glyphsAreTemplatesOfTheRequestedSize() {

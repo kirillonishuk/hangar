@@ -547,7 +547,7 @@ import Workspace
         final class Log: @unchecked Sendable { var created: [String] = []; var released: [UInt32] = []; var delays: [Duration] = [] }
         let log = Log()
         app.keepAwake = KeepAwake(
-            assertions: PowerAssertions(create: { log.created.append($0); return 7 }, rename: { _, _ in true },
+            assertions: PowerAssertions(create: { log.created.append($1); return 7 }, rename: { _, _ in true },
                                         release: { log.released.append($0) }),
             schedule: { d, _ in log.delays.append(d); return {} })
         event(app, tab: 0, .prompt)

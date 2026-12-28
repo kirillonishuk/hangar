@@ -121,7 +121,7 @@ let paletteFileCap = 5000
 var paletteCommands: [Shortcut] {
     [.newTask, .newTaskSheet, .newFreeChat, .newSubSession, .addProject, .newTab, .closeTab, .splitRight, .splitDown, .archiveTask, .rename,
      .prevTask, .nextTask, .prevTab, .nextTab, .prevProject, .nextProject, .commonTab, .allProjects, .toggleSidebar, .toggleInspector, .chatOnly, .inspectorFiles, .inspectorChanges, .inspectorGit, .findInFiles,
-     .toggleDrawer, .limits, .revealInFinder, .copyPath, .attentionFilter, .nextAttention, .nextWorking, .sessions, .settings, .shortcuts]
+     .toggleDrawer, .limits, .revealInFinder, .copyPath, .attentionFilter, .nextAttention, .nextWorking, .sessions, .keepScreenOn, .settings, .shortcuts]
 }
 
 /// Files of the inspector's already loaded tree, shallow first, at most `cap` (no disk access).

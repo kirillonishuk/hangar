@@ -15,6 +15,8 @@ public enum Shortcut: Equatable, CaseIterable {
     case projectTab(Int), commonTab, prevProject, nextProject, allProjects
     /// Palette only, no key (design system §6: what the status bar's «N работает» did); not in `allCases`, the key table.
     case nextWorking
+    /// Palette and «Вид» only, no key (HD-189); not in `allCases` either.
+    case keepScreenOn
 
     public static var allCases: [Shortcut] {
         [.newTask, .newTaskSheet, .newFreeChat, .newSubSession, .newTab, .closeTab, .splitRight, .splitDown] + (1...9).map { .tab($0) }
@@ -75,7 +77,7 @@ public enum Shortcut: Equatable, CaseIterable {
         case .prevProject: ([.command, .control], 33, "[")
         case .nextProject: ([.command, .control], 30, "]")
         case .allProjects: ([.command, .control], 35, "P")
-        case .nextWorking: ([], .max, "")
+        case .nextWorking, .keepScreenOn: ([], .max, "")
         }
     }
 

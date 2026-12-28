@@ -6,7 +6,7 @@ import Workspace
 /// Every icon in the UI (icons-v2.html, decision HD-056): line glyphs drawn in code on a 16 grid, 1.5 pt stroke at every
 /// size, round caps and joins; only the agents keep their brand logos. No glyph data outside this file.
 enum Icon: CaseIterable {
-    case sidebarLeft, sidebarRight, add, project, projectOpen, common, branch, sshHost, mac, editor, shell, diff, keepAwake, limits, settings
+    case sidebarLeft, sidebarRight, add, project, projectOpen, common, branch, sshHost, mac, editor, shell, diff, keepAwake, cupEmpty, cupFull, limits, settings
     case archive, splitRight, splitDown, close, pin, chevronDown, chevronUp, chevronLeft, chevronRight, more
     case rename, finder, copy, openExternal, restore, trash, remove, refresh, reconnect, disconnect, checkServer
     case history
@@ -21,6 +21,12 @@ enum Icon: CaseIterable {
     case newFile, newFolder, collapseAll
     case web
     case claude, codex
+
+    private static let cup: [Stroke] = [
+        .shape(p(2.75, 7), p(10.75, 7), p(10.75, 13.25, r: 3), p(2.75, 13.25, r: 3)),
+        .line(p(10.75, 8), p(13.25, 8, r: 1.75), p(13.25, 11.5, r: 1.75), p(10.75, 11.5)),
+    ]
+    private static let steam: [Stroke] = [.line(p(5.25, 2.75), p(5.25, 4.5)), .line(p(8.25, 2.75), p(8.25, 4.5))]
 
     /// The strokes in the mockup's 16×16 SVG space (y down); copied from its `<symbol id="g-…">` path data.
     var glyph: [Stroke] {
@@ -47,10 +53,11 @@ enum Icon: CaseIterable {
         case .diff:
             [.line(p(4.75, 2.5), p(4.75, 7)), .line(p(2.5, 4.75), p(7, 4.75)), .line(p(9, 11.25), p(13.5, 11.25)),
              .line(p(12.5, 3.5), p(3.5, 12.5))]
-        case .keepAwake:
-            [.shape(p(2.75, 7), p(10.75, 7), p(10.75, 13.25, r: 3), p(2.75, 13.25, r: 3)),
-             .line(p(10.75, 8), p(13.25, 8, r: 1.75), p(13.25, 11.5, r: 1.75), p(10.75, 11.5)),
-             .line(p(5.25, 2.75), p(5.25, 4.5)), .line(p(8.25, 2.75), p(8.25, 4.5))]
+        case .keepAwake: Self.cup + Self.steam
+        case .cupEmpty: Self.cup
+        case .cupFull:  // strokes close enough to fill the body: glyphs have no fills
+            Self.cup + Self.steam + [.line(p(3.5, 8.25), p(10, 8.25)), .line(p(3.5, 9.5), p(10, 9.5)), .line(p(3.75, 10.75), p(9.75, 10.75)),
+                                     .line(p(5, 12), p(8.5, 12))]
         case .limits:
             [.arc(from: p(2.75, 12), to: p(13.25, 12), r: 5.75, large: true, sweep: true), .line(p(8, 9.65), p(10.9, 6.9)),
              .circle(p(8, 9.65), 0.6)]

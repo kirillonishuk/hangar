@@ -256,6 +256,7 @@ import Workspace
     @Test func chatKeysDoNothingOnTheServersTab() throws {
         let (app, _, _, _, _) = try makeApp()
         defer { cleanup() }
+        app.newFreeChat()  // what the keys would walk to without the rule
         app.openHostShell("alpha")
         let beta = try #require(app.openHostShell("beta")).task
         for offset in [1, -1] {

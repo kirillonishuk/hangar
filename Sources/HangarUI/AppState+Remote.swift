@@ -126,7 +126,8 @@ extension AppState {
         case let .event(e):
             guard remoteLeafHost(e.leaf) == host else { return }
             // The first word of a restored tab is not a start: its agent lived on in tmux, and a dialog may be open (HD-191).
-            if restoredLeaves.contains(e.leaf), statuses.leaves[e.leaf] == nil, e.kind != .sessionStart { signal(.lost(.relaunch), leaf: e.leaf) }
+            if restoredLeaves.contains(e.leaf), statuses.leaves[e.leaf] == nil,
+               e.kind != .sessionStart || ["compact", "clear"].contains(e.source) { signal(.lost(.relaunch), leaf: e.leaf) }
             handle(m)
         case .usage: handle(m)
         case .request: break

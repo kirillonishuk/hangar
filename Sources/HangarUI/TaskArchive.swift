@@ -53,7 +53,11 @@ extension AppState {
         // The checks below await (seconds over ssh): a second archive meanwhile would stop and remove twice.
         guard archivingTasks.isDisjoint(with: ids) else { return .inProgress }
         archivingTasks.formUnion(ids)
-        defer { archivingTasks.subtract(ids) }
+        defer {
+            archivingTasks.subtract(ids)
+            // For sure now: what they had unsaved goes.
+            if state.tasks.contains(where: { ids.contains($0.id) && $0.archived }) { perform { _ in } }
+        }
         let copies = leavingCopies(leaving)
         for copy in copies {
             // Offline: the check can't run; stopping first would only queue kills for tabs that stay.
@@ -143,8 +147,10 @@ extension AppState {
                 case .atRisk(let check):
                     await undoMarks()
                     unarchiveKept(chats, selected: selected)
-                    // With what was agreed to: the next question names all of it again.
-                    return .atRisk(ArchiveRisks(copies: (accepted?.copies ?? [:]).merging([copy.path: check]) { $1 }))
+                    // With what was agreed to, the agent and the text too: the next question names all of it again.
+                    var again = accepted ?? ArchiveRisks()
+                    again.copies[copy.path] = check
+                    return .atRisk(again)
                 }
             }
             // Restored meanwhile («Сессии» already lists it as closed), or a session opened in a folder: it is theirs again.

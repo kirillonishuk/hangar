@@ -491,6 +491,9 @@ enum EmptyProjectRow: Hashable {
         do { try store.saveNow(savedState) } catch { uiLog.error("state save on quit failed: \(String(describing: error), privacy: .public)") }
     }
 
+    /// Open, or archived but not for sure yet: until then its unsaved editors and diff wait hidden, in case it stays (HD-178).
+    func keepsBuffers(_ task: HangarTask) -> Bool { !task.archived || archivingTasks.contains(task.id) }
+
     /// Writes right away and says when it could not (HD-178).
     func saveState() throws { try store.saveNow(savedState) }
 
@@ -524,11 +527,11 @@ enum EmptyProjectRow: Hashable {
             for (id, s) in dropped where s.attention != nil { onAttention?(id, nil) }
         }
         // Archived or deleted tasks drop their diff tab.
-        if diffTabs.keys.contains(where: { id in !state.tasks.contains { $0.id == id && !$0.archived } }) {
-            diffTabs = diffTabs.filter { entry in state.tasks.contains { $0.id == entry.key && !$0.archived } }
+        if diffTabs.keys.contains(where: { id in !state.tasks.contains { $0.id == id && keepsBuffers($0) } }) {
+            diffTabs = diffTabs.filter { entry in state.tasks.contains { $0.id == entry.key && keepsBuffers($0) } }
         }
-        if viewedFiles.keys.contains(where: { id in !state.tasks.contains { $0.id == id && !$0.archived } }) {
-            viewedFiles = viewedFiles.filter { entry in state.tasks.contains { $0.id == entry.key && !$0.archived } }
+        if viewedFiles.keys.contains(where: { id in !state.tasks.contains { $0.id == id && keepsBuffers($0) } }) {
+            viewedFiles = viewedFiles.filter { entry in state.tasks.contains { $0.id == entry.key && keepsBuffers($0) } }
         }
         inspector.retainPlaces { id in state.tasks.contains { $0.id == id && !$0.archived } }
         // Another session getting selected (palette, a new or restored one) leaves «Сессии».

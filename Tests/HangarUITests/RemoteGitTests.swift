@@ -274,6 +274,66 @@ import TestSupport
         return (id, calls, ctx)
     }
 
+    /// A copy on the server with an ignored `.env`, its open chat, and nothing waiting by itself.
+    private func remoteCopy(_ h: Harness, _ s: Setup) async throws -> (UUID, String) {
+        h.app.removalTimer = { _, _ in }
+        let copy = s.server + ".worktrees/old"
+        try await RemoteHostsTests.offMain {
+            try Self.git(["worktree", "add", "-q", copy, "old"], in: s.server)
+            try "SECRET=1".write(toFile: copy + "/.env", atomically: true, encoding: .utf8)
+        }
+        var id = UUID()
+        h.app.perform { id = $0.addTask(projectId: s.project, name: "old", mode: .worktree(path: s.mac + ".worktrees/old", branch: "old", base: "main")) }
+        return (id, copy)
+    }
+
+    /// The connection drops while the chat is being archived: it is open again and its copy untouched.
+    @Test func connectionLostDuringArchive() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try await setUp(h)
+        let (id, copy) = try await remoteCopy(h, s)
+        var cut = false
+        h.app.didChange = {
+            if !cut, h.app.state.tasks.contains(where: { $0.id == id && $0.archived }) { cut = true; try? h.flag("fail", "refused") }
+        }
+        guard case .failed = await h.app.archiveRemovingWorktree(id, force: true) else { Issue.record("archived"); return }
+        #expect(cut && h.app.state.tasks.contains { $0.id == id && !$0.archived } && h.app.state.pendingRemovals.isEmpty)
+        #expect(try String(contentsOfFile: copy + "/.env", encoding: .utf8) == "SECRET=1")
+    }
+
+    /// The connection drops around the move: nothing is reported or lost, the next connect finishes the job.
+    @Test(arguments: [false, true]) func connectionLostDuringTheMove(moved: Bool) async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try await setUp(h)
+        let (id, copy) = try await remoteCopy(h, s)
+        #expect(await h.app.archiveRemovingWorktree(id, force: true) == .archived(worktreeRemoved: true))
+        let r = try #require(h.app.state.pendingRemovals.first)
+        // The answer to the rename never arrives; `moved`: the server had done it.
+        let inner = h.ssh + "-inner", real = h.ssh + "-real"
+        try FileManager.default.moveItem(atPath: inner, toPath: real)
+        try writeScript("""
+        #!/bin/sh
+        R=${0%/*}
+        case "$*" in *"mv --"*)
+          \(moved ? #""$R/ssh-wrapper-real" "$@""# : ":")
+          echo refused > "$R/fake/fail"; exit 255 ;;
+        esac
+        exec "$R/ssh-wrapper-real" "$@"
+        """, to: inner)
+        #expect(await !h.app.runRemoval(r.id))
+        #expect(FileManager.default.fileExists(atPath: (moved ? r.movedAside : copy) + "/.env"))
+        #expect(h.app.state.pendingRemovals.first?.stage == .removing && h.app.state.pendingRemovals.first?.keptReason == nil)
+        #expect(h.app.worktreeRemovals.visible.isEmpty)
+        try FileManager.default.removeItem(atPath: inner)
+        try FileManager.default.moveItem(atPath: real, toPath: inner)
+        try FileManager.default.removeItem(atPath: h.fakeDir + "/fail")
+        h.remote.disconnect("dev")
+        #expect(await h.remote.connect("dev") == .connected)
+        h.app.resumeRemovals(host: "dev")
+        #expect(await waitUntil { h.app.state.pendingRemovals.isEmpty })
+        #expect(!FileManager.default.fileExists(atPath: copy) && !FileManager.default.fileExists(atPath: r.movedAside))
+    }
+
     @Test func remoteDeleteChecksServer() async throws {
         let h = try await Harness(); defer { h.cleanup() }
         let s = try await setUp(h)

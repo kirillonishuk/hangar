@@ -1,3 +1,4 @@
+import AppKit
 import Exec
 import Foundation
 import Testing
@@ -201,6 +202,91 @@ import TestSupport
         #expect(await waitUntil { calls.confirms.count == 2 && app.archivingTasks.isEmpty })
         #expect(calls.confirms.last?.info.contains("late.txt") == true && calls.confirms.last?.info.contains(".env") == true)
         #expect(!archived(app, id) && app.state.pendingRemovals.isEmpty)
+    }
+
+    /// Written while the tabs stop, after the first check found nothing: the second one asks.
+    @Test func fileWrittenWhileTheTabsStopIsAskedAbout() async throws {
+        let (t, app, id, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        app.didChange = { if self.archived(app, id), !self.exists(wt + "/late.txt") { try? self.write("late", wt + "/late.txt") } }
+        guard case .atRisk(let risks) = await app.archiveRemovingWorktree(id, force: false) else { Issue.record("not asked"); return }
+        #expect(risks.copies[wt]?.changes.keys.map { $0 } == ["late.txt"])
+        #expect(!archived(app, id) && app.state.pendingRemovals.isEmpty && exists(wt + "/late.txt"))
+        #expect(try await Git(repo: t.repo).pendingMark(path: wt) == nil)
+    }
+
+    /// A sub-chat made while the copy is checked was not asked about: nothing is archived.
+    @Test func newSubChatDuringTheCheckStopsTheArchive() async throws {
+        let (t, app, id, _, _, _) = try await make()
+        defer { t.cleanup() }
+        async let outcome = app.archiveRemovingWorktree(id, force: true)
+        while app.archivingTasks.isEmpty { await Task.yield() }
+        let child = try sub(app, id)
+        #expect(await outcome == .failed(L10n.archiveChanged))
+        #expect(!archived(app, id) && !archived(app, child) && app.state.pendingRemovals.isEmpty)
+    }
+
+    /// Text typed in an editor lives until the archive is certain: asked again (with the agent and the text named) or
+    /// failed, it is still there.
+    @Test(arguments: ["asked again", "not saved", "archived"]) func unsavedTextWaitsForTheOutcome(end: String) async throws {
+        let (t, app, id, wt, calls, ctx0) = try await make()
+        let state = t.root + "/state"
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: state); t.cleanup() }
+        app.select(taskId: id)
+        app.signal(.hook(.prompt, session: nil, notificationType: nil), leaf: try leaf(app, id))
+        app.openInEditor(path: wt + "/a.txt", line: nil)
+        let window = NSWindow(contentRect: NSRect(x: -3000, y: 0, width: 800, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let area = TerminalArea(app: app)
+        defer { window.close() }
+        area.frame = window.contentView!.bounds
+        window.contentView!.addSubview(area)
+        area.sync()
+        let pane = try #require(area.shownEditor), leafId = pane.leafId
+        #expect(await waitUntil { pane.session.files[wt + "/a.txt"]?.refused == false })
+        await pane.session.handle(.changed(file: wt + "/a.txt", dirty: true))
+        app.didChange = {
+            area.sync()
+            guard self.archived(app, id) else { return }
+            if end == "asked again" { try? self.write("late", wt + "/late.txt") }
+            if end == "not saved" { try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: state) }
+        }
+        var ctx = ctx0
+        ctx.confirm = { m, i, _, then in calls.confirms.append((m, i)); if calls.confirms.count == 1 { then() } }
+        await archiveTask(id, ctx: ctx)
+        #expect(await waitUntil { app.archivingTasks.isEmpty && (calls.confirms.count == 2 || !calls.errors.isEmpty || archived(app, id)) })
+        if end == "archived" {
+            #expect(archived(app, id) && area.leafViews[leafId] == nil)
+            return
+        }
+        #expect(!archived(app, id) && area.shownEditor === pane && pane.unsaved == [wt + "/a.txt"] && !pane.isHiddenOrHasHiddenAncestor)
+        #expect(calls.confirms.count == (end == "asked again" ? 2 : 1) && calls.errors.count == (end == "asked again" ? 0 : 1))
+        if end == "asked again" {
+            for part in ["late.txt", L10n.riskUnsaved("a.txt"), L10n.riskAgent("x")] { #expect(calls.confirms[1].info.contains(part), "\(part)") }
+        }
+    }
+
+    /// A clean submodule's ignored file is asked about, on archive and on «Удалить навсегда».
+    @Test func ignoredFileInASubmoduleIsAskedAbout() async throws {
+        let (t, app, id, wt, calls, ctx) = try await make(answer: false)
+        defer { t.cleanup() }
+        let lib = t.root + "/lib"
+        _ = try await t.git("init", "-q", "-b", "main", lib, in: t.root)
+        try write(".env\nnode_modules/\n", lib + "/.gitignore")
+        _ = try await t.git("add", "-A", in: lib)
+        _ = try await t.git("commit", "-qm", "1", in: lib)
+        _ = try await t.git("submodule", "--quiet", "add", lib, "sub", in: wt)
+        _ = try await t.git("commit", "-qm", "sub", in: wt)
+        try FileManager.default.createDirectory(atPath: wt + "/sub/node_modules", withIntermediateDirectories: true)
+        try write("1", wt + "/sub/node_modules/x")
+        #expect(try await checkWorktree(wt, git: Git(repo: t.repo), runner: .local).isClean)
+        try write("SECRET=1", wt + "/sub/.env")
+        await archiveTask(id, ctx: ctx)
+        #expect(calls.confirms.count == 1 && calls.confirms.first?.info.contains(L10n.riskIgnored("sub/.env")) == true && !archived(app, id))
+        app.archive(taskId: id)
+        await deleteTaskPermanently(id, alsoWorktree: true, ctx: ctx, git: Git(repo: t.repo))
+        #expect(calls.confirms.count == 2 && calls.confirms.last?.info.contains(L10n.riskIgnored("sub/.env")) == true)
+        #expect(read(wt + "/sub/.env") == "SECRET=1")
     }
 
     private func sub(_ app: AppState, _ parent: UUID) throws -> UUID {

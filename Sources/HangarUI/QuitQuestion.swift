@@ -11,11 +11,12 @@
         app.quitDecision(creating: creating, confirmed: confirmed, asking: isOpen, forced: forced)
     }
 
-    /// «Выйти» in the «state.json is newer» alert (HD-179): `ask` also with nothing at risk, an open sheet has its own question.
-    func afterStateAlert(creating: Bool, refuse: () -> Void, ask: (QuitRisks) -> Void) {
+    /// Closing the main window, or «Выйти» in the «state.json is newer» alert (HD-179): `ask` also with nothing at risk, an open
+    /// sheet has its own question.
+    func start(creating: Bool, refuse: () -> Void, ask: (QuitRisks) -> Void) {
         switch decision(creating: creating) {
         case .cancelCreating: refuse()
-        case .alreadyAsking: break  // the question was open under the alert: its answer decides
+        case .alreadyAsking: break  // the question was open already: its answer decides
         case .ask(let risks): ask(risks)
         case .terminateNow: ask(QuitRisks())
         }

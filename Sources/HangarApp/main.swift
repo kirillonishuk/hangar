@@ -121,7 +121,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// A newer Hangar wrote state.json while this one runs: the same alert as at launch, then a quit with the usual
-    /// questions (`quitAfterStateAlert`); cancelled there, the next change brings the alert back.
+    /// questions (`askAndQuit`); cancelled there, the next change brings the alert back.
     private func stateBecameNewer(_ url: URL) {
         if quitting {
             // The last save, at quit: say it once, unless nobody would answer.
@@ -134,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         stateNewerAlert(url).beginSheetModal(for: window) { [weak self] response in
             self?.newerAlertUp = false
             guard response != .abort else { return }  // ended by a forced quit, already on its way
-            quitAfterSheet { self?.windowController?.quitAfterStateAlert() }
+            quitAfterSheet { self?.windowController?.askAndQuit() }
         }
     }
     private var newerAlertUp = false

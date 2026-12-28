@@ -1298,18 +1298,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     /// No closing (→ quitting) while the new-task sheet runs `git worktree add`.
     /// A new-task create is in progress: closing the window or quitting would abandon a half-made worktree.
     public var isCreatingTask: Bool { newTaskModel?.creating == true }
+    /// Closing the main window quits, also with the settings window open: that one alone would keep the app running.
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
-        switch currentQuitDecision() {
-        case .terminateNow: return true
-        case .cancelCreating: notifyCreatingTask(); return false
-        case .alreadyAsking: return false
-        case .ask(let risks):
-            // Closing the main window quits, also with the settings window open: that one alone would keep the app running.
-            confirmQuit(risks) { [weak self] ok in
-                if ok { self?.quitPastSheets() }
-            }
-            return false
-        }
+        askAndQuit()
+        return false
     }
 
     private lazy var quitQuestion = QuitQuestion(app: app)
@@ -1350,17 +1342,17 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         quitQuestion.decision(creating: creatingCopy, forced: forced)
     }
 
-    /// «Выйти» in the «state.json is newer» alert (HD-179), once that alert is gone: a normal quit, but past the other open
-    /// sheets, which would hold `terminate`.
-    public func quitAfterStateAlert() {
-        quitQuestion.afterStateAlert(creating: creatingCopy, refuse: notifyCreatingTask) { risks in
+    /// A quit from the window's close button, or from the «state.json is newer» alert (HD-179) once that one is gone: past the
+    /// other open sheets, which would hold `terminate`.
+    public func askAndQuit() {
+        quitQuestion.start(creating: creatingCopy, refuse: notifyCreatingTask) { risks in
             confirmQuit(risks) { [weak self] ok in
                 if ok { self?.quitPastSheets() }
             }
         }
     }
 
-    /// After «Выйти», once its sheet is gone.
+    /// After «Выйти», once its sheet is gone, or with nothing to ask about.
     private func quitPastSheets() {
         quitAfterSheet { [weak self] in
             guard let self else { return }

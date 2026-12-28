@@ -517,14 +517,14 @@ import Workspace
         #expect(asked == [L10n.paneAgentWorking] && app.leaf(id: left) != nil)
     }
 
-    /// «Выйти» in the «state.json is newer» alert hands on what is at risk, and asks (for an open sheet) with nothing at risk too.
-    @Test func theStateAlertsQuitAsksAboutTheRisks() throws {
+    /// The window's close button and «Выйти» in the «state.json is newer» alert hand on what is at risk, and ask (for an open sheet) with nothing at risk too.
+    @Test func aQuitAsksAboutTheRisks() throws {
         let (app, _, t, left, _) = try splitApp(.claude)
         defer { cleanup() }
         app.probePrograms = { [:] }
         let question = QuitQuestion(app: app)
         var asked: [QuitRisks] = [], refused = 0
-        let alertQuit = { (creating: Bool) in question.afterStateAlert(creating: creating, refuse: { refused += 1 }, ask: { asked.append($0) }) }
+        let alertQuit = { (creating: Bool) in question.start(creating: creating, refuse: { refused += 1 }, ask: { asked.append($0) }) }
         alertQuit(false)
         #expect(asked == [QuitRisks()])
         app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
@@ -727,6 +727,11 @@ import Workspace
         Action.closeTab.perform(.tab(task: a, tab: t), ctx)
         #expect(asked == [L10n.editorUnsavedTitle("a.ts"), L10n.editorUnsavedInfo + "\n\n" + L10n.riskProgram("vim")])
         #expect(tab(app, a, t) != nil)
+        // Many files: two names in the title, all of them below.
+        app.editorUnsaved = { $0 == editor ? (1...5).map { "/repo/\($0).ts" } : [] }
+        app.probePrograms = { [:] }
+        Action.closePane.perform(.leaf(task: a, tab: t, leaf: editor), ctx)
+        #expect(asked.suffix(2) == [L10n.editorUnsavedTitle("1.ts, 2.ts " + L10n.riskMore(3)), L10n.editorUnsavedInfo + "\n\n1.ts, 2.ts, 3.ts, 4.ts, 5.ts"])
     }
 
     /// ⌘W closes the focused pane of a split tab: only that pane advertises it, not the tab (menu, × tooltip).

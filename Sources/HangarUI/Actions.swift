@@ -288,8 +288,9 @@ enum Action: CaseIterable {
         let unsaved = leaves.filter { $0.kind == .editor }.flatMap { app.editorUnsaved?($0.id) ?? [] }
         let programs = app.runningPrograms(in: leaves)
         if !unsaved.isEmpty {
-            let names = unsaved.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
-            ctx.confirm(L10n.editorUnsavedTitle(names), L10n.editorUnsavedInfo + app.programsStop(programs), L10n.editorDontSave, close)
+            let names = unsaved.map { ($0 as NSString).lastPathComponent }
+            let all = names.count > titleNames ? "\n\n" + names.joined(separator: ", ") : ""
+            ctx.confirm(L10n.editorUnsavedTitle(riskNames(names, limit: titleNames)), L10n.editorUnsavedInfo + all + app.programsStop(programs), L10n.editorDontSave, close)
         } else if leaves.contains(where: { [.working, .waiting, .unknown].contains(app.state(ofLeaf: $0.id)) }) {  // waiting: mid-task (R5)
             ctx.confirm(L10n.paneAgentWorking, agentInfo + app.programsStop(programs), button, close)
         } else if programs.contains(unknownProgram) {

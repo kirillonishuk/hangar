@@ -60,9 +60,12 @@ let unknownProgram = "\0"
     names.contains(unknownProgram) ? L10n.programUnknown : L10n.riskProgram(riskNames(names))
 }
 
-/// The question about programs alone: at most two names in the title, or it is cut before its end; then all of them below.
+/// Names in a question's title: with more, or long ones, it is cut before its end (`sheetTitleMaxLines`). The rest goes below.
+let titleNames = 2
+
+/// The question about programs alone.
 @MainActor func programsQuestion(_ names: [String], title: (String) -> String, info: String) -> (message: String, info: String) {
-    (title(riskNames(names, limit: 2)), info + (names.count > 2 ? "\n\n" + L10n.riskProgram(names.joined(separator: ", ")) : ""))
+    (title(riskNames(names, limit: titleNames)), info + (names.count > titleNames ? "\n\n" + L10n.riskProgram(names.joined(separator: ", ")) : ""))
 }
 
 public struct QuitRisks: Equatable, Sendable {

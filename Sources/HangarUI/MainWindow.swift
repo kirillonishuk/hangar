@@ -1311,18 +1311,18 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     /// Set after the user confirmed quitting with working agents, so close -> terminate doesn't ask again.
     private var quitConfirmed = false
     private var quitAlertShown = false
+    /// What `currentQuitDecision` saw; `confirmQuit`, always called right after it, asks about the same. Looked up again there, a
+    /// program ended in between would leave no question and an answer given before AppKit waits for one.
+    private var quitRisks = QuitRisks()
     private weak var creatingNotice: NSWindow?
 
     /// Sheet (not modal) on the main window; `then(true)` = quit confirmed. Never stacks a second alert:
     /// with one already up, `then(false)` right away; also when a copy began to be created meanwhile (CLI/MCP).
     /// `then` is always called exactly once.
     public func confirmQuit(then: @escaping @MainActor (Bool) -> Void) {
-        let unsaved = (app.unsavedEditorFiles().count + (app.diffUnsaved?() ?? 0))
-        let programs = app.runningPrograms(of: app.state.tasks)
         // An open sheet («Новый чат», settings) may hold typed text; `terminate` itself never gets here past one.
         let sheetOpen = NSApp.windows.contains { $0.attachedSheet != nil }
-        let text = unsaved > 0 ? (L10n.editorUnsavedQuit(unsaved), L10n.editorUnsavedInfo + app.programsStop(programs))
-            : quitConfirmation(working: app.quitWorkingCount, programs: programs) ?? (sheetOpen ? (L10n.sheetOpenQuit, L10n.sheetOpenQuitInfo) : nil)
+        let text = quitRisks.question ?? (sheetOpen ? (L10n.sheetOpenQuit, L10n.sheetOpenQuitInfo) : nil)
         guard let window, let text else { then(true); return }
         guard !quitAlertShown else { then(false); return }
         quitAlertShown = true
@@ -1349,11 +1349,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
 
     /// For `applicationShouldTerminate`.
     public func currentQuitDecision(forced: Bool = false) -> QuitDecision {
-        // Looked up only when nothing else asks already: a forced quit and a confirmed one never do.
-        let programs = forced || quitConfirmed ? 0 : app.runningPrograms(of: app.state.tasks).count
-        return quitDecision(creating: creatingCopy, working: app.quitWorkingCount + programs + (app.unsavedEditorFiles().count + (app.diffUnsaved?() ?? 0)),
-                     confirmed: quitConfirmed,
-                     asking: quitAlertShown, forced: forced)
+        // A forced quit and a confirmed one never ask: nothing to look up.
+        quitRisks = forced || quitConfirmed ? QuitRisks() : app.quitRisks()
+        return quitDecision(creating: creatingCopy, working: quitRisks.count, confirmed: quitConfirmed, asking: quitAlertShown, forced: forced)
     }
 
     /// «Выйти» in the «state.json is newer» alert (HD-179), once that alert is gone: a normal quit, but past the other open

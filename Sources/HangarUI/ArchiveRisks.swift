@@ -108,12 +108,10 @@ extension AppState {
     /// What stopping these chats' tabs loses. `caller`: the tab whose agent asks for the archive itself.
     func noteTabs(of chats: [HangarTask], in risks: inout ArchiveRisks, caller: UUID? = nil) {
         for chat in chats {
-            for leaf in chat.tabs.flatMap(\.root.leaves) {
-                if leaf.id != caller, [.working, .waiting].contains(state(ofLeaf: leaf.id)) { risks.agents[leaf.id] = chat.name }  // waiting: mid-task (R5)
-                if leaf.kind == .editor { risks.unsaved.formUnion(editorUnsaved?(leaf.id) ?? []) }
-            }
+            for leaf in chat.allLeaves where leaf.kind == .editor { risks.unsaved.formUnion(editorUnsaved?(leaf.id) ?? []) }
             if let path = diffUnsavedPath?(chat.id) { risks.unsaved.insert(path) }
         }
+        risks.agents.merge(midTaskAgents(of: chats).filter { $0.key != caller }) { $1 }
         risks.programs = runningPrograms(among: chats.flatMap(\.allLeaves).filter { $0.id != caller })
     }
 

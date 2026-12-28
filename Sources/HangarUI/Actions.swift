@@ -230,8 +230,7 @@ enum Action: CaseIterable {
             Task { await archiveTask(id, ctx: ctx) }
         case (.removeFreeChat, .task(let id)):
             guard let task = app.state.tasks.first(where: { $0.id == id }) else { return }
-            let stops = app.programsStop(app.runningPrograms(of: [task]))
-            ctx.confirm(L10n.removeFreeChatConfirm(task.name), L10n.removeFreeChatInfo + stops, L10n.removeFreeChatButton) { app.removeFreeChat(id) }
+            ctx.confirm(L10n.removeFreeChatConfirm(task.name), L10n.removeFreeChatInfo + app.workStops(of: [task]), L10n.removeFreeChatButton) { app.removeFreeChat(id) }
         case (.restore, .task(let id)): Task { await restoreArchivedTask(id, ctx: ctx) }
         case (.deletePermanently, .task(let id)):
             guard let task = app.state.tasks.first(where: { $0.id == id }) else { return }
@@ -254,7 +253,7 @@ enum Action: CaseIterable {
             // Copies waiting to be wiped are not Hangar's business any more (HD-178): they stay, and nothing else names them later.
             let copies = app.state.pendingRemovals.filter { $0.projectId == id && $0.stage == .waiting }.map(\.realPath)
             let info = L10n.removeProjectInfo + (copies.isEmpty ? "" : "\n\n" + L10n.removeProjectCopies + "\n" + copies.joined(separator: "\n"))
-                + app.programsStop(app.runningPrograms(of: app.state.tasks.filter { $0.projectId == id }))
+                + app.workStops(of: app.state.tasks.filter { $0.projectId == id })
             ctx.confirm(L10n.removeProjectConfirm(project.name), info, L10n.remove) {
                 app.revertProjectStatuslines(projectId: id)  // queued before the project's folders are forgotten
                 app.perform { $0.removeProject(id: id) }

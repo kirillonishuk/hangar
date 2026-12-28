@@ -137,7 +137,7 @@ import Workspace
         case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreOtherRepoHere, restoreNoProject, restoreNoProjectInfo, restoreHeldDetached, restoreHeldByRemovalDetached, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
         case keepAwakeHint, limitNotificationsHelp, dockBadgeHelpQuiet, sshTerminalBellHelpQuiet, intCodexLater
         case terminalFont, terminalFontHint, terminalFontNoFile, openFile
-        case riskProgram, programRunning, tabProgramInfo, paneProgramInfo, programsQuit, programsQuitInfo
+        case riskProgram, programRunning, programUnknown, tabProgramInfo, paneProgramInfo, programsQuit, programsQuitInfo
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
         case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
         case agentInCopy, agentInCopyDetached, adoptCopy, adoptCopyHelp, adoptCopyDetached, hideAgentBar, worktreesNotIgnoredNotice, excludeWillAdd, hideFromGitButtonLong
@@ -837,6 +837,7 @@ import Workspace
     static func riskUnsaved(_ files: String) -> String { f(.riskUnsaved, files) }
     static func riskAgent(_ chats: String) -> String { f(.riskAgent, chats) }
     static func riskProgram(_ names: String) -> String { f(.riskProgram, names) }
+    static var programUnknown: String { s(.programUnknown) }
     static func programRunning(_ names: String) -> String { f(.programRunning, names) }
     static var tabProgramInfo: String { s(.tabProgramInfo) }
     static var paneProgramInfo: String { s(.paneProgramInfo) }

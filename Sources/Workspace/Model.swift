@@ -955,7 +955,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     public mutating func removeProject(id: UUID) {
         if selectedProjectId == id { hideTab(id) }  // the neighbour tab comes to the front, as after «×» (HD-184)
         tasks.removeAll { $0.projectId == id }
-        pendingRemovals.removeAll { $0.projectId == id && $0.stage == .waiting }
+        pendingRemovals.removeAll { $0.projectId == id && !$0.isAside }
         projects.removeAll { $0.id == id }
     }
 

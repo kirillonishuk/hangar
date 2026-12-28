@@ -372,7 +372,8 @@
 "copyKept" = "The copy of “%1$@” was kept: %2$@";
 "keptNotACopy" = "the folder is no longer a copy of this project";
 "keptNoMark" = "nothing confirms it may be deleted";
-"keptChanged" = "something in it changed";
+"keptForgotten" = "git no longer knows it, its files are in %@";
+"keptChanged" = "its git state changed";
 "keptChangedFile" = "“%@” changed";
 "keptRestoreFailed" = "the chat could not be restored";
 "worktreeNotFound" = "Copy not found: %@";
@@ -475,6 +476,8 @@
 "sendToChatRefused" = "Path not inserted";
 "sendToChatRefusedInfo" = "The file name has a line break: the agent would get part of the path as a separate message.";
 "taskArchived" = "Chat archived";
+"chatsArchivedMany" = "%d chats archived";
+"undoIncomplete" = "Not everything came back as it was";
 "undoArchive" = "Undo";
 "archiveRiskTitle" = "Archive the chat “%@”?";
 "deleteRiskTitle" = "Delete the copy of the chat “%@”?";
@@ -497,6 +500,7 @@
 "riskIgnored" = "files outside git: %@";
 "riskHidden" = "edits hidden from git: %@";
 "riskSubmodules" = "commits and stashes of the submodule: %@";
+"riskUnchecked" = "contents of a submodule that could not be checked: %@";
 "riskNested" = "work in a nested copy: %@";
 "riskOperation" = "an unfinished %@";
 "riskSaved" = "Commits outside branches are kept in the branch %@.";
@@ -517,6 +521,8 @@
 "restoreHeldByRemoval" = "That chat is archived, but its copy is not deleted yet: it is on branch %@. Restore this chat once it is gone.";
 "restoredTooLate" = "The copy was already deleted";
 "restoredTooLateInfo" = "The chat is open in a new copy of branch %@, without the uncommitted changes.";
+"restoredLeaving" = "The chat is open in a new copy of its branch";
+"restoredLeavingInfo" = "It has no uncommitted changes: they stayed in the folder of the old copy, which git no longer knows.\n\n%@\n\nHangar will not delete it. The row at the bottom reminds you of it until you close it.";
 "orphanKept" = "The folder without .git was kept as";
 "branchGone" = "Branch “%@” no longer exists";
 "branchGoneInfo" = "The copy can't be re-created. Restore the chat in the project folder?";

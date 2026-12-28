@@ -59,11 +59,11 @@ import Testing
     @Test func undoRestoresOnceAndHides() {
         let undo = ArchiveUndo(delay: 60)
         let id = UUID()
-        undo.show(id)
+        undo.show(ArchivedChats(ids: [id]))
         #expect(undo.taskId == id)
         var restored: [UUID] = []
-        undo.undo { restored.append($0) }
-        undo.undo { restored.append($0) }
+        undo.undo { restored += $0.ids }
+        undo.undo { restored += $0.ids }
         #expect(restored == [id])
         #expect(undo.taskId == nil)
     }
@@ -74,10 +74,10 @@ import Testing
         undo.show(message: "gone")
         #expect(undo.message == "gone" && undo.taskId == nil)
         var restored: [UUID] = []
-        undo.undo { restored.append($0) }
+        undo.undo { restored += $0.ids }
         #expect(restored.isEmpty)
         let id = UUID()
-        undo.show(id)
+        undo.show(ArchivedChats(ids: [id]))
         #expect(undo.message == nil && undo.taskId == id)
         undo.show(message: "gone")
         #expect(undo.taskId == nil)
@@ -103,16 +103,16 @@ import Testing
     @Test func newArchiveReplacesTheToast() {
         let undo = ArchiveUndo(delay: 60)
         let a = UUID(), b = UUID()
-        undo.show(a)
-        undo.show(b)
+        undo.show(ArchivedChats(ids: [a]))
+        undo.show(ArchivedChats(ids: [b]))
         var restored: [UUID] = []
-        undo.undo { restored.append($0) }
+        undo.undo { restored += $0.ids }
         #expect(restored == [b])
     }
 
     @Test func hidesByItself() async throws {
         let undo = ArchiveUndo(delay: 0.05)
-        undo.show(UUID())
+        undo.show(ArchivedChats(ids: [UUID()]))
         try await Task.sleep(for: .milliseconds(300))
         #expect(undo.taskId == nil)
     }
@@ -121,9 +121,9 @@ import Testing
     @Test func oldTimerDoesNotHideNewToast() {
         var items: [DispatchWorkItem] = []
         let undo = ArchiveUndo(delay: 5) { _, item in items.append(item) }
-        undo.show(UUID())
+        undo.show(ArchivedChats(ids: [UUID()]))
         let b = UUID()
-        undo.show(b)
+        undo.show(ArchivedChats(ids: [b]))
         if !items[0].isCancelled { items[0].perform() }
         #expect(undo.taskId == b)
         items[1].perform()

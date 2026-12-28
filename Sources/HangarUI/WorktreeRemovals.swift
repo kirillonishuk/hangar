@@ -73,7 +73,7 @@ import Workspace
         again()
     }
 
-    /// «×»: forgotten here; a folder moved aside goes at the next launch, a kept one stays.
+    /// «×»: forgotten here; a folder given up goes at the next launch, a kept one stays.
     func dismiss(_ id: UUID) {
         guard items.first(where: { $0.id == id })?.failure != nil else { return }
         let dismissed = dismissals[id]

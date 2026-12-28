@@ -181,7 +181,7 @@ import TestSupport
         try "new".write(toFile: wt + "/new.txt", atomically: true, encoding: .utf8)
         try chmod(0o755, t.worktrees)
         app.worktreeRemovals.retry(item.id)
-        #expect(await waitUntil { app.worktreeRemovals.items.first?.failure == L10n.keptChanged })
+        #expect(await waitUntil { app.worktreeRemovals.items.first?.failure == L10n.keptChangedFile("new.txt") })
         #expect(exists(wt + "/new.txt") && app.worktreeRemovals.items.first?.canRetry == false)
     }
 

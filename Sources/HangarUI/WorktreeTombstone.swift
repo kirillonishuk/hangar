@@ -3,8 +3,8 @@ import Foundation
 import Git
 import Workspace
 
-/// Crash-safe worktree removal (decision HD-059): a quit mid-way leaves only `<path>.<id>.hangar-removing` (older builds:
-/// without the id).
+/// A folder given up for deletion (HD-059): `<path>.<id>.hangar-removing` (up to 0.25.0 without the id). Every version
+/// deletes these at launch, so nothing that must stay ever has this name (HD-178).
 let tombstoneSuffix = ".hangar-removing"
 
 /// One atomic rename of a copy to `aside`, next to it. Refused unless `path` resolves (`pwd -P`, so a symlink acts on the
@@ -22,6 +22,14 @@ func renameFolder(_ from: String, to: String, runner: Runner) async throws {
     // shortcut: a worktree that is itself a mount point makes `mv` copy (slow, not atomic); handle when one shows up.
     let script = #"if [ -e "$2" ] || [ -L "$2" ]; then echo "$2 is in the way" >&2; exit 1; fi; mv -- "$1" "$2""#
     let mv = try await runner.run(["sh", "-c", script, "sh", from, to], "/")
+    guard mv.status == 0 else { throw TombstoneError(message: mv.stderr.trimmingCharacters(in: .whitespacesAndNewlines)) }
+}
+
+/// Renames the `.git` file of a copy git forgot to `.git.hangar-kept`: it names a git record that a new copy of the same name
+/// may own by now, and a command run in the old folder would change that one's index.
+func putGitLinkAway(_ folder: String, runner: Runner) async throws {
+    let script = #"[ ! -f "$1/.git" ] || mv -- "$1/.git" "$1/.git.hangar-kept""#
+    let mv = try await runner.run(["sh", "-c", script, "sh", folder], "/")
     guard mv.status == 0 else { throw TombstoneError(message: mv.stderr.trimmingCharacters(in: .whitespacesAndNewlines)) }
 }
 
@@ -182,7 +190,7 @@ extension AppState {
             // One being deleted already (a reconnect mid-removal) is left to that delete.
             for tomb in found.stdout.split(separator: "\n").map(String.init)
             where tomb.hasSuffix(tombstoneSuffix) && !worktreeRemovals.items.contains(where: { $0.path == tomb })
-                && !state.pendingRemovals.contains(where: { $0.movedAside == tomb }) {
+                && !state.pendingRemovals.contains(where: { $0.tombstone == tomb }) {
                 let name = String((tomb as NSString).lastPathComponent.dropLast(tombstoneSuffix.count))
                 let item = worktreeRemovals.begin(name: name, path: tomb, local: runner.isLocal)
                 Task { await deleteTombstoneTracked(tomb, item: item, runner: runner) }

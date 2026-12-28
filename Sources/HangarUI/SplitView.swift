@@ -790,7 +790,11 @@ final class PaneFrameView: NSView {
         applyDrawerFrames(animated: true)
         let liveTabs = state.tasks.filter { !$0.archived }.flatMap(\.tabs)
         let liveTabIds = Set(liveTabs.map(\.id))
-        let liveLeafIds = Set(liveTabs.flatMap { $0.root.leaves.map(\.id) })
+        // Of a chat whose archive may still fall through: parked, as a hidden tab's, terminals closed.
+        let waiting = state.tasks.filter { $0.archived && app.keepsBuffers($0) }.flatMap(\.tabs).flatMap(\.root.leaves)
+            .filter { leafViews[$0.id]?.editor?.unsaved.isEmpty == false }.map(\.id)
+        for id in waiting { leafViews[id]?.editor?.setVisible(false) }
+        let liveLeafIds = Set(liveTabs.flatMap { $0.root.leaves.map(\.id) } + waiting)
 
         // Closed tabs/leaves and archived tasks: these are real closes, the surfaces go away. A live leaf of a gone tab
         // (merged, moved, detached) is parked in `content` first, so it never leaves the window.
@@ -810,7 +814,7 @@ final class PaneFrameView: NSView {
             uiLog.info("surface closed leaf=\(id.uuidString.prefix(8), privacy: .public)")
         }
 
-        let liveTasks = Set(state.tasks.filter { !$0.archived }.map(\.id))
+        let liveTasks = Set(state.tasks.filter(app.keepsBuffers).map(\.id))
         for (id, d) in diffHosts where app.diffTabs[id] == nil || !liveTasks.contains(id) {
             if spareDiffPage == nil, !d.editor.page.isStale { spareDiffPage = d.editor.detachPage() } else { d.editor.tearDown() }
             d.host.removeFromSuperview()

@@ -132,14 +132,14 @@ import Workspace
         case fileCountOne, fileCountFew, fileCountMany, statusShowChanges
         case segmentFiles, segmentChanges, segmentChangesTitle, changesWholeBranch, changesHintToBase, changesHintUncommitted, changesHintToUncommitted
         case openInEditorTab, copyRelativePath, taskArchived, undoArchive, keepAwakeShort
-        case removeProjectCopies, archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
-        case riskHidden, riskSubmodules, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
+        case chatsArchivedMany, undoIncomplete, removeProjectCopies, archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
+        case riskHidden, riskSubmodules, riskUnchecked, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
         case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreOtherRepoHere, restoreNoProject, restoreNoProjectInfo, restoreHeldDetached, restoreHeldByRemovalDetached, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
         case keepAwakeHint, limitNotificationsHelp, dockBadgeHelpQuiet, sshTerminalBellHelpQuiet, intCodexLater
         case terminalFont, terminalFontHint, terminalFontNoFile, openFile
         case riskProgram, programRunning, programUnknown, programUnknownInfo, tabProgramInfo, paneProgramInfo, programsQuit, programsQuitInfo
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
-        case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
+        case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptForgotten, restoredLeaving, restoredLeavingInfo, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
         case agentInCopy, agentInCopyDetached, adoptCopy, adoptCopyHelp, adoptCopyDetached, hideAgentBar, worktreesNotIgnoredNotice, excludeWillAdd, hideFromGitButtonLong
         case diffBinary, diffImageBefore, diffImageAfter, diffTooLarge, diffModeChange, diffRenamedFrom, diffNotChanged, diffNotAFile, diffTabHelp, diffNoChanges, diffChangeCounter, diffPrevChange, diffNextChange
         case terminalFindPlaceholder, terminalFindCounter, terminalFindNone, terminalFindUp, terminalFindDown, terminalFindClose
@@ -863,6 +863,8 @@ import Workspace
     static var sendToChatRefusedInfo: String { s(.sendToChatRefusedInfo) }
     static var taskArchived: String { s(.taskArchived) }
     static var undoArchive: String { s(.undoArchive) }
+    static func chatsArchived(_ n: Int) -> String { n == 1 ? taskArchived : f(.chatsArchivedMany, Int32(clamping: n)) }
+    static var undoIncomplete: String { s(.undoIncomplete) }
     static var removeProjectCopies: String { s(.removeProjectCopies) }
     static func archiveRiskTitle(_ chat: String) -> String { f(.archiveRiskTitle, chat) }
     static func deleteRiskTitle(_ chat: String) -> String { f(.deleteRiskTitle, chat) }
@@ -885,6 +887,7 @@ import Workspace
     static func riskIgnored(_ files: String) -> String { f(.riskIgnored, files) }
     static func riskHidden(_ files: String) -> String { f(.riskHidden, files) }
     static func riskSubmodules(_ names: String) -> String { f(.riskSubmodules, names) }
+    static func riskUnchecked(_ names: String) -> String { f(.riskUnchecked, names) }
     static func riskNested(_ paths: String) -> String { f(.riskNested, paths) }
     static func riskOperation(_ name: String) -> String { f(.riskOperation, name) }
     static func riskSaved(_ branch: String) -> String { f(.riskSaved, branch) }
@@ -903,6 +906,8 @@ import Workspace
     static func restoreNoProjectInfo(_ path: String) -> String { f(.restoreNoProjectInfo, path) }
     static var restoredTooLate: String { s(.restoredTooLate) }
     static func restoredTooLateInfo(_ branch: String) -> String { f(.restoredTooLateInfo, branch) }
+    static var restoredLeaving: String { s(.restoredLeaving) }
+    static func restoredLeavingInfo(_ folder: String) -> String { f(.restoredLeavingInfo, folder) }
     static var orphanKept: String { s(.orphanKept) }
     static func branchGone(_ name: String) -> String { f(.branchGone, name) }
     static var branchGoneInfo: String { s(.branchGoneInfo) }
@@ -928,6 +933,7 @@ import Workspace
     static func copyKept(_ name: String, _ why: String) -> String { f(.copyKept, name, why) }
     static var keptNotACopy: String { s(.keptNotACopy) }
     static var keptNoMark: String { s(.keptNoMark) }
+    static func keptForgotten(_ folder: String) -> String { f(.keptForgotten, folder) }
     static var keptChanged: String { s(.keptChanged) }
     static func keptChangedFile(_ file: String) -> String { f(.keptChangedFile, file) }
     static var keptRestoreFailed: String { s(.keptRestoreFailed) }

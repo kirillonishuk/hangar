@@ -361,6 +361,10 @@ enum ProjectEndRow: Hashable {
     @ObservationIgnored var scheduledRemovals: Set<UUID> = []
     @ObservationIgnored var runningRemovals: Set<UUID> = []
     @ObservationIgnored var cancelledRemovals: Set<UUID> = []
+    /// Stops the check of a copy that runs now: by removal id, or by chat while its archive checks the copy.
+    @ObservationIgnored var runningChecks: [UUID: () -> Void] = [:]
+    /// Chats an «Отменить» or «Восстановить» is bringing back: an archive still checking their copies leaves those alone.
+    @ObservationIgnored var returningTasks: Set<UUID> = []
     @ObservationIgnored var afterRemoval: [UUID: @MainActor () async -> Void] = [:]
     /// Runs the block once after the seconds (tests run it by hand).
     @ObservationIgnored var removalTimer: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, run in
@@ -533,6 +537,9 @@ enum ProjectEndRow: Hashable {
         do { try store.saveNow(savedState) } catch { uiLog.error("state save on quit failed: \(String(describing: error), privacy: .public)") }
     }
 
+    /// Open, or archived but not for sure yet: until then its unsaved editors and diff wait hidden, in case it stays (HD-178).
+    func keepsBuffers(_ task: HangarTask) -> Bool { !task.archived || archivingTasks.contains(task.id) }
+
     /// Writes right away and says when it could not (HD-178).
     func saveState() throws { try store.saveNow(savedState) }
 
@@ -568,11 +575,11 @@ enum ProjectEndRow: Hashable {
             for (id, s) in dropped where s.attention != nil { onAttention?(id, nil) }
         }
         // Archived or deleted tasks drop their diff tab.
-        if diffTabs.keys.contains(where: { id in !state.tasks.contains { $0.id == id && !$0.archived } }) {
-            diffTabs = diffTabs.filter { entry in state.tasks.contains { $0.id == entry.key && !$0.archived } }
+        if diffTabs.keys.contains(where: { id in !state.tasks.contains { $0.id == id && keepsBuffers($0) } }) {
+            diffTabs = diffTabs.filter { entry in state.tasks.contains { $0.id == entry.key && keepsBuffers($0) } }
         }
-        if viewedFiles.keys.contains(where: { id in !state.tasks.contains { $0.id == id && !$0.archived } }) {
-            viewedFiles = viewedFiles.filter { entry in state.tasks.contains { $0.id == entry.key && !$0.archived } }
+        if viewedFiles.keys.contains(where: { id in !state.tasks.contains { $0.id == id && keepsBuffers($0) } }) {
+            viewedFiles = viewedFiles.filter { entry in state.tasks.contains { $0.id == entry.key && keepsBuffers($0) } }
         }
         inspector.retainPlaces { id in state.tasks.contains { $0.id == id && !$0.archived } }
         // Another session getting selected (palette, a new or restored one) leaves «Сессии».

@@ -1,3 +1,4 @@
+import AppKit
 import Exec
 import Foundation
 import Testing
@@ -203,6 +204,97 @@ import TestSupport
         #expect(!archived(app, id) && app.state.pendingRemovals.isEmpty)
     }
 
+    /// Written while the tabs stop, after the first check found nothing: the second one asks.
+    @Test func fileWrittenWhileTheTabsStopIsAskedAbout() async throws {
+        let (t, app, id, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        app.didChange = { if self.archived(app, id), !self.exists(wt + "/late.txt") { try? self.write("late", wt + "/late.txt") } }
+        guard case .atRisk(let risks) = await app.archiveRemovingWorktree(id, force: false) else { Issue.record("not asked"); return }
+        #expect(risks.copies[wt]?.changes.keys.map { $0 } == ["late.txt"])
+        #expect(!archived(app, id) && app.state.pendingRemovals.isEmpty && exists(wt + "/late.txt"))
+        #expect(try await Git(repo: t.repo).pendingMark(path: wt) == nil)
+    }
+
+    /// A sub-chat made while the copy is checked was not asked about: nothing is archived.
+    @Test func newSubChatDuringTheCheckStopsTheArchive() async throws {
+        let (t, app, id, _, _, _) = try await make()
+        defer { t.cleanup() }
+        async let outcome = app.archiveRemovingWorktree(id, force: true)
+        while app.archivingTasks.isEmpty { await Task.yield() }
+        let child = try sub(app, id)
+        #expect(await outcome == .failed(L10n.archiveChanged))
+        #expect(!archived(app, id) && !archived(app, child) && app.state.pendingRemovals.isEmpty)
+    }
+
+    /// Text typed in an editor lives until the archive is certain: asked again (with the agent and the text named) or
+    /// failed, it is still there.
+    @Test(arguments: ["asked again", "not saved", "archived"]) func unsavedTextWaitsForTheOutcome(end: String) async throws {
+        let (t, app, id, wt, calls, ctx0) = try await make()
+        let state = t.root + "/state"
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: state); t.cleanup() }
+        app.select(taskId: id)
+        app.signal(.hook(.prompt, session: nil, notificationType: nil), leaf: try leaf(app, id))
+        app.openInEditor(path: wt + "/a.txt", line: nil)
+        let window = NSWindow(contentRect: NSRect(x: -3000, y: 0, width: 800, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let area = TerminalArea(app: app)
+        defer { window.close() }
+        area.frame = window.contentView!.bounds
+        window.contentView!.addSubview(area)
+        area.sync()
+        let pane = try #require(area.shownEditor), leafId = pane.leafId
+        #expect(await waitUntil { pane.session.files[wt + "/a.txt"]?.refused == false })
+        await pane.session.handle(.changed(file: wt + "/a.txt", dirty: true))
+        app.didChange = {
+            area.sync()
+            guard self.archived(app, id) else { return }
+            if end == "asked again" { try? self.write("late", wt + "/late.txt") }
+            if end == "not saved" { try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: state) }
+        }
+        var ctx = ctx0
+        let toast = ArchiveUndo(schedule: { _, _ in })
+        ctx.didArchive = { toast.finish($0) }
+        ctx.archiving = { toast.announce($0) }
+        ctx.didNotArchive = { toast.withdraw($0) }
+        ctx.confirm = { m, i, _, then in calls.confirms.append((m, i)); if calls.confirms.count == 1 { then() } }
+        await archiveTask(id, ctx: ctx)
+        #expect(await waitUntil { app.archivingTasks.isEmpty && (calls.confirms.count == 2 || !calls.errors.isEmpty || archived(app, id)) })
+        #expect((toast.taskId == id) == (end == "archived"))
+        if end == "archived" {
+            #expect(archived(app, id) && area.leafViews[leafId] == nil)
+            return
+        }
+        #expect(!archived(app, id) && area.shownEditor === pane && pane.unsaved == [wt + "/a.txt"] && !pane.isHiddenOrHasHiddenAncestor)
+        #expect(calls.confirms.count == (end == "asked again" ? 2 : 1) && calls.errors.count == (end == "asked again" ? 0 : 1))
+        if end == "asked again" {
+            try #require(calls.confirms.count == 2)
+            for part in ["late.txt", L10n.riskUnsaved("a.txt"), L10n.riskAgent("x")] { #expect(calls.confirms[1].info.contains(part), "\(part)") }
+        }
+    }
+
+    /// A clean submodule's ignored file is asked about, on archive and on «Удалить навсегда».
+    @Test func ignoredFileInASubmoduleIsAskedAbout() async throws {
+        let (t, app, id, wt, calls, ctx) = try await make(answer: false)
+        defer { t.cleanup() }
+        let lib = t.root + "/lib"
+        _ = try await t.git("init", "-q", "-b", "main", lib, in: t.root)
+        try write(".env\nnode_modules/\n", lib + "/.gitignore")
+        _ = try await t.git("add", "-A", in: lib)
+        _ = try await t.git("commit", "-qm", "1", in: lib)
+        _ = try await t.git("submodule", "--quiet", "add", lib, "sub", in: wt)
+        _ = try await t.git("commit", "-qm", "sub", in: wt)
+        try FileManager.default.createDirectory(atPath: wt + "/sub/node_modules", withIntermediateDirectories: true)
+        try write("1", wt + "/sub/node_modules/x")
+        #expect(try await checkWorktree(wt, git: Git(repo: t.repo), runner: .local).isClean)
+        try write("SECRET=1", wt + "/sub/.env")
+        await archiveTask(id, ctx: ctx)
+        #expect(calls.confirms.count == 1 && calls.confirms.first?.info.contains(L10n.riskIgnored("sub/.env")) == true && !archived(app, id))
+        app.archive(taskId: id)
+        await deleteTaskPermanently(id, alsoWorktree: true, ctx: ctx, git: Git(repo: t.repo))
+        #expect(calls.confirms.count == 2 && calls.confirms.last?.info.contains(L10n.riskIgnored("sub/.env")) == true)
+        #expect(read(wt + "/sub/.env") == "SECRET=1")
+    }
+
     private func sub(_ app: AppState, _ parent: UUID) throws -> UUID {
         var made: UUID?
         app.perform { made = $0.addSubSession(parent: parent, name: "sub", kind: .claude)?.task }
@@ -244,6 +336,169 @@ import TestSupport
         #expect(await waitUntil { app.state.pendingRemovals.count == 2 })
         #expect(archived(app, id) && archived(app, child) && exists(own + "/child.txt") && exists(wt))
         #expect(await app.wipeNow() && !exists(own) && !exists(wt))
+    }
+
+    /// The parent and a sub-chat, each in its own copy with a file of its own, archived; what the toast then holds.
+    private func archivedPair() async throws -> (t: TempRepo, app: AppState, id: UUID, child: UUID, wt: String, own: String, calls: Calls, ctx: ActionContext, toast: ArchivedChats) {
+        let (t, app, id, wt, calls, ctx0) = try await make()
+        let child = try sub(app, id), own = t.worktrees + "/child"
+        _ = try await t.git("worktree", "add", "-q", "-b", "child", own, "main", in: t.repo)
+        app.perform { s in
+            for i in s.tasks.indices where s.tasks[i].id == child { s.tasks[i].mode = .worktree(path: own, branch: "child", base: "main") }
+        }
+        try write("mine", own + "/child.txt")
+        try write("n", wt + "/new.txt")
+        app.select(taskId: child)
+        var ctx = ctx0, toast: ArchivedChats?
+        ctx.didArchive = { toast = $0 }
+        await archiveTask(id, ctx: ctx)
+        #expect(await waitUntil { toast != nil && app.archivingTasks.isEmpty })
+        return (t, app, id, child, wt, own, calls, ctx, try #require(toast))
+    }
+
+    /// «Отменить» brings back every chat that archive took, each into its whole folder, and the one that was on screen.
+    @Test func undoBringsBackTheSubChatsToo() async throws {
+        let x = try await archivedPair()
+        defer { x.t.cleanup() }
+        #expect(x.toast == ArchivedChats(ids: [x.id, x.child], selected: x.child) && x.app.state.pendingRemovals.count == 2)
+        await undoArchive(x.toast, ctx: x.ctx)
+        // On disk at once: a crash right after must not bring the wait back.
+        guard case .loaded(let saved) = StateStore(directory: URL(fileURLWithPath: x.t.root + "/state")).load() else { Issue.record("no state"); return }
+        #expect(saved.pendingRemovals.isEmpty)
+        #expect(!archived(x.app, x.id) && !archived(x.app, x.child) && x.app.state.selectedTaskId == x.child)
+        #expect(x.app.state.pendingRemovals.isEmpty && x.calls.errors.isEmpty)
+        #expect(await x.app.wipeNow())
+        #expect(read(x.own + "/child.txt") == "mine" && read(x.wt + "/new.txt") == "n")
+    }
+
+    /// One of them can't come back (its folder's mark can't be removed): named, the other is back, its folder is never wiped.
+    @Test func undoNamesTheOneThatStays() async throws {
+        let x = try await archivedPair()
+        let dir = x.t.repo + "/.git/worktrees/child"
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir); x.t.cleanup() }
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir)
+        await undoArchive(x.toast, ctx: x.ctx)
+        #expect(!archived(x.app, x.id) && archived(x.app, x.child))
+        #expect(x.calls.errors.count == 1 && x.calls.errors.first?.0 == L10n.undoIncomplete && x.calls.errors.first?.1.hasPrefix("sub: ") == true)
+        #expect(await !x.app.wipeNow())
+        #expect(read(x.own + "/child.txt") == "mine" && x.app.state.pendingRemovals.first?.keptReason == L10n.keptRestoreFailed)
+    }
+
+    /// While one chat is being brought back, the other's time may come. Asked back, its folder is never wiped by itself again.
+    @Test func undoHoldsTheOtherWaits() async throws {
+        let x = try await archivedPair()
+        defer { x.t.cleanup() }
+        let r = try #require(x.app.state.pendingRemovals.first { $0.taskIds == [x.child] })
+        let release = x.app.claimRemovals(of: x.toast.ids)
+        #expect(await !x.app.runRemoval(r.id))
+        release()
+        #expect(await !x.app.runRemoval(r.id))
+        #expect(exists(x.own + "/child.txt") && x.app.worktreeRemovals.visible.contains { $0.id == r.id && $0.failure == L10n.keptRestoreFailed })
+    }
+
+    /// Parent and sub-chat in copies of their own: one brought back says nothing about the other's folder, which goes in time.
+    @Test(arguments: [false, true]) func restoreOfOneLeavesTheOthersWait(child: Bool) async throws {
+        let x = try await archivedPair()
+        defer { x.t.cleanup() }
+        #expect(await x.app.restoreFromArchive(child ? x.child : x.id) == .restored)
+        let left = try #require(x.app.state.pendingRemovals.first)
+        #expect(x.app.state.pendingRemovals.count == 1 && left.taskIds == [child ? x.id : x.child] && left.keptReason == nil)
+        #expect(x.app.worktreeRemovals.items.isEmpty)
+        #expect(await x.app.runRemoval(left.id))
+        #expect(exists(child ? x.own : x.wt) && !exists(child ? x.wt : x.own))
+    }
+
+    /// The toast of an archive that takes long: not back over another chat's, nor after «×»; it waits for the end to hide.
+    @Test func toastOfALongArchive() {
+        var hides: [DispatchWorkItem] = []
+        let toast = ArchiveUndo(schedule: { hides.append($1) })
+        let a = ArchivedChats(ids: [UUID()]), b = ArchivedChats(ids: [UUID()])
+        toast.announce(a)
+        #expect(toast.chats == a && hides.isEmpty)
+        toast.finish(a)
+        #expect(toast.chats == a && hides.count == 1)
+        toast.announce(a)
+        toast.finish(b)  // nothing to check: shown at the end only
+        toast.finish(a)
+        #expect(toast.chats == b)
+        toast.announce(a)
+        toast.dismiss()
+        toast.finish(a)
+        #expect(toast.chats == nil)
+        toast.finish(a)
+        #expect(toast.chats == a)
+    }
+
+    /// Hangar stops right after the first chat is back: the next launch wipes none of the others.
+    @Test func quitInTheMiddleOfUndo() async throws {
+        let x = try await archivedPair()
+        defer { x.t.cleanup() }
+        var saved: WorkspaceState?
+        x.app.didChange = {
+            guard saved == nil, !self.archived(x.app, x.id), self.archived(x.app, x.child),
+                  case .loaded(let s) = StateStore(directory: URL(fileURLWithPath: x.t.root + "/state")).load() else { return }
+            saved = s
+        }
+        await undoArchive(x.toast, ctx: x.ctx)
+        let next = makeApp(x.t, try #require(saved))
+        let r = try #require(next.state.pendingRemovals.first { $0.taskIds == [x.child] })
+        // As the crash left it: the mark still there.
+        try await Git(repo: x.t.repo).markPending(r.id, path: x.own)
+        next.resumeRemovals(host: nil)
+        #expect(await !next.runRemoval(r.id))
+        #expect(read(x.own + "/child.txt") == "mine")
+        #expect(next.worktreeRemovals.visible.map(\.failure).contains(L10n.keptRestoreFailed))
+    }
+
+    /// git in the copy hangs while `<root>/slow` is there; `<root>/asked` — it was asked, `<root>/waited` — someone let it finish.
+    private func slowGit(_ t: TempRepo) async throws {
+        try writeScript("""
+        #!/bin/sh
+        R=$(cat "$(dirname "$0")/root")
+        [ -e "$R/slow" ] || exit 1
+        : > "$R/asked"; sleep 30; : > "$R/waited"; exit 1
+        """, to: t.root + "/hook")
+        try write(t.root, t.root + "/root")
+        _ = try await t.git("config", "core.fsmonitor", "'" + t.root + "/hook'", in: t.repo)
+    }
+
+    /// «Отменить» does not wait for a long check: the one at the end of the wait, or the archive's own after the answer.
+    @Test(arguments: [false, true]) func undoStopsTheCheck(archiving: Bool) async throws {
+        let (t, app, id, wt, calls, ctx0) = try await make()
+        defer { t.cleanup() }
+        try await slowGit(t)
+        try write("n", wt + "/new.txt")
+        app.select(taskId: id)
+        var ctx = ctx0, toasts: [ArchivedChats] = []
+        ctx.didArchive = { toasts.append($0) }
+        ctx.archiving = { toasts.append($0); if archiving { try? self.write("", t.root + "/slow") } }
+        await archiveTask(id, ctx: ctx)
+        var wipe: Task<Bool, Never>?
+        if !archiving {
+            try #require(await waitUntil { toasts.count == 2 })
+            try write("", t.root + "/slow")
+            let r = try #require(app.state.pendingRemovals.first)
+            wipe = Task { await app.runRemoval(r.id) }
+        }
+        try #require(await waitUntil { exists(t.root + "/asked") })
+        #expect(toasts.first == ArchivedChats(ids: [id], selected: id) && archived(app, id))
+        try FileManager.default.removeItem(atPath: t.root + "/slow")
+        await undoArchive(try #require(toasts.first), ctx: ctx)
+        #expect(!archived(app, id) && app.state.selectedTaskId == id)
+        #expect(await waitUntil { app.archivingTasks.isEmpty && app.returningTasks.isEmpty && app.runningChecks.isEmpty })
+        if let wipe { #expect(await !wipe.value) }
+        #expect(!exists(t.root + "/waited") && calls.errors.isEmpty && calls.confirms.count == 1)
+        #expect(app.state.pendingRemovals.isEmpty && app.worktreeRemovals.items.isEmpty && read(wt + "/new.txt") == "n")
+        #expect(try await Git(repo: t.repo).pendingMark(path: wt) == nil)
+        #expect(toasts.count == (archiving ? 1 : 2))
+    }
+
+    /// «Восстановить» in «История» is for that chat alone (HD-128).
+    @Test func restoreFromHistoryBringsOneChat() async throws {
+        let x = try await archivedPair()
+        defer { x.t.cleanup() }
+        await restoreArchivedTask(x.id, ctx: x.ctx)
+        #expect(!archived(x.app, x.id) && archived(x.app, x.child) && x.app.state.pendingRemovals.map(\.taskIds) == [[x.child]])
     }
 
     /// A chat in the project folder and one without a project: agent and text only.

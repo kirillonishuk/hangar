@@ -265,7 +265,15 @@ struct ConfirmSheet: View {
                 // Several chats with several risks each (HD-178): the buttons stay on a small screen.
                 ViewThatFits(in: .vertical) {
                     infoText
-                    ScrollView { infoText }
+                    ScrollView { infoText.padding(.bottom, Theme.sheetInfoFade) }
+                        .scrollIndicatorsFlash(onAppear: true)
+                        // The scroller hides itself, and the text may end between two lines: the fade says there is more.
+                        .mask {
+                            VStack(spacing: 0) {
+                                Color.black
+                                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Theme.sheetInfoFade)
+                            }
+                        }
                 }
                 .frame(maxHeight: Theme.sheetInfoMaxHeight)
                 .fixedSize(horizontal: false, vertical: true)

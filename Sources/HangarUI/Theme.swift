@@ -107,6 +107,8 @@ public enum Theme {
     public static let sheetWidth: CGFloat = 520
     /// The text of a confirmation scrolls past this: the sheet fits the smallest window (500).
     public static let sheetInfoMaxHeight: CGFloat = 320
+    /// …with its end faded out while there is more below.
+    public static let sheetInfoFade: CGFloat = Space.s6
     /// «Настройки проекта» only (HD-157): the action rows' command needs the room.
     public static let projectSettingsWidth: CGFloat = 640
     /// Initial sheet height; SwiftUI content resizes the sheet.

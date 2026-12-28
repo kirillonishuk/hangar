@@ -1,0 +1,379 @@
+import Exec
+import Foundation
+import Testing
+import Git
+@testable import HangarUI
+import Workspace
+import TestSupport
+
+/// The two minutes between «В архив» and the wipe (HD-178), one test per failure row of the plan: at every point the
+/// folder is either whole and the chat can come back, or gone with its branch kept.
+@MainActor @Suite struct PendingRemovalTests {
+    @MainActor private struct Setup {
+        let t: TempRepo, app: AppState, id: UUID, wt: String
+        var record: PendingRemoval? { app.state.pendingRemovals.first }
+        var archived: Bool { app.state.tasks.first { $0.id == id }?.archived == true }
+        var git: Git { Git(repo: t.repo) }
+    }
+
+    /// Open worktree chat "x" (branch x) under `<repo>.worktrees/x`; `.env`, `node_modules` are ignored on x, `.env` is
+    /// there as in the main folder (so nothing is asked). Timers are collected, not run.
+    private func make(archive: Bool = true) async throws -> Setup {
+        let t = try await TempRepo.offMain {
+            let t = try TempRepo(), wt = t.worktrees + "/x"
+            try FileManager.default.createDirectory(atPath: t.worktrees, withIntermediateDirectories: true)
+            _ = try t.git("worktree", "add", "-q", "-b", "x", wt, "main", in: t.repo)
+            try ".env\nnode_modules/\n".write(toFile: wt + "/.gitignore", atomically: true, encoding: .utf8)
+            _ = try t.git("add", ".gitignore", in: wt)
+            _ = try t.git("commit", "-q", "-m", "ignore", in: wt)
+            for dir in [t.repo, wt] { try "SECRET=1".write(toFile: dir + "/.env", atomically: true, encoding: .utf8) }
+            return t
+        }
+        var s = WorkspaceState()
+        let p = s.addProject(name: "app", path: t.repo)
+        let id = s.addTask(projectId: p, name: "x", mode: .worktree(path: t.worktrees + "/x", branch: "x", base: "main"))
+        let setup = Setup(t: t, app: makeApp(t, s), id: id, wt: t.worktrees + "/x")
+        if archive { #expect(await setup.app.archiveRemovingWorktree(id, force: true) == .archived(worktreeRemoved: true)) }
+        return setup
+    }
+
+    private func makeApp(_ t: TempRepo, _ s: WorkspaceState, dir: String = "/state") -> AppState {
+        let dir = URL(fileURLWithPath: t.root + dir)
+        let app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("config.toml"))
+        app.keepAwake = .inert()
+        app.removalTimer = { _, _ in }
+        return app
+    }
+
+    /// What the next launch reads from disk.
+    private func relaunch(_ x: Setup) throws -> Setup {
+        guard case .loaded(let state) = StateStore(directory: URL(fileURLWithPath: x.t.root + "/state")).load() else { throw CancellationError() }
+        return Setup(t: x.t, app: makeApp(x.t, state), id: x.id, wt: x.wt)
+    }
+
+    private func exists(_ p: String) -> Bool { FileManager.default.fileExists(atPath: p) }
+    private func write(_ text: String, _ p: String) throws { try text.write(toFile: p, atomically: true, encoding: .utf8) }
+    private func registered(_ x: Setup) async throws -> Bool { try await x.t.git("worktree", "list", "--porcelain", in: x.t.repo).contains("/x\n") }
+    /// The folder stayed, the row says why, the chat can be restored into it.
+    private func expectKept(_ x: Setup, _ reason: String? = nil) async {
+        #expect(await !x.app.wipeNow())
+        #expect(exists(x.wt + "/a.txt") && x.record?.keptReason != nil)
+        if let reason { #expect(x.record?.keptReason == reason && x.app.worktreeRemovals.visible.first?.failure == reason) }
+    }
+
+    @Test func folderStaysWithBothTracesThenGoes() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let r = try #require(x.record)
+        #expect(exists(x.wt + "/.env") && x.archived && r.taskIds == [x.id] && r.stage == .waiting)
+        #expect(try await x.git.pendingMark(path: x.wt) == r.id)
+        #expect(try relaunch(x).record == r)  // already on disk
+        #expect(await x.app.wipeNow())
+        #expect(try FileManager.default.contentsOfDirectory(atPath: x.t.worktrees).isEmpty)
+        #expect(try await !registered(x))
+        #expect(try await x.t.git("branch", "--list", "x", in: x.t.repo) != "")
+        #expect(try relaunch(x).archived)
+    }
+
+    /// Rows 1, 25: what is left of the wait after a launch, within 0…120 s whatever the clock says.
+    @Test func relaunchGoesOnWithTheRest() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let next = try relaunch(x)
+        var delays: [TimeInterval] = []
+        next.app.removalTimer = { delay, _ in delays.append(delay) }
+        next.app.resumeRemovals(host: nil)
+        next.app.resumeRemovals(host: nil)  // one timer per record
+        #expect(delays.count == 1 && delays[0] > 60 && delays[0] <= removalDelay)
+        var r = try #require(x.record)
+        r.deadline = Date(timeIntervalSinceNow: 86_400)
+        #expect(r.remaining(at: Date(), limit: removalDelay) == removalDelay)
+        r.deadline = Date(timeIntervalSinceNow: -86_400)
+        #expect(r.remaining(at: Date(), limit: removalDelay) == 0)
+        next.app.perform { $0.pendingRemovals[0].deadline = r.deadline }
+        let late = makeApp(x.t, next.app.state)
+        late.removalTimer = { delay, run in delays.append(delay); run() }
+        late.resumeRemovals(host: nil)
+        #expect(delays.last == 0)
+        #expect(await waitUntil { !exists(x.wt) && late.state.pendingRemovals.isEmpty })
+    }
+
+    /// Row 2: a mark without a record (a crash in between) wipes nothing.
+    @Test func markAloneIsHarmless() async throws {
+        let x = try await make(archive: false); defer { x.t.cleanup() }
+        try await x.git.markPending(UUID(), path: x.wt)
+        await x.app.sweepTombstones(host: nil)
+        #expect(await x.app.wipeNow() && exists(x.wt + "/.env"))
+        #expect(await x.app.archiveRemovingWorktree(x.id, force: true) == .archived(worktreeRemoved: true))
+        #expect(await x.app.wipeNow() && !exists(x.wt))
+    }
+
+    /// Row 3: either trace can't be written — the chat is back, nothing is pending.
+    @Test func failedTraceBringsTheChatBack() async throws {
+        let x = try await make(archive: false); defer { x.t.cleanup() }
+        let fm = FileManager.default, dir = x.t.repo + "/.git/worktrees/x"
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir)
+        guard case .failed = await x.app.archiveRemovingWorktree(x.id, force: true) else { Issue.record("mark"); return }
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir)
+        #expect(!x.archived && x.record == nil)
+
+        try? fm.removeItem(atPath: x.t.root + "/state")
+        try write("not a folder", x.t.root + "/state")
+        guard case .failed = await x.app.archiveRemovingWorktree(x.id, force: true) else { Issue.record("state"); return }
+        #expect(!x.archived && x.record == nil && exists(x.wt + "/.env"))
+        #expect(try await x.git.pendingMark(path: x.wt) == nil)
+    }
+
+    /// Row 4: undone, but state.json still has the record: without the mark nothing is wiped.
+    @Test func undoLostFromStateKeepsTheFolder() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let old = try relaunch(x)
+        #expect(await x.app.restoreFromArchive(x.id) == .restored)
+        await expectKept(old, L10n.keptNoMark)
+        #expect(await old.app.restoreFromArchive(x.id) == .restored)
+        #expect(old.record == nil && old.app.worktreeRemovals.items.isEmpty && exists(x.wt + "/.env"))
+    }
+
+    /// Row 5: the mark can't be removed — an error, and no wipe either.
+    @Test func undoThatFailsKeepsTheFolder() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let dir = x.t.repo + "/.git/worktrees/x"
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir) }
+        guard case .failed = await x.app.restoreFromArchive(x.id) else { Issue.record("restored"); return }
+        #expect(x.archived && x.record?.keptReason == L10n.keptRestoreFailed)
+        await expectKept(x, L10n.keptRestoreFailed)
+        #expect(try relaunch(x).record?.keptReason == nil || exists(x.wt))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir)
+        #expect(await x.app.restoreFromArchive(x.id) == .restored)
+    }
+
+    /// Row 6: quit after «removing» was saved, before the move: everything is checked again.
+    @Test func quitBeforeTheMoveChecksAgain() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        x.app.perform { $0.pendingRemovals[0].stage = .removing }
+        try write("late", x.wt + "/late.txt")
+        x.app.resumeRemovals(host: nil)
+        #expect(await waitUntil { x.record?.keptReason == L10n.keptChanged })
+        #expect(exists(x.wt + "/late.txt"))
+    }
+
+    /// Row 7: quit right after the move: the launch drops git's record (an agreed lock too) and deletes the folder.
+    @Test(arguments: [false, true]) func quitAfterTheMoveIsFinished(locked: Bool) async throws {
+        let x = try await make(archive: false); defer { x.t.cleanup() }
+        if locked { _ = try await x.t.git("worktree", "lock", x.wt, in: x.t.repo) }
+        _ = await x.app.archiveRemovingWorktree(x.id, force: true)
+        let r = try #require(x.record)
+        #expect(r.lockAgreed == locked)
+        x.app.perform { $0.pendingRemovals[0].stage = .removing }
+        try FileManager.default.moveItem(atPath: r.realPath, toPath: r.movedAside)
+        await x.app.sweepTombstones(host: nil)
+        #expect(await waitUntil { x.record == nil && !exists(r.movedAside) })
+        #expect(try await !registered(x))
+    }
+
+    /// The same quit, but the chat is restored first: the folder is whole, it comes back.
+    @Test func restoreTakesTheMovedFolderBack() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let r = try #require(x.record)
+        x.app.perform { $0.pendingRemovals[0].stage = .removing }
+        try FileManager.default.moveItem(atPath: r.realPath, toPath: r.movedAside)
+        #expect(await x.app.restoreFromArchive(x.id) == .restored)
+        #expect(exists(x.wt + "/.env") && !exists(r.movedAside) && x.record == nil)
+    }
+
+    /// Row 8: a new folder sits at the path by then: never touched, not even by git.
+    @Test func newFolderAtThePathIsNotTouched() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let r = try #require(x.record)
+        x.app.perform { $0.pendingRemovals[0].stage = .removing }
+        try FileManager.default.moveItem(atPath: r.realPath, toPath: r.movedAside)
+        try FileManager.default.createDirectory(atPath: x.wt, withIntermediateDirectories: true)
+        try write("theirs", x.wt + "/.env")
+        await x.app.sweepTombstones(host: nil)
+        #expect(await waitUntil { x.record == nil && !exists(r.movedAside) })
+        #expect(exists(x.wt + "/.env"))
+    }
+
+    /// Rows 9, 17: after the deadline but before the wipe everything comes back; the old timer then finds nothing to do.
+    @Test func lateRestoreAndArchiveAgain() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let first = try #require(x.record)
+        x.app.perform { $0.pendingRemovals[0].deadline = .distantPast }
+        #expect(await x.app.restoreFromArchive(x.id) == .restored)
+        #expect(exists(x.wt + "/.env") && x.record == nil)
+        #expect(try await x.git.pendingMark(path: x.wt) == nil)
+        #expect(await x.app.archiveRemovingWorktree(x.id, force: true) == .archived(worktreeRemoved: true))
+        #expect(x.record != nil && x.record?.id != first.id)
+        #expect(await !x.app.runRemoval(first.id))
+        #expect(exists(x.wt + "/.env"))
+    }
+
+    /// Row 10: asked back while the wipe runs: before the move it is called off, after it the chat gets a new copy and a word.
+    @Test func restoreDuringTheWipe() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let id = try #require(x.record?.id)
+        async let wiped = x.app.runRemoval(id)
+        while !x.app.runningRemovals.contains(id) { await Task.yield() }
+        let outcome = await x.app.restoreFromArchive(x.id)
+        #expect(await !wiped)
+        #expect(outcome == .restored && exists(x.wt + "/.env") && x.record == nil)
+
+        _ = await x.app.archiveRemovingWorktree(x.id, force: true)
+        let r = try #require(x.record)
+        x.app.perform { $0.pendingRemovals[0].stage = .removing }  // git's record gone, the folder being deleted
+        try FileManager.default.moveItem(atPath: r.realPath, toPath: r.movedAside)
+        try await x.git.forgetWorktree(path: r.realPath, mark: r.id, unlock: false)
+        #expect(await x.app.restoreFromArchive(x.id) == .restoredTooLate(branch: "x"))
+        #expect(!x.archived && exists(x.wt + "/.gitignore") && !exists(x.wt + "/.env"))
+        x.app.resumeRemovals(host: nil)
+        #expect(await waitUntil { x.record == nil && !exists(r.movedAside) })
+        #expect(exists(x.wt + "/.gitignore"))
+    }
+
+    /// Row 11: a chat opened in the folder (or deeper) owns it.
+    @Test(arguments: ["", "/sub"]) func newChatInTheFolderKeepsIt(sub: String) async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        x.app.perform { s in
+            let p = s.addProject(name: "copy", path: x.wt + sub)
+            _ = s.addTask(projectId: p, name: "here")
+        }
+        #expect(await x.app.wipeNow())
+        #expect(exists(x.wt + "/.env") && x.record == nil)
+    }
+
+    /// An unrelated archived chat of the same path does not take the folder over while it waits (its branch would be rewritten).
+    @Test func anotherChatDoesNotTakeTheWaitingFolder() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let p = x.app.state.projects[0].id
+        var other = UUID()
+        x.app.perform { s in
+            other = s.addTask(projectId: p, name: "old", mode: .worktree(path: x.wt, branch: "old", base: "main"))
+            s.archiveTask(id: other)
+        }
+        _ = try await x.t.git("branch", "old", "main", in: x.t.repo)
+        #expect(await x.app.restoreFromArchive(other) == .heldByRemoval(name: "x", branch: "x"))
+        #expect(x.record?.keptReason == nil && x.app.state.tasks.first { $0.id == other }?.branch == "old")
+        #expect(await x.app.wipeNow())
+        #expect(await x.app.restoreFromArchive(other) == .restored)
+    }
+
+    /// Row 12: anything changed in the folder keeps it.
+    @Test(arguments: ["new", "edit", "commit", "ignored", "moved in", "deleted", "branch"]) func anyChangeKeepsTheFolder(kind: String) async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        switch kind {
+        case "new": try write("n", x.wt + "/new.txt")
+        case "edit": try write("e", x.wt + "/a.txt")
+        case "commit": _ = try await x.t.git("commit", "-q", "--allow-empty", "-m", "late", in: x.wt)
+        case "ignored":  // its old date put back
+            let h = try #require(FileHandle(forWritingAtPath: x.wt + "/.env"))
+            try h.write(contentsOf: Data("SECRET=2".utf8)); try h.close()
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_600_000_000)], ofItemAtPath: x.wt + "/.env")
+        case "moved in":
+            try write("SECRET=9", x.t.root + "/outside")
+            try FileManager.default.removeItem(atPath: x.wt + "/.env")
+            try FileManager.default.moveItem(atPath: x.t.root + "/outside", toPath: x.wt + "/.env")
+        case "deleted": try FileManager.default.removeItem(atPath: x.wt + "/.env")
+        default: _ = try await x.t.git("checkout", "-q", "-b", "y", in: x.wt)
+        }
+        await expectKept(x, kind == "ignored" ? L10n.keptChangedFile(".env") : nil)
+        #expect(try await registered(x))
+        #expect(await x.app.restoreFromArchive(x.id) == .restored)
+        #expect(x.app.worktreeRemovals.items.isEmpty)
+    }
+
+    /// Row 13: a process that goes on writing keeps the folder; one that only fills a cache does not.
+    @Test(arguments: [true, false]) func writerLeftBehind(cache: Bool) async throws {
+        let x = try await make(archive: false); defer { x.t.cleanup() }
+        try FileManager.default.createDirectory(atPath: x.wt + "/node_modules", withIntermediateDirectories: true)
+        let target = x.wt + (cache ? "/node_modules/log" : "/.env")
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", #"while [ -d "${1%/*}" ]; do echo x >> "$1"; sleep 0.05; done"#, "sh", target]
+        try p.run()
+        defer { p.terminate() }
+        #expect(await waitUntil { exists(target) })
+        _ = await x.app.archiveRemovingWorktree(x.id, force: true)
+        try await Task.sleep(for: .milliseconds(200))
+        if cache {
+            #expect(await x.app.wipeNow() && !exists(x.wt + "/a.txt"))
+        } else {
+            await expectKept(x, L10n.keptChangedFile(".env"))
+        }
+    }
+
+    /// Row 14: a check that can't run keeps the folder.
+    @Test func failedCheckKeepsTheFolder() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let index = x.t.repo + "/.git/worktrees/x/index"
+        try write("broken", index)
+        await expectKept(x)
+        #expect(x.app.worktreeRemovals.visible.first?.canRetry == true)
+    }
+
+    /// Row 18: a lock put on it meanwhile keeps it; one agreed to stays until the wipe.
+    @Test func lockMeanwhileKeepsAndAnAgreedOneSurvivesUndo() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        _ = try await x.t.git("worktree", "lock", "--reason", "mine", x.wt, in: x.t.repo)
+        await expectKept(x, L10n.keptChanged)
+        #expect(await x.app.restoreFromArchive(x.id) == .restored)
+        _ = await x.app.archiveRemovingWorktree(x.id, force: true)
+        #expect(await x.app.restoreFromArchive(x.id) == .restored)
+        #expect(try await x.t.git("worktree", "list", "--porcelain", in: x.t.repo).contains("locked mine"))
+        _ = await x.app.archiveRemovingWorktree(x.id, force: true)
+        #expect(await x.app.wipeNow() && !exists(x.wt))
+        #expect(try await !registered(x))
+    }
+
+    /// Row 19: a commit no branch holds: undo is back on it; after the wipe a branch keeps it.
+    @Test func looseCommitSurvives() async throws {
+        let x = try await make(archive: false); defer { x.t.cleanup() }
+        _ = try await x.t.git("checkout", "-q", "--detach", in: x.wt)
+        _ = try await x.t.git("commit", "-q", "--allow-empty", "-m", "loose", in: x.wt)
+        func head(_ ref: String, _ dir: String) async throws -> String {
+            try await x.t.git("rev-parse", ref, in: dir).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let sha = try await head("HEAD", x.wt)
+        _ = await x.app.archiveRemovingWorktree(x.id, force: true)
+        #expect(await x.app.restoreFromArchive(x.id) == .restored)
+        #expect(try await head("HEAD", x.wt) == sha)
+        _ = await x.app.archiveRemovingWorktree(x.id, force: true)
+        #expect(await x.app.wipeNow() && !exists(x.wt))
+        #expect(try await head(Git.savedBranch(for: sha), x.t.repo) == sha)
+    }
+
+    /// Row 24: two Macs archive one folder of a server: only the one whose id is in the mark wipes it.
+    @Test func onlyTheMarksOwnerWipes() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let otherMac = try relaunch(x)
+        otherMac.app.perform { $0.pendingRemovals = [] ; $0.restoreTask(id: x.id) }
+        _ = await otherMac.app.archiveRemovingWorktree(x.id, force: true)
+        await expectKept(x, L10n.keptNoMark)
+        #expect(await otherMac.app.wipeNow() && !exists(x.wt))
+    }
+
+    /// The folder deleted by hand meanwhile: git's record of it goes, and only that one.
+    @Test func folderDeletedByHand() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let other = x.t.worktrees + "/other"
+        _ = try await x.t.git("worktree", "add", "-q", "-b", "other", other, "main", in: x.t.repo)
+        try FileManager.default.removeItem(atPath: other)
+        try FileManager.default.removeItem(atPath: x.wt)
+        #expect(await x.app.wipeNow() && x.record == nil)
+        #expect(try await !registered(x))
+        #expect(try await x.t.git("worktree", "list", in: x.t.repo).contains("[other]"))
+        #expect(await x.app.restoreFromArchive(x.id) == .restored)
+    }
+
+    /// «×» on a kept folder: Hangar forgets it, it stays; a launch before that shows the row again.
+    @Test func keptRowComesBackUntilClosed() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        try write("n", x.wt + "/new.txt")
+        await expectKept(x)
+        x.app.saveNow()
+        let next = try relaunch(x)
+        next.app.resumeRemovals(host: nil)
+        let row = try #require(next.app.worktreeRemovals.visible.first)
+        #expect(!row.canRetry && row.path == x.record?.realPath)
+        next.app.worktreeRemovals.dismiss(row.id)
+        #expect(next.record == nil && next.app.worktreeRemovals.items.isEmpty && exists(x.wt + "/new.txt"))
+    }
+}

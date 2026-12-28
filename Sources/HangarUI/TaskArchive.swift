@@ -3,10 +3,12 @@ import Foundation
 import Git
 import Workspace
 
-/// Archive removes a worktree task's folder and keeps its branch; restore checks the branch out again (decision HD-057).
+/// Archive leaves a worktree task's folder whole for `removalDelay`, then removes it and keeps its branch (HD-057, HD-178);
+/// restore opens the chat in that folder, or checks the branch out again once it is gone.
 enum ArchiveOutcome: Equatable {
+    /// `worktreeRemoved`: the folder goes after `removalDelay` (or was gone already).
     case archived(worktreeRemoved: Bool)
-    /// Archived, but moving the folder away failed: the folder is still there (restore just unarchives).
+    /// Archived, but the folder is not Hangar's to remove: it stays (restore just unarchives).
     case worktreeKept(String)
     /// Nothing changed: removing the folder would lose these; ask, then call again with `force`.
     case atRisk(dirty: Bool, ignored: [String], changes: [String: String])
@@ -29,6 +31,10 @@ enum RestoreOutcome: Equatable {
     case otherRepository(path: String, repo: String)
     /// Nothing changed (HD-180): an unrelated open session works in the folder, on another branch.
     case heldBySession(name: String, branch: String)
+    /// Nothing changed: the folder still belongs to another archived session and waits for its removal (HD-178).
+    case heldByRemoval(name: String, branch: String)
+    /// Restored from the branch: the folder had been removed by then, what was not committed is gone (HD-178).
+    case restoredTooLate(branch: String)
 }
 
 extension AppState {
@@ -60,7 +66,7 @@ extension AppState {
     /// `leaving`: sessions about to be archived with this one; those sharing its worktree go with it (stopped before the
     /// check, back again if it does not go ahead).
     private func archiveOne(_ id: UUID, force: Bool, shown: WorktreeCheck?, leaving: Set<UUID>) async -> ArchiveOutcome {
-        // A removal of this folder still moving it aside (archived, restored, archived again): after it.
+        // A removal of this folder under way (archived, restored, archived again): after it.
         if let t = state.tasks.first(where: { $0.id == id }), case .worktree(let path, _, _) = t.mode, let p = project(t.projectId) {
             await worktreeRemovals.untilMoved(removalKey(host: p.host, path: path))
         }
@@ -96,7 +102,6 @@ extension AppState {
             syncStatuslines(task: id)
             return .atRisk(dirty: dirty, ignored: ignored, changes: changes)
         }
-        let item = worktreeRemovals.begin(name: task.name, path: path, local: runner.isLocal)
         var kills: [Task<Void, Never>] = []
         for t in group {
             archive(taskId: t)
@@ -107,46 +112,50 @@ extension AppState {
         if runner.isLocal { await waitForProcessesToLeave(path) }
         // Hangar's status line override is its own file in the worktree: out first, or it would count as at risk.
         await revertProjectStatuslines(host: project.host, dirs: [StatuslineDir(path: path, name: task.name)])
-        let git = git(for: project), check: WorktreeCheck
+        let git = git(for: project)
+        // Before the mark: git may refresh a submodule's index here, which would look like a change afterwards.
+        if early != .missing {
+            // The branch restore checks out again is the one git has there now: an agent may have renamed it (HD-134).
+            await followRegisteredBranch(id, path: path, git: git, project: project)
+            // «Сессии» shows the closed session's +N −M; afterwards only the branch is left.
+            if case .worktree(_, _, let base) = task.mode, let stat = try? await Git(repo: path, runner: runner).diffStat(base: base) {
+                perform { s in for t in group { s.setArchivedChanges(id: t, LineChanges(added: stat.added, deleted: stat.deleted)) } }
+            }
+        }
+        let prepared: PreparedRemoval
         do {
-            check = try await checkWorktree(path, git: git, runner: runner)
+            prepared = try await prepareRemoval(task, path: path, leaving: group, accepted: accepted, delay: removalDelay, git: git, runner: runner)
         } catch {
-            worktreeRemovals.finish(item)
             unarchiveKept(group, selected: selected)
             return .failed(error.localizedDescription)
         }
-        if case let .atRisk(dirty, ignored, changes) = check, !check.isCovered(by: accepted) {
-            worktreeRemovals.finish(item)
+        // Restored meanwhile («Сессии» already lists it as closed), or a session opened in this folder: it is theirs again.
+        let left = group.allSatisfy { t in state.tasks.contains { $0.id == t && $0.archived } } && state.worktreeSharers(of: task, openOnly: true).isEmpty
+        switch prepared {
+        case .atRisk(let check):
             unarchiveKept(group, selected: selected)
+            guard case let .atRisk(dirty, ignored, changes) = check else { return .undone }
             return .atRisk(dirty: dirty, ignored: ignored, changes: changes)
-        }
-        guard state.tasks.contains(where: { $0.id == id && $0.archived }) else {
-            worktreeRemovals.finish(item)
-            return .undone
-        }
-        // The branch restore checks out again is the one git has there now: an agent may have renamed it (HD-134).
-        if check != .missing { await followRegisteredBranch(id, path: path, git: git, project: project) }
-        // «Сессии» shows the closed session's +N −M; afterwards only the branch is left.
-        if check != .missing, case .worktree(_, _, let base) = task.mode,
-           let stat = try? await Git(repo: path, runner: runner).diffStat(base: base) {
-            perform { s in for t in group { s.setArchivedChanges(id: t, LineChanges(added: stat.added, deleted: stat.deleted)) } }
-        }
-        // Restored while measuring («Сессии» already lists it as closed), or a session opened in this folder meanwhile:
-        // the folder belongs to an open session again.
-        guard group.allSatisfy({ t in state.tasks.contains { $0.id == t && $0.archived } }),
-              state.worktreeSharers(of: task, openOnly: true).isEmpty else {
-            worktreeRemovals.finish(item)
-            return .undone
-        }
-        if check == .missing {
-            worktreeRemovals.finish(item)
-            do { try await git.pruneWorktrees(unlocking: path) } catch { return .worktreeKept(error.localizedDescription) }
+        case .missing:
+            guard left else { return .undone }
+            do { try await forgetMissing(path, git: git) } catch { return .worktreeKept(error.localizedDescription) }
+            return .archived(worktreeRemoved: true)
+        case .refused(let why):
+            showRefused(task, path: path, local: runner.isLocal, why)
+            return .worktreeKept(why)
+        case .ready(let removal):
+            guard left else {
+                try? await git.clearPendingMark(path: removal.realPath)
+                return .undone
+            }
+            do { try addRemoval(removal) } catch {
+                try? await git.clearPendingMark(path: removal.realPath)
+                unarchiveKept(group, selected: selected)
+                return .failed(error.localizedDescription)
+            }
+            scheduleRemoval(removal)
             return .archived(worktreeRemoved: true)
         }
-        let failure = await removeWorktree(path, name: task.name, host: project.host, git: git, runner: runner, item: item) { [weak self] in
-            Task { await self?.retryArchiveRemoval(id, accepted: accepted, item: item) }
-        }
-        return failure.map { .worktreeKept($0) } ?? .archived(worktreeRemoved: true)
     }
 
     /// The branch git has checked out at the chat's worktree now, recorded when it differs (HD-134); nil — not listed.
@@ -164,49 +173,28 @@ extension AppState {
         if let repo = try await otherRepository(path, mainFolder: git.repo, runner: runner(for: project)) {
             return .otherRepository(path: path, repo: repo)
         }
-        guard let holder = openSessions(at: path, project: project).first(where: { !state.sameFamily(task, $0) }) else { return nil }
+        let holder = openSessions(at: [path], host: project.host).first { !state.sameFamily(task, $0) }
+        let pending = state.pendingRemoval(host: project.host, path: path).flatMap { ownsRemoval(task, $0) ? nil : $0 }
+        guard holder != nil || pending != nil else { return nil }
         let normalize = pathNormalizer(project), place = normalize(path)
         // Listed without a branch — detached: nobody's branch. Not listed — what the holder was opened on.
         let entry = try await git.worktrees().first { !$0.prunable && worktreeKey(normalize($0.path)) == worktreeKey(place) }
-        let now = entry.map { $0.branch ?? "HEAD" } ?? holder.branch ?? "HEAD"
-        return now == branch ? nil : .heldBySession(name: holder.name, branch: now)
+        let now = entry.map { $0.branch ?? "HEAD" } ?? holder?.branch ?? "HEAD"
+        guard now != branch else { return nil }
+        if let holder { return .heldBySession(name: holder.name, branch: now) }
+        return pending.map { .heldByRemoval(name: $0.name, branch: now) }
     }
 
-    /// Open sessions working in the folder at `path` on `project`'s machine, whatever way each of them names it (symlinks: this
-    /// Mac only).
-    func openSessions(at path: String, project: Project) -> [HangarTask] {
-        let normalize = pathNormalizer(project), place = worktreeKey(normalize(path))
+    /// Open sessions working in a folder at one of `paths` on that machine, whatever way each of them names it (symlinks:
+    /// this Mac only). `deeper`: in its subfolders too.
+    func openSessions(at paths: [String], host: String?, deeper: Bool = false) -> [HangarTask] {
+        func key(_ path: String) -> String { worktreeKey(host == nil ? realPath(path) : path) }
+        let places = paths.map(key)
         return state.tasks.filter { t in
-            guard !t.archived, let own = self.project(t.projectId), own.host == project.host else { return false }
-            let folder = if case .worktree(let path, _, _) = t.mode { path } else { own.path }
-            return worktreeKey(normalize(folder)) == place
+            guard !t.archived, let own = project(t.projectId), own.host == host else { return false }
+            let folder = if case .worktree(let path, _, _) = t.mode { key(path) } else { key(own.path) }
+            return places.contains { deeper ? pathIsInside(folder, folder: $0) : folder == $0 }
         }
-    }
-
-    /// «Повторить» on a failed rename aside: only while the folder is still nobody's (the session archived, no open one
-    /// in it); it is checked again, and changes beyond what was `accepted` keep it (the item says so).
-    private func retryArchiveRemoval(_ id: UUID, accepted: WorktreeCheck?, item: UUID) async {
-        guard let task = state.tasks.first(where: { $0.id == id && $0.archived }), case .worktree(let path, _, _) = task.mode,
-              let project = project(task.projectId), state.worktreeSharers(of: task, openOnly: true).isEmpty else {
-            worktreeRemovals.finish(item)
-            return
-        }
-        let git = git(for: project), runner = runner(for: project)
-        let retry: @MainActor () -> Void = { [weak self] in Task { await self?.retryArchiveRemoval(id, accepted: accepted, item: item) } }
-        do {
-            if try await !checkWorktree(path, git: git, runner: runner).isCovered(by: accepted) {
-                worktreeRemovals.fail(item, L10n.removeCopyChanged, retry: retry)
-                return
-            }
-        } catch {
-            worktreeRemovals.fail(item, error.localizedDescription, retry: retry)
-            return
-        }
-        guard state.tasks.contains(where: { $0.id == id && $0.archived }), state.worktreeSharers(of: task, openOnly: true).isEmpty else {
-            worktreeRemovals.finish(item)
-            return
-        }
-        await removeWorktree(path, name: task.name, host: project.host, git: git, runner: runner, item: item, retry: retry)
     }
 
     /// The archive didn't go ahead: the tasks are back (one that something else unarchived meanwhile is left as it is).
@@ -233,23 +221,29 @@ extension AppState {
             return .restored
         } else if case .worktree(let path, var branch, _) = task.mode, let project = project(task.projectId) {
             let git = git(for: project), runner = runner(for: project)
-            // Mid rename aside: the folder is either there or gone, never half (revive then adds it back from the branch).
-            await worktreeRemovals.untilMoved(removalKey(host: project.host, path: path))
+            // Mid removal: the folder is either there or gone, never half (revive then adds it back from the branch).
+            let release = await claimRemoval(host: project.host, path: path, by: task)
+            defer { release() }
             do {
                 // Before the branch follows the folder (HD-180): someone else's folder would rewrite this session's branch.
                 if try await repairedWorktree(path, git: git, runner: runner),
                    let refusal = try await folderTaken(task, path: path, branch: branch, git: git, project: project) { return refusal }
+                // Before the chat opens (HD-178): no removal of its folder is left behind it.
+                let tooLate = try await cancelRemoval(host: project.host, path: path) == .tooLate
                 // A folder still registered (kept by a failed removal) is found by its path, whatever its branch is called now.
                 branch = await followRegisteredBranch(id, path: path, git: git, project: project) ?? branch
-                let outcome = try await reviveWorktree(path, branch: branch, git: git, runner: runner)
+                var outcome = try await reviveWorktree(path, branch: branch, git: git, runner: runner)
                 switch outcome {
-                case .restored, .restoredKeeping: break
-                case .branchMissing, .failed, .otherRepository, .heldBySession: return outcome
+                case .restored: if tooLate { outcome = .restoredTooLate(branch: branch) }
+                case .restoredKeeping, .restoredTooLate: break
+                case .branchMissing, .failed, .otherRepository, .heldBySession, .heldByRemoval: return outcome
                 }
                 guard state.tasks.contains(where: { $0.id == id && $0.archived }) else { return outcome }
                 restore(taskId: id)
                 return outcome
             } catch {
+                // Asked back but not reachable: it must not be wiped at its time either.
+                if let r = pendingRemoval(host: project.host, path: path), r.stage == .waiting { keep(r.id, L10n.keptRestoreFailed, retry: false) }
                 return .failed(error.localizedDescription)
             }
         }
@@ -280,17 +274,22 @@ extension AppState {
     let outcome = await ctx.app.restoreFromArchive(id, withoutWorktree: withoutWorktree)
     if case .restored = outcome { ctx.app.syncStatuslines(task: id) }
     if case .restoredKeeping = outcome { ctx.app.syncStatuslines(task: id) }
+    if case .restoredTooLate = outcome { ctx.app.syncStatuslines(task: id) }
     switch outcome {
     case .restored: if reselect { ctx.app.select(taskId: id) }
     case .restoredKeeping(let orphan):
         if reselect { ctx.app.select(taskId: id) }
         ctx.showError(L10n.orphanKept, orphan)
+    case .restoredTooLate(let branch):
+        if reselect { ctx.app.select(taskId: id) }
+        ctx.showError(L10n.restoredTooLate, L10n.restoredTooLateInfo(branch))
     case .branchMissing(let branch):
         ctx.confirm(L10n.branchGone(branch), L10n.branchGoneInfo, L10n.restoreWithoutWorktree) {
             Task { await restoreArchivedTask(id, ctx: ctx, reselect: reselect, withoutWorktree: true) }
         }
     case let .otherRepository(path, repo): ctx.showError(L10n.restoreOtherRepo, L10n.restoreOtherRepoInfo(path, repo))
     case let .heldBySession(name, branch): ctx.showError(L10n.restoreHeld(name), L10n.restoreHeldInfo(branch))
+    case let .heldByRemoval(name, branch): ctx.showError(L10n.restoreHeld(name), L10n.restoreHeldByRemoval(branch))
     case .failed(let details): ctx.showError(L10n.restoreFailed, details)
     }
 }

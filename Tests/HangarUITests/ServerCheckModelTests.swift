@@ -43,7 +43,8 @@ import TestSupport
         // A multi-line argument spans several log lines: one call = all its lines.
         let calls = FakeSSH.calls(h.log).map { $0.joined(separator: "\n") }
         #expect(calls.filter { $0.contains("HANGAR_CHECK") }.count == 1)
-        #expect(calls.allSatisfy { $0.contains("HANGAR_CHECK") || $0.contains("exec cat -- ") })
+        // The connect's own search for leftovers of removed copies (HD-178) may still be running: it only lists.
+        #expect(calls.allSatisfy { $0.contains("HANGAR_CHECK") || $0.contains("exec cat -- ") || $0.contains("/*.hangar-removing") })
         #expect(runs.steps.isEmpty)
     }
 

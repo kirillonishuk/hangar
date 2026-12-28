@@ -50,8 +50,6 @@ import TestSupport
         #expect(r.items.count == 1 && r.visible.isEmpty)
         shows[1].perform()
         #expect(r.visible.map(\.id) == [slow] && r.visible[0].failure == nil)
-        r.moved(slow, to: "/w/slow.hangar-removing")
-        #expect(r.items[0].path == "/w/slow.hangar-removing")
         r.dismiss(slow)  // «×» only on a failure
         #expect(r.items.count == 1)
 
@@ -98,9 +96,9 @@ import TestSupport
         _ = try await Runner.local.run(["sh", "-c", fill, "sh", wt], "/")
         #expect(FileManager.default.subpaths(atPath: wt + "/node_modules")?.count ?? 0 >= 20_000)
         #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
         #expect(try await !registered(t))
-        #expect(await waitUntil { app.worktreeRemovals.items.isEmpty && !exists(wt + ".hangar-removing") })
     }
 
     /// The folder was deleted by hand and the worktree is locked: archive still clears the registration (prune skips
@@ -123,6 +121,7 @@ import TestSupport
         defer { t.cleanup() }
         _ = try await t.git("worktree", "lock", "--reason", "agent", wt, in: t.repo)
         #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
         #expect(try await !registered(t))
         #expect(await app.restoreFromArchive(id) == .restored)
@@ -143,38 +142,42 @@ import TestSupport
         let clock = ContinuousClock(), start = clock.now
         #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
         #expect(clock.now - start >= .seconds(2.5))
+        #expect(await app.wipeNow())
         #expect(!exists(wt) && p.isRunning)
         #expect(await processesWorking(in: t.root + "/nope").isEmpty)
     }
 
-    /// The rename aside fails (the worktrees folder is read-only): archived, the folder stays, the row shows the reason
-    /// at once; «Повторить» once the folder is writable removes it.
+    /// The rename aside fails (the worktrees folder is read-only): the folder stays, the row shows the reason at once;
+    /// «Повторить» once the folder is writable removes it.
     @Test func failedRemovalShowsAndRetries() async throws {
         let (t, app, id, wt) = try await make()
         defer { try? chmod(0o755, t.worktrees); t.cleanup() }
+        #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
         try chmod(0o555, t.worktrees)
-        guard case .worktreeKept = await app.archiveRemovingWorktree(id, force: false) else { Issue.record("not kept"); return }
+        #expect(await !app.wipeNow())
         #expect(exists(wt + "/a.txt"))
+        #expect(try await registered(t))
         let item = try #require(app.worktreeRemovals.visible.first)
-        #expect(item.failure != nil && item.name == "x" && item.local)
+        #expect(item.failure != nil && item.canRetry && item.name == "x" && item.local)
         try chmod(0o755, t.worktrees)
         app.worktreeRemovals.retry(item.id)
-        #expect(await waitUntil { app.worktreeRemovals.items.isEmpty && !exists(wt) && !exists(wt + ".hangar-removing") })
+        #expect(await waitUntil { app.state.pendingRemovals.isEmpty && app.worktreeRemovals.items.isEmpty && !exists(wt) })
         #expect(try await !registered(t))
     }
 
-    /// New changes since the archive's check: «Повторить» checks again and keeps the folder (the row says why).
+    /// New changes since: «Повторить» checks again and keeps the folder (the row says why, and offers no retry).
     @Test func retryAfterNewChangesKeepsTheFolder() async throws {
         let (t, app, id, wt) = try await make()
         defer { try? chmod(0o755, t.worktrees); t.cleanup() }
-        try chmod(0o555, t.worktrees)
         _ = await app.archiveRemovingWorktree(id, force: false)
+        try chmod(0o555, t.worktrees)
+        #expect(await !app.wipeNow())
         let item = try #require(app.worktreeRemovals.items.first)
         try "new".write(toFile: wt + "/new.txt", atomically: true, encoding: .utf8)
         try chmod(0o755, t.worktrees)
         app.worktreeRemovals.retry(item.id)
-        #expect(await waitUntil { app.worktreeRemovals.items.first?.failure == L10n.removeCopyChanged })
-        #expect(exists(wt + "/new.txt"))
+        #expect(await waitUntil { app.worktreeRemovals.items.first?.failure == L10n.keptChanged })
+        #expect(exists(wt + "/new.txt") && app.worktreeRemovals.items.first?.canRetry == false)
     }
 
     /// The background delete fails (its parent is read-only): the row shows it; «Повторить» deletes it.

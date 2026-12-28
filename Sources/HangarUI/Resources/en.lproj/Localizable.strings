@@ -343,7 +343,12 @@
 "worktreeMovedTo" = "The copy was moved to %@";
 "removingCopy" = "Removing the copy of “%@”…";
 "removeCopyFailed" = "Couldn’t remove the copy of “%@”";
-"removeCopyChanged" = "The copy has new changes — restore the chat to look at them";
+"copyKept" = "The copy of “%1$@” was kept: %2$@";
+"keptNotACopy" = "the folder is no longer a copy of this project";
+"keptNoMark" = "nothing confirms it may be deleted";
+"keptChanged" = "something in it changed";
+"keptChangedFile" = "“%@” changed";
+"keptRestoreFailed" = "the chat could not be restored";
 "worktreeNotFound" = "Copy not found: %@";
 "relinkWorktree" = "Update Path";
 "relinkWorktreeHelp" = "Claude chats continue in the new folder: Hangar copies their records there and keeps the originals";
@@ -449,6 +454,9 @@
 "restoreOtherRepoInfo" = "%@ holds another repository (%@). Move it away and restore the chat again.";
 "restoreHeld" = "The chat “%@” is using this chat's folder";
 "restoreHeldInfo" = "It is on branch %@ now. Archive that chat and restore this one again.";
+"restoreHeldByRemoval" = "That chat is archived, but its copy is not deleted yet: it is on branch %@. Restore this chat once it is gone.";
+"restoredTooLate" = "The copy was already deleted";
+"restoredTooLateInfo" = "The chat is open in a new copy of branch %@, without the uncommitted changes.";
 "orphanKept" = "The folder without .git was kept as";
 "branchGone" = "Branch “%@” no longer exists";
 "branchGoneInfo" = "The copy can't be re-created. Restore the chat in the project folder?";

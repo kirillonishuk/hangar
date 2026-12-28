@@ -126,7 +126,8 @@ struct UndoToastView: View {
 }
 
 /// «Удаление копии «x»…» with a small spinner while the folder goes; failed — the alert glyph (`failed`), the reason in
-/// the tooltip, «Повторить» (primary small), «Показать в Finder» (local) and «×». Stays until done or dismissed.
+/// the tooltip, «Повторить» (primary small), «Показать в Finder» (local) and «×»; left on purpose (HD-178) — the reason in
+/// the text, no «Повторить». Stays until done or dismissed.
 struct WorktreeRemovalToast: View {
     let item: WorktreeRemovals.Item
     let removals: WorktreeRemovals
@@ -135,12 +136,16 @@ struct WorktreeRemovalToast: View {
         HStack(spacing: Theme.Space.s2) {
             if let failure = item.failure {
                 IconView(icon: .alert, size: Theme.Icon.row, tint: Theme.ui.failed)
-                Text(verbatim: L10n.removeCopyFailed(item.name)).foregroundStyle(Theme.ui.text1)
+                // A git or disk error can be long: tooltip only. A folder left on purpose says why.
+                Text(verbatim: item.canRetry ? L10n.removeCopyFailed(item.name) : L10n.copyKept(item.name, failure))
+                    .foregroundStyle(Theme.ui.text1)
                     .help(failure)
                     .accessibilityHint(failure)
-                Button(L10n.retry) { removals.retry(item.id) }
-                    .buttonStyle(.hangar(.primary, .small))
-                    .help(failure)
+                if item.canRetry {
+                    Button(L10n.retry) { removals.retry(item.id) }
+                        .buttonStyle(.hangar(.primary, .small))
+                        .help(failure)
+                }
                 if item.local {
                     IconButton(icon: .finder, size: .small, help: L10n.showInFinder) {
                         NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)])

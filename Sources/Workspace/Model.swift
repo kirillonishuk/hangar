@@ -411,6 +411,8 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     public var freeChats: [FreeChat] = []
     /// Where chats without a project run (`<state dir>/Chats`); set by the app on load, not saved.
     public var chatsFolder: String = ""
+    /// Copies archived sessions left, waiting to be wiped (HD-178). Additive key: an older build drops it, and the folders stay.
+    public var pendingRemovals: [PendingRemoval] = []
     /// Sidebar «Требуют внимания»: only waiting/failed tasks (HD-067).
     public var attentionOnly: Bool
     /// Diff tab: inline instead of side by side (HD-080).
@@ -446,6 +448,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case projects, tasks, selectedTaskId, inspectorVisible, sidebarWidth, sidebarCollapsed, inspectorWidth, hostShells
         case attentionOnly, diffInline, diffWrap, editorMinimap, renderPreview, richTextSource, htmlAsCode, freeChats, chatOnly, newChatPromptOpen
+        case pendingRemovals
     }
 
     /// Keys added after the first release decode with defaults so older state.json files still load.
@@ -469,6 +472,8 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         newChatPromptOpen = try c.decodeIfPresent(Bool.self, forKey: .newChatPromptOpen) ?? false
         freeChats = try c.decodeIfPresent([FreeChat].self, forKey: .freeChats) ?? []
         chatOnly = try c.decodeIfPresent(Bool.self, forKey: .chatOnly) ?? false
+        // Unreadable records only mean folders that stay: never a reason to lose the rest of the state.
+        pendingRemovals = (try? c.decodeIfPresent([PendingRemoval].self, forKey: .pendingRemovals)) ?? []
         assignMissingPorts()
         splitEditorTabs()
     }
@@ -939,6 +944,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     public mutating func deleteTask(id: UUID) {
         guard tasks.contains(where: { $0.id == id && $0.archived }) else { return }
         tasks.removeAll { $0.id == id }
+        forgetRemovals(of: id)
         if selectedTaskId == id { selectedTaskId = nil }
     }
 
@@ -948,6 +954,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
             selectedTaskId = nil
         }
         tasks.removeAll { $0.projectId == id }
+        pendingRemovals.removeAll { $0.projectId == id && $0.stage == .waiting }
         projects.removeAll { $0.id == id }
     }
 

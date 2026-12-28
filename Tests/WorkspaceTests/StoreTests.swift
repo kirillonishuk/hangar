@@ -192,7 +192,7 @@ import Testing
         let store = StateStore(directory: dir, debounce: .milliseconds(10))
         guard case .unreadable(let url) = store.load() else { Issue.record("expected .unreadable"); return }
         #expect(url == file)
-        try store.saveNow(sample())
+        #expect(throws: ReadOnlyStore.self) { try store.saveNow(sample()) }
         store.scheduleSave(sample())
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         #expect(try Data(contentsOf: file) == Data("{\"keep\":1}".utf8))

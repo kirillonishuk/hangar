@@ -252,7 +252,7 @@ import Workspace
         let r = try await ok(app, .tasksArchive(task: wt.task.id.uuidString, force: true), ArchiveResult.self)
         #expect(r.task == wt.task.id && r.archived && r.worktreeRemoved)
         #expect(app.state.tasks.first { $0.id == wt.task.id }?.archived == true)
-        #expect(!FileManager.default.fileExists(atPath: wt.task.path))
+        #expect(await app.wipeNow() && !FileManager.default.fileExists(atPath: wt.task.path))
         #expect(try await t.git("branch", "--list", "x", in: t.repo) != "")
         #expect(await error(app, .tasksArchive(task: wt.task.id.uuidString))?.code == .notFound)
 
@@ -270,7 +270,7 @@ import Workspace
         let wt = try await ok(app, .tasksCreate(project: "repo", name: "y", worktree: true, base: nil, prompt: nil), TaskResult.self)
         #expect(await error(app, .tasksRestore(task: "y"))?.code == .notFound)  // not archived
         _ = try await ok(app, .tasksArchive(task: "y"), ArchiveResult.self)
-        #expect(!FileManager.default.fileExists(atPath: wt.task.path))
+        #expect(await app.wipeNow() && !FileManager.default.fileExists(atPath: wt.task.path))
 
         let r = try await ok(app, .tasksRestore(task: "y"), TaskResult.self)
         #expect(r.task.id == wt.task.id && r.task.branch == "y")
@@ -279,6 +279,7 @@ import Workspace
 
         // Branch gone: nothing changes, the error says why.
         _ = try await ok(app, .tasksArchive(task: "y"), ArchiveResult.self)
+        #expect(await app.wipeNow())
         _ = try await t.git("branch", "-D", "y", in: t.repo)
         let gone = await error(app, .tasksRestore(task: "y"))
         #expect(gone?.code == .failed && gone?.message.contains("branch") == true)

@@ -34,7 +34,13 @@ private func newerVersion(in data: Data) -> Int? {
 }
 
 /// A save refused: state.json now has a newer format than this app knows.
-struct NewerStateFile: Error { let version: Int }
+struct NewerStateFile: LocalizedError {
+    let version: Int
+    var errorDescription: String? { "state.json was written by a newer Hangar (format \(version)), nothing is saved" }
+}
+
+/// A save refused: the user's state.json could not be read or backed up, so it is never overwritten.
+struct ReadOnlyStore: LocalizedError { var errorDescription: String? { "state.json could not be read, nothing is saved" } }
 
 /// Persists `WorkspaceState` to `directory/state.json`: durable atomic writes, debounced saves,
 /// corrupt files (and a dangling symlink) moved to `state.json.bak`. Main-actor isolated; no timers (a sleeping Task only while a save is pending).
@@ -122,8 +128,7 @@ public final class StateStore {
 
     private func write(_ state: WorkspaceState) throws {
         guard !readOnly else {
-            Self.log.error("save skipped: state store is read-only")
-            return
+            throw ReadOnlyStore()  // callers log it; one that must not go on without a save (HD-178) stops
         }
         let data = try encode(state.prunedChoosers())
         ensurePrivateDirectory(directory, tightenExisting: directory.standardizedFileURL.path == defaultStateDirectoryPath())

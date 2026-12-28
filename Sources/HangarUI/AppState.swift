@@ -337,6 +337,18 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored var lastKills: [Task<Void, Never>] = []
     /// Worktree folders being removed, shown over the chat area (HD-132).
     let worktreeRemovals = WorktreeRemovals()
+    /// Pending wipes (HD-178): timers armed, running now, asked back by a restore; and what a finished one goes on with.
+    @ObservationIgnored var scheduledRemovals: Set<UUID> = []
+    @ObservationIgnored var runningRemovals: Set<UUID> = []
+    @ObservationIgnored var cancelledRemovals: Set<UUID> = []
+    @ObservationIgnored var afterRemoval: [UUID: @MainActor () async -> Void] = [:]
+    /// Runs the block once after the seconds (tests run it by hand).
+    @ObservationIgnored var removalTimer: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, run in
+        Task {
+            try? await Task.sleep(until: .now + .seconds(delay), clock: .continuous)
+            run()
+        }
+    }
     /// Sessions an archive is checking or stopping right now (HD-154): a second archive of one waits for nothing, it refuses.
     @ObservationIgnored var archivingTasks: Set<UUID> = []
     /// Called after every mutation (AppKit parts that don't use Observation sync from here).
@@ -474,6 +486,9 @@ enum EmptyProjectRow: Hashable {
     public func saveNow() {
         do { try store.saveNow(savedState) } catch { uiLog.error("state save on quit failed: \(String(describing: error), privacy: .public)") }
     }
+
+    /// Writes right away and says when it could not (HD-178).
+    func saveState() throws { try store.saveNow(savedState) }
 
     public func perform(_ mutate: (inout WorkspaceState) -> Void) {
         let remoteBefore = liveRemoteLeaves()

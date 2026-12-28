@@ -67,11 +67,15 @@ extension AppState {
             }
             let outcome = await restoreFromArchive(taskId)
             switch outcome {
-            case .restored, .restoredKeeping:
+            case .restored, .restoredKeeping, .restoredTooLate:
                 guard let task = state.tasks.first(where: { $0.id == taskId && !$0.archived }) else {
                     return fail(ControlError(code: .notFound, message: "session \"\(ref)\" is gone"))
                 }
-                let note = if case .restoredKeeping(let orphan) = outcome { "the folder without .git was kept as \(orphan)" } else { String?.none }
+                let note: String? = switch outcome {
+                case .restoredKeeping(let orphan): "the folder without .git was kept as \(orphan)"
+                case .restoredTooLate(let branch): "the old worktree was already deleted: this is a new one on branch \(branch), without the uncommitted changes"
+                default: nil
+                }
                 return .ok(id, TaskResult(task: taskInfo(task), note: note))
             case .branchMissing(let branch):
                 return fail(ControlError(code: .failed, message: "branch \"\(branch)\" is gone, the worktree cannot be re-created; "
@@ -81,6 +85,9 @@ extension AppState {
             case let .heldBySession(name, branch):
                 return fail(ControlError(code: .failed, message: "the open session \"\(name)\" works in this session's folder on branch \"\(branch)\"; "
                                          + "archive that session and restore again"))
+            case let .heldByRemoval(name, branch):
+                return fail(ControlError(code: .busy, message: "this session's folder is the worktree of the archived session \"\(name)\" (branch \"\(branch)\") "
+                                         + "and is not deleted yet; restore again once it is gone"))
             case .failed(let details): return fail(ControlError(code: .failed, message: details))
             }
 

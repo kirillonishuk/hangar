@@ -3,30 +3,26 @@ import Foundation
 import Git
 import Workspace
 
-/// Crash-safe worktree removal (decision HD-059): a quit mid-way leaves only `<path>.hangar-removing`.
+/// Crash-safe worktree removal (decision HD-059): a quit mid-way leaves only `<path>.<id>.hangar-removing` (older builds:
+/// without the id).
 let tombstoneSuffix = ".hangar-removing"
 
-/// One atomic rename to a sibling tombstone, then `worktree prune` (its lock lifted first). Returns the tombstone; deleting
-/// it is `deleteTombstone`'s (in the background, `AppState.removeWorktree`). Refused unless `path` resolves (`pwd -P`, so
-/// a symlink acts on the real folder) to the top folder of a linked worktree of `git`'s repo other than its main folder:
-/// a wrong task path never moves the main checkout, a subfolder or another repo. `runner`: the project's machine (argv,
-/// quoted per word over ssh).
-func moveWorktreeAside(_ path: String, git: Git, runner: Runner) async throws -> String {
+/// One atomic rename of a copy to `aside`, next to it. Refused unless `path` resolves (`pwd -P`, so a symlink acts on the
+/// real folder) to the top folder of a linked worktree of `git`'s repo other than its main folder: a wrong task path never
+/// moves the main checkout, a subfolder or another repo. `runner`: the project's machine (argv, quoted per word over ssh).
+func moveWorktreeAside(_ path: String, to aside: String, git: Git, runner: Runner) async throws {
     guard let real = try await linkedWorktree(path, mainFolder: git.repo, runner: runner) else {
         throw TombstoneError(message: "\(path) is not a linked worktree of this project, left in place")
     }
-    let tomb = real + tombstoneSuffix
-    // A stale tombstone would make `mv` move the folder into it; one that can't be cleared stops here.
-    try await deleteTombstone(tomb, runner: runner)
-    // While the path is still there: a locked worktree's registration would survive prune.
-    await git.unlockWorktree(path: real)
+    try await renameFolder(real, to: aside, runner: runner)
+}
+
+/// Never into or over something that is there.
+func renameFolder(_ from: String, to: String, runner: Runner) async throws {
     // shortcut: a worktree that is itself a mount point makes `mv` copy (slow, not atomic); handle when one shows up.
-    let script = #"[ -e "$2" ] && { echo "$2 is in the way" >&2; exit 1; }; mv -- "$1" "$2""#
-    let mv = try await runner.run(["sh", "-c", script, "sh", real, tomb], "/")
+    let script = #"if [ -e "$2" ] || [ -L "$2" ]; then echo "$2 is in the way" >&2; exit 1; fi; mv -- "$1" "$2""#
+    let mv = try await runner.run(["sh", "-c", script, "sh", from, to], "/")
     guard mv.status == 0 else { throw TombstoneError(message: mv.stderr.trimmingCharacters(in: .whitespacesAndNewlines)) }
-    // The folder is gone already; a failed prune is redone by the next restore or `worktree add`.
-    _ = try? await git.pruneWorktrees()
-    return tomb
 }
 
 /// `rm -rf` of a tombstone (nothing but `*.hangar-removing`); read-only folders (Go's module cache) and locked files
@@ -81,7 +77,7 @@ func isWorktree(_ path: String, runner: Runner) async throws -> Bool {
     return r.status == 0 && r.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "true"
 }
 
-/// The real path (`pwd -P`) of `path` if it is the top folder (`--show-toplevel`) of a linked worktree (`--git-dir` ≠
+/// The real path (`/bin/pwd -P`: with the disk's own letter case, which the shell's built-in keeps as typed) of `path` if it is the top folder (`--show-toplevel`) of a linked worktree (`--git-dir` ≠
 /// `--git-common-dir`) sharing `mainFolder`'s `--git-common-dir`, and not `mainFolder` itself; compared with `-ef`,
 /// not as text: a path typed in another letter case or Unicode form is the same folder on a Mac disk. A main
 /// folder that doesn't resolve (missing, `~`, no access) refuses. 255 means ssh itself failed.
@@ -90,7 +86,7 @@ func linkedWorktree(_ path: String, mainFolder: String, runner: Runner) async th
     at() { d=$(git rev-parse "$1" 2>/dev/null) && [ -n "$d" ] && cd "$d" && pwd -P; }
     main=$(cd "$2" 2>/dev/null && pwd -P) && [ -n "$main" ] || exit 1
     repo=$(cd "$main" && at --git-common-dir) || exit 1
-    real=$(cd "$1" 2>/dev/null && pwd -P) && [ -n "$real" ] && cd "$real" || exit 1
+    real=$(cd "$1" 2>/dev/null && /bin/pwd -P) && [ -n "$real" ] && cd "$real" || exit 1
     top=$(at --show-toplevel) && [ "$top" -ef "$real" ] || exit 1
     dir=$(at --git-dir) && common=$(at --git-common-dir) || exit 1
     [ ! "$dir" -ef "$common" ] && [ "$common" -ef "$repo" ] && [ ! "$real" -ef "$main" ] || exit 1
@@ -167,27 +163,26 @@ private struct TombstoneError: LocalizedError {
 }
 
 extension AppState {
-    /// Startup (local, `host` nil) and host connect: tombstones a quit left behind are deleted again, shown like any
-    /// removal; only in the worktree roots of known projects (the configured root and the folders of their worktree tasks).
+    /// Startup (local, `host` nil) and host connect: pending removals go on (HD-178); tombstones a quit left behind are
+    /// deleted, shown like any removal; only in the worktree roots of known projects (the configured root and the folders
+    /// of their worktree tasks).
     public func sweepTombstones(host: String?) async {
+        resumeRemovals(host: host)
         for project in state.projects where project.host == host {
             let worktrees = state.tasks.compactMap { task -> String? in
                 guard task.projectId == project.id, case .worktree(let path, _, _) = task.mode else { return nil }
                 return path
             }
-            // shortcut: a project with no worktree task left is skipped (no ssh call on every connect); a tombstone of
-            // a deleted task waits for the next worktree task there.
-            guard !worktrees.isEmpty else { continue }
             let dirs = Set(worktrees.map(parent) + [parent(worktreePath(projectPath: project.path, root: project.worktreeRoot, branch: "x"))])
             let script = #"for d; do for t in "$d"/*.hangar-removing; do [ -d "$t" ] && printf '%s\n' "$t"; done; done; exit 0"#
             let runner = runner(for: project)
             guard let found = try? await runner.run(["sh", "-c", script, "sh"] + dirs.sorted(), "/") else { continue }
             // One being deleted already (a reconnect mid-removal) is left to that delete.
             for tomb in found.stdout.split(separator: "\n").map(String.init)
-            where tomb.hasSuffix(tombstoneSuffix) && !worktreeRemovals.items.contains(where: { $0.path == tomb }) {
+            where tomb.hasSuffix(tombstoneSuffix) && !worktreeRemovals.items.contains(where: { $0.path == tomb })
+                && !state.pendingRemovals.contains(where: { $0.movedAside == tomb }) {
                 let name = String((tomb as NSString).lastPathComponent.dropLast(tombstoneSuffix.count))
                 let item = worktreeRemovals.begin(name: name, path: tomb, local: runner.isLocal)
-                worktreeRemovals.moved(item, to: tomb)
                 Task { await deleteTombstoneTracked(tomb, item: item, runner: runner) }
             }
         }

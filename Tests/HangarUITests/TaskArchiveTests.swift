@@ -48,6 +48,7 @@ import TestSupport
         defer { t.cleanup() }
         await archiveTask(id, ctx: ctx)
         #expect(archived(app, id))
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
         #expect(try await t.git("branch", "--list", "x", in: t.repo) != "")
         #expect(calls.archived == [id] && calls.confirms.isEmpty && calls.errors.isEmpty)
@@ -62,6 +63,7 @@ import TestSupport
         let before = Date()
         await archiveTask(id, ctx: ctx)
         let task = try #require(app.state.tasks.first { $0.id == id })
+        #expect(await app.wipeNow())
         #expect(task.archived && !exists(wt))
         #expect(task.archivedChanges == LineChanges(added: 2, deleted: 0))
         #expect((task.archivedAt ?? .distantPast) >= before.addingTimeInterval(-1))
@@ -123,7 +125,8 @@ import TestSupport
         await archiveTask(id, ctx: ctx)
         #expect(calls.confirms == [L10n.worktreeIgnored])
         #expect(calls.infos.first?.contains(".env") == true)
-        #expect(await waitUntil { archived(app, id) && !exists(wt) && !calls.archived.isEmpty })
+        #expect(await waitUntil { archived(app, id) && !calls.archived.isEmpty })
+        #expect(await app.wipeNow() && !exists(wt))
         #expect(calls.archived == [id])
         #expect(try await t.git("branch", "--list", "x", in: t.repo) != "")
     }
@@ -146,6 +149,7 @@ import TestSupport
         _ = try await t.git("checkout", "--", "a.txt", in: wt)
         try FileManager.default.removeItem(atPath: wt + "/new.env")
         #expect(await app.archiveRemovingWorktree(id, force: true, shown: shown) == .archived(worktreeRemoved: true))
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
     }
 
@@ -162,6 +166,7 @@ import TestSupport
         guard case .atRisk = await app.archiveRemovingWorktree(id, force: true, shown: shown) else { Issue.record("not asked"); return }
         try FileManager.default.removeItem(atPath: wt + "/new.txt")
         #expect(await app.archiveRemovingWorktree(id, force: true, shown: shown) == .archived(worktreeRemoved: true))
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
     }
 
@@ -188,6 +193,7 @@ import TestSupport
         let outcomes = await [first, second]
         #expect(outcomes.contains(.archived(worktreeRemoved: true)))
         #expect(outcomes.contains(.inProgress))
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
     }
 
@@ -209,6 +215,7 @@ import TestSupport
         #expect(exists(wt + "/untracked.txt") && calls.confirms.isEmpty)  // the parent's work: not even asked about
         try FileManager.default.removeItem(atPath: wt + "/untracked.txt")
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         #expect(archived(app, id) && !exists(wt))
         #expect(try await t.git("branch", "--list", "x", in: t.repo) != "")
     }
@@ -227,6 +234,7 @@ import TestSupport
         // Clean: both go, and the folder with them.
         try FileManager.default.removeItem(atPath: wt + "/untracked.txt")
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         #expect(archived(app, id) && archived(app, sub) && !exists(wt))
         // Restoring the parent brings the worktree back; its sub-chat stays in History.
         await restoreArchivedTask(id, ctx: ctx)
@@ -251,6 +259,7 @@ import TestSupport
         try "SECRET=1".write(toFile: wt + "/.env", atomically: true, encoding: .utf8)
         await archiveTask(id, ctx: ctx)
         #expect(calls.confirms.isEmpty && calls.errors.isEmpty)
+        #expect(await app.wipeNow())
         #expect(archived(app, id) && !exists(wt))
     }
 
@@ -290,6 +299,7 @@ import TestSupport
         try "d".write(toFile: wt + "/.DS_Store", atomically: true, encoding: .utf8)
         await archiveTask(id, ctx: ctx)
         #expect(calls.confirms.isEmpty && calls.errors.isEmpty)
+        #expect(await app.wipeNow())
         #expect(archived(app, id) && !exists(wt))
     }
 
@@ -324,6 +334,7 @@ import TestSupport
             s.setAgentSessionId(leafId: claude, sid)
         }
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
         await restoreArchivedTask(id, ctx: ctx, reselect: true)
         #expect(!archived(app, id))
@@ -356,6 +367,7 @@ import TestSupport
             s.setAgentSessionId(leafId: claude, "0b6c4a52-7c1e-4c1a-9a55-3f1a2b3c4d5e")
         }
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         _ = try await t.git("branch", "-D", "x", in: t.repo)
         await restoreArchivedTask(id, ctx: ctx)
         #expect(calls.confirms == [L10n.branchGone("x")])
@@ -372,22 +384,23 @@ import TestSupport
         let (t, app, id, _, _, calls, ctx) = try await make(answer: false)
         defer { t.cleanup() }
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         _ = try await t.git("branch", "-D", "x", in: t.repo)
         await restoreArchivedTask(id, ctx: ctx)
         #expect(calls.confirms == [L10n.branchGone("x")])
         #expect(archived(app, id))
     }
 
-    /// Crash-safe archive (HD-059): the folder leaves its place in one rename, so a quit mid-removal
-    /// leaves only `<path>.hangar-removing`, never a half folder at `<path>`.
-    @Test func archiveRenamesToTombstoneFirst() async throws {
+    /// The folder goes, git's record and what was moved aside with it.
+    @Test func nothingIsLeftAfterTheWipe() async throws {
         let (t, app, id, _, wt, _, _) = try await make()
         defer { t.cleanup() }
         let outcome = await app.archiveRemovingWorktree(id, force: false)
         #expect(outcome == .archived(worktreeRemoved: true))
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
         #expect(try await t.git("worktree", "list", in: t.repo).contains("/x\n") == false)
-        #expect(await waitUntil { !exists(wt + ".hangar-removing") })
+        #expect(try FileManager.default.contentsOfDirectory(atPath: t.worktrees).isEmpty)
     }
 
     /// HD-105: Hangar's status line override in the worktree is taken out first, so it does not make the archive «at risk».
@@ -428,6 +441,7 @@ import TestSupport
         defer { t.cleanup() }
         try await t.commit(file: "work.txt", on: "x", in: wt)
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         try FileManager.default.createDirectory(atPath: wt + "/src", withIntermediateDirectories: true)
         try "half".write(toFile: wt + "/src/left.txt", atomically: true, encoding: .utf8)
         await restoreArchivedTask(id, ctx: ctx)
@@ -444,6 +458,7 @@ import TestSupport
         let (t, app, id, _, wt, _, ctx) = try await make()
         defer { t.cleanup() }
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         try FileManager.default.createDirectory(atPath: wt, withIntermediateDirectories: true)
         try "junk".write(toFile: wt + "/.git", atomically: true, encoding: .utf8)
         try "mine".write(toFile: wt + "/notes.txt", atomically: true, encoding: .utf8)
@@ -548,7 +563,7 @@ import TestSupport
         #expect(try await linkedWorktree(copy, mainFolder: typed, runner: .local) != nil)
         #expect(try await linkedWorktree(typed, mainFolder: t.repo, runner: .local) == nil)  // still the main folder
         #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
-        #expect(!exists(wt))
+        #expect(await app.wipeNow() && !exists(wt))
     }
 
     /// The project's folder is gone (moved): a live copy of another repository at the chat's path is still not its own.
@@ -638,6 +653,7 @@ import TestSupport
         let (t, app, id, _, wt, _, ctx) = try await make()
         defer { t.cleanup() }
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         let ssh = try FakeSSH.make(dir: t.root + "/fake")
         let runner = Runner.ssh(host: "dev", controlPath: t.root + "/cm", sshPath: ssh.path)
         let git = Git(repo: t.repo, runner: runner)
@@ -679,13 +695,13 @@ import TestSupport
         let ssh = try FakeSSH.make(dir: t.root + "/fake")
         let runner = Runner.ssh(host: "dev", controlPath: t.root + "/cm", sshPath: ssh.path)
         let git = Git(repo: t.repo, runner: runner)
-        await #expect(throws: (any Error).self) { try await moveWorktreeAside(t.repo, git: git, runner: runner) }
+        await #expect(throws: (any Error).self) { try await moveWorktreeAside(t.repo, to: t.repo + ".hangar-removing", git: git, runner: runner) }
         #expect(exists(t.repo + "/a.txt") && !exists(t.repo + ".hangar-removing"))
         let plain = t.root + "/plain"
         _ = try await t.git("init", "-q", plain, in: t.root)
-        await #expect(throws: (any Error).self) { try await moveWorktreeAside(plain, git: git, runner: runner) }
+        await #expect(throws: (any Error).self) { try await moveWorktreeAside(plain, to: plain + ".hangar-removing", git: git, runner: runner) }
         #expect(exists(plain + "/.git"))
-        try await deleteTombstone(try await moveWorktreeAside(wt, git: git, runner: runner), runner: runner)
+        try await wipeAside(wt, git: git, runner: runner)
         #expect(!exists(wt))
     }
 

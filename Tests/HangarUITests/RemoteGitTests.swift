@@ -284,7 +284,7 @@ import TestSupport
         #expect(await waitUntil { !h.app.state.tasks.contains { $0.id == gone } })
         #expect(await waitUntil { log(h).contains(" branch -d ") })
         #expect(calls.confirms.isEmpty)
-        #expect(log(h).contains(" worktree prune"))
+        #expect(log(h).contains("git worktree remove "))
         #expect(Self.snapshot(h.root + "/mac") == before)
 
         // A server worktree holding only an ignored .env: asked first; declined keeps everything.
@@ -331,7 +331,16 @@ import TestSupport
         ctx.showError = { calls.errors.append($0 + ": " + $1) }
         Action.archive.perform(.task(id), ctx)
         #expect(await waitUntil { h.app.state.tasks.first { $0.id == id }?.archived == true })
-        #expect(await waitUntil { !FileManager.default.fileExists(atPath: s.server + ".worktrees/wip") })
+        #expect(await waitUntil { !h.app.state.pendingRemovals.isEmpty })
+        // The folder waits on the server; with the host away at its time it waits for the connection (HD-178).
+        #expect(FileManager.default.fileExists(atPath: s.server + ".worktrees/wip/.env"))
+        h.remote.disconnect("dev")
+        #expect(await !h.app.runRemoval(h.app.state.pendingRemovals[0].id))
+        #expect(h.app.state.pendingRemovals.first?.keptReason == nil && FileManager.default.fileExists(atPath: s.server + ".worktrees/wip/.env"))
+        h.app.perform { $0.pendingRemovals[0].deadline = .distantPast }
+        h.app.scheduledRemovals = []  // its timer has fired by then
+        #expect(await h.remote.connect("dev") == .connected)
+        #expect(await waitUntil { !FileManager.default.fileExists(atPath: s.server + ".worktrees/wip") && h.app.state.pendingRemovals.isEmpty })
         #expect(calls.confirms.isEmpty && calls.errors.isEmpty)
         #expect(await waitUntil { log(h).contains("kill-session") && log(h).contains("hangar-\(leaf.uuidString.lowercased())") })
         let lines = FakeSSH.calls(h.log).compactMap(\.last)

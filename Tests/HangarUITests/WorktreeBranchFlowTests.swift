@@ -53,6 +53,7 @@ import Workspace
 
     private func archiveAndRestore(_ t: TempRepo, _ app: AppState, _ id: UUID, _ wt: String) async throws {
         #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
         #expect(try await t.git("branch", "--list", name, in: t.repo) != "")
         #expect(await app.restoreFromArchive(id) == .restored)

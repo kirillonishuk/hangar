@@ -4,70 +4,63 @@ import Git
 import Workspace
 
 /// «Удалить навсегда» for an archived task. Without `alsoWorktree` nothing on disk is touched (decisions HD-039/HD-042).
-/// With it: missing folder → prune; dirty or holding ignored files → ask before forcing; remove the worktree, drop the task, then `branch -d`
-/// (an unmerged branch is kept and reported). `runner`: the project's machine — a remote worktree is checked on its server.
+/// With it: dirty or holding ignored files → ask; the folder goes at once by the rules of any removal (HD-178), then the
+/// task, then `branch -d` (an unmerged branch is kept and reported). `shown`: what the user agreed to lose; anything new
+/// asks again (HD-154). `runner`: the project's machine — a remote worktree is checked on its server.
 /// A check that fails (host down, git error) stops here: guessing "clean" or "missing" could lose files or orphan the worktree.
-@MainActor func deleteTaskPermanently(_ id: UUID, alsoWorktree: Bool, ctx: ActionContext, git: Git, runner: Runner = .local) async {
+@MainActor func deleteTaskPermanently(_ id: UUID, alsoWorktree: Bool, ctx: ActionContext, git: Git, runner: Runner = .local,
+                                      shown: WorktreeCheck? = nil) async {
     let app = ctx.app
-    guard let task = app.state.tasks.first(where: { $0.id == id }) else { return }
+    // After the question only while still archived: CLI/MCP may have restored it meanwhile.
+    guard let task = app.state.tasks.first(where: { $0.id == id && (shown == nil || $0.archived) }) else { return }
     // A folder and branch another session (open or archived) still uses stay: only the task goes (HD-131).
     guard alsoWorktree, case .worktree(let path, let branch, _) = task.mode, app.state.worktreeSharers(of: task, openOnly: false).isEmpty else {
         app.perform { $0.deleteTask(id: id) }
         return
     }
     let host = app.project(task.projectId)?.host
-    // An archive of this folder still moving it aside: after it (then it is simply missing).
+    // A removal of this folder under way: after it (then it is simply missing).
     await app.worktreeRemovals.untilMoved(removalKey(host: host, path: path))
     await app.revertProjectStatuslines(host: host, dirs: [StatuslineDir(path: path, name: task.name)])
-    let check: WorktreeCheck
+    let prepared: PreparedRemoval
     do {
-        check = try await checkWorktree(path, git: git, runner: runner)
+        // Checked before the mark: declined, the removal an archive left waiting still finds its own.
+        let check = try await checkWorktree(path, git: git, runner: runner)
+        prepared = check.isCovered(by: shown)
+            ? try await app.prepareRemoval(task, path: path, leaving: [id], accepted: shown, delay: 0, git: git, runner: runner) : .atRisk(check)
     } catch {
         ctx.showError(L10n.worktreeRemoveFailed, error.localizedDescription)
         return
     }
-    switch check {
+    switch prepared {
     case .missing:
-        _ = try? await git.pruneWorktrees(unlocking: path)
-        await finishDeletion(task, branch: branch, ctx: ctx, git: git)
-    case let .atRisk(dirty, ignored, _):
-        // Cancel leaves everything as it was; the forced removal continues from the confirm callback — only while the
-        // session is still archived (CLI/MCP may restore it meanwhile) and the folder holds no more than was shown (HD-154).
-        ctx.confirm(worktreeRiskTitle(dirty: dirty), worktreeRiskInfo(ignored: ignored), L10n.deleteAnyway) {
-            Task {
-                guard app.state.tasks.contains(where: { $0.id == id && $0.archived }) else { return }
-                let now: WorktreeCheck
-                do { now = try await checkWorktree(path, git: git, runner: runner) } catch {
-                    ctx.showError(L10n.worktreeRemoveFailed, error.localizedDescription)
-                    return
-                }
-                guard now.isCovered(by: check), app.state.tasks.contains(where: { $0.id == id && $0.archived }) else {
-                    // Something new appeared while the question was open: asked again about what is there now.
-                    await deleteTaskPermanently(id, alsoWorktree: true, ctx: ctx, git: git, runner: runner)
-                    return
-                }
-                await removeWorktreeAndTask(task, path: path, branch: branch, ctx: ctx, git: git, runner: runner)
-            }
+        do { try await app.forgetMissing(path, git: git) } catch {
+            ctx.showError(L10n.worktreeRemoveFailed, error.localizedDescription)
+            return
         }
-    case .clean:
-        await removeWorktreeAndTask(task, path: path, branch: branch, ctx: ctx, git: git, runner: runner)
+        await finishDeletion(task, branch: branch, ctx: ctx, git: git)
+    case .atRisk(let check):
+        guard case let .atRisk(dirty, ignored, _) = check else { return }
+        // Cancel leaves everything as it was.
+        ctx.confirm(worktreeRiskTitle(dirty: dirty), worktreeRiskInfo(ignored: ignored), L10n.deleteAnyway) {
+            Task { await deleteTaskPermanently(id, alsoWorktree: true, ctx: ctx, git: git, runner: runner, shown: check) }
+        }
+    case .refused(let why): app.showRefused(task, path: path, local: runner.isLocal, why)
+    case .ready(let removal):
+        guard app.state.tasks.contains(where: { $0.id == id && (shown == nil || $0.archived) }),
+              app.state.worktreeSharers(of: task, openOnly: false).isEmpty else {
+            try? await git.clearPendingMark(path: removal.realPath)
+            return
+        }
+        do { try app.addRemoval(removal) } catch {
+            try? await git.clearPendingMark(path: removal.realPath)
+            ctx.showError(L10n.worktreeRemoveFailed, error.localizedDescription)
+            return
+        }
+        // Kept instead: its row says why, and the chat stays.
+        app.afterRemoval[removal.id] = { await finishDeletion(task, branch: branch, ctx: ctx, git: git) }
+        await app.runRemoval(removal.id)
     }
-}
-
-/// The check above asked about losses; a failed rename aside keeps the task, and the removal's row offers «Повторить».
-@MainActor private func removeWorktreeAndTask(_ task: HangarTask, path: String, branch: String, ctx: ActionContext, git: Git, runner: Runner,
-                                              item: UUID? = nil) async {
-    let app = ctx.app
-    guard app.state.tasks.contains(where: { $0.id == task.id }), app.state.worktreeSharers(of: task, openOnly: false).isEmpty else {
-        if let item { app.worktreeRemovals.finish(item) }
-        return
-    }
-    let id = item ?? app.worktreeRemovals.begin(name: task.name, path: path, local: runner.isLocal)
-    let failure = await app.removeWorktree(path, name: task.name, host: app.project(task.projectId)?.host, git: git, runner: runner, item: id) {
-        Task { await removeWorktreeAndTask(task, path: path, branch: branch, ctx: ctx, git: git, runner: runner, item: id) }
-    }
-    guard failure == nil else { return }
-    await finishDeletion(task, branch: branch, ctx: ctx, git: git)
 }
 
 /// The branch stays while another session of the project keeps it (an archived one restores onto it).

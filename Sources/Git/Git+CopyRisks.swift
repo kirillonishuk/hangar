@@ -20,17 +20,20 @@ public struct CopyRisks: Equatable, Sendable {
 }
 
 /// Shell shared by the scripts below. `$1` = the copy, `$2` = the main folder; sets `x` (the copy's real path) and `dir`
-/// (its git dir; the folder itself may be gone). Files are read directly: `worktree list` shows locks since git 2.31 only.
+/// (its git dir; the folder itself may be gone, or be a plain one put there since). Files are read directly: `worktree list` shows locks since git 2.31 only.
 private let locate = #"""
 GIT_OPTIONAL_LOCKS=0; export GIT_OPTIONAL_LOCKS
 dir=
-if x=$(cd "$1" 2>/dev/null && pwd -P); then
+if [ -e "$1/.git" ] && x=$(cd "$1" 2>/dev/null && pwd -P); then
   dir=$(cd "$x" && d=$(git rev-parse --git-dir) && cd "$d" && pwd -P) || exit 1
 elif up=$(cd "$(dirname "$1")" 2>/dev/null && pwd -P); then
   x=$up/$(basename "$1")
   common=$(cd "$2" 2>/dev/null && d=$(git rev-parse --git-common-dir) && cd "$d" && pwd -P) || exit 0
   for a in "$common"/worktrees/*; do
-    [ -f "$a/gitdir" ] && [ "$(cat "$a/gitdir")" = "$x/.git" ] && dir=$a
+    [ -f "$a/gitdir" ] || continue
+    g=$(cat "$a/gitdir"); g=${g%/.git}
+    case "$g" in /*) ;; *) g=$a/$g ;; esac
+    [ "$(basename "$g")" = "$(basename "$x")" ] && [ "$(dirname "$g")" -ef "$up" ] && dir=$a
   done
 fi
 
@@ -127,6 +130,20 @@ extension Git {
     /// Done when there is none; throws when it is still there.
     public func clearPendingMark(path: String) async throws {
         _ = try await sh(locate + #"[ -z "$dir" ] || rm -f -- "$dir/\#(markName)""#, path)
+    }
+
+    /// Removes git's record of a copy whose folder is gone from `path`, and only that record (`worktree prune` takes those of
+    /// every missing folder). Never with a folder at `path`: `worktree remove`, even without --force, deletes a live one that
+    /// holds only ignored files. `mark`: only the record this removal marked. No record — done already.
+    public func forgetWorktree(path: String, mark: UUID? = nil, unlock: Bool) async throws {
+        _ = try await sh(#"if [ -e "$1" ] || [ -L "$1" ]; then exit 0; fi"# + "\n" + locate + #"""
+        [ -n "$dir" ] || exit 0
+        [ -z "$3" ] || [ "$(cat "$dir/\#(markName)" 2>/dev/null)" = "$3" ] || exit 0
+        cd "$2" || exit 1
+        if [ "$4" = unlock ] && [ -e "$dir/locked" ]; then git worktree unlock "$x" || exit 1; fi
+        [ ! -e "$x" ] && [ ! -L "$x" ] || exit 0
+        git worktree remove "$x"
+        """#, path, mark?.uuidString ?? "", unlock ? "unlock" : "")
     }
 
     /// One hash of HEAD, the status letters, the index, the lock and the unfinished operation.

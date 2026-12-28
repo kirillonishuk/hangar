@@ -21,6 +21,28 @@ import Testing
         #expect(try await g.copyRisks(path: t.root + "/nowhere/x") == CopyRisks())
     }
 
+    /// Giving a folder up touches only the record this removal marked, and nothing while something lies at the path again:
+    /// `git worktree remove` would delete a live copy there with its ignored files.
+    @Test func giveUpRefusesAnothersMarkAndALiveFolder() async throws {
+        let (t, g, wt) = try make(); defer { t.cleanup() }
+        let id = UUID(), fm = FileManager.default
+        try t.commit(file: ".gitignore", on: "x", in: wt)
+        try write(".env\n", wt + "/.gitignore")
+        try t.git("commit", "-q", "-am", "ignore", in: wt)
+        try write("SECRET=1", wt + "/.env")
+        try await g.markPending(id, path: wt)
+        let aside = wt + ".kept", tomb = wt + ".removing"
+        try fm.moveItem(atPath: wt, toPath: aside)
+        await #expect(throws: (any Error).self) { try await g.giveUp(path: wt, aside: aside, tombstone: tomb, mark: UUID(), unlock: false) }
+        #expect(try await g.pendingMark(movedTo: aside) == id && !fm.fileExists(atPath: tomb))
+        try fm.copyItem(atPath: aside, toPath: wt)
+        await #expect(throws: (any Error).self) { try await g.giveUp(path: wt, aside: aside, tombstone: tomb, mark: id, unlock: false) }
+        #expect(fm.fileExists(atPath: wt + "/.env") && fm.fileExists(atPath: aside + "/.env") && !fm.fileExists(atPath: tomb))
+        try fm.removeItem(atPath: wt)
+        try await g.giveUp(path: wt, aside: aside, tombstone: tomb, mark: id, unlock: false)
+        #expect(fm.fileExists(atPath: tomb + "/.env") && !fm.fileExists(atPath: aside))
+    }
+
     @Test func lockAndLooseCommitAlsoWhenTheFolderIsGone() async throws {
         let (t, g, wt) = try make(); defer { t.cleanup() }
         try t.git("checkout", "-q", "--detach", in: wt)

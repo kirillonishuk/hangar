@@ -271,13 +271,13 @@ import Exec
         #expect(try await g.listBranches().map(\.name).contains("merged") == false)
     }
 
-    @Test func pruneForgetsDeletedFolder() async throws {
+    @Test func forgetsDeletedFolder() async throws {
         let t = try TempRepo(); defer { t.cleanup() }
         let g = Git(repo: t.repo)
         let path = t.worktrees + "/gone"
         try await g.addWorktree(path: path, newBranch: "gone", base: "origin/main")
         try FileManager.default.removeItem(atPath: path)
-        try await g.pruneWorktrees()
+        try await g.forgetWorktree(path: path, unlock: false)
         let list = try t.git("worktree", "list", "--porcelain", in: t.repo)
         #expect(!list.contains("gone"))
     }

@@ -49,13 +49,16 @@ public struct PendingRemoval: Codable, Identifiable, Equatable, Sendable {
 
     /// Where a kept folder is.
     public var folder: String { keptAside == true ? movedAside : realPath }
-    /// Where the folder is moved for the last look, under a name of its own that no version of Hangar deletes.
-    public var movedAside: String { realPath + "." + id.uuidString.lowercased() + ".hangar-kept" }
+    /// Where the folder is moved for the last look, under a name of its own that no version of Hangar deletes. The suffix is
+    /// longer than the tombstone's: a name with no room for that one is refused here, before git forgets the copy.
+    public var movedAside: String { realPath + "." + id.uuidString.lowercased() + ".hangar-kept-aside" }
     /// Its name from the moment it is given up (`Git.giveUp`), the only one that is ever deleted.
     public var tombstone: String { realPath + "." + id.uuidString.lowercased() + ".hangar-removing" }
 
     /// Its folder left `path`, or was about to: another copy there has a record of its own.
     public var isAside: Bool { stage == .removing || keptAside == true }
+    /// `keptReason` when the chat was deleted without its copy, or the project removed (the UI words it).
+    public static let declined = "declined"
     /// Kept for good: a chat asked for it back, or something changed in it. Only the user decides now.
     public var isRefused: Bool { keptReason != nil && !canRetry }
 
@@ -71,9 +74,18 @@ extension WorkspaceState {
     }
 
     /// A deleted session no longer waits for its folder. Its last one gone without the folder: the user declined deleting it.
-    /// One left aside keeps its record: nothing else says where it is.
     mutating func forgetRemovals(of task: UUID) {
         for i in pendingRemovals.indices { pendingRemovals[i].taskIds.removeAll { $0 == task } }
-        pendingRemovals.removeAll { $0.taskIds.isEmpty && !$0.isAside }
+        declineRemovals { $0.taskIds.isEmpty }
+    }
+
+    /// The user keeps these folders. One that left its place keeps its record, refused: nothing else brings it back or says
+    /// where it is (one already given up is deleted all the same).
+    mutating func declineRemovals(_ which: (PendingRemoval) -> Bool) {
+        pendingRemovals.removeAll { which($0) && !$0.isAside }
+        for i in pendingRemovals.indices where which(pendingRemovals[i]) && !pendingRemovals[i].isRefused {
+            pendingRemovals[i].keptReason = PendingRemoval.declined
+            pendingRemovals[i].canRetry = false
+        }
     }
 }

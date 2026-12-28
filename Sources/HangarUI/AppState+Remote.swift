@@ -188,6 +188,7 @@ extension AppState {
 
     @discardableResult func addRemoteProject(host: String, path: String, select: Bool = false) -> UUID {
         var id = UUID()
+        if select { projectChoice += 1 }
         perform { s in
             id = s.addRemoteProject(name: (path as NSString).lastPathComponent, host: host, path: path)
             if select { s.selectProject(id) } else { s.showTab(id) }

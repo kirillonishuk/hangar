@@ -15,9 +15,11 @@ extension Theme {
     /// 16 above the chat area's bottom: the hosting view's margin for the shadow is counted in.
     public static let toastBottom: CGFloat = Space.s4 - toastShadow.radius
 
-    /// The branch button right of the tabs: its name up to this, and the strip never narrower than one tab with its controls.
+    /// The branch button right of the tabs: its name up to this; with less room than the least, only the icon.
     public static let branchNameMax: CGFloat = 160
-    public static let tabStripMin: CGFloat = tabMinWidth + 2 * (tabGap + Height.controlRegular)
+    public static let branchNameMin: CGFloat = 40
+    /// The strip is never narrower than one tab with its controls and the paddings around them.
+    public static let tabStripMin: CGFloat = tabTitleLeading + tabMinWidth + 2 * (tabGap + Height.controlRegular) + tabTitleTrailing
 
     /// Tab `×`: its hover box reaches this far around the 12 pt icon (into the tab's padding), corner radius.
     public static let tabCloseInset: CGFloat = Space.s1

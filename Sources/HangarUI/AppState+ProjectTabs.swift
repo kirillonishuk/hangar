@@ -19,6 +19,7 @@ extension AppState {
     /// A click on a tab, also on the selected one: History and «Все, кто ждёт» close.
     func selectProject(_ id: UUID?) {
         sessionsViewVisible = false
+        projectChoice += 1
         perform { s in
             s.attentionOnly = false
             s.selectProject(id)
@@ -76,10 +77,10 @@ extension AppState {
     func projectPlace(_ project: Project) -> String { project.host.map { "\($0):\(project.path)" } ?? project.path }
 
     /// The number on «⌄»: projects out of sight — past the edge or with a closed tab — whose chats need an answer.
-    /// `failed` when every one of them is an error.
+    /// The state is the most urgent of them, in the tabs' own order.
     func unseenProjects(visible: Set<UUID>) -> (count: Int, state: AgentState)? {
         let states = state.projects.filter { !visible.contains($0.id) || $0.tabHidden }.compactMap { tabBadge($0.id)?.state }.filter(needsAction)
-        return states.isEmpty ? nil : (states.count, states.allSatisfy { $0 == .failed } ? .failed : .waiting)
+        return projectBadge(states.map { ($0, false) }).map { (states.count, $0.state) }
     }
 }
 
@@ -104,6 +105,24 @@ enum ProjectStrip {
     /// Tabs don't shrink as the terminal's do; one alone wider than the room does, so the selected tab always shows whole.
     static func widths(natural: [CGFloat], room: CGFloat) -> [CGFloat] {
         natural.map { min($0, Theme.ProjectTabs.maxWidth, max(room, Theme.ProjectTabs.commonWidth)) }
+    }
+
+    /// The strip as laid out: its tabs in order and the room it was given.
+    struct Laid: Equatable {
+        var ids: [UUID], widths: [CGFloat], room: CGFloat
+        var content: CGFloat { TabStrip.content(widths) }
+        var viewport: CGFloat { min(content, room) }
+        func clamp(_ offset: CGFloat) -> CGFloat { TabStrip.clamp(offset, viewport: viewport, content: content) }
+        func shows(_ id: UUID, at offset: CGFloat) -> Bool {
+            zip(ids, TabStrip.whole(widths: widths, offset: clamp(offset), viewport: viewport)).contains { $0 == id && $1 }
+        }
+    }
+
+    /// The scroll once `old` became `new`. A tab just chosen comes into sight; otherwise it only stays in sight if it was
+    /// there: renames and other tabs' «×» must not push it out, nor throw back a bar scrolled away from it.
+    static func scroll(_ offset: CGFloat, from old: Laid, to new: Laid, tab: UUID?, chosen: Bool) -> CGFloat {
+        guard let tab, let i = new.ids.firstIndex(of: tab), chosen || old.room <= 0 || old.shows(tab, at: offset) else { return new.clamp(offset) }
+        return TabStrip.reveal(index: i, widths: new.widths, offset: new.clamp(offset), viewport: new.viewport, margin: 0)
     }
 
     /// Where a tab dropped at `slot` (among the other shown tabs) goes in the whole list, closed tabs included.

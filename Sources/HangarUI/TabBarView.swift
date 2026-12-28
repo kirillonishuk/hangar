@@ -56,7 +56,35 @@ enum TabStrip {
             let total = content(fit)
             return Layout(widths: fit, viewport: total, content: total, overflow: false)
         }
-        return Layout(widths: floors, viewport: Swift.max(width - 2 * control, 0), content: content(floors), overflow: true)
+        // Only whole tabs are drawn: a long file name gives way when the bar is narrower than it.
+        let viewport = Swift.max(width - 2 * control, 0)
+        let fit = floors.map { Swift.min($0, viewport) }
+        return Layout(widths: fit, viewport: viewport, content: content(fit), overflow: true)
+    }
+
+    struct Bar: Equatable {
+        var strip: CGFloat
+        /// nil: only the icon.
+        var branch: CGFloat?
+        var action: Bool
+    }
+
+    /// A chat's bar of `width`: the strip always has room for one tab; the action's name goes first, then the branch is
+    /// cut and goes too. `branch`, `action`: the names' own widths, nil without the button.
+    static func bar(width: CGFloat, branch: CGFloat?, action: CGFloat?) -> Bar {
+        var room = width - Theme.tabTitleTrailing - Theme.tabStripMin
+        if branch != nil { room -= Theme.Space.s1 + BranchButton.width(name: nil) }
+        if action != nil { room -= Theme.Space.s1 + RunActionButton.width(name: nil) }
+        let branchFull = branch.map { BranchButton.width(name: $0) - BranchButton.width(name: nil) } ?? 0
+        let actionFull = action.map { RunActionButton.width(name: $0) - RunActionButton.width(name: nil) } ?? 0
+        let showsAction = action != nil && branchFull + actionFull <= room
+        if showsAction { room -= actionFull }
+        var name: CGFloat?
+        if let branch {
+            let gap = branchFull - branch, cut = Swift.min(branch, room - gap)
+            if cut >= Swift.min(branch, Theme.branchNameMin) { name = cut; room -= gap + cut }
+        }
+        return Bar(strip: Swift.max(Theme.tabStripMin + room, 0), branch: name, action: showsAction)
     }
 
     /// Water-filling: one cap for all tabs so the narrow ones keep their width; never below a tab's own minimum.
@@ -122,7 +150,7 @@ enum TabStrip {
 /// The selected task's tabs, the overflow chevron and `+` (Claude / Codex / Editor / Shell). Row below the window bar.
 /// Tabs drag sideways to reorder (as sidebar rows: `dropIndex`, a 2 pt `accent` insertion line); the order is saved.
 /// Too many tabs for the bar: it scrolls (decision HD-069); the chevron and `+` stay put at the right.
-/// Right of them the chat's branch and its run button (HD-184): the strip keeps room for a tab, then the branch is cut.
+/// Right of them the chat's branch and its run button (HD-184): `TabStrip.bar` shares the width.
 struct TabBarView: View {
     let app: AppState
     var ctx: ActionContext
@@ -146,18 +174,19 @@ struct TabBarView: View {
     }
 
     var body: some View {
-        HStack(spacing: Theme.Space.s1) {
-            tabs.frame(minWidth: Theme.tabStripMin)
-            if let task = app.selectedTask {
-                if !app.isOutsideProjects(task), let branch = app.shownBranch(of: task) {
-                    BranchButton(app: app, task: task, branch: branch).layoutPriority(1)
-                }
-                if let action = app.primaryAction(of: task) {
-                    RunActionButton(app: app, task: task, action: action).fixedSize(horizontal: true, vertical: false).layoutPriority(2)
+        GeometryReader { geo in
+            HStack(spacing: Theme.Space.s1) {
+                if let task = app.selectedTask {
+                    let branch = app.isOutsideProjects(task) ? nil : app.shownBranch(of: task)
+                    let action = app.primaryAction(of: task)
+                    let bar = TabStrip.bar(width: geo.size.width, branch: branch.map(BranchButton.nameWidth), action: action.map { RunActionButton.nameWidth($0.name) })
+                    tabs.frame(width: bar.strip)
+                    if let branch { BranchButton(app: app, task: task, branch: branch, name: bar.branch) }
+                    if let action { RunActionButton(app: app, task: task, action: action, showsName: bar.action) }
                 }
             }
+            .frame(maxHeight: .infinity)
         }
-        .padding(.trailing, app.selectedTask == nil ? 0 : Theme.tabTitleTrailing)
         .frame(height: Theme.Height.barTabs)
         .background(WindowDragArea())
         // No chat: no strip (§3.19) — the bar takes the empty state's colour and loses its line.

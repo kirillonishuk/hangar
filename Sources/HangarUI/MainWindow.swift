@@ -276,7 +276,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         window.appearance = NSAppearance(named: .darkAqua)
         window.minSize = Theme.windowMinSize
 
-        let splitView = HangarSplitView()
+        let splitView = HangarSplitView(frame: .zero)
         splitView.isVertical = true
         splitView.dividerStyle = .thin
         split.splitView = splitView

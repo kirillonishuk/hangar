@@ -2,16 +2,23 @@ import AppKit
 import Observation
 import SwiftUI
 
+/// What one archive took (HD-178): the chat first, then its sub-chats; `selected`: the one of them that was on screen.
+struct ArchivedChats: Equatable {
+    var ids: [UUID]
+    var selected: UUID?
+}
+
 /// The «Сессия в архиве · Отменить» toast, or a plain message (a dead `hangar://` link, HD-088): one at a time, hides after
 /// `delay` by a one-shot work item (no polling).
 @MainActor @Observable final class ArchiveUndo {
-    private(set) var taskId: UUID?
+    private(set) var chats: ArchivedChats?
+    var taskId: UUID? { chats?.ids.first }
     /// A message without «Отменить»; nil while the archive toast (or nothing) is shown.
     private(set) var message: String?
     /// The message's own «Вернуть» (a reverted file, HD-156); nil — a plain message.
     private(set) var messageUndo: (() -> Void)?
-    /// Set by the window: restores through `restoreArchivedTask` (it needs the window's alerts).
-    @ObservationIgnored var onUndo: (UUID) -> Void = { _ in }
+    /// Set by the window: restores through `undoArchive` (it needs the window's alerts).
+    @ObservationIgnored var onUndo: (ArchivedChats) -> Void = { _ in }
     @ObservationIgnored private var hide: DispatchWorkItem?
     /// The pointer is over the toast: no hide is scheduled until it leaves.
     @ObservationIgnored private var held = false
@@ -26,16 +33,16 @@ import SwiftUI
     }
 
     /// A newer archive replaces the toast and restarts its timer.
-    func show(_ id: UUID) {
-        present(taskId: id, message: nil)
+    func show(_ chats: ArchivedChats) {
+        present(chats, message: nil)
     }
 
     func show(message text: String, undo: (() -> Void)? = nil) {
-        present(taskId: nil, message: text, undo: undo)
+        present(nil, message: text, undo: undo)
     }
 
-    private func present(taskId id: UUID?, message text: String?, undo: (() -> Void)? = nil) {
-        taskId = id
+    private func present(_ archived: ArchivedChats?, message text: String?, undo: (() -> Void)? = nil) {
+        chats = archived
         message = text
         messageUndo = undo
         arm()
@@ -61,16 +68,16 @@ import SwiftUI
         hide?.cancel()
         hide = nil
         held = false  // the view goes away under the pointer: no hover-exit comes
-        taskId = nil
+        chats = nil
         message = nil
         messageUndo = nil
     }
 
-    /// Restores the archived task once; the toast goes away.
-    func undo(_ restore: (UUID) -> Void) {
-        guard let id = taskId else { return }
+    /// Restores what was archived once; the toast goes away.
+    func undo(_ restore: (ArchivedChats) -> Void) {
+        guard let chats else { return }
         dismiss()
-        restore(id)
+        restore(chats)
     }
 
     /// The message's «Вернуть» once; the toast goes away.
@@ -87,7 +94,7 @@ import SwiftUI
 struct UndoToastView: View {
     let undo: ArchiveUndo
     let removals: WorktreeRemovals
-    let restore: (UUID) -> Void
+    let restore: (ArchivedChats) -> Void
 
     var body: some View {
         let rows = removals.visible
@@ -112,7 +119,7 @@ struct UndoToastView: View {
                         .help(L10n.revertUndo)
                 }
             } else {
-                Text(L10n.taskArchived).foregroundStyle(Theme.ui.text1)
+                Text(L10n.chatsArchived(undo.chats?.ids.count ?? 1)).foregroundStyle(Theme.ui.text1)
                 Button { undo.undo(restore) } label: { ActionLabel(title: L10n.undoArchive, icon: .restore) }
                     .buttonStyle(.hangar(.primary, .small))
                     .help(L10n.undoArchive)

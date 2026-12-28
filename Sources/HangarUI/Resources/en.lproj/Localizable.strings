@@ -444,6 +444,8 @@
 "sendToChatRefused" = "Path not inserted";
 "sendToChatRefusedInfo" = "The file name has a line break: the agent would get part of the path as a separate message.";
 "taskArchived" = "Chat archived";
+"chatsArchivedMany" = "%d chats archived";
+"undoIncomplete" = "Not everything came back as it was";
 "undoArchive" = "Undo";
 "archiveRiskTitle" = "Archive the chat “%@”?";
 "deleteRiskTitle" = "Delete the copy of the chat “%@”?";

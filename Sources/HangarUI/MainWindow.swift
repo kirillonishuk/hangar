@@ -344,15 +344,13 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
                                                     self?.settings.model.category = category
                                                 })
         column.sessions.rootView = SessionsHost(app: app, model: column.sessionsModel, ctx: ctx)
-        // Undo selects the task again only if the archive left nothing selected (it was the selected one).
         app.branchModel.toast = { [weak self] in self?.column.archiveUndo.show(message: $0) }
         app.showToast = { [weak self] in self?.column.archiveUndo.show(message: $0) }
         app.undoToast = { [weak self] text, undo in self?.column.archiveUndo.show(message: text, undo: undo) }
         app.confirmDestructive = { [weak self] message, info, button, then in self?.confirm(message, info, button, then) }
-        column.archiveUndo.onUndo = { [weak self] id in
+        column.archiveUndo.onUndo = { [weak self] chats in
             guard let self else { return }
-            let reselect = self.app.selectedTask == nil
-            Task { await restoreArchivedTask(id, ctx: self.ctx, reselect: reselect) }
+            Task { await undoArchive(chats, ctx: self.ctx) }
         }
         splitView.onDragEnd = { [weak self, weak splitView] in
             switch splitView?.draggedDivider {
@@ -776,7 +774,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
                 self?.confirm(message, info, button, checkbox: checkbox, then)
             },
             showError: { [weak self] message, info in self?.showError(message, info) },
-            didArchive: { [weak self] id in self?.column.archiveUndo.show(id) })
+            didArchive: { [weak self] in self?.column.archiveUndo.show($0) })
     }
 
     /// The terminal leaf whose surface or find bar has the keyboard.

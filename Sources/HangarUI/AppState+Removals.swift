@@ -80,6 +80,17 @@ extension AppState {
         }
     }
 
+    /// No wait of these chats' folders ends until what is returned runs; then the ones still waiting go on.
+    func holdRemovals(of chats: [UUID]) -> () -> Void {
+        let held = state.pendingRemovals.filter { !Set($0.taskIds).isDisjoint(with: chats) }.map(\.id)
+        heldRemovals.formUnion(held)
+        return { [weak self] in
+            guard let self else { return }
+            heldRemovals.subtract(held)
+            for r in state.pendingRemovals where held.contains(r.id) && r.stage == .waiting && r.keptReason == nil { scheduleRemoval(r) }
+        }
+    }
+
     /// The chat left this very copy, or is family of one that did (they share it, HD-131).
     func ownsRemoval(_ task: HangarTask, _ r: PendingRemoval) -> Bool {
         r.taskIds.contains(task.id) || state.tasks.contains { r.taskIds.contains($0.id) && state.sameFamily(task, $0) }
@@ -216,7 +227,7 @@ extension AppState {
             dropRemoval(r.id)
             return true
         }
-        return cancelledRemovals.contains(r.id)
+        return cancelledRemovals.contains(r.id) || heldRemovals.contains(r.id)
     }
 
     /// nil: this very copy, unchanged since the user agreed. The commits no ref holds are saved on the way.

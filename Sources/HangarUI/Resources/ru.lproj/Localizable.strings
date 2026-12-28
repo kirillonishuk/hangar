@@ -444,6 +444,8 @@
 "sendToChatRefused" = "Путь не вставлен";
 "sendToChatRefusedInfo" = "В имени файла есть перевод строки: агент получил бы часть пути как отдельное сообщение.";
 "taskArchived" = "Чат в архиве";
+"chatsArchivedMany" = "Чатов в архиве: %d";
+"undoIncomplete" = "Не всё вернулось как было";
 "undoArchive" = "Отменить";
 "archiveRiskTitle" = "Убрать чат «%@» в архив?";
 "deleteRiskTitle" = "Удалить копию чата «%@»?";

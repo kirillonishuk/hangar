@@ -41,7 +41,7 @@ enum ActionTarget: Equatable {
     /// message, details.
     var showError: (String, String) -> Void = { _, _ in }
     /// A task was archived from a menu or ⇧⌘W: the undo toast.
-    var didArchive: (UUID) -> Void = { _ in }
+    var didArchive: (ArchivedChats) -> Void = { _ in }
 }
 
 /// Every action on projects, tasks and tabs, defined once: context menus, the `…` menu, shortcuts and the ⇧⌘P palette read it here.

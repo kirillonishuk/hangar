@@ -246,6 +246,72 @@ import TestSupport
         #expect(await app.wipeNow() && !exists(own) && !exists(wt))
     }
 
+    /// The parent and a sub-chat, each in its own copy with a file of its own, archived; what the toast then holds.
+    private func archivedPair() async throws -> (t: TempRepo, app: AppState, id: UUID, child: UUID, wt: String, own: String, calls: Calls, ctx: ActionContext, toast: ArchivedChats) {
+        let (t, app, id, wt, calls, ctx0) = try await make()
+        let child = try sub(app, id), own = t.worktrees + "/child"
+        _ = try await t.git("worktree", "add", "-q", "-b", "child", own, "main", in: t.repo)
+        app.perform { s in
+            for i in s.tasks.indices where s.tasks[i].id == child { s.tasks[i].mode = .worktree(path: own, branch: "child", base: "main") }
+        }
+        try write("mine", own + "/child.txt")
+        try write("n", wt + "/new.txt")
+        app.select(taskId: child)
+        var ctx = ctx0, toast: ArchivedChats?
+        ctx.didArchive = { toast = $0 }
+        await archiveTask(id, ctx: ctx)
+        #expect(await waitUntil { toast != nil && app.archivingTasks.isEmpty })
+        return (t, app, id, child, wt, own, calls, ctx, try #require(toast))
+    }
+
+    /// «Отменить» brings back every chat that archive took, each into its whole folder, and the one that was on screen.
+    @Test func undoBringsBackTheSubChatsToo() async throws {
+        let x = try await archivedPair()
+        defer { x.t.cleanup() }
+        #expect(x.toast == ArchivedChats(ids: [x.id, x.child], selected: x.child) && x.app.state.pendingRemovals.count == 2)
+        await undoArchive(x.toast, ctx: x.ctx)
+        // On disk at once: a crash right after must not bring the wait back.
+        guard case .loaded(let saved) = StateStore(directory: URL(fileURLWithPath: x.t.root + "/state")).load() else { Issue.record("no state"); return }
+        #expect(saved.pendingRemovals.isEmpty)
+        #expect(!archived(x.app, x.id) && !archived(x.app, x.child) && x.app.state.selectedTaskId == x.child)
+        #expect(x.app.state.pendingRemovals.isEmpty && x.calls.errors.isEmpty)
+        #expect(await x.app.wipeNow())
+        #expect(read(x.own + "/child.txt") == "mine" && read(x.wt + "/new.txt") == "n")
+    }
+
+    /// One of them can't come back (its folder's mark can't be removed): named, the other is back, its folder is never wiped.
+    @Test func undoNamesTheOneThatStays() async throws {
+        let x = try await archivedPair()
+        let dir = x.t.repo + "/.git/worktrees/child"
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir); x.t.cleanup() }
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: dir)
+        await undoArchive(x.toast, ctx: x.ctx)
+        #expect(!archived(x.app, x.id) && archived(x.app, x.child))
+        #expect(x.calls.errors.count == 1 && x.calls.errors.first?.0 == L10n.undoIncomplete && x.calls.errors.first?.1.hasPrefix("sub: ") == true)
+        #expect(await !x.app.wipeNow())
+        #expect(read(x.own + "/child.txt") == "mine" && x.app.state.pendingRemovals.first?.keptReason == L10n.keptRestoreFailed)
+    }
+
+    /// While one chat is being brought back, the other's time may come: it waits for its turn.
+    @Test func undoHoldsTheOtherWaits() async throws {
+        let x = try await archivedPair()
+        defer { x.t.cleanup() }
+        let r = try #require(x.app.state.pendingRemovals.first { $0.taskIds == [x.child] })
+        let release = x.app.holdRemovals(of: x.toast.ids)
+        #expect(await !x.app.runRemoval(r.id))
+        #expect(exists(x.own + "/child.txt"))
+        release()
+        #expect(await x.app.runRemoval(r.id))
+    }
+
+    /// «Восстановить» in «История» is for that chat alone (HD-128).
+    @Test func restoreFromHistoryBringsOneChat() async throws {
+        let x = try await archivedPair()
+        defer { x.t.cleanup() }
+        await restoreArchivedTask(x.id, ctx: x.ctx)
+        #expect(!archived(x.app, x.id) && archived(x.app, x.child) && x.app.state.pendingRemovals.map(\.taskIds) == [[x.child]])
+    }
+
     /// A chat in the project folder and one without a project: agent and text only.
     @Test(arguments: [false, true]) func chatsWithoutACopyAskToo(free: Bool) async throws {
         let (t, app, _, _, calls, ctx) = try await make()

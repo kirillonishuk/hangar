@@ -343,6 +343,8 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored var scheduledRemovals: Set<UUID> = []
     @ObservationIgnored var runningRemovals: Set<UUID> = []
     @ObservationIgnored var cancelledRemovals: Set<UUID> = []
+    /// Folders an «Отменить» of several chats is still getting to.
+    @ObservationIgnored var heldRemovals: Set<UUID> = []
     @ObservationIgnored var afterRemoval: [UUID: @MainActor () async -> Void] = [:]
     /// Runs the block once after the seconds (tests run it by hand).
     @ObservationIgnored var removalTimer: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, run in

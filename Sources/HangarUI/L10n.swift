@@ -132,7 +132,7 @@ import Workspace
         case fileCountOne, fileCountFew, fileCountMany, statusShowChanges
         case segmentFiles, segmentChanges, segmentChangesTitle, changesWholeBranch, changesHintToBase, changesHintUncommitted, changesHintToUncommitted
         case openInEditorTab, copyRelativePath, taskArchived, undoArchive, keepAwakeShort
-        case removeProjectCopies, archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
+        case chatsArchivedMany, undoIncomplete, removeProjectCopies, archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
         case riskHidden, riskSubmodules, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
         case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreOtherRepoHere, restoreNoProject, restoreNoProjectInfo, restoreHeldDetached, restoreHeldByRemovalDetached, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
@@ -811,6 +811,8 @@ import Workspace
     static var sendToChatRefusedInfo: String { s(.sendToChatRefusedInfo) }
     static var taskArchived: String { s(.taskArchived) }
     static var undoArchive: String { s(.undoArchive) }
+    static func chatsArchived(_ n: Int) -> String { n == 1 ? taskArchived : f(.chatsArchivedMany, Int32(clamping: n)) }
+    static var undoIncomplete: String { s(.undoIncomplete) }
     static var removeProjectCopies: String { s(.removeProjectCopies) }
     static func archiveRiskTitle(_ chat: String) -> String { f(.archiveRiskTitle, chat) }
     static func deleteRiskTitle(_ chat: String) -> String { f(.deleteRiskTitle, chat) }

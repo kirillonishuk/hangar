@@ -36,7 +36,7 @@ import TestSupport
         var ctx = ActionContext(app: app)
         ctx.confirm = { m, i, _, then in calls.confirms.append(m); calls.infos.append(i); if answer { then() } }
         ctx.showError = { calls.errors.append(($0, $1)) }
-        ctx.didArchive = { calls.archived.append($0) }
+        ctx.didArchive = { calls.archived += $0.ids }
         return (t, app, id, main, wt, calls, ctx)
     }
 
@@ -732,9 +732,9 @@ import TestSupport
     @Test func undoToastCallsOnUndo() {
         let undo = ArchiveUndo(delay: 60)
         var restored: [UUID] = []
-        undo.onUndo = { restored.append($0) }
+        undo.onUndo = { restored += $0.ids }
         let id = UUID()
-        undo.show(id)
+        undo.show(ArchivedChats(ids: [id]))
         undo.undo(undo.onUndo)
         #expect(restored == [id])
     }
@@ -744,7 +744,7 @@ import TestSupport
         var items: [DispatchWorkItem] = []
         let undo = ArchiveUndo(delay: 5) { _, item in items.append(item) }
         let id = UUID()
-        undo.show(id)
+        undo.show(ArchivedChats(ids: [id]))
         undo.hold(true)
         #expect(items.count == 1 && items[0].isCancelled)
         #expect(undo.taskId == id)
@@ -755,7 +755,7 @@ import TestSupport
         undo.hold(false)  // nothing shown: no new timer
         #expect(items.count == 2)
         // A newer toast while held arms nothing; leaving does.
-        undo.show(id)
+        undo.show(ArchivedChats(ids: [id]))
         #expect(items.count == 3)
         undo.hold(true)
         undo.show(message: "x")

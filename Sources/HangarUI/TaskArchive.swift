@@ -235,10 +235,18 @@ extension AppState {
             // Mid removal: the folder is either there or gone, never half (revive then adds it back from the branch).
             let release = await claimRemoval(host: project.host, path: path, by: task)
             defer { release() }
+            // Asked back but it can't be: the folder must not be wiped at its time either.
+            func refused(_ outcome: RestoreOutcome) -> RestoreOutcome {
+                if let r = pendingRemoval(host: project.host, path: path), r.stage == .waiting, r.keptReason == nil, ownsRemoval(task, r) {
+                    keep(r.id, L10n.keptRestoreFailed, retry: false)
+                    saveNow()
+                }
+                return outcome
+            }
             do {
                 // Before the branch follows the folder (HD-180): someone else's folder would rewrite this session's branch.
                 if try await repairedWorktree(path, git: git, runner: runner),
-                   let refusal = try await folderTaken(task, path: path, branch: branch, git: git, project: project) { return refusal }
+                   let refusal = try await folderTaken(task, path: path, branch: branch, git: git, project: project) { return refused(refusal) }
                 // Before the chat opens (HD-178): no removal of its folder is left behind it.
                 let tooLate = try await cancelRemoval(host: project.host, path: path) == .tooLate
                 // A folder still registered (kept by a failed removal) is found by its path, whatever its branch is called now.
@@ -247,15 +255,13 @@ extension AppState {
                 switch outcome {
                 case .restored: if tooLate { outcome = .restoredTooLate(branch: branch) }
                 case .restoredKeeping, .restoredTooLate: break
-                case .branchMissing, .failed, .otherRepository, .projectMissing, .heldBySession, .heldByRemoval: return outcome
+                case .branchMissing, .failed, .otherRepository, .projectMissing, .heldBySession, .heldByRemoval: return refused(outcome)
                 }
                 guard state.tasks.contains(where: { $0.id == id && $0.archived }) else { return outcome }
                 restore(taskId: id)
                 return outcome
             } catch {
-                // Asked back but not reachable: it must not be wiped at its time either.
-                if let r = pendingRemoval(host: project.host, path: path), r.stage == .waiting { keep(r.id, L10n.keptRestoreFailed, retry: false) }
-                return .failed(error.localizedDescription)
+                return refused(.failed(error.localizedDescription))
             }
         }
         guard state.tasks.contains(where: { $0.id == id && $0.archived }) else { return .restored }
@@ -268,9 +274,12 @@ extension AppState {
 /// The undo toast shows once archived; a chat without a project just sleeps in its row, no toast.
 @MainActor func archiveTask(_ id: UUID, ctx: ActionContext, shown: ArchiveRisks? = nil) async {
     guard let task = ctx.app.state.tasks.first(where: { $0.id == id }) else { return }
+    // Before anything awaits: the same chats `archiveRemovingWorktree` takes.
+    let leaving = ctx.app.state.withSubSessions([task], expandedOnly: false).map(\.task.id)
+    let selected = leaving.first { $0 == ctx.app.state.selectedTaskId }
     switch await ctx.app.archiveRemovingWorktree(id, force: shown != nil, shown: shown) {
     // The removal's own row shows a folder that stays (HD-132).
-    case .archived, .worktreeKept: if !ctx.app.isFreeChatTask(id) { ctx.didArchive(id) }
+    case .archived, .worktreeKept: if !ctx.app.isFreeChatTask(id) { ctx.didArchive(ArchivedChats(ids: leaving, selected: selected)) }
     case .atRisk(let risks):
         ctx.confirm(L10n.archiveRiskTitle(task.name), ctx.app.riskText(risks, of: task), L10n.archiveAnyway) {
             Task { await archiveTask(id, ctx: ctx, shown: risks) }
@@ -280,28 +289,55 @@ extension AppState {
     }
 }
 
-/// Menu «Восстановить» and the undo toast. `reselect`: the toast's task was the selected one.
+/// The toast's «Отменить»: every chat that archive took comes back into its own folder (HD-178), then the one that was on
+/// screen is selected. One that can't is named with the reason, and its folder is not wiped any more.
+@MainActor func undoArchive(_ chats: ArchivedChats, ctx: ActionContext) async {
+    let app = ctx.app, reselect = app.selectedTask == nil
+    if chats.ids.count == 1, let id = chats.ids.first { return await restoreArchivedTask(id, ctx: ctx, reselect: reselect) }
+    // All at once: while one chat is brought back (seconds over ssh) the wait of another must not end.
+    let release = app.holdRemovals(of: chats.ids)
+    var problems: [String] = []
+    for id in chats.ids {
+        guard let name = app.state.tasks.first(where: { $0.id == id })?.name else { continue }
+        let outcome = await app.restoreFromArchive(id)
+        if app.state.tasks.contains(where: { $0.id == id && !$0.archived }) { app.syncStatuslines(task: id) }
+        if let problem = restoreProblem(outcome) { problems.append("\(name): \(problem.title). \(problem.info)") }
+    }
+    release()
+    if reselect, let id = ([chats.selected].compactMap { $0 } + chats.ids).first(where: { id in app.state.tasks.contains { $0.id == id && !$0.archived } }) {
+        app.select(taskId: id)
+    }
+    if !problems.isEmpty { ctx.showError(L10n.undoIncomplete, problems.joined(separator: "\n\n")) }
+}
+
+/// What to tell about a restore; nil — it went as asked.
+@MainActor private func restoreProblem(_ outcome: RestoreOutcome) -> (title: String, info: String)? {
+    switch outcome {
+    case .restored: nil
+    case .restoredKeeping(let orphan): (L10n.orphanKept, orphan)
+    case .restoredTooLate(let branch): (L10n.restoredTooLate, L10n.restoredTooLateInfo(branch))
+    case .branchMissing(let branch): (L10n.restoreFailed, L10n.branchGone(branch))
+    case let .otherRepository(path, repo): (L10n.restoreOtherRepo, path == repo ? L10n.restoreOtherRepoHere(path) : L10n.restoreOtherRepoInfo(path, repo))
+    case .projectMissing(let path): (L10n.restoreNoProject, L10n.restoreNoProjectInfo(path))
+    case let .heldBySession(name, branch): (L10n.restoreHeld(name), L10n.restoreHeldInfo(branch))
+    case let .heldByRemoval(name, branch): (L10n.restoreHeld(name), L10n.restoreHeldByRemoval(branch))
+    case .failed(let details): (L10n.restoreFailed, details)
+    }
+}
+
+/// Menu «Восстановить»: this chat alone (HD-128). `reselect`: it was the selected one.
 @MainActor func restoreArchivedTask(_ id: UUID, ctx: ActionContext, reselect: Bool = false, withoutWorktree: Bool = false) async {
     let outcome = await ctx.app.restoreFromArchive(id, withoutWorktree: withoutWorktree)
-    if case .restored = outcome { ctx.app.syncStatuslines(task: id) }
-    if case .restoredKeeping = outcome { ctx.app.syncStatuslines(task: id) }
-    if case .restoredTooLate = outcome { ctx.app.syncStatuslines(task: id) }
     switch outcome {
-    case .restored: if reselect { ctx.app.select(taskId: id) }
-    case .restoredKeeping(let orphan):
+    case .restored, .restoredKeeping, .restoredTooLate:
+        ctx.app.syncStatuslines(task: id)
         if reselect { ctx.app.select(taskId: id) }
-        ctx.showError(L10n.orphanKept, orphan)
-    case .restoredTooLate(let branch):
-        if reselect { ctx.app.select(taskId: id) }
-        ctx.showError(L10n.restoredTooLate, L10n.restoredTooLateInfo(branch))
     case .branchMissing(let branch):
         ctx.confirm(L10n.branchGone(branch), L10n.branchGoneInfo, L10n.restoreWithoutWorktree) {
             Task { await restoreArchivedTask(id, ctx: ctx, reselect: reselect, withoutWorktree: true) }
         }
-    case let .otherRepository(path, repo): ctx.showError(L10n.restoreOtherRepo, path == repo ? L10n.restoreOtherRepoHere(path) : L10n.restoreOtherRepoInfo(path, repo))
-    case .projectMissing(let path): ctx.showError(L10n.restoreNoProject, L10n.restoreNoProjectInfo(path))
-    case let .heldBySession(name, branch): ctx.showError(L10n.restoreHeld(name), L10n.restoreHeldInfo(branch))
-    case let .heldByRemoval(name, branch): ctx.showError(L10n.restoreHeld(name), L10n.restoreHeldByRemoval(branch))
-    case .failed(let details): ctx.showError(L10n.restoreFailed, details)
+        return
+    default: break
     }
+    if let problem = restoreProblem(outcome) { ctx.showError(problem.title, problem.info) }
 }

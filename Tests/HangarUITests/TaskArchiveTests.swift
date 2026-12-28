@@ -110,7 +110,7 @@ import TestSupport
         defer { t.cleanup() }
         try "u".write(toFile: wt + "/untracked.txt", atomically: true, encoding: .utf8)
         await archiveTask(id, ctx: ctx)
-        #expect(calls.confirms == [L10n.worktreeDirty])
+        #expect(calls.confirms == [L10n.archiveRiskTitle("x")])
         #expect(!archived(app, id) && exists(wt + "/untracked.txt"))
         #expect(calls.archived.isEmpty)
     }
@@ -123,7 +123,7 @@ import TestSupport
         _ = try await t.git("commit", "-q", "-m", "ignore", in: wt)
         try "secret".write(toFile: wt + "/.env", atomically: true, encoding: .utf8)
         await archiveTask(id, ctx: ctx)
-        #expect(calls.confirms == [L10n.worktreeIgnored])
+        #expect(calls.confirms == [L10n.archiveRiskTitle("x")])
         #expect(calls.infos.first?.contains(".env") == true)
         #expect(await waitUntil { archived(app, id) && !calls.archived.isEmpty })
         #expect(await app.wipeNow() && !exists(wt))
@@ -139,11 +139,11 @@ import TestSupport
         _ = try await t.git("add", ".gitignore", in: wt)
         _ = try await t.git("commit", "-q", "-m", "ignore", in: wt)
         try "secret".write(toFile: wt + "/.env", atomically: true, encoding: .utf8)
-        let shown = WorktreeCheck.atRisk(dirty: false, ignored: [".env"])
+        let shown = ArchiveRisks(copies: [wt: WorktreeCheck(ignored: [".env"])])
         try "edit".write(toFile: wt + "/a.txt", atomically: true, encoding: .utf8)
         try "db".write(toFile: wt + "/new.env", atomically: true, encoding: .utf8)
         await archiveTask(id, ctx: ctx, shown: shown)
-        #expect(calls.confirms == [L10n.worktreeDirty])
+        #expect(calls.confirms == [L10n.archiveRiskTitle("x")])
         #expect(!archived(app, id) && exists(wt + "/a.txt"))
         // What was shown is still all there is: it goes.
         _ = try await t.git("checkout", "--", "a.txt", in: wt)
@@ -158,9 +158,9 @@ import TestSupport
         let (t, app, id, _, wt, _, _) = try await make()
         defer { t.cleanup() }
         try "mine".write(toFile: wt + "/a.txt", atomically: true, encoding: .utf8)
-        let shown = try await checkWorktree(wt, git: Git(repo: t.repo), runner: .local)
+        let shown = ArchiveRisks(copies: [wt: try await checkWorktree(wt, git: Git(repo: t.repo), runner: .local)])
         try "agent".write(toFile: wt + "/a.txt", atomically: true, encoding: .utf8)
-        guard case .atRisk(true, _, _) = await app.archiveRemovingWorktree(id, force: true, shown: shown) else { Issue.record("not asked"); return }
+        guard case .atRisk = await app.archiveRemovingWorktree(id, force: true, shown: shown) else { Issue.record("not asked"); return }
         try "mine".write(toFile: wt + "/a.txt", atomically: true, encoding: .utf8)
         try "n".write(toFile: wt + "/new.txt", atomically: true, encoding: .utf8)
         guard case .atRisk = await app.archiveRemovingWorktree(id, force: true, shown: shown) else { Issue.record("not asked"); return }
@@ -171,17 +171,27 @@ import TestSupport
     }
 
     @Test func coveredRisk() {
-        let shown = WorktreeCheck.atRisk(dirty: false, ignored: [".env", "dev.db"])
-        #expect(WorktreeCheck.clean.isCovered(by: nil))
+        let shown = WorktreeCheck(ignored: [".env", "dev.db"])
+        #expect(WorktreeCheck().isCovered(by: nil))
         #expect(!shown.isCovered(by: nil))
-        #expect(WorktreeCheck.atRisk(dirty: false, ignored: ["dev.db"]).isCovered(by: shown))
-        #expect(!WorktreeCheck.atRisk(dirty: true, ignored: [".env"]).isCovered(by: shown))
-        #expect(!WorktreeCheck.atRisk(dirty: false, ignored: [".env", "x.log"]).isCovered(by: shown))
-        #expect(WorktreeCheck.atRisk(dirty: true, ignored: []).isCovered(by: .atRisk(dirty: true, ignored: [])))
-        let edited = WorktreeCheck.atRisk(dirty: true, ignored: [], changes: ["a.txt": " M 1", "b.txt": "?? 2"])
-        #expect(WorktreeCheck.atRisk(dirty: true, ignored: [], changes: ["a.txt": " M 1"]).isCovered(by: edited))
-        #expect(!WorktreeCheck.atRisk(dirty: true, ignored: [], changes: ["a.txt": " M 3"]).isCovered(by: edited))
-        #expect(!WorktreeCheck.atRisk(dirty: true, ignored: [], changes: ["c.txt": "?? 4"]).isCovered(by: edited))
+        #expect(WorktreeCheck(ignored: ["dev.db"]).isCovered(by: shown))
+        #expect(!WorktreeCheck(changes: ["a.txt": " M 1"], ignored: [".env"]).isCovered(by: shown))
+        #expect(!WorktreeCheck(ignored: [".env", "x.log"]).isCovered(by: shown))
+        let edited = WorktreeCheck(changes: ["a.txt": " M 1", "b.txt": "?? 2"])
+        #expect(WorktreeCheck(changes: ["a.txt": " M 1"]).isCovered(by: edited))
+        #expect(!WorktreeCheck(changes: ["a.txt": " M 3"]).isCovered(by: edited))
+        #expect(!WorktreeCheck(changes: ["c.txt": "?? 4"]).isCovered(by: edited))
+        // Each of git's own: named before — covered, new — not.
+        let changes: [(inout CopyRisks) -> Void] = [{ $0.lock = "usb" }, { $0.operation = "rebase" }, { $0.looseCommit = "abc" },
+                                                    { $0.submodules = ["s"] }, { $0.nested = ["n"] }, { $0.hidden = ["h"] }]
+        for change in changes {
+            var risky = WorktreeCheck()
+            change(&risky.own)
+            #expect(!risky.isClean && !risky.isCovered(by: nil) && risky.isCovered(by: risky) && WorktreeCheck().isCovered(by: risky))
+        }
+        let agent = UUID(), tabs = ArchiveRisks(agents: [agent: "x"], unsaved: ["/a.txt"])
+        #expect(!tabs.isCovered(by: nil) && tabs.isCovered(by: tabs))
+        #expect(!tabs.isCovered(by: ArchiveRisks(agents: [agent: "x"])) && !tabs.isCovered(by: ArchiveRisks(unsaved: ["/a.txt"])))
     }
 
     /// Double ⌘⇧W (or CLI with the UI): the second archive during the first one's check refuses, the folder goes once.
@@ -228,7 +238,7 @@ import TestSupport
         app.select(taskId: sub)
         try "u".write(toFile: wt + "/untracked.txt", atomically: true, encoding: .utf8)
         await archiveTask(id, ctx: ctx)
-        #expect(calls.confirms == [L10n.worktreeDirty])
+        #expect(calls.confirms == [L10n.archiveRiskTitle("x")])
         #expect(!archived(app, id) && !archived(app, sub) && exists(wt + "/untracked.txt"))
         #expect(app.state.selectedTaskId == sub)
         // Clean: both go, and the folder with them.
@@ -274,7 +284,7 @@ import TestSupport
         let leaf = try #require(app.state.tasks.first { $0.id == id }?.tabs.first?.root.leaves.first)
         app.restoredLeaves.remove(leaf.id)  // a live tab, not one waiting to resume after a restart
         await archiveTask(id, ctx: ctx)
-        #expect(calls.confirms == [L10n.worktreeIgnored])
+        #expect(calls.confirms == [L10n.archiveRiskTitle("x")])
         #expect(calls.infos.first?.contains("dev.db, .env") == true)
         #expect(calls.infos.first?.contains("node_modules") == false)
         #expect(!archived(app, id) && exists(wt + "/dev.db"))
@@ -315,7 +325,7 @@ import TestSupport
         try "c".write(toFile: wt + "/.claude/.cache/blob", atomically: true, encoding: .utf8)
         try "{}".write(toFile: wt + "/.claude/settings.local.json", atomically: true, encoding: .utf8)
         await archiveTask(id, ctx: ctx)
-        #expect(calls.confirms == [L10n.worktreeIgnored])
+        #expect(calls.confirms == [L10n.archiveRiskTitle("x")])
         #expect(calls.infos.first?.contains("settings.local.json") == true)
         #expect(calls.infos.first?.contains(".cache") == false)
         #expect(!archived(app, id) && exists(wt))

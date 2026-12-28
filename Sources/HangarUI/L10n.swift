@@ -102,7 +102,7 @@ import Workspace
         case projectNotificationsTitle, notifySegmentAll, notifySegmentUrgent, notifySegmentOff, mutedSessionHelp
         case revealInFinder, copyPath, openIn, openFailed, deletePermanently, deleteTaskConfirm, deleteTaskInfo, delete
         case linkNotFound, terminalLinkMissing, attentionOnly, nobodyWaiting, inbox, inboxRecentDone, inboxDismiss, inboxClear, cmdNextAttention
-        case alsoDeleteWorktree, worktreeDirty, worktreeDirtyInfo, worktreeIgnored, worktreeIgnoredInfo, deleteAnyway, worktreeRemoveFailed, branchKept
+        case alsoDeleteWorktree, deleteAnyway, worktreeRemoveFailed, branchKept
         case projectSettingsEllipsis, projectSettings, removeFromHangar, removeProjectConfirm, removeProjectInfo, remove, splitRight, splitDown
         case drawerTitle, drawerToggle, drawerHelp
         case closeTab, projectName, projectPath, chooseEllipsis, defaultBranch, worktreeFolder, creatingWorktreeWait, worktreeRootInsideProject, worktreesInsideNotice, keepWorktreesBeside, keepWorktreesBesideHelp, pathMustBeAbsolute, branchAuto, save
@@ -132,6 +132,8 @@ import Workspace
         case fileCountOne, fileCountFew, fileCountMany, statusShowChanges
         case segmentFiles, segmentChanges, segmentChangesTitle, changesWholeBranch, changesHintToBase, changesHintUncommitted, changesHintToUncommitted
         case openInEditorTab, copyRelativePath, taskArchived, undoArchive, keepAwakeShort
+        case archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
+        case riskHidden, riskSubmodules, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
         case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
         case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
@@ -730,10 +732,6 @@ import Workspace
     static func deleteTaskConfirm(_ arg: String) -> String { f(.deleteTaskConfirm, arg) }
     static var deleteTaskInfo: String { s(.deleteTaskInfo) }
     static var alsoDeleteWorktree: String { s(.alsoDeleteWorktree) }
-    static var worktreeDirty: String { s(.worktreeDirty) }
-    static var worktreeDirtyInfo: String { s(.worktreeDirtyInfo) }
-    static var worktreeIgnored: String { s(.worktreeIgnored) }
-    static func worktreeIgnoredInfo(_ files: String) -> String { f(.worktreeIgnoredInfo, files) }
     static var deleteAnyway: String { s(.deleteAnyway) }
     static var worktreeRemoveFailed: String { s(.worktreeRemoveFailed) }
     static func branchKept(_ name: String) -> String { f(.branchKept, name) }
@@ -812,6 +810,24 @@ import Workspace
     static var sendToChatRefusedInfo: String { s(.sendToChatRefusedInfo) }
     static var taskArchived: String { s(.taskArchived) }
     static var undoArchive: String { s(.undoArchive) }
+    static func archiveRiskTitle(_ chat: String) -> String { f(.archiveRiskTitle, chat) }
+    static func deleteRiskTitle(_ chat: String) -> String { f(.deleteRiskTitle, chat) }
+    static var archiveChanged: String { s(.archiveChanged) }
+    static func riskUnsaved(_ files: String) -> String { f(.riskUnsaved, files) }
+    static func riskAgent(_ chats: String) -> String { f(.riskAgent, chats) }
+    static var riskGoesLater: String { s(.riskGoesLater) }
+    static func riskGoesLaterIn(_ chat: String) -> String { f(.riskGoesLaterIn, chat) }
+    static var riskGoesNow: String { s(.riskGoesNow) }
+    static func riskMore(_ n: Int) -> String { f(.riskMore, Int32(clamping: n)) }
+    static func riskUncommitted(_ files: String) -> String { f(.riskUncommitted, files) }
+    static func riskIgnored(_ files: String) -> String { f(.riskIgnored, files) }
+    static func riskHidden(_ files: String) -> String { f(.riskHidden, files) }
+    static func riskSubmodules(_ names: String) -> String { f(.riskSubmodules, names) }
+    static func riskNested(_ paths: String) -> String { f(.riskNested, paths) }
+    static func riskOperation(_ name: String) -> String { f(.riskOperation, name) }
+    static func riskSaved(_ branch: String) -> String { f(.riskSaved, branch) }
+    static func riskLocked(_ reason: String) -> String { f(.riskLocked, reason) }
+    static var riskLockedNoReason: String { s(.riskLockedNoReason) }
     static var archiveAnyway: String { s(.archiveAnyway) }
     static var archiveFailed: String { s(.archiveFailed) }
     static var restoreFailed: String { s(.restoreFailed) }

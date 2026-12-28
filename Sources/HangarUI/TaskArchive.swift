@@ -10,8 +10,8 @@ enum ArchiveOutcome: Equatable {
     case archived(worktreeRemoved: Bool)
     /// Archived, but the folder is not Hangar's to remove: it stays (restore just unarchives).
     case worktreeKept(String)
-    /// Nothing changed: removing the folder would lose these; ask, then call again with `force`.
-    case atRisk(dirty: Bool, ignored: [String], changes: [String: String])
+    /// Nothing changed: archiving would lose or stop these; ask, then call again with what was `shown`.
+    case atRisk(ArchiveRisks)
     /// Nothing changed (host down, git error, task gone).
     case failed(String)
     /// Nothing changed: an archive of this session is already under way (double ⌘⇧W, CLI and UI at once).
@@ -38,124 +38,133 @@ enum RestoreOutcome: Equatable {
 }
 
 extension AppState {
-    /// The task's tabs stop first (archived: surfaces close, remote tmux sessions are killed and awaited), so nothing
-    /// writes into the folder while it is checked. The folder is checked once before that, so a risk is asked about with
-    /// nothing stopped (HD-154); at risk only on the second check, or a failed check (host down, git error): unarchived
-    /// again, its tabs relaunch lazily as after a restart. `force` deletes only what was agreed to: `shown` (the dialog's
-    /// list), or without it what the first check finds (CLI/MCP `--force`); anything new on either check asks again.
-    /// Its open sub-sessions follow a parent into the archive, each by the same rules (HD-128); one at risk stays open.
-    /// A worktree another open session still works in (a sub-chat shares its parent's, HD-131) is left alone: only the last
-    /// session to leave it checks and removes it; sub-sessions archived along with it count as leaving.
-    func archiveRemovingWorktree(_ id: UUID, force: Bool, shown: WorktreeCheck? = nil) async -> ArchiveOutcome {
-        guard let task = state.tasks.first(where: { $0.id == id && !$0.archived }) else { return .failed("session not found") }
-        let descendants = state.withSubSessions([task], expandedOnly: false).dropFirst().map(\.task.id)
-        let outcome = await archiveOne(id, force: force, shown: shown, leaving: Set(descendants))
-        switch outcome {
-        case .archived, .worktreeKept:
-            // Parents first; one that left with its parent's worktree is already archived, one whose parent stayed (at risk) stays too.
-            for child in descendants {
-                guard let t = state.tasks.first(where: { $0.id == child && !$0.archived }),
-                      state.tasks.first(where: { $0.id == t.parentTaskId })?.archived != false else { continue }
-                _ = await archiveOne(child, force: force, shown: shown, leaving: Set(descendants))
+    /// Archives the chat and its open sub-chats (HD-128) together or not at all (HD-178). Everything at risk is looked up
+    /// first, with nothing stopped (HD-154), and asked about once. Then the tabs stop (surfaces close, remote tmux sessions
+    /// are killed and awaited), so nothing writes into the copies while they are checked the second time; at risk or failed
+    /// there — all unarchived again, the tabs relaunch lazily as after a restart. `shown`: what the user agreed to; `force`
+    /// without it (CLI/MCP) agrees to what the first check finds. Anything new on either check asks again.
+    /// A copy another open session still works in (a sub-chat shares its parent's, HD-131) is left alone.
+    func archiveRemovingWorktree(_ id: UUID, force: Bool, shown: ArchiveRisks? = nil) async -> ArchiveOutcome {
+        guard let top = state.tasks.first(where: { $0.id == id && !$0.archived }) else { return .failed("session not found") }
+        let leaving = state.withSubSessions([top], expandedOnly: false).map(\.task)
+        let ids = leaving.map(\.id)
+        // The checks below await (seconds over ssh): a second archive meanwhile would stop and remove twice.
+        guard archivingTasks.isDisjoint(with: ids) else { return .inProgress }
+        archivingTasks.formUnion(ids)
+        defer { archivingTasks.subtract(ids) }
+        let copies = leavingCopies(leaving)
+        for copy in copies {
+            // Offline: the check can't run; stopping first would only queue kills for tabs that stay.
+            if let host = copy.project.host, remote.hosts[host]?.state != .connected { return .failed(RemoteHostError.notConnected(host).description) }
+            // A removal of this folder under way (archived, restored, archived again): after it.
+            await worktreeRemovals.untilMoved(removalKey(host: copy.project.host, path: copy.path))
+        }
+        // Hangar's status line override is its own file in the copy: out while it is checked, or it would count as at risk.
+        await takeStatuslinesOut(copies)
+        var risks = ArchiveRisks()
+        do {
+            for copy in copies {
+                risks.copies[copy.path] = try await checkWorktree(copy.path, git: git(for: copy.project), runner: runner(for: copy.project))
             }
-        case .atRisk, .failed, .undone, .inProgress: break
-        }
-        return outcome
-    }
-
-    /// `leaving`: sessions about to be archived with this one; those sharing its worktree go with it (stopped before the
-    /// check, back again if it does not go ahead).
-    private func archiveOne(_ id: UUID, force: Bool, shown: WorktreeCheck?, leaving: Set<UUID>) async -> ArchiveOutcome {
-        // A removal of this folder under way (archived, restored, archived again): after it.
-        if let t = state.tasks.first(where: { $0.id == id }), case .worktree(let path, _, _) = t.mode, let p = project(t.projectId) {
-            await worktreeRemovals.untilMoved(removalKey(host: p.host, path: path))
-        }
-        guard let task = state.tasks.first(where: { $0.id == id && !$0.archived }) else { return .failed("session not found") }
-        // The checks below await (seconds over ssh): a second archive meanwhile would stop and remove the folder twice.
-        guard archivingTasks.insert(id).inserted else { return .inProgress }
-        defer { archivingTasks.remove(id) }
-        guard case .worktree(let path, _, _) = task.mode, let project = project(task.projectId) else {
-            archive(taskId: id)
-            return .archived(worktreeRemoved: false)
-        }
-        let sharers = state.worktreeSharers(of: task, openOnly: true).map(\.id)
-        // Someone stays in the folder: it is theirs now; no check, nothing removed, the status line override stays.
-        if sharers.contains(where: { !leaving.contains($0) }) {
-            archive(taskId: id)
-            return .archived(worktreeRemoved: false)
-        }
-        // Offline: the check can't run; stopping first would only queue kills for tabs that stay.
-        if let host = project.host, remote.hosts[host]?.state != .connected { return .failed(RemoteHostError.notConnected(host).description) }
-        let group = [id] + sharers
-        let selected = group.first { state.selectedTaskId == $0 }
-        let runner = runner(for: project)
-        // Ask before anything changes (HD-154): a session that left the sidebar and came back with the question looked lost.
-        // The check after the tabs stop stays: the agent may write in between. Forced too: the dialog may be stale.
-        await revertProjectStatuslines(host: project.host, dirs: [StatuslineDir(path: path, name: task.name)])
-        let early: WorktreeCheck
-        do { early = try await checkWorktree(path, git: git(for: project), runner: runner) } catch {
-            syncStatuslines(task: id)
+        } catch {
+            for copy in copies { syncStatuslines(task: copy.task.id) }
             return .failed(error.localizedDescription)
         }
-        let accepted: WorktreeCheck? = force ? (shown ?? early) : nil
-        if case let .atRisk(dirty, ignored, changes) = early, !early.isCovered(by: accepted) {
-            syncStatuslines(task: id)
-            return .atRisk(dirty: dirty, ignored: ignored, changes: changes)
+        noteTabs(of: leaving, in: &risks)  // after the awaits: as things are now
+        let accepted: ArchiveRisks? = force ? (shown ?? risks) : nil
+        guard risks.isCovered(by: accepted) else {
+            for copy in copies { syncStatuslines(task: copy.task.id) }
+            return .atRisk(risks)
         }
+        // Gone or restored, or a new sub-chat meanwhile: never archived without having been looked at.
+        guard state.tasks.first(where: { $0.id == id && !$0.archived }).map({ state.withSubSessions([$0], expandedOnly: false).map(\.task.id) }) == ids else {
+            for copy in copies { syncStatuslines(task: copy.task.id) }
+            return .failed(L10n.archiveChanged)
+        }
+        let selected = ids.first { state.selectedTaskId == $0 }
         var kills: [Task<Void, Never>] = []
-        for t in group {
-            archive(taskId: t)
+        for t in ids {
+            if isFreeChatTask(t) { sleepFreeChat(t) } else { archive(taskId: t) }
             kills += lastKills
         }
         for kill in kills { await kill.value }
-        // Closed terminals' shells and agents leave the folder before it is checked (only waited for, never killed).
-        if runner.isLocal { await waitForProcessesToLeave(path) }
-        // Hangar's status line override is its own file in the worktree: out first, or it would count as at risk.
-        await revertProjectStatuslines(host: project.host, dirs: [StatuslineDir(path: path, name: task.name)])
-        let git = git(for: project)
-        // Before the mark: git may refresh a submodule's index here, which would look like a change afterwards.
-        if early != .missing {
-            // The branch restore checks out again is the one git has there now: an agent may have renamed it (HD-134).
-            await followRegisteredBranch(id, path: path, git: git, project: project)
-            // «Сессии» shows the closed session's +N −M; afterwards only the branch is left.
-            if case .worktree(_, _, let base) = task.mode, let stat = try? await Git(repo: path, runner: runner).diffStat(base: base) {
-                perform { s in for t in group { s.setArchivedChanges(id: t, LineChanges(added: stat.added, deleted: stat.deleted)) } }
-            }
+        return await leave(copies, chats: ids, accepted: accepted, selected: selected)
+    }
+
+    /// A copy nobody open stays in once these sessions are archived.
+    private struct LeavingCopy { let task: HangarTask, path: String, project: Project, chats: [UUID] }
+
+    private func leavingCopies(_ leaving: [HangarTask]) -> [LeavingCopy] {
+        var copies: [LeavingCopy] = []
+        let ids = Set(leaving.map(\.id))
+        for task in leaving {
+            guard case .worktree(let path, _, _) = task.mode, let project = project(task.projectId),
+                  !copies.contains(where: { $0.chats.contains(task.id) }) else { continue }
+            // Someone stays in the folder: it is theirs now; no check, nothing removed, the status line override stays.
+            let sharers = Set(openSessions(at: [path], host: project.host).map(\.id)).union([task.id])
+            if sharers.isSubset(of: ids) { copies.append(LeavingCopy(task: task, path: path, project: project, chats: ids.intersection(sharers).sorted { $0.uuidString < $1.uuidString })) }
         }
-        let prepared: PreparedRemoval
+        return copies
+    }
+
+    private func takeStatuslinesOut(_ copies: [LeavingCopy]) async {
+        for copy in copies { await revertProjectStatuslines(host: copy.project.host, dirs: [StatuslineDir(path: copy.path, name: copy.task.name)]) }
+    }
+
+    /// The archived chats' copies: marked, checked again, recorded in one save with the archive.
+    private func leave(_ copies: [LeavingCopy], chats: [UUID], accepted: ArchiveRisks?, selected: UUID?) async -> ArchiveOutcome {
+        // Closed terminals' shells and agents leave the folders before those are checked (only waited for, never killed).
+        for copy in copies where copy.project.host == nil { await waitForProcessesToLeave(copy.path) }
+        await takeStatuslinesOut(copies)  // the hook of an agent that was still running may have put it back
+        var ready: [(copy: LeavingCopy, removal: PendingRemoval)] = [], missing: [LeavingCopy] = []
+        var refused: String?
+        func undoMarks() async {
+            for r in ready { try? await git(for: r.copy.project).clearPendingMark(path: r.removal.realPath) }
+        }
         do {
-            prepared = try await prepareRemoval(task, path: path, leaving: group, accepted: accepted, delay: removalDelay, git: git, runner: runner)
+            for copy in copies {
+                let git = git(for: copy.project), runner = runner(for: copy.project)
+                // Before the mark: git may refresh a submodule's index here, which would look like a change afterwards.
+                // The branch restore checks out again is the one git has there now: an agent may have renamed it (HD-134).
+                await followRegisteredBranch(copy.task.id, path: copy.path, git: git, project: copy.project)
+                // «Сессии» shows the closed session's +N −M; afterwards only the branch is left.
+                if case .worktree(_, _, let base) = copy.task.mode, let stat = try? await Git(repo: copy.path, runner: runner).diffStat(base: base) {
+                    perform { s in for t in copy.chats { s.setArchivedChanges(id: t, LineChanges(added: stat.added, deleted: stat.deleted)) } }
+                }
+                switch try await prepareRemoval(copy.task, path: copy.path, leaving: copy.chats, accepted: accepted?.copies[copy.path],
+                                                delay: removalDelay, git: git, runner: runner) {
+                case .ready(let removal): ready.append((copy, removal))
+                case .missing: missing.append(copy)
+                case .refused(let why):
+                    showRefused(copy.task, path: copy.path, local: runner.isLocal, why)
+                    refused = why
+                case .atRisk(let check):
+                    await undoMarks()
+                    unarchiveKept(chats, selected: selected)
+                    // With what was agreed to: the next question names all of it again.
+                    return .atRisk(ArchiveRisks(copies: (accepted?.copies ?? [:]).merging([copy.path: check]) { $1 }))
+                }
+            }
+            // Restored meanwhile («Сессии» already lists it as closed), or a session opened in a folder: it is theirs again.
+            func left(_ copy: LeavingCopy) -> Bool {
+                copy.chats.allSatisfy { t in state.tasks.contains { $0.id == t && $0.archived } } && openSessions(at: [copy.path], host: copy.project.host).isEmpty
+            }
+            for r in ready where !left(r.copy) { try? await git(for: r.copy.project).clearPendingMark(path: r.removal.realPath) }
+            ready.removeAll { !left($0.copy) }
+            missing.removeAll { !left($0) }
+            try addRemovals(ready.map(\.removal))
         } catch {
-            unarchiveKept(group, selected: selected)
+            await undoMarks()
+            unarchiveKept(chats, selected: selected)
             return .failed(error.localizedDescription)
         }
-        // Restored meanwhile («Сессии» already lists it as closed), or a session opened in this folder: it is theirs again.
-        let left = group.allSatisfy { t in state.tasks.contains { $0.id == t && $0.archived } } && state.worktreeSharers(of: task, openOnly: true).isEmpty
-        switch prepared {
-        case .atRisk(let check):
-            unarchiveKept(group, selected: selected)
-            guard case let .atRisk(dirty, ignored, changes) = check else { return .undone }
-            return .atRisk(dirty: dirty, ignored: ignored, changes: changes)
-        case .missing:
-            guard left else { return .undone }
-            do { try await forgetMissing(path, git: git) } catch { return .worktreeKept(error.localizedDescription) }
-            return .archived(worktreeRemoved: true)
-        case .refused(let why):
-            showRefused(task, path: path, local: runner.isLocal, why)
-            return .worktreeKept(why)
-        case .ready(let removal):
-            guard left else {
-                try? await git.clearPendingMark(path: removal.realPath)
-                return .undone
-            }
-            do { try addRemoval(removal) } catch {
-                try? await git.clearPendingMark(path: removal.realPath)
-                unarchiveKept(group, selected: selected)
-                return .failed(error.localizedDescription)
-            }
-            scheduleRemoval(removal)
-            return .archived(worktreeRemoved: true)
+        for r in ready { scheduleRemoval(r.removal) }
+        for copy in missing {
+            do { try await forgetMissing(copy.path, git: git(for: copy.project)) } catch { refused = error.localizedDescription }
         }
+        guard state.tasks.contains(where: { $0.id == chats[0] && $0.archived }) else { return .undone }
+        if let refused { return .worktreeKept(refused) }
+        return .archived(worktreeRemoved: !ready.isEmpty || !missing.isEmpty)
     }
 
     /// The branch git has checked out at the chat's worktree now, recorded when it differs (HD-134); nil — not listed.
@@ -253,16 +262,16 @@ extension AppState {
     }
 }
 
-/// Menu, ⌘⇧W: archive; at risk → the delete flow's confirmation, then forced for what it listed (new risk asks again).
-/// The undo toast shows once archived.
-@MainActor func archiveTask(_ id: UUID, ctx: ActionContext, shown: WorktreeCheck? = nil) async {
+/// Menu, ⌘⇧W: archive; at risk → one question naming everything, then only what it listed (new risk asks again).
+/// The undo toast shows once archived; a chat without a project just sleeps in its row, no toast.
+@MainActor func archiveTask(_ id: UUID, ctx: ActionContext, shown: ArchiveRisks? = nil) async {
+    guard let task = ctx.app.state.tasks.first(where: { $0.id == id }) else { return }
     switch await ctx.app.archiveRemovingWorktree(id, force: shown != nil, shown: shown) {
-    case .archived: ctx.didArchive(id)
-    // The removal's own row shows the failure with «Повторить» (HD-132).
-    case .worktreeKept: ctx.didArchive(id)
-    case let .atRisk(dirty, ignored, changes):
-        ctx.confirm(worktreeRiskTitle(dirty: dirty), worktreeRiskInfo(ignored: ignored), L10n.archiveAnyway) {
-            Task { await archiveTask(id, ctx: ctx, shown: .atRisk(dirty: dirty, ignored: ignored, changes: changes)) }
+    // The removal's own row shows a folder that stays (HD-132).
+    case .archived, .worktreeKept: if !ctx.app.isFreeChatTask(id) { ctx.didArchive(id) }
+    case .atRisk(let risks):
+        ctx.confirm(L10n.archiveRiskTitle(task.name), ctx.app.riskText(risks, of: task), L10n.archiveAnyway) {
+            Task { await archiveTask(id, ctx: ctx, shown: risks) }
         }
     case .failed(let details): ctx.showError(L10n.archiveFailed, details)
     case .undone, .inProgress: break

@@ -196,10 +196,6 @@
 "daysAgo" = "%ld дн назад";
 
 "alsoDeleteWorktree" = "Также удалить копию и ветку";
-"worktreeDirty" = "В копии есть незакоммиченные изменения";
-"worktreeDirtyInfo" = "Они будут потеряны.";
-"worktreeIgnored" = "В копии есть файлы вне git";
-"worktreeIgnoredInfo" = "%@ — они будут удалены.";
 "deleteAnyway" = "Удалить всё равно";
 "worktreeRemoveFailed" = "Не удалось удалить копию";
 "branchKept" = "Ветка «%@» не слита — оставлена";
@@ -447,6 +443,24 @@
 "sendToChatRefusedInfo" = "В имени файла есть перевод строки: агент получил бы часть пути как отдельное сообщение.";
 "taskArchived" = "Чат в архиве";
 "undoArchive" = "Отменить";
+"archiveRiskTitle" = "Убрать чат «%@» в архив?";
+"deleteRiskTitle" = "Удалить копию чата «%@»?";
+"archiveChanged" = "Пока шла проверка, чат или его подчаты изменились. Попробуйте ещё раз.";
+"riskUnsaved" = "Несохранённый текст пропадёт сразу, «Отменить» его не вернёт: %@";
+"riskAgent" = "Агент ещё работает и остановится: %@";
+"riskGoesLater" = "Через 2 минуты из копии сотрутся:";
+"riskGoesLaterIn" = "Через 2 минуты из копии чата «%@» сотрутся:";
+"riskGoesNow" = "Сотрутся сразу, вернуть будет нельзя:";
+"riskMore" = "и ещё %d";
+"riskUncommitted" = "незакоммиченные файлы: %@";
+"riskIgnored" = "файлы вне git: %@";
+"riskHidden" = "правки, скрытые от git: %@";
+"riskSubmodules" = "коммиты и stash подмодуля: %@";
+"riskNested" = "работа во вложенной копии: %@";
+"riskOperation" = "незаконченный %@";
+"riskSaved" = "Коммиты вне веток сохранятся в ветке %@.";
+"riskLocked" = "Копия заблокирована: %@";
+"riskLockedNoReason" = "Копия заблокирована (git worktree lock).";
 "archiveAnyway" = "В архив всё равно";
 "archiveFailed" = "Не удалось убрать чат в архив";
 "restoreFailed" = "Не удалось восстановить чат";

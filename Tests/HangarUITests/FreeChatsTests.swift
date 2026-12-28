@@ -3,6 +3,7 @@ import ControlServer
 import Exec
 import Foundation
 import Testing
+import TestSupport
 @testable import HangarUI
 import Workspace
 
@@ -142,7 +143,7 @@ import Workspace
         if case .success = app.resolveTask(L10n.chatNumbered(1), archived: true) { Issue.record("asleep free chat resolved") }
     }
 
-    @Test func archiveKeySleepsAndRemoveConfirmsWithoutTouchingTranscript() throws {
+    @Test func archiveKeySleepsAndRemoveConfirmsWithoutTouchingTranscript() async throws {
         let (app, dir) = makeApp()
         defer { try? FileManager.default.removeItem(at: dir) }
         let transcript = dir.appendingPathComponent("t.jsonl")
@@ -155,6 +156,7 @@ import Workspace
         ctx.didArchive = { _ in toast = true }
         let task = app.newFreeChat()
         Action.archive.perform(.task(task), ctx)
+        #expect(await waitUntil { app.state.tasks.first { $0.id == task }?.archived == true && app.archivingTasks.isEmpty })
         #expect(app.state.tasks.first { $0.id == task }?.archived == true && !toast)
         Action.removeFreeChat.perform(.task(task), ctx)
         #expect(app.state.tasks.contains { $0.id == task })

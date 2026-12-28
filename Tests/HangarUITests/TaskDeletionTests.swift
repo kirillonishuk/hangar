@@ -89,7 +89,7 @@ import TestSupport
         defer { t.cleanup() }
         try "u".write(toFile: wt + "/untracked.txt", atomically: true, encoding: .utf8)
         await deleteTaskPermanently(id, alsoWorktree: true, ctx: ctx, git: Git(repo: t.repo))
-        #expect(calls.confirms == [L10n.worktreeDirty])
+        #expect(calls.confirms == [L10n.deleteRiskTitle("x")])
         // The forced removal runs in a Task started by the confirm callback.
         _ = await waitUntil { !app.state.tasks.contains { $0.id == id } }
         #expect(!exists(wt) && !app.state.tasks.contains { $0.id == id })
@@ -124,7 +124,7 @@ import TestSupport
         defer { t.cleanup() }
         try "u".write(toFile: wt + "/untracked.txt", atomically: true, encoding: .utf8)
         await deleteTaskPermanently(id, alsoWorktree: true, ctx: ctx, git: Git(repo: t.repo))
-        #expect(calls.confirms == [L10n.worktreeDirty])
+        #expect(calls.confirms == [L10n.deleteRiskTitle("x")])
         #expect(exists(wt) && app.state.tasks.contains { $0.id == id })
         #expect(try await t.git("branch", "--list", "x", in: t.repo) != "")
     }
@@ -144,7 +144,7 @@ import TestSupport
         try await addIgnored(t, wt)
         #expect(try await Git(repo: t.repo).isDirty(path: wt) == false)
         await deleteTaskPermanently(id, alsoWorktree: true, ctx: ctx, git: Git(repo: t.repo))
-        #expect(calls.confirms == [L10n.worktreeIgnored])
+        #expect(calls.confirms == [L10n.deleteRiskTitle("x")])
         #expect(calls.infos.first?.contains(".env") == true)
         _ = await waitUntil { !app.state.tasks.contains { $0.id == id } }
         #expect(!exists(wt) && !app.state.tasks.contains { $0.id == id })
@@ -155,7 +155,7 @@ import TestSupport
         defer { t.cleanup() }
         try await addIgnored(t, wt)
         await deleteTaskPermanently(id, alsoWorktree: true, ctx: ctx, git: Git(repo: t.repo))
-        #expect(calls.confirms == [L10n.worktreeIgnored])
+        #expect(calls.confirms == [L10n.deleteRiskTitle("x")])
         #expect(exists(wt + "/.env") && app.state.tasks.contains { $0.id == id })
         #expect(try await t.git("branch", "--list", "x", in: t.repo) != "")
     }
@@ -205,7 +205,8 @@ import TestSupport
             s.archiveTask(id: other)
         }
         await deleteTaskPermanently(id, alsoWorktree: true, ctx: ctx, git: Git(repo: t.repo))
-        #expect(!app.state.tasks.contains { $0.id == id } && !exists(wt))
+        #expect(calls.confirms == [L10n.deleteRiskTitle("x")] && calls.infos == [L10n.riskLockedNoReason])  // someone's lock: asked
+        #expect(await waitUntil { !app.state.tasks.contains { $0.id == id } && !exists(wt) })
         #expect(try await !t.git("worktree", "list", in: t.repo).contains("/x "))
         #expect(try await t.git("branch", "--list", "x", in: t.repo) != "")
         #expect(calls.errors.isEmpty)

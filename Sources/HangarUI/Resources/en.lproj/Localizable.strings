@@ -196,10 +196,6 @@
 "daysAgo" = "%ld d ago";
 
 "alsoDeleteWorktree" = "Also delete the copy and branch";
-"worktreeDirty" = "The copy has uncommitted changes";
-"worktreeDirtyInfo" = "They will be lost.";
-"worktreeIgnored" = "The copy has files outside git";
-"worktreeIgnoredInfo" = "%@ — they will be deleted.";
 "deleteAnyway" = "Delete anyway";
 "worktreeRemoveFailed" = "Couldn't remove the copy";
 "branchKept" = "Branch “%@” is not merged — kept";
@@ -447,6 +443,24 @@
 "sendToChatRefusedInfo" = "The file name has a line break: the agent would get part of the path as a separate message.";
 "taskArchived" = "Chat archived";
 "undoArchive" = "Undo";
+"archiveRiskTitle" = "Archive the chat “%@”?";
+"deleteRiskTitle" = "Delete the copy of the chat “%@”?";
+"archiveChanged" = "The chat or its sub-chats changed during the check. Try again.";
+"riskUnsaved" = "Unsaved text is lost at once, Undo won't bring it back: %@";
+"riskAgent" = "An agent is still working and will stop: %@";
+"riskGoesLater" = "In 2 minutes the copy loses:";
+"riskGoesLaterIn" = "In 2 minutes the copy of the chat “%@” loses:";
+"riskGoesNow" = "Deleted at once, with no way back:";
+"riskMore" = "and %d more";
+"riskUncommitted" = "uncommitted files: %@";
+"riskIgnored" = "files outside git: %@";
+"riskHidden" = "edits hidden from git: %@";
+"riskSubmodules" = "commits and stashes of the submodule: %@";
+"riskNested" = "work in a nested copy: %@";
+"riskOperation" = "an unfinished %@";
+"riskSaved" = "Commits outside branches are kept in the branch %@.";
+"riskLocked" = "The copy is locked: %@";
+"riskLockedNoReason" = "The copy is locked (git worktree lock).";
 "archiveAnyway" = "Archive anyway";
 "archiveFailed" = "Couldn't archive the chat";
 "restoreFailed" = "Couldn't restore the chat";

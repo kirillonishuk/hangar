@@ -13,7 +13,7 @@ enum PreparedRemoval {
     case atRisk(WorktreeCheck)
     /// Not a copy of this project: never touched.
     case refused(String)
-    /// Marked; to be recorded with `addRemoval`.
+    /// Marked; to be recorded with `addRemovals`.
     case ready(PendingRemoval)
 }
 
@@ -42,14 +42,14 @@ extension AppState {
         try await git.markPending(id, path: real)
         do {
             let check = try await checkWorktree(path, git: git, runner: runner)
-            guard check != .missing, check.isCovered(by: accepted) else {
+            guard check.isCovered(by: accepted) else {
                 try await git.clearPendingMark(path: real)
-                return check == .missing ? .missing : .atRisk(check)
+                return .atRisk(check)
             }
-            let fingerprint = try await git.copyFingerprint(path: real), locked = try await git.copyRisks(path: real).lock != nil
+            let fingerprint = try await git.copyFingerprint(path: real)
             return .ready(PendingRemoval(id: id, projectId: task.projectId, taskIds: leaving, name: task.name, host: project(task.projectId)?.host,
                                          path: path, realPath: real, mainFolder: git.repo, deadline: Date() + delay, fingerprint: fingerprint,
-                                         lockAgreed: locked))
+                                         lockAgreed: check.own.lock != nil))
         } catch {
             try? await git.clearPendingMark(path: real)
             throw error
@@ -112,11 +112,14 @@ extension AppState {
     }
 
     /// The record and the mark agree from here on. Throws when state.json can't be written: nothing is pending then.
-    func addRemoval(_ removal: PendingRemoval) throws {
+    func addRemovals(_ removals: [PendingRemoval]) throws {
+        guard !removals.isEmpty else { return }
         let before = state.pendingRemovals
         perform { s in
-            if let old = s.pendingRemoval(host: removal.host, path: removal.realPath) { s.pendingRemovals.removeAll { $0.id == old.id } }
-            s.pendingRemovals.append(removal)
+            for removal in removals {
+                if let old = s.pendingRemoval(host: removal.host, path: removal.realPath) { s.pendingRemovals.removeAll { $0.id == old.id } }
+                s.pendingRemovals.append(removal)
+            }
         }
         do { try saveState() } catch {
             perform { $0.pendingRemovals = before }

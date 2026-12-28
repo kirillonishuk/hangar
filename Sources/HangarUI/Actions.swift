@@ -220,8 +220,7 @@ enum Action: CaseIterable {
                 ctx.showError(L10n.openFailed(editorName(editor)), details)
             }
         case (.archive, .task(let id)):
-            // Asleep, not archived: the row stays in «Чаты», no undo toast.
-            if app.isFreeChatTask(id) { app.sleepFreeChat(id) } else { Task { await archiveTask(id, ctx: ctx) } }
+            Task { await archiveTask(id, ctx: ctx) }
         case (.removeFreeChat, .task(let id)):
             guard let task = app.state.tasks.first(where: { $0.id == id }) else { return }
             ctx.confirm(L10n.removeFreeChatConfirm(task.name), L10n.removeFreeChatInfo, L10n.removeFreeChatButton) { app.removeFreeChat(id) }

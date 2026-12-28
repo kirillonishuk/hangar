@@ -48,10 +48,22 @@ import TestSupport
     private func read(_ p: String) -> String? { try? String(contentsOfFile: p, encoding: .utf8) }
     private func write(_ text: String, _ p: String) throws { try text.write(toFile: p, atomically: true, encoding: .utf8) }
     private func archived(_ app: AppState, _ id: UUID) -> Bool { app.state.tasks.first { $0.id == id }?.archived == true }
+    private func leaf(_ app: AppState, _ id: UUID) throws -> UUID {
+        try #require(app.state.tasks.first { $0.id == id }?.tabs.first?.root.leaves.first?.id)
+    }
     private func git(_ t: TempRepo, _ args: String..., in dir: String) async throws -> String {
         let r = try await Runner.local.run(["git"] + args, dir)
         return r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
     }
+    /// HEAD detached with a commit no ref holds; returns it.
+    private func detach(_ t: TempRepo, _ wt: String) async throws -> String {
+        _ = try await t.git("checkout", "-q", "--detach", in: wt)
+        try write("loose", wt + "/loose.txt")
+        _ = try await t.git("add", "loose.txt", in: wt)
+        _ = try await t.git("commit", "-q", "-m", "loose", in: wt)
+        return try await git(t, "rev-parse", "HEAD", in: wt)
+    }
+
     @Test func undoBringsBackUntrackedAndIgnoredFiles() async throws {
         let (t, app, id, wt, calls, ctx) = try await make()
         defer { t.cleanup() }
@@ -66,6 +78,191 @@ import TestSupport
         #expect(read(wt + "/a.txt") == "edited" && read(wt + "/new.txt") == "new" && read(wt + "/.env") == "SECRET=1")
         #expect(try await git(t, "symbolic-ref", "--short", "HEAD", in: wt) == "x")
         #expect(calls.errors.isEmpty)
+    }
+
+    @Test func workingAgentIsAskedAbout() async throws {
+        let (t, app, id, wt, calls, ctx) = try await make(answer: false)
+        defer { t.cleanup() }
+        app.signal(.hook(.prompt, session: nil, notificationType: nil), leaf: try leaf(app, id))
+        await archiveTask(id, ctx: ctx)
+        #expect(calls.confirms.count == 1)
+        #expect(!archived(app, id) && exists(wt))
+    }
+
+    @Test func unsavedEditorFileIsAskedAbout() async throws {
+        let (t, app, id, wt, calls, ctx) = try await make(answer: false)
+        defer { t.cleanup() }
+        var editor = UUID()
+        app.perform { s in
+            _ = s.addTab(taskId: id, kind: .editor)
+            editor = s.tasks.first { $0.id == id }!.tabs.last!.root.leaves[0].id
+        }
+        app.editorUnsaved = { $0 == editor ? [wt + "/a.txt"] : [] }
+        await archiveTask(id, ctx: ctx)
+        #expect(calls.confirms.count == 1 && calls.confirms.first?.info.contains("a.txt") == true)
+        #expect(!archived(app, id) && exists(wt))
+    }
+
+    @Test func commitsHeldByNoRefAreAskedAbout() async throws {
+        let (t, app, id, wt, calls, ctx) = try await make(answer: false)
+        defer { t.cleanup() }
+        _ = try await detach(t, wt)
+        await archiveTask(id, ctx: ctx)
+        #expect(calls.confirms.count == 1)
+        #expect(!archived(app, id) && exists(wt))
+    }
+
+    @Test func foreignLockIsAskedAbout() async throws {
+        let (t, app, id, wt, calls, ctx) = try await make(answer: false)
+        defer { t.cleanup() }
+        _ = try await t.git("worktree", "lock", "--reason", "on a usb disk", wt, in: t.repo)
+        await archiveTask(id, ctx: ctx)
+        #expect(calls.confirms.count == 1 && calls.confirms.first?.info.contains("on a usb disk") == true)
+        #expect(!archived(app, id) && exists(wt))
+        #expect(try await git(t, "worktree", "list", "--porcelain", in: t.repo).contains("locked on a usb disk"))
+    }
+
+    /// Every kind of loss is named in the one question; each is checked alone, by its own line.
+    @Test(arguments: ["uncommitted", "ignored", "hidden", "loose", "submodule", "nested", "operation", "lock"]) func eachRiskIsNamed(kind: String) async throws {
+        let (t, app, id, wt, calls, ctx) = try await make(answer: false)
+        defer { t.cleanup() }
+        var expected = ""
+        switch kind {
+        case "uncommitted":
+            for n in 1...7 { try write("n", wt + "/new\(n).txt") }
+            expected = L10n.riskUncommitted("new1.txt, new2.txt, new3.txt, new4.txt, new5.txt " + L10n.riskMore(2))
+        case "ignored":
+            try write("SECRET=1", wt + "/.env")
+            expected = L10n.riskIgnored(".env")
+        case "hidden":
+            _ = try await t.git("update-index", "--skip-worktree", "a.txt", in: wt)
+            try write("mine", wt + "/a.txt")
+            expected = L10n.riskHidden("a.txt")
+        case "loose": expected = L10n.riskSaved(Git.savedBranch(for: try await detach(t, wt)))
+        case "submodule":
+            let lib = t.root + "/lib"
+            _ = try await t.git("init", "-q", "-b", "main", lib, in: t.root)
+            try await t.commit(file: "l.txt", on: "main", in: lib)
+            _ = try await t.git("submodule", "--quiet", "add", lib, "sub", in: wt)
+            _ = try await t.git("commit", "-qm", "sub", in: wt)
+            try write("stashed", wt + "/sub/l.txt")
+            _ = try await t.git("stash", "-q", in: wt + "/sub")
+            expected = L10n.riskSubmodules("sub")
+        case "nested":
+            _ = try await t.git("clone", "-q", t.origin, wt + "/clone", in: t.root)
+            try write("n", wt + "/clone/n.txt")
+            expected = L10n.riskNested("clone")
+        case "operation":
+            _ = try await t.git("bisect", "start", in: wt)
+            expected = L10n.riskOperation("bisect")
+        default:
+            _ = try await t.git("worktree", "lock", wt, in: t.repo)
+            expected = L10n.riskLockedNoReason
+        }
+        await archiveTask(id, ctx: ctx)
+        #expect(calls.confirms.count == 1 && calls.confirms.first?.info.contains(expected) == true, "\(calls.confirms)")
+        #expect(!archived(app, id) && exists(wt) && calls.errors.isEmpty)
+    }
+
+    /// Everything at once is still one question; agreed to, undo brings all of it back, the lock too.
+    @Test func manyRisksOneQuestion() async throws {
+        let (t, app, id, wt, calls, ctx) = try await make()
+        defer { t.cleanup() }
+        let sha = try await detach(t, wt)
+        try write("n", wt + "/new.txt")
+        try write("SECRET=1", wt + "/.env")
+        _ = try await t.git("worktree", "lock", "--reason", "usb", wt, in: t.repo)
+        app.signal(.hook(.prompt, session: nil, notificationType: nil), leaf: try leaf(app, id))
+        await archiveTask(id, ctx: ctx)
+        #expect(await waitUntil { archived(app, id) && app.archivingTasks.isEmpty })
+        #expect(calls.confirms.count == 1)
+        for part in ["new.txt", ".env", "usb", Git.savedBranch(for: sha), L10n.riskAgent("x")] {
+            #expect(calls.confirms.first?.info.contains(part) == true, "\(part)")
+        }
+        await restoreArchivedTask(id, ctx: ctx)
+        #expect(read(wt + "/new.txt") == "n" && read(wt + "/.env") == "SECRET=1")
+        #expect(try await git(t, "rev-parse", "HEAD", in: wt) == sha)
+        #expect(try await git(t, "worktree", "list", "--porcelain", in: t.repo).contains("locked usb"))
+    }
+
+    /// Something new after the answer: asked again, with all of it; nothing stopped meanwhile.
+    @Test func newRiskAfterTheAnswerAsksAgain() async throws {
+        let (t, app, id, wt, calls, ctx0) = try await make()
+        defer { t.cleanup() }
+        try write("SECRET=1", wt + "/.env")
+        var ctx = ctx0
+        ctx.confirm = { m, i, _, then in
+            calls.confirms.append((m, i))
+            guard calls.confirms.count == 1 else { return }
+            try? "late".write(toFile: wt + "/late.txt", atomically: true, encoding: .utf8)
+            then()
+        }
+        await archiveTask(id, ctx: ctx)
+        #expect(await waitUntil { calls.confirms.count == 2 && app.archivingTasks.isEmpty })
+        #expect(calls.confirms.last?.info.contains("late.txt") == true && calls.confirms.last?.info.contains(".env") == true)
+        #expect(!archived(app, id) && app.state.pendingRemovals.isEmpty)
+    }
+
+    private func sub(_ app: AppState, _ parent: UUID) throws -> UUID {
+        var made: UUID?
+        app.perform { made = $0.addSubSession(parent: parent, name: "sub", kind: .claude)?.task }
+        return try #require(made)
+    }
+
+    /// A sub-chat in its open parent's copy: the folder stays and is not asked about, its working agent is.
+    @Test func subChatInTheParentsCopyAsksAboutItsAgentOnly() async throws {
+        let (t, app, id, wt, calls, ctx) = try await make()
+        defer { t.cleanup() }
+        try write("n", wt + "/new.txt")
+        let child = try sub(app, id)
+        app.signal(.hook(.prompt, session: nil, notificationType: nil), leaf: try leaf(app, child))
+        await archiveTask(child, ctx: ctx)
+        #expect(await waitUntil { archived(app, child) })
+        #expect(calls.confirms.map(\.info) == [L10n.riskAgent("sub")])
+        #expect(!archived(app, id) && exists(wt + "/new.txt") && app.state.pendingRemovals.isEmpty)
+    }
+
+    /// The parent with a sub-chat in a copy of its own: one question for both, declined — both stay, agreed — both go.
+    @Test func parentAndItsSubChatsAreOneQuestion() async throws {
+        let (t, app, id, wt, calls, ctx) = try await make(answer: false)
+        defer { t.cleanup() }
+        let child = try sub(app, id), own = t.worktrees + "/child"
+        _ = try await t.git("worktree", "add", "-q", "-b", "child", own, "main", in: t.repo)
+        app.perform { s in
+            for i in s.tasks.indices where s.tasks[i].id == child { s.tasks[i].mode = .worktree(path: own, branch: "child", base: "main") }
+        }
+        try write("mine", own + "/child.txt")
+        app.signal(.hook(.prompt, session: nil, notificationType: nil), leaf: try leaf(app, child))
+        await archiveTask(id, ctx: ctx)
+        #expect(calls.confirms.count == 1)
+        let info = try #require(calls.confirms.first?.info)
+        #expect(info.contains(L10n.riskGoesLaterIn("sub")) && info.contains("child.txt") && info.contains(L10n.riskAgent("sub")))
+        #expect(!archived(app, id) && !archived(app, child))
+        var yes = ctx
+        yes.confirm = { _, _, _, then in then() }
+        await archiveTask(id, ctx: yes)
+        #expect(await waitUntil { app.state.pendingRemovals.count == 2 })
+        #expect(archived(app, id) && archived(app, child) && exists(own + "/child.txt") && exists(wt))
+        #expect(await app.wipeNow() && !exists(own) && !exists(wt))
+    }
+
+    /// A chat in the project folder and one without a project: agent and text only.
+    @Test(arguments: [false, true]) func chatsWithoutACopyAskToo(free: Bool) async throws {
+        let (t, app, _, _, calls, ctx) = try await make()
+        defer { t.cleanup() }
+        try write("n", t.repo + "/new.txt")
+        let project = app.state.projects[0].id
+        app.perform { s in
+            if free { _ = s.addFreeChatTask(name: "chat", autoNamed: false) } else { _ = s.addTask(projectId: project, name: "chat") }
+        }
+        let id = try #require(app.state.tasks.first { $0.name == "chat" }?.id)
+        app.perform { s in if s.tasks.first(where: { $0.id == id })?.tabs.isEmpty == true { _ = s.addTab(taskId: id, kind: .claude) } }
+        app.signal(.hook(.prompt, session: nil, notificationType: nil), leaf: try leaf(app, id))
+        app.diffUnsavedPath = { $0 == id ? "/repo/b.txt" : nil }
+        await archiveTask(id, ctx: ctx)
+        #expect(await waitUntil { archived(app, id) })
+        #expect(calls.confirms.map(\.info) == [L10n.riskUnsaved("b.txt") + "\n\n" + L10n.riskAgent("chat")])
+        #expect(exists(t.repo + "/new.txt"))
     }
 
     @Test func leftoversGoWithoutWorktreeChatsInTheProject() async throws {

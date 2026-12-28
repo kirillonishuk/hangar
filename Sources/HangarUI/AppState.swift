@@ -159,6 +159,8 @@ enum EmptyProjectRow: Hashable {
     /// Diff tabs with an edited, unsaved working file (quitting asks).
     @ObservationIgnored var diffUnsaved: (() -> Int)?
     /// Full paths of the diff tabs' edited, unsaved working files (a revert refuses them, HD-156).
+    /// The one of this chat's diff.
+    @ObservationIgnored var diffUnsavedPath: ((UUID) -> String?)?
     @ObservationIgnored var diffUnsavedPaths: (() -> [String])?
     /// A destructive confirmation sheet (message, info, button, then on confirm) — set by the window.
     @ObservationIgnored var confirmDestructive: ((String, String, String, @escaping () -> Void) -> Void)?

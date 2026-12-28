@@ -295,7 +295,7 @@ import TestSupport
         let (keep, kept, no) = deletion(h, s, branch: "keep", answer: false)
         Action.deletePermanently.perform(.task(keep), no)
         #expect(await waitUntil { kept.confirms.count == 1 })
-        #expect(kept.confirms == [L10n.worktreeIgnored])
+        #expect(kept.confirms == [L10n.deleteRiskTitle("keep")])
         #expect(FileManager.default.fileExists(atPath: s.server + ".worktrees/keep/.env"))
         #expect(h.app.state.tasks.contains { $0.id == keep })
 
@@ -303,7 +303,7 @@ import TestSupport
         let (again, yes, ok) = deletion(h, s, branch: "keep", answer: true)
         Action.deletePermanently.perform(.task(again), ok)
         #expect(await waitUntil { !h.app.state.tasks.contains { $0.id == again } })
-        #expect(yes.confirms == [L10n.worktreeIgnored])
+        #expect(yes.confirms == [L10n.deleteRiskTitle("keep")])
         #expect(!FileManager.default.fileExists(atPath: s.server + ".worktrees/keep"))
     }
 

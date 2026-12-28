@@ -131,10 +131,8 @@ extension AppState {
             case .archived(let removed): return .ok(id, ArchiveResult(task: taskId, archived: true, worktreeRemoved: removed))
             case .worktreeKept(let details):
                 return fail(ControlError(code: .failed, message: "session archived, but the worktree was not removed: \(details)"))
-            case let .atRisk(dirty, ignored, _):
-                let shown = ignored.prefix(5).joined(separator: ", ") + (ignored.count > 5 ? ", …" : "")
-                let what = [dirty ? "uncommitted changes" : nil, ignored.isEmpty ? nil : "ignored files (\(shown))"].compactMap { $0 }
-                return fail(ControlError(code: .confirmRequired, message: "worktree has \(what.joined(separator: " and ")) that archiving would delete; "
+            case .atRisk(let risks):
+                return fail(ControlError(code: .confirmRequired, message: "archiving would lose or stop: \(risks.summary); "
                                          + "pass --force (MCP: force: true) to archive anyway"))
             case .failed(let details): return fail(ControlError(code: .failed, message: details))
             case .undone: return fail(ControlError(code: .failed, message: "the session was restored before its worktree was removed"))

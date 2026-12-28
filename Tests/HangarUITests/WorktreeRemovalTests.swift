@@ -108,7 +108,10 @@ import TestSupport
         defer { t.cleanup() }
         _ = try await t.git("worktree", "lock", wt, in: t.repo)
         try FileManager.default.removeItem(atPath: wt)
-        #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
+        // A disk not plugged in? Asked about, not taken for gone.
+        guard case .atRisk(let risks) = await app.archiveRemovingWorktree(id, force: false) else { Issue.record("not asked"); return }
+        #expect(risks.copies[wt]?.missing == true && risks.copies[wt]?.own.lock == "")
+        #expect(await app.archiveRemovingWorktree(id, force: true, shown: risks) == .archived(worktreeRemoved: true))
         #expect(try await !registered(t))
         #expect(app.worktreeRemovals.items.isEmpty)
         #expect(await app.restoreFromArchive(id) == .restored)
@@ -120,7 +123,7 @@ import TestSupport
         let (t, app, id, wt) = try await make()
         defer { t.cleanup() }
         _ = try await t.git("worktree", "lock", "--reason", "agent", wt, in: t.repo)
-        #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
+        #expect(await app.archiveRemovingWorktree(id, force: true) == .archived(worktreeRemoved: true))
         #expect(await app.wipeNow())
         #expect(!exists(wt))
         #expect(try await !registered(t))

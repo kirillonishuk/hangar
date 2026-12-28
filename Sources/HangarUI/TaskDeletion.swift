@@ -40,9 +40,8 @@ import Workspace
         }
         await finishDeletion(task, branch: branch, ctx: ctx, git: git)
     case .atRisk(let check):
-        guard case let .atRisk(dirty, ignored, _) = check else { return }
         // Cancel leaves everything as it was.
-        ctx.confirm(worktreeRiskTitle(dirty: dirty), worktreeRiskInfo(ignored: ignored), L10n.deleteAnyway) {
+        ctx.confirm(L10n.deleteRiskTitle(task.name), check.text(header: L10n.riskGoesNow), L10n.deleteAnyway) {
             Task { await deleteTaskPermanently(id, alsoWorktree: true, ctx: ctx, git: git, runner: runner, shown: check) }
         }
     case .refused(let why): app.showRefused(task, path: path, local: runner.isLocal, why)
@@ -52,7 +51,7 @@ import Workspace
             try? await git.clearPendingMark(path: removal.realPath)
             return
         }
-        do { try app.addRemoval(removal) } catch {
+        do { try app.addRemovals([removal]) } catch {
             try? await git.clearPendingMark(path: removal.realPath)
             ctx.showError(L10n.worktreeRemoveFailed, error.localizedDescription)
             return
@@ -75,44 +74,11 @@ import Workspace
     }
 }
 
-/// What removing a worktree folder would lose; shared by delete and archive (decision HD-057).
-enum WorktreeCheck: Equatable {
-    /// `changes`: `Git.dirtyFingerprint` — which uncommitted paths, and their content, the check saw.
-    case missing, clean, atRisk(dirty: Bool, ignored: [String], changes: [String: String] = [:])
-
-    /// Nothing here at risk beyond `accepted` (HD-154): becoming dirty, a new or further changed uncommitted path, or a new
-    /// ignored path is not covered; the same or less is.
-    func isCovered(by accepted: WorktreeCheck?) -> Bool {
-        guard case let .atRisk(dirty, ignored, changes) = self else { return true }
-        guard case let .atRisk(okDirty, okIgnored, okChanges)? = accepted else { return false }
-        return (!dirty || okDirty) && Set(ignored).isSubset(of: okIgnored) && changes.allSatisfy { okChanges[$0.key] == $0.value }
-    }
-}
-
-/// `runner`: the project's machine. Throws when the check itself fails (host down, git error).
-/// Reinstallable folders and setup's identical copies of main-folder files are not at risk (`Git.ignoredAtRisk`).
-func checkWorktree(_ path: String, git: Git, runner: Runner) async throws -> WorktreeCheck {
-    guard try await isDirectory(path, runner: runner) else { return .missing }
-    let changes = try await git.dirtyFingerprint(path: path)
-    let dirty = !changes.isEmpty
-    var ignored = try await git.ignoredFiles(path: path)
-    if !ignored.isEmpty { ignored = try await git.ignoredAtRisk(ignored, worktree: path, top: try await git.toplevel()) }
-    return dirty || !ignored.isEmpty ? .atRisk(dirty: dirty, ignored: ignored, changes: changes) : .clean
-}
-
 /// `test -d` on the project's machine; 255 means ssh itself failed, not `test`.
 func isDirectory(_ path: String, runner: Runner) async throws -> Bool {
     let probe = try await runner.run(["test", "-d", path], "/")
     guard probe.status != 255 else { throw DeletionCheckFailed(message: probe.stderr.trimmingCharacters(in: .whitespacesAndNewlines)) }
     return probe.status == 0
-}
-
-@MainActor func worktreeRiskTitle(dirty: Bool) -> String { dirty ? L10n.worktreeDirty : L10n.worktreeIgnored }
-
-/// Up to 5 ignored names (`.env`, local databases), ones missing from the main folder first, so the user sees what goes.
-@MainActor func worktreeRiskInfo(ignored: [String]) -> String {
-    let shown = ignored.prefix(5).joined(separator: ", ") + (ignored.count > 5 ? ", …" : "")
-    return ignored.isEmpty ? L10n.worktreeDirtyInfo : L10n.worktreeIgnoredInfo(shown)
 }
 
 private struct DeletionCheckFailed: LocalizedError {

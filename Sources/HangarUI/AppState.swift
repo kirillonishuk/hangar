@@ -958,6 +958,10 @@ enum ProjectEndRow: Hashable {
     /// `focus: false`: the keyboard stays where it is (a click in the tree, so F2 and ⌘⌫ still act on the row).
     func openInEditor(path: String, line: Int?, column: Int? = nil, preview: Bool = false, focus: Bool = true) {
         guard let task = selectedTask else { return }
+        if focus {  // the inspector's lists don't take the keyboard back a moment later
+            inspector.dropListFocus()
+            search.dropListFocus()
+        }
         tabKeepsKeyboardOut = !focus
         defer { tabKeepsKeyboardOut = false }
         deactivateDiff()  // the file's tab is shown instead

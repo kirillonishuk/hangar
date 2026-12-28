@@ -93,8 +93,10 @@ private struct ListKeysModifier: ViewModifier {
 
     private func take() {
         guard focusRequest > 0, focusRequest != served else { return }
-        served = focusRequest
-        // Next turn: a list that has just appeared (⌥⌘2 switching the segment) is not focusable yet.
-        DispatchQueue.main.async { focused = true }
+        let request = focusRequest
+        served = request
+        // Next turn: a list that has just appeared (⌥⌘2 switching the segment) is not focusable yet. By then the keyboard
+        // may have been given to an editor (`dropListFocus`).
+        DispatchQueue.main.async { if served == request { focused = true } }
     }
 }

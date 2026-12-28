@@ -68,6 +68,12 @@ enum SearchStatus: Equatable {
     var listFocusRequest = 0
     @ObservationIgnored var listFocusServed = 0
 
+    /// As `InspectorModel.dropListFocus`.
+    func dropListFocus() {
+        listFocusRequest += 1
+        listFocusServed = listFocusRequest
+    }
+
     /// Builds the process for a query; nil = the target's host is not connected. `gitColumn: false` retries old git.
     @ObservationIgnored var launcher: (SearchQuery, SearchTarget, _ gitColumn: Bool) async -> SearchLaunch? = { _, _, _ in nil }
     /// The root the inspector shows now (`AppState.searchTarget`); nil in tests that set the target directly.

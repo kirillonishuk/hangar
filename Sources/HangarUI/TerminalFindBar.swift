@@ -57,25 +57,29 @@ struct TerminalFindBar: View {
         @Bindable var model = model
         VStack(spacing: 0) {
             HStack(spacing: Theme.Space.iconGap) {
-                IconView(icon: .search, size: Theme.Icon.inline, tint: focused ? Theme.ui.text2 : Theme.ui.text3)
-                TextField("", text: $model.needle)
-                    .textFieldStyle(.plain)
-                    .foregroundStyle(Theme.ui.text0)
-                    .focused($focused)
-                    .overlay(alignment: .leading) {
-                        if model.needle.isEmpty {
-                            Text(verbatim: L10n.terminalFindPlaceholder).foregroundStyle(Theme.ui.text3).lineLimit(1).allowsHitTesting(false)
+                HStack(spacing: Theme.Space.iconGap) {
+                    IconView(icon: .search, size: Theme.Icon.inline, tint: focused ? Theme.ui.text2 : Theme.ui.text3).allowsHitTesting(false)
+                    TextField("", text: $model.needle)
+                        .textFieldStyle(.plain)
+                        .foregroundStyle(Theme.ui.text0)
+                        .focused($focused)
+                        .overlay(alignment: .leading) {
+                            if model.needle.isEmpty {
+                                Text(verbatim: L10n.terminalFindPlaceholder).foregroundStyle(Theme.ui.text3).lineLimit(1).allowsHitTesting(false)
+                            }
                         }
-                    }
-                    .onKeyPress(.return, phases: .down) { press in
-                        model.navigate(!press.modifiers.contains(.shift))
-                        return .handled
-                    }
-                    .onExitCommand { model.close() }
-                    .onChange(of: model.focusRequest) { focused = true }
-                    // Next turn: the bar has just been added to the window, focus set now is lost.
-                    .onAppear { DispatchQueue.main.async { focused = true } }
-                    .accessibilityLabel(L10n.terminalFindPlaceholder)
+                        .onKeyPress(.return, phases: .down) { press in
+                            model.navigate(!press.modifiers.contains(.shift))
+                            return .handled
+                        }
+                        .onExitCommand { model.close() }
+                        .onChange(of: model.focusRequest) { focused = true }
+                        // Next turn: the bar has just been added to the window, focus set now is lost.
+                        .onAppear { DispatchQueue.main.async { focused = true } }
+                        .accessibilityLabel(L10n.terminalFindPlaceholder)
+                }
+                .frame(maxHeight: .infinity)
+                .fieldClickArea()
                 Text(verbatim: model.counter ?? "").foregroundStyle(Theme.ui.text2).monospacedDigit().lineLimit(1)
                     .padding(.trailing, Theme.Space.s1)
                 HStack(spacing: Theme.paneHeaderButtonGap) {

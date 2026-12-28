@@ -191,7 +191,7 @@ struct PaletteView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: Theme.paletteGap) {
-                IconView(icon: modeIcon, tint: Theme.ui.text2)
+                IconView(icon: modeIcon, tint: Theme.ui.text2).allowsHitTesting(false)
                 PickerSearchField(text: Binding(get: { model.query }, set: { model.setQuery($0) }),
                                   placeholder: L10n.paletteSearch,
                                   font: Theme.Typography.title.nsFont(),
@@ -204,9 +204,11 @@ struct PaletteView: View {
                     .font(Theme.Typography.caption.font(.semibold))
                     .foregroundStyle(Theme.ui.text3)
                     .fixedSize()
+                    .allowsHitTesting(false)
             }
             .padding(.vertical, Theme.paletteQueryPaddingV)
             .padding(.horizontal, Theme.palettePaddingH)
+            .fieldClickArea()
             Rectangle().fill(Theme.ui.line2).frame(height: 1)
             list.frame(height: Theme.paletteListHeight)
             Rectangle().fill(Theme.ui.line2).frame(height: 1)

@@ -719,9 +719,9 @@ extension View {
     /// Pointing hand over everything clickable (DESIGN.md «Курсор»); text fields, terminals and dividers keep theirs.
     func pointingHand(_ enabled: Bool = true) -> some View { modifier(PointingHand(enabled: enabled)) }
 
-    /// I-beam inside a clickable (pointing-hand) row, e.g. the inline rename field.
-    @ViewBuilder func textCursor() -> some View {
-        if #available(macOS 15, *) { pointerStyle(.horizontalText) } else { self }
+    /// I-beam inside a clickable (pointing-hand) row, e.g. the inline rename field; only through `fieldClickArea`.
+    @ViewBuilder func textCursor(_ enabled: Bool = true) -> some View {
+        if #available(macOS 15, *) { pointerStyle(enabled ? .horizontalText : nil) } else { self }
     }
 }
 

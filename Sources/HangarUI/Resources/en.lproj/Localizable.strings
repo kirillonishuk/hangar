@@ -344,7 +344,7 @@
 "copyKept" = "The copy of “%1$@” was kept: %2$@";
 "keptNotACopy" = "the folder is no longer a copy of this project";
 "keptNoMark" = "nothing confirms it may be deleted";
-"restoreFolderLost" = "Branch “%1$@” is open in another copy, but its folder can't be reached now:\n\n%2$@\n\nIf it is on a disk that is not connected, connect it and try again. If you deleted it, run this in the project folder and try again:\n\ngit worktree remove -f -f \"%2$@\"";
+"restoreFolderLost" = "Branch “%1$@” is open in another copy, but its folder can't be reached now:\n\n%2$@\n\nIf it is on a disk that is not connected, connect it and try again. If you deleted it, run this in the project folder and try again:\n\ngit worktree remove -f -f %3$@";
 "keptDeclined" = "its chat or project was removed without it";
 "keptForgotten" = "git no longer knows it, its files are in %@";
 "keptChanged" = "its git state changed";

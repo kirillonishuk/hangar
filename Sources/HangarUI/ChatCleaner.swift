@@ -163,7 +163,7 @@ import Workspace
     func chats(_ period: CleanupPeriod, copiesGone: Set<UUID>, cleanup: CleanupState? = nil) -> (go: [UUID], stay: [UUID: CleanupStay]) {
         var blocked: [UUID: CleanupStay] = [:]
         for t in app.state.tasks where t.archived {
-            switch app.automaticSkip(t) {
+            switch app.skipByItself(t) {
             case .copyWaits: blocked[t.id] = .copyWaits
             case .pinned: blocked[t.id] = .pinned
             case .busy: blocked[t.id] = .busy

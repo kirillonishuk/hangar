@@ -294,4 +294,72 @@ import Testing
             #expect(read.cleanup == CleanupState() && read.projects == w.projects)
         }
     }
+
+    /// Who stays and why, asked of every chat about every other one: slow with hundreds of them, plain to read.
+    private func oneByOne(_ w: World, now: Date) -> [UUID: CleanupStay] {
+        func why(_ t: HangarTask) -> CleanupStay? {
+            guard t.archived else { return .open }
+            guard let since = t.archivedAt ?? w.c.agreedAt, now.timeIntervalSince(since) >= CleanupPeriod.twoWeeks.interval else { return .early }
+            if t.pinned { return .pinned }
+            if let kept = w.c.kept[t.id], t.archivedAt.map({ $0 <= kept }) ?? true { return .kept }
+            if w.s.projects.first(where: { $0.id == t.projectId })?.host != nil { return .server }
+            let all = t.conversations + t.tabConversations
+            if all.contains(where: { $0.agent == .codex }) || t.allLeaves.contains(where: { $0.kind == .codex }) { return .codex }
+            if all.contains(where: { w.s.conversationHolder($0.agent, $0.id, besides: t.id) != nil }) { return .shared }
+            if case .worktree = t.mode, !w.gone.contains(t.id) { return .copy }
+            return w.blocked[t.id]
+        }
+        func root(_ id: UUID) -> UUID {
+            var id = id
+            while let p = w.s.tasks.first(where: { $0.id == id })?.parentTaskId, w.s.tasks.contains(where: { $0.id == p }) { id = p }
+            return id
+        }
+        let own = Dictionary(uniqueKeysWithValues: w.s.tasks.map { ($0.id, why($0)) })
+        let stuck = Set(own.filter { $0.value != nil }.keys.map(root))
+        return Dictionary(uniqueKeysWithValues: w.s.tasks.compactMap { t in (own[t.id]! ?? (stuck.contains(root(t.id)) ? .family : nil)).map { (t.id, $0) } })
+    }
+
+    /// `count` chats of every kind: families, conversations in two chats (by the list or a tab, in either case), pinned, open, Codex, a server, copies.
+    private func mixed(_ count: Int, _ random: inout some RandomNumberGenerator) -> World {
+        var w = World()
+        let server = w.s.addRemoteProject(name: "r", host: "dev", path: "/r")
+        var ids = [w.chat]
+        for n in 0..<count {
+            func one(in k: Int) -> Bool { Int.random(in: 0..<k, using: &random) == 0 }
+            let id = w.add("\(n)", parent: one(in: 4) ? ids.randomElement(using: &random) : nil, closed: one(in: 12) ? nil : one(in: 10) ? 3 : 20)
+            for k in 0..<2 {
+                let said = one(in: 30) ? "ID\(Int.random(in: 0..<count, using: &random))-0" : "id\(n)-\(k)"
+                w.s.recordConversation(taskId: id, ChatConversation(agent: one(in: 40) ? .codex : .claude, id: said, origin: .here))
+            }
+            if one(in: 15) { w.s.addResumeTab(taskId: id, kind: .claude, cwd: "/p", sessionId: "id\(Int.random(in: 0..<count, using: &random))-1") }
+            if one(in: 15) { w.edit(id) { $0.pinned = true } }
+            if one(in: 15) { w.edit(id) { $0.mode = .worktree(path: "/x\(n)", branch: "x", base: "main") } }
+            if one(in: 30) { w.edit(id) { $0.projectId = server } }
+            if one(in: 2) { w.gone.insert(id) }
+            if one(in: 20) { w.blocked[id] = .busy }
+            ids.append(id)
+        }
+        return w
+    }
+
+    @Test func manyAtOnceDecidedAsOneByOne() {
+        var random = Seeded(state: 192)
+        var seen: Set<CleanupStay> = [], goes = 0
+        for _ in 0..<30 {
+            let w = mixed(60, &random), r = w.chats(), expected = oneByOne(w, now: start)
+            #expect(r.stay == expected)
+            #expect(Set(r.go) == Set(w.s.tasks.map(\.id)).subtracting(expected.keys))
+            seen.formUnion(expected.values)
+            goes += r.go.count
+        }
+        #expect(seen.isSuperset(of: [.open, .early, .pinned, .server, .codex, .shared, .copy, .busy, .family]) && goes > 0)
+    }
+
+    private struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return state ^ (state >> 31)
+        }
+    }
 }

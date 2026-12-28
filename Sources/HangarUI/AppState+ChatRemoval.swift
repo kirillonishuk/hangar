@@ -241,12 +241,17 @@ extension AppState {
     func automaticSkip(_ task: HangarTask) -> ChatSkip? { skip(task, automatic: true) }
 
     private func skip(_ task: HangarTask, automatic: Bool) -> ChatSkip? {
+        let own = skipByItself(task)
+        guard automatic else { return own == .copyWaits ? own : nil }
+        return own ?? (state.tasks.contains { $0.parentTaskId == task.id } ? .subChats : nil)
+    }
+
+    /// `automaticSkip` without its sub-chats: they are of the same family, which goes or stays whole.
+    func skipByItself(_ task: HangarTask) -> ChatSkip? {
         // Just archived, its copy still being checked (HD-178): no record of it yet, and without the chat there would never be one.
         if waitingCopy(of: task) != nil || archivingTasks.contains(task.id) { return .copyWaits }
-        guard automatic else { return nil }
         if task.pinned { return .pinned }
-        if [.working, .waiting, .unknown].contains(state(of: task)) { return .busy }
-        return state.tasks.contains { $0.parentTaskId == task.id } ? .subChats : nil
+        return [.working, .waiting, .unknown].contains(state(of: task)) ? .busy : nil
     }
 
     func waitingCopy(of task: HangarTask) -> PendingRemoval? {

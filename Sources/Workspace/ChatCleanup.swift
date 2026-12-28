@@ -188,22 +188,27 @@ public struct CleanupState: Codable, Equatable, Sendable {
 /// its copy counts as there unless it is in `copiesGone`. `blocked`: what the engine itself refuses (a copy that waits, too).
 public func cleanupChats(in state: WorkspaceState, period: CleanupPeriod, cleanup: CleanupState, copiesGone: Set<UUID>,
                          blocked: [UUID: CleanupStay] = [:], now: Date) -> (go: [UUID], stay: [UUID: CleanupStay]) {
-    func why(_ t: HangarTask) -> CleanupStay? {
+    // What `conversationHolder` says, for all chats in one pass: asked chat by chat it is quadratic, and rows read this on every change.
+    struct Said: Hashable { let agent: ChatConversation.Agent, id: String }
+    let conversations = state.tasks.map { t in Set((t.conversations + t.tabConversations).map { Said(agent: $0.agent, id: $0.id.lowercased()) }) }
+    var holders: [Said: Int] = [:]
+    for one in conversations.joined() { holders[one, default: 0] += 1 }
+    let servers = Set(state.projects.filter { $0.host != nil }.map(\.id))
+    func why(_ t: HangarTask, _ said: Set<Said>) -> CleanupStay? {
         guard t.archived else { return .open }
         // A closing date in the future is a clock that was wrong: it never counts as old.
         guard let since = t.archivedAt ?? cleanup.agreedAt, now.timeIntervalSince(since) >= period.interval else { return .early }
         if t.pinned { return .pinned }
         if let kept = cleanup.kept[t.id], t.archivedAt.map({ $0 <= kept }) ?? true { return .kept }
         if let tried = cleanup.resting[t.id], (0..<CleanupState.rest).contains(now.timeIntervalSince(tried)) { return .resting }
-        if state.projects.first(where: { $0.id == t.projectId })?.host != nil { return .server }
-        let all = t.conversations + t.tabConversations
-        if all.contains(where: { $0.agent == .codex }) || t.allLeaves.contains(where: { $0.kind == .codex }) { return .codex }
-        if all.contains(where: { state.conversationHolder($0.agent, $0.id, besides: t.id) != nil }) { return .shared }
+        if servers.contains(t.projectId) { return .server }
+        if said.contains(where: { $0.agent == .codex }) || t.allLeaves.contains(where: { $0.kind == .codex }) { return .codex }
+        if said.contains(where: { holders[$0, default: 0] > 1 }) { return .shared }
         if case .worktree = t.mode, !copiesGone.contains(t.id) { return .copy }
         return blocked[t.id]
     }
     var stay: [UUID: CleanupStay] = [:]
-    for t in state.tasks { stay[t.id] = why(t) }
+    for (t, said) in zip(state.tasks, conversations) { stay[t.id] = why(t, said) }
     let lines = familyLines(state)
     let stuck = Set(stay.keys.map { lines[$0]!.last! })
     for t in state.tasks where stay[t.id] == nil && stuck.contains(lines[t.id]!.last!) { stay[t.id] = .family }

@@ -1,6 +1,7 @@
 import AgentStatus
 import AppKit
 import ControlServer
+import Exec
 import Foundation
 import Testing
 @testable import HangarUI
@@ -180,6 +181,61 @@ import Workspace
         stop(5, .notification, type: "permission_prompt")
         let order = app.waitingElsewhere().map(\.id)
         #expect(order == [chats[6], chats[5], chats[4]] + chats[0..<4])
+    }
+
+    /// Failures and limits have their own time, whatever the order the chats were made in.
+    @Test(arguments: ["boom", "rate_limit"]) func theOldestFailureIsFirst(error: String) {
+        var chats: [UUID] = []
+        let app = make { s in
+            let p = s.addProject(name: "p", path: "/p")
+            chats = (0..<4).map { s.addTask(projectId: p, name: "c\($0)") }
+            for id in chats { _ = s.addTab(taskId: id, kind: .claude) }
+            _ = s.addFreeChat(name: "f", kind: .claude, autoNamed: false)
+        }
+        defer { cleanup() }
+        var now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        app.clock = { now }
+        let order = [3, 1, 0, 2]
+        for i in order {
+            let tab = app.state.tasks.first { $0.id == chats[i] }!.tabs[0]
+            app.handle(.event(EventMessage(tab: tab.id, leaf: tab.root.leaves[0].id, kind: .stopFailure, error: error)))
+            now += 60
+        }
+        #expect(app.waitingElsewhere().map(\.id) == order.map { chats[$0] })
+    }
+
+    /// The row above the limits: a missing folder, a server given up on, a server to check; else none.
+    @Test func whatIsWrongWithTheProject() throws {
+        defer { cleanup() }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let app = make { s in
+            _ = s.addProject(name: "here", path: dir.path)
+            _ = s.addProject(name: "gone", path: dir.path + "/gone")
+            _ = s.addRemoteProject(name: "srv", host: "dev", path: "/srv")
+        }
+        let p = app.state.projects
+        #expect(app.projectProblem(p[0]) == nil && app.projectProblem(p[2]) == nil)
+        #expect(app.projectProblem(p[1]) == ProjectProblem(text: L10n.folderMissing, help: L10n.folderMissing(dir.path + "/gone")))
+        var info = HostInfo()
+        info.state = .unreachable("refused")
+        let lost = try #require(serverProblem("dev", info))
+        #expect(lost.text == "dev" && lost.word == hostStatusLabel(info) && !lost.check && lost.help.hasPrefix("dev · "))
+        info.state = .connected
+        #expect(!info.hasProblem)
+        info.report = parseServerReport("HANGAR home /home/u\nHANGAR end\n")
+        #expect(serverProblem("dev", info) == ProjectProblem(text: "dev", word: L10n.checkServer, check: true, help: "dev · " + L10n.checkServer))
+    }
+
+    /// shortcut: looked up in the source, a test opens no window: the rail's tile, the settings' worktree list, the empty area's button.
+    @Test func theViewsAskTheModel() throws {
+        func source(_ name: String) throws -> String {
+            try String(contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/HangarUI/\(name)"), encoding: .utf8)
+        }
+        #expect(try source("ChatRow.swift").contains("nests ? app.railState(of: task) : dot"))
+        let window = try source("MainWindow.swift")
+        let settings = try #require(window.range(of: "func showProjectSettings"))
+        #expect(window[settings.upperBound...].prefix(400).contains("app.loadWorktrees(projectId: id)"))
+        #expect(window.contains("app.emptyAreaButton { self.presentConnectHost() }"))
     }
 
     /// With the account at its limit a chat whose agent did nothing is not called for by a shell that ended with a code.

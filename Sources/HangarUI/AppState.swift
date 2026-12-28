@@ -502,6 +502,15 @@ enum ProjectEndRow: Hashable {
         search.currentTarget = { [weak self] in self?.searchTarget }
     }
 
+    /// Tab leaves whose process runs in this run of the app: showing any other one starts it.
+    @ObservationIgnored private var runningLeaves: Set<UUID> = []
+
+    /// Showing the chat starts nothing: its tab in front runs already.
+    func isRunning(_ task: HangarTask) -> Bool {
+        guard let tab = task.tabs.first(where: { $0.id == task.activeTabId }) else { return false }
+        return tab.root.leaves.allSatisfy { runningLeaves.contains($0.id) }
+    }
+
     func isRestored(leafId: UUID) -> Bool { restoredLeaves.contains(leafId) }
 
     private func markRestored(_ tasks: [HangarTask]) {
@@ -512,6 +521,7 @@ enum ProjectEndRow: Hashable {
 
     /// Context of a leaf's first launch in its view; the new-task prompt is consumed here.
     func launchContext(for leafId: UUID) -> LaunchContext {
+        runningLeaves.insert(leafId)
         if let prompt = pendingPrompts.removeValue(forKey: leafId) { return .created(prompt: prompt) }
         return restoredLeaves.contains(leafId) ? .restored : .created(prompt: nil)
     }
@@ -1123,6 +1133,7 @@ enum ProjectEndRow: Hashable {
 
     /// ↩ relaunched a leaf: the new process carries its tab of now, so the tabs it ran under before are no longer trusted.
     func relaunched(leafId: UUID) {
+        runningLeaves.insert(leafId)
         formerTabs[leafId] = nil
         setupLeaves.remove(leafId)  // ↩ after a failed setup gives a plain shell, kept like any other
         signal(.relaunched, leaf: leafId)
@@ -1130,6 +1141,7 @@ enum ProjectEndRow: Hashable {
 
     /// A tab leaf's process ended (0 closes it, `SplitView`); a setup leaf without its code (-1: Ctrl-C) still failed (HD-127).
     func exited(leafId: UUID, code: Int32) {
+        runningLeaves.remove(leafId)
         if leaf(id: leafId)?.action != nil { return actionExited(leafId, code: code) }
         signal(.exited(code: code < 0 && setupLeaves.contains(leafId) ? 1 : code), leaf: leafId)
     }

@@ -72,8 +72,12 @@ extension AppState {
         }
     }
 
-    /// A host link: its terminal, else the «Серверы» tab where its row is. Never a new ssh shell or a connect.
+    /// A host link: its running terminal, else the «Серверы» tab where its row is, with no other server's terminal. Never an ssh
+    /// login or a connect: a link may come from anywhere.
     private func showHost(_ host: String) {
-        if let task = state.hostShellTask(host: host) { select(taskId: task.id) } else { selectTab(.servers) }
+        let task = state.hostShellTask(host: host)
+        if let task, isRunning(task) { return select(taskId: task.id) }
+        selectTab(.servers)
+        if state.selectedTaskId != task?.id { perform { $0.select(taskId: nil) } }
     }
 }

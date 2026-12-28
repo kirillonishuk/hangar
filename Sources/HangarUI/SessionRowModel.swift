@@ -100,6 +100,12 @@ extension AppState {
             .min { $0.attention.since < $1.attention.since }
     }
 
+    /// Since when the chat calls: its longest wait; nobody waits — its oldest failure or limit.
+    func callingSince(_ task: HangarTask) -> Date? {
+        longestWait(of: task)?.attention.since
+            ?? attentionItems.filter { $0.taskId == task.id && !$0.uncertain && $0.attention.reason != .done }.map(\.attention.since).min()
+    }
+
     /// VoiceOver: «currency-rounding, ждёт ответа 4 мин» / «…, готово, не просмотрено».
     func rowAccessibility(_ name: String, task: HangarTask, state: AgentState, now: Date) -> String {
         if state == .waiting, let wait = longestWait(of: task) {

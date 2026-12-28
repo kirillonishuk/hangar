@@ -869,7 +869,7 @@ final class PaneFrameView: NSView {
         }
 
         // A host's terminal (HD-064) needs no project.
-        let nothing = state.projects.isEmpty && state.hostShells.isEmpty && state.freeChats.isEmpty
+        let nothing = app.showsFirstStart
         emptyState.isHidden = !nothing
         placeholder.isHidden = app.selectedTask != nil || diffShown || nothing
         noTabs.isHidden = !app.showsNoTabs || diffShown || nothing

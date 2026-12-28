@@ -367,7 +367,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         column.terminalArea.onAddProject = { [weak self] in self?.chooseProjectKind() }
         column.terminalArea.onNewTask = { [weak self] in
             guard let self else { return }
-            if app.state.selectedTab == .servers { presentConnectHost() } else { app.newChat() }
+            app.emptyAreaButton { self.presentConnectHost() }
         }
         app.onIntegrationAsk = { [weak self] in self?.presentIntegrationAsk() }
         app.editActions = { [weak self] id in self?.presentProjectSettings(id) }

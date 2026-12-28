@@ -238,6 +238,7 @@ private struct ProjectTabIcon: View {
     let active: Bool
     let badge: ProjectBadge?
     var problem = false
+    var statusOffset = Theme.ProjectTabs.statusOffset
     let fill: Color
 
     var body: some View {
@@ -245,7 +246,7 @@ private struct ProjectTabIcon: View {
             .overlay(alignment: .bottomTrailing) {
                 if let badge {
                     StatusDot(state: badge.state, seen: badge.seen, size: Theme.Icon.statusBadge, border: fill, borderWidth: Theme.railDotBorder)
-                        .offset(x: Theme.ProjectTabs.statusOffset, y: Theme.ProjectTabs.statusOffset)
+                        .offset(x: statusOffset, y: Theme.ProjectTabs.statusOffset)
                 }
             }
             .overlay(alignment: .topTrailing) { if problem { AttentionDot(border: fill) } }
@@ -263,7 +264,8 @@ private struct IconTab: View {
         let selected = app.state.selectedTab == tab
         let fill = ProjectTabBox.fill(selected: selected, hover: hover)
         ProjectTabIcon(icon: tab == .servers ? .sshHost : .chats, active: selected || hover, badge: app.tabBadge(tab),
-                       problem: tab == .servers && app.serversHaveProblem, fill: fill)
+                       problem: tab == .servers && app.serversHaveProblem, statusOffset: Theme.ProjectTabs.iconStatusOffset, fill: fill)
+            .padding(.trailing, Theme.Space.s1)
             .frame(width: Theme.ProjectTabs.iconWidth)
             .modifier(ProjectTabBox(fill: fill, edge: selected))
             .onTapGesture { app.selectTab(tab) }

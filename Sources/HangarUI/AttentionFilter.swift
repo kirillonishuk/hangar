@@ -47,7 +47,7 @@ extension AppState {
         let tasks = HangarUI.waitingElsewhere(attentionGroups(), selected: state.selectedTab)
         func key(_ i: Int) -> (Int, Date, Int) {
             let urgency = [AgentState.waiting, .limit, .failed].firstIndex(of: callingState(of: tasks[i])) ?? 0
-            return (urgency, longestWait(of: tasks[i])?.attention.since ?? .distantFuture, i)
+            return (urgency, callingSince(tasks[i]) ?? .distantFuture, i)
         }
         return tasks.indices.map(key).sorted(by: <).map { tasks[$0.2] }
     }

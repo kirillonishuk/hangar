@@ -19,17 +19,28 @@ extension AppState {
     /// The tabs of the bar in order: «Чаты», «Серверы» while there is one, the projects.
     var windowTabs: [WindowTab] { [.chats] + (hasServers ? [.servers] : []) + shownProjects.map { .project($0.id) } }
 
-    /// A click on a tab, also on the selected one: History and «Все, кто ждёт» close.
+    /// A click on a tab, also on the selected one: History and «Все, кто ждёт» close. «Серверы» show the last terminal only while
+    /// it runs or stays on screen: showing another would log in to its server, which only its own row does.
     func selectTab(_ tab: WindowTab) {
         sessionsViewVisible = false
         projectChoice += 1
         perform { s in
             s.attentionOnly = false
+            let shown = s.selectedTaskId
             s.select(tab: tab)
+            if tab == .servers, let last = s.tasks.first(where: { $0.id == s.selectedTaskId }), last.id != shown, !isRunning(last) { s.select(taskId: nil) }
         }
     }
 
     func selectProject(_ id: UUID) { selectTab(.project(id)) }
+
+    /// «Добавьте папку проекта, чтобы начать» in place of the chat.
+    var showsFirstStart: Bool { state.selectedTab != .servers && state.projects.isEmpty && state.hostShells.isEmpty && state.freeChats.isEmpty }
+
+    /// The button of the empty area without a chat: «Подключиться к серверу…» on «Серверы», else a new chat.
+    func emptyAreaButton(connect: () -> Void) {
+        if state.selectedTab == .servers { connect() } else { newChat() }
+    }
 
     /// ⌃⌘1…8: the n-th shown tab; ⌃⌘9: the last one.
     func selectProject(number n: Int) {

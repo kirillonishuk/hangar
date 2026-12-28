@@ -75,6 +75,31 @@ struct ProjectSidebar: View {
     }
 }
 
+/// `word` — the server's state; `check` — it is connected, but something there needs a look.
+struct ProjectProblem: Equatable {
+    var text: String
+    var word: String?
+    var check = false
+    var help: String
+}
+
+extension AppState {
+    /// What the row above the limits says of the project; nil — nothing is wrong.
+    func projectProblem(_ project: Project) -> ProjectProblem? {
+        guard let host = project.host else {
+            return isAvailable(project) ? nil : ProjectProblem(text: L10n.folderMissing, help: L10n.folderMissing(project.path))
+        }
+        return serverProblem(host, remote.hosts[host])
+    }
+}
+
+@MainActor func serverProblem(_ host: String, _ info: HostInfo?) -> ProjectProblem? {
+    guard let info, info.hasProblem else { return nil }
+    let check = info.needsAttention
+    return ProjectProblem(text: host, word: check ? L10n.checkServer : hostStatusLabel(info), check: check,
+                          help: host + " · " + (check ? L10n.checkServer : hostFailure(host, info).text))
+}
+
 /// Why nothing can be started in the selected project: its folder is gone or its server is not connected; or the connected
 /// server has a problem of its own (no statuses arrive, something is missing there). Above the limits,
 /// so the chats don't move when it comes and goes; a click opens what can be done about it.
@@ -85,9 +110,7 @@ struct ProjectProblemRow: View {
 
     var body: some View {
         let app = ctx.app
-        let info = project.host.map { app.remote.hosts[$0] } ?? nil
-        if project.host == nil ? !app.isAvailable(project) : info?.hasProblem == true {
-            let check = info?.needsAttention == true
+        if let problem = app.projectProblem(project) {
             HoverRow(action: { popUp() }) { _ in
                 GutterRow(collapsed: collapsed, textX: Theme.chatTextX, indent: collapsed ? 0 : Theme.chatIndent, trailing: Theme.sessionRowTrailing) {
                     // Without words the icon alone says nothing: the server row's corner dot says that something is wrong.
@@ -95,16 +118,16 @@ struct ProjectProblemRow: View {
                         .overlay(alignment: .topTrailing) { if collapsed { AttentionDot() } }
                 } expanded: {
                     HStack(spacing: Theme.rowEndGap) {
-                        Text(verbatim: project.host ?? L10n.folderMissing).lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.ui.text2)
+                        Text(verbatim: problem.text).lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.ui.text2)
                         Spacer(minLength: 0)
-                        if project.host != nil {
-                            Text(check ? L10n.checkServer : hostStatusLabel(info)).font(Theme.Typography.caption.font())
-                                .foregroundStyle(check ? Theme.ui.waiting : Theme.ui.text3).lineLimit(1).fixedSize()
+                        if let word = problem.word {
+                            Text(word).font(Theme.Typography.caption.font())
+                                .foregroundStyle(problem.check ? Theme.ui.waiting : Theme.ui.text3).lineLimit(1).fixedSize()
                         }
                     }
                 } rail: { EmptyView() }
             }
-            .help(project.host.map { $0 + " · " + (check ? L10n.checkServer : hostFailure($0, info).text) } ?? L10n.folderMissing(project.path))
+            .help(problem.help)
             .padding(.vertical, Theme.Space.s1)
             .overlay(alignment: .top) { Rectangle().fill(Theme.ui.line).frame(height: 1) }
         }

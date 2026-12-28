@@ -193,6 +193,80 @@ import Workspace
         #expect(app.state.selectedTab == .chats && app.selectedTask.map(app.state.isFreeChatTask) == true)
     }
 
+    /// Showing a server's terminal that does not run would log in there: only its own row does that.
+    @Test func theServersTabStartsNoLogin() throws {
+        let (first, _, _, _, _) = try makeApp()
+        defer { cleanup() }
+        first.openHostShell("alpha")
+        first.openHostShell("beta")
+        first.selectTab(.chats)
+        let app = AppState(state: first.state, store: StateStore(directory: dir.appendingPathComponent("state")),
+                           config: HangarConfig(), configURL: dir.appendingPathComponent("config.toml"))
+        app.keepAwake = .inert()
+        let alpha = try #require(app.state.hostShellTask(host: "alpha")), beta = try #require(app.state.hostShellTask(host: "beta"))
+        func leaf(_ t: HangarTask) -> UUID { t.tabs[0].root.leaves[0].id }
+        let ways: [(AppState) -> Void] = [{ $0.selectTab(.servers) }, { $0.cycleProject(1) }, { _ = $0.openLink(URL(string: "hangar://host/alpha")!) },
+                                          { _ = $0.openLink(URL(string: "hangar://host/beta")!) }]
+        for way in ways {
+            app.selectTab(.chats)
+            way(app)
+            #expect(app.state.selectedTab == .servers && app.state.selectedTaskId == nil)
+        }
+        // A click on its row starts it; from then on the tab, the keys and its link show it. Another server's link does not.
+        app.select(taskId: beta.id)
+        _ = app.launchContext(for: leaf(beta))
+        for (i, way) in ways.enumerated() {
+            app.selectTab(.chats)
+            way(app)
+            #expect(app.state.selectedTab == .servers && app.state.selectedTaskId == (i == 2 ? nil : beta.id))
+        }
+        // The login ended: Enter there or the row starts a new one. On screen it stays.
+        app.exited(leafId: leaf(beta), code: 255)
+        app.selectTab(.servers)
+        #expect(app.state.selectedTaskId == beta.id)
+        app.selectTab(.chats)
+        app.selectTab(.servers)
+        #expect(app.state.selectedTaskId == nil)
+        app.select(taskId: beta.id)
+        app.relaunched(leafId: leaf(beta))
+        app.selectTab(.chats)
+        app.selectTab(.servers)
+        #expect(app.state.selectedTaskId == beta.id && alpha.id != beta.id)
+    }
+
+    /// Servers from the ssh config alone: «Серверы» speaks of servers, and its button connects to one.
+    @Test func theEmptyServersTabSpeaksOfServers() throws {
+        let app = AppState(state: WorkspaceState(), store: StateStore(directory: dir.appendingPathComponent("state")),
+                           config: HangarConfig(), configURL: dir.appendingPathComponent("config.toml"))
+        defer { cleanup() }
+        app.keepAwake = .inert()
+        app.configHostList = ["box"]
+        #expect(app.showsFirstStart)
+        app.selectTab(.servers)
+        #expect(app.state.selectedTab == .servers && !app.showsFirstStart)
+        var asked = 0
+        app.emptyAreaButton { asked += 1 }
+        #expect(asked == 1 && app.state.tasks.isEmpty)
+        app.selectTab(.chats)
+        app.emptyAreaButton { asked += 1 }
+        #expect(asked == 1 && app.state.tasks.count == 1)
+    }
+
+    /// ⇧⌘[ and ⇧⌘] on «Серверы» change nothing: they would log in to a server.
+    @Test func chatKeysDoNothingOnTheServersTab() throws {
+        let (app, _, _, _, _) = try makeApp()
+        defer { cleanup() }
+        app.openHostShell("alpha")
+        let beta = try #require(app.openHostShell("beta")).task
+        for offset in [1, -1] {
+            app.selectTask(offset: offset)
+            #expect(app.state.selectedTaskId == beta)
+        }
+        app.perform { $0.select(taskId: nil) }
+        app.selectTask(offset: 1)
+        #expect(app.state.selectedTab == .servers && app.state.selectedTaskId == nil)
+    }
+
     /// Settings and removal of the project in front are in the palette's commands, found by its name too.
     @Test func thePaletteReachesTheProject() throws {
         let (app, shown, _, _, _) = try makeApp()

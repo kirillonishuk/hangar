@@ -56,13 +56,14 @@ extension AppState {
         return state.projects.compactMap(\.host).filter { seen.insert($0).inserted }
     }
 
-    /// Where the project's conversations were recorded: its folder and every session worktree (closed ones too).
+    /// Where the project's conversations were recorded: its folder and every session worktree (closed and deleted ones too).
     func sessionFolders(_ projectId: UUID) -> [String] {
         guard let project = project(projectId) else { return [] }
         var out = [project.path]
         for t in state.tasks where t.projectId == projectId {
             if case .worktree(let path, _, _) = t.mode, !out.contains(path) { out.append(path) }
         }
+        for path in project.formerFolders ?? [] where !out.contains(path) { out.append(path) }
         return out
     }
 

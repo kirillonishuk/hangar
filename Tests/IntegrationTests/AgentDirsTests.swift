@@ -25,9 +25,10 @@ import Testing
     }
 
     @Test func parsesShellOutputAfterNoise() {
-        #expect(parseAgentDirs("motd\n__hangar_dirs__/a/c\0/b/x\0") == ("/a/c", "/b/x"))
-        #expect(parseAgentDirs("__hangar_dirs__\0/b/x\0") == (nil, "/b/x"))
-        #expect(parseAgentDirs("garbage") == (nil, nil))
+        #expect(parseAgentDirs("motd\n__hangar_dirs__/a/c\0/b/x\0")! == ("/a/c", "/b/x"))
+        #expect(parseAgentDirs("__hangar_dirs__\0/b/x\0")! == (nil, "/b/x"))
+        #expect(parseAgentDirs("__hangar_dirs__\0\0")! == (nil, nil))
+        #expect(parseAgentDirs("garbage") == nil && parseAgentDirs("__hangar_dirs__/a") == nil)  // no answer is not «not set»
     }
 
     @Test func resolvesViaRunner() async {
@@ -36,7 +37,7 @@ import Testing
             return RunResult(status: 0, stdout: "hi\n__hangar_dirs__/c\0\0", stderr: "")
         }
         let d = await resolveAgentDirs(runner: runner, shell: "/bin/zsh")
-        #expect(d.claude == "/c" && d.codex == nil)
+        #expect(d?.claude == "/c" && d?.codex == nil)
     }
 
     @Test func hangingShellTimesOut() async {
@@ -46,7 +47,7 @@ import Testing
         }
         let start = SuspendingClock.now
         let d = await resolveAgentDirs(runner: runner, shell: "/bin/zsh", timeout: .milliseconds(100))
-        #expect(d.claude == nil && d.codex == nil)
+        #expect(d == nil)
         // Long before the 600 s hang: the timer and the cancelled child wait for a busy cooperative pool under load.
         #expect(SuspendingClock.now - start < .seconds(120))
     }

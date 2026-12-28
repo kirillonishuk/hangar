@@ -110,6 +110,7 @@ import Workspace
         let cfg = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-cfg-\(UUID())")
         defer { try? FileManager.default.removeItem(at: cfg) }
         app.claudeSettingsURL = cfg.appendingPathComponent("settings.json")
+        app.findAgentDirs = nil
         let start = try launch(app, tab: 0, .restored)
         #expect(!start.1.restoring && !start.1.unlinked && start.0.command.contains("--session-id \(id)") && storedId(app, tab: 0) == id)
         let folder = cfg.appendingPathComponent("projects/-tmp")

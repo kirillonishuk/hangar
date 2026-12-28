@@ -14,16 +14,18 @@ public func integrationPaths(home: URL, claudeConfigDir: String?, codexHome: Str
             (dir(codexHome) ?? home.appendingPathComponent(".codex")).appendingPathComponent("config.toml"))
 }
 
-/// Fields after the last marker; an interactive shell may print anything before it.
-func parseAgentDirs(_ out: String) -> (claude: String?, codex: String?) {
-    guard let r = out.range(of: marker, options: .backwards) else { return (nil, nil) }
+/// Fields after the last marker; an interactive shell may print anything before it. nil — no whole answer.
+func parseAgentDirs(_ out: String) -> (claude: String?, codex: String?)? {
+    guard let r = out.range(of: marker, options: .backwards) else { return nil }
     let f = out[r.upperBound...].split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
-    func v(_ i: Int) -> String? { i < f.count && !f[i].isEmpty ? f[i] : nil }
+    guard f.count >= 3 else { return nil }  // each value ends with its own \0
+    func v(_ i: Int) -> String? { f[i].isEmpty ? nil : f[i] }
     return (v(0), v(1))
 }
 
 /// `CLAUDE_CONFIG_DIR` / `CODEX_HOME` as the user's login shell sets them (a GUI app does not inherit them), like `resolveCodex`.
-public func resolveAgentDirs(runner: Runner, shell: String, timeout: Duration = .seconds(10)) async -> (claude: String?, codex: String?) {
+/// nil: the shell gave no answer in time or failed, which never means «not set».
+public func resolveAgentDirs(runner: Runner, shell: String, timeout: Duration = .seconds(10)) async -> (claude: String?, codex: String?)? {
     let script = "printf '\\n\(marker)%s\\0%s\\0' \"$CLAUDE_CONFIG_DIR\" \"$CODEX_HOME\""
     let out: String? = await withTaskGroup(of: String?.self) { group in
         group.addTask { try? await runner.run([shell, "-l", "-i", "-c", script], NSHomeDirectory()).stdout }
@@ -32,5 +34,5 @@ public func resolveAgentDirs(runner: Runner, shell: String, timeout: Duration = 
         group.cancelAll()  // kills a hung shell (Runner terminates on cancellation)
         return first
     }
-    return parseAgentDirs(out ?? "")
+    return out.flatMap(parseAgentDirs)
 }

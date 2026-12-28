@@ -15,6 +15,11 @@ extension Theme {
     /// Install-plan command box.
     public static let planPaddingV: CGFloat = Space.s2
     public static let planCommandGap: CGFloat = Space.s2
+    /// «Удалить навсегда» (HD-192): names under a checkbox, rows of «Останется» before «ещё N», and that list unfolded (longer ones scroll).
+    public static let deleteTitlesShown = 5
+    public static let deleteStaysShown = 5
+    public static let deleteStaysUnfolded = 10
+    public static let deleteStaysHeight: CGFloat = CGFloat(deleteStaysUnfolded) * (Typography.secondary.lineHeight + sheetLineGap)
     /// The shortcuts cheatsheet's list (HD-161): as tall as the palette's, it scrolls.
     public static let shortcutsListHeight: CGFloat = paletteListHeight
 }

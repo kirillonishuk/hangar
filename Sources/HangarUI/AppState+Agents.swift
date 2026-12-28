@@ -39,8 +39,11 @@ extension AppState {
             let legacyHost = remoteLeafHost(leaf.id).map { (remote.hosts[$0]?.report?.remoteVersion ?? 0) < firstPidRemoteVersion } ?? false
             let own = e.kind == .codexNotify || fromTabAgent(status, kind: e.kind, session: e.session, source: e.source, detail: detail)
                 || legacyHost && legacyTakesId(status, kind: e.kind, session: e.session, source: e.source, agentPid: e.agentPid)
-            if leaf.kind == agent, own, let id = validSessionId(e.session), leaf.agentSessionId != id {
-                perform { $0.setAgentSessionId(leafId: leaf.id, id) }
+            // Under `CLAUDE_CODE_SHELL_PREFIX` the tab's own prompt has a pid of its own: its mark and a known id tell it (HD-192).
+            let marked = e.kind == .prompt && e.tabAgent == true && [leaf.agentSessionId, conversationStarts[leaf.id]?.id].contains(e.session)
+            if leaf.kind == agent, own || marked, let id = validSessionId(e.session) {
+                if own, leaf.agentSessionId != id { perform { $0.setAgentSessionId(leafId: leaf.id, id) } }
+                noteConversation(id, before: leaf, kind: e.kind, source: e.source)
             }
             // Where the tab's agent works now (HD-134): its own hooks, or the installed ones of its conversation (Stop).
             // A subagent's hooks carry the same conversation id, but it may work in its own copy (HD-173).
@@ -370,4 +373,10 @@ public func quitDecision(creating: Bool, risks: QuitRisks, confirmed: Bool, aski
     if creating { return .cancelCreating }
     guard risks.count > 0, !confirmed else { return .terminateNow }
     return asking ? .alreadyAsking : .ask(risks)
+}
+
+/// After `quitDecision` agreed to quit: conversations on their way to the Trash (HD-192) are waited for. While a deletion
+/// only checks there is nothing to lose. Cut short, it loses nothing either, but leaves files to be brought back by hand.
+public func quitWaitsForMove(moving: Bool, forced: Bool, waited: TimeInterval) -> Bool {
+    moving && !forced && waited < 10
 }

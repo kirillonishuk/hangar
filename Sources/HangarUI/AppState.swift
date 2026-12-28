@@ -211,6 +211,26 @@ enum ProjectEndRow: Hashable {
     /// (they launch without it).
     @ObservationIgnored var transcriptSyncs: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored var transcriptSyncFailed: Set<UUID> = []
+    /// Where each claude tab's current conversation began, until its first prompt puts it on the chat's list (HD-192).
+    @ObservationIgnored var conversationStarts: [UUID: (id: String, origin: ChatConversation.Origin?)] = [:]
+    /// Conversations may be moved to the Trash (HD-192): only the launcher that holds the single-instance lock turns it on.
+    @ObservationIgnored public var conversationRemovalAllowed = false
+    @ObservationIgnored var removingChats: Set<UUID> = []
+    /// On their way to the Trash right now: no tab starts on one.
+    var movingConversations: Set<String> = []
+    /// Claude sessions running on this Mac; nil — no answer, which never means «none». Injectable for tests.
+    @ObservationIgnored lazy var askClaudeAgents: @MainActor () async -> [RunningClaude]? = { [weak self] in await self?.queryClaudeAgents() }
+    @ObservationIgnored var agentLeavePoll: Duration = .milliseconds(100)
+    /// Where a chat's conversations go; a DEBUG build has no way to the real Trash.
+    @ObservationIgnored public var chatTrash: @Sendable (String) throws -> Void = { path in
+        #if DEBUG
+        throw CocoaError(.featureUnsupported)
+        #else
+        _ = try FileOps.systemTrash(path)
+        #endif
+    }
+    /// Tests stop a removal after any step.
+    @ObservationIgnored var removalStep: @Sendable (ChatRemovalStep) throws -> Void = { _ in }
     /// A leaf's conversation copy finished: the window starts the waiting leaf again.
     @ObservationIgnored var onTranscriptSynced: ((UUID) -> Void)?
     /// A remote project's last definite repository probe: its sheets open with it at once, no ssh round trip first (HD-122).
@@ -360,6 +380,8 @@ enum ProjectEndRow: Hashable {
     /// Pending wipes (HD-178): timers armed, running now, asked back by a restore; and what a finished one goes on with.
     @ObservationIgnored var scheduledRemovals: Set<UUID> = []
     @ObservationIgnored var runningRemovals: Set<UUID> = []
+    /// Their folders left for good in this run; only the wipe goes on.
+    @ObservationIgnored var givenUpRemovals: Set<UUID> = []
     @ObservationIgnored var cancelledRemovals: Set<UUID> = []
     /// Stops the check of a copy that runs now: by removal id, or by chat while its archive checks the copy.
     @ObservationIgnored var runningChecks: [UUID: () -> Void] = [:]
@@ -394,7 +416,8 @@ enum ProjectEndRow: Hashable {
     @ObservationIgnored public var claudeSettingsURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/settings.json")
     @ObservationIgnored public var codexConfigURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/config.toml")
     /// `CLAUDE_CONFIG_DIR` / `CODEX_HOME` from the login shell (they move the files above); nil keeps the URLs as set.
-    @ObservationIgnored public lazy var findAgentDirs: (() async -> (claude: String?, codex: String?))? = { [userShell] in
+    /// An answer of nil: the shell said nothing, so nobody knows where the files are.
+    @ObservationIgnored public lazy var findAgentDirs: (() async -> (claude: String?, codex: String?)?)? = { [userShell] in
         await resolveAgentDirs(runner: .local, shell: userShell)
     }
     /// Integrations by function (HD-111): marks, MCP, the questions waiting.
@@ -408,6 +431,10 @@ enum ProjectEndRow: Hashable {
     /// Claude's `.claude.json` (MCP); nil = from `CLAUDE_CONFIG_DIR` or home. DEBUG runs pin it (main.swift).
     @ObservationIgnored public var claudeJSONURL: URL?
     @ObservationIgnored var integrationPathsCache: (claude: URL, codex: URL, claudeJSON: URL)?
+    /// The login shell gave no answer: the paths above are a guess.
+    @ObservationIgnored var agentDirsSilent = false
+    /// The question to the login shell under way: whoever needs the answer waits for this one.
+    @ObservationIgnored var askingAgentDirs: Task<(claude: URL, codex: URL, claudeJSON: URL), Never>?
     /// The agent's executable on this Mac (login shell, `agentExecutable`); injectable for tests.
     @ObservationIgnored lazy var findAgentCLI: (MCPAgent) async -> String? = { [weak self, userShell] agent in
         let command = await MainActor.run { self?.config.agentCommands[agent == .claude ? .claude : .codex] } ?? agent.rawValue
@@ -742,6 +769,9 @@ enum ProjectEndRow: Hashable {
         // An action runs only when asked (HD-133): a restored or never-run action tab waits for ↩.
         if leaf.action != nil, !actionLaunches(context, remote: remoteLeafHost(leaf.id) != nil) { throw LaunchError.actionNotStarted }
         if leaf.cwd == state.chatsFolder { ensureChatsFolder() }
+        // Before anything replaces the tab's conversation id: a launch that waits or fails must find it as it was.
+        if integrationGate(leaf.kind, host: nil) { throw LaunchError.awaitingConsent }
+        if leaf.kind == .claude, remoteLeafHost(leaf.id) == nil, !folderExists(leaf.cwd) { throw LaunchError.missingCwd(leaf.cwd) }
         var mode = launchMode(for: leaf, context)
         // An agent resumes only by its own id (HD-119): without one it starts anew.
         if mode.restoring, leaf.kind == .claude || leaf.kind == .codex, validSessionId(leaf.agentSessionId) == nil {
@@ -754,23 +784,58 @@ enum ProjectEndRow: Hashable {
         // On this Mac the transcript decides (on a server, the launch command does): resumed only where claude finds it.
         if leaf.kind == .claude, mode.restoring, remoteLeafHost(leaf.id) == nil, let id = validSessionId(leaf.agentSessionId),
            UUID(uuidString: id) != nil {
-            switch transcriptChoice(id: id, cwd: leaf.cwd, configDir: claudeConfigDir) {
-            case .resume: break
-            case .start: mode.restoring = false  // nothing was said: started under the same id
-            case .foreign:
+            if movingConversations.contains(id) { throw LaunchError.conversationMoving }
+            let listed = listedConversation(id, of: leaf.id)
+            // Under the same id: nothing is known to have been said. Whose the id is, only the launch that chose it knows.
+            func startSame() {
                 mode.restoring = false
-                mode.unlinked = true
+                if conversationStarts[leaf.id]?.id != id { conversationStarts[leaf.id] = (id, nil) }
+            }
+            func startNew() {
+                mode.restoring = false
                 newId = true
+            }
+            let choice = transcriptChoice(id: id, cwd: leaf.cwd, configDir: claudeConfigDir)
+            if choice != .resume, !claudeFolderKnown {
+                // It may be in a folder Hangar doesn't know: claude looks there itself, and the tab keeps its id.
+                if integrationPathsCache != nil { Task { await learnClaudeFolder() } }
+                if listed == nil, choice != .foreign {
+                    startSame()
+                } else if context == .retryOrNew {
+                    mode.lost = .notResumed
+                    startNew()
+                } else if case .relaunch(let previous, let code?) = context, previous.restoring, code != 0, conversationStarts[leaf.id]?.id != id {
+                    throw LaunchError.conversationNotResumed  // no SessionStart came from it: claude did not find it
+                }
+            } else {
+                switch choice {
+                case .resume: break
+                case .unreadable(let folder, let own) where listed != nil:
+                    if own, context != .retryOrNew { throw LaunchError.conversationsUnreadable(folder) }
+                    mode.lost = .unreadable(folder)
+                    startNew()
+                case .start, .unreadable:
+                    if let listed {
+                        mode.lost = listed.origin == nil ? .unknown : .spoken
+                        startNew()
+                    } else {
+                        startSame()
+                    }
+                case .foreign:
+                    mode.unlinked = true
+                    startNew()
+                }
             }
         }
         // A new claude conversation is born under an id stored right away: the tab knows its chat before any hook.
         if newId {
-            leaf.agentSessionId = UUID().uuidString.lowercased()
+            let id = UUID().uuidString.lowercased()
+            leaf.agentSessionId = id
+            conversationStarts[leaf.id] = (id, .here)
             setAgentSessionIdQuietly(leaf)
         }
         // Tabs and the drawer alike get the task's port (HD-060).
         let port = state.tasks.first { $0.drawer.leaf?.id == leaf.id || $0.tabs.contains { $0.root.leaf(id: leaf.id) != nil } }?.port
-        if integrationGate(leaf.kind, host: nil) { throw LaunchError.awaitingConsent }
         uiLog.info("launch leaf=\(leaf.id.uuidString.prefix(8), privacy: .public) kind=\(leaf.kind.rawValue, privacy: .public) restoring=\(mode.restoring) prompt=\(mode.initialPrompt != nil)")
         if let host = hostShellHost(ofLeaf: leaf.id) {
             // state.json is editable: a host that is not safe on an ssh command line never launches.

@@ -447,7 +447,7 @@ import Workspace
         #expect(L10n.rowWithStatus("fix-auth", .working) == "fix-auth, working")
         L10n.language = .ru
         #expect(L10n.rowWithStatus("fix-auth", .waiting) == "fix-auth, ждёт ответа")
-        #expect(Set(AgentState.allCases.map { L10n.statusLabel($0) }).count == 6)
+        #expect(Set(AgentState.allCases.map { L10n.statusLabel($0) }).count == AgentState.allCases.count)
     }
 
     @Test func showsDotRules() {

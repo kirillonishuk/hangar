@@ -308,6 +308,9 @@ import Workspace
         f.app.handle(.event(EventMessage(tab: b.tab, leaf: b.leaf, kind: .stopFailure, error: "rate_limit")))
         #expect(folded()?.text == L10n.subChatLimit && folded()?.state == .limit)
         #expect(f.app.attentionGroups().flatMap(\.tasks).map(\.id) == [a.task, b.task])
+        #expect(f.app.displayState(of: f.app.state.tasks.first { $0.id == f.parent }!) == .limit)
+        f.app.handle(.event(EventMessage(tab: b.tab, leaf: b.leaf, kind: .permissionRequest, tool: "Bash", command: "make")))
+        #expect(rail() == .waiting)  // the account's limit on the parent does not hide who waits under it
         f.app.archive(taskId: a.task)
         f.app.archive(taskId: b.task)
         #expect(folded() == nil)

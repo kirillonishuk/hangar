@@ -34,11 +34,11 @@ func waitingElsewhere(_ groups: [AttentionGroup], selected: WindowTab) -> [Hanga
 extension AppState {
     func attentionGroups() -> [AttentionGroup] { HangarUI.attentionGroups(state) { callingState(of: $0) } }
 
-    /// The chat's shown state if an agent of its own waits, failed or stopped on the limit, else idle: with the account at
-    /// its limit every chat's row says «на лимите», and a list of all of them would hide who stopped.
+    /// The chat's state if an agent of its own waits, failed or stopped on the limit, else idle: the account's limit is one
+    /// thing for all, a list of every chat would hide who stopped (HD-196).
     func callingState(of task: HangarTask) -> AgentState {
-        let leaves = task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 }
-        return leaves.contains { needsAction(chatState(state(ofLeaf: $0.id), leaf: $0)) } ? displayState(of: task) : .idle
+        let own = ownState(of: task)
+        return needsAction(own) ? own : .idle
     }
 
     /// Who waits first, then who stopped on the limit, then who failed; in each the longest wait first: «Ещё N» hides a

@@ -101,13 +101,15 @@ struct ChatRow: View {
     // MARK: The row's end
 
     @ViewBuilder private func end(_ state: AgentState, selected: Bool, now: Date) -> some View {
-        if !asleep, needsAction(state) {
+        let folded = nests ? app.foldedSubChats(of: task) : nil
+        // The account's limit alone gives way to what a folded sub-chat needs (HD-196).
+        if !asleep, needsAction(state), folded?.state == nil || needsAction(app.ownState(of: task)) {
             // «ждёт» (with its time after 5 minutes), «ошибка», «на лимите».
             word(state == .waiting ? rowWaitingWord(since: app.longestWait(of: task)?.attention.since, now: now) : L10n.rowStatus(state),
                  color: color(state), selected: selected)
-        } else if state == .unknown, !(nests && app.foldedSubChats(of: task)?.state != nil) {
+        } else if state == .unknown, folded?.state == nil {
             word(L10n.rowStatus(state), color: Theme.ui.text3, selected: selected)
-        } else if nests, let folded = app.foldedSubChats(of: task) {
+        } else if let folded {
             word(folded.text, color: folded.state.map(color) ?? Theme.ui.text3, selected: selected)
         } else if free, let used = app.state.freeChat(ofTask: task.id)?.lastUsedAt {
             word(freeChatTime(used, now: now), color: Theme.ui.text3, selected: selected)  // recomputed on redraw, no timer

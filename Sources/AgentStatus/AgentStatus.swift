@@ -57,6 +57,14 @@ public struct LeafStatus: Equatable, Sendable {
     /// Subagents seen started, and those known to run in the background: Esc ends only the others.
     var startedAgents: Set<String> = []
     var backgroundAgents: Set<String> = []
+    /// Subagents not known to have ended: while there are any, a Notification (it names no agent) may be theirs.
+    var livingAgents: Set<String> = []
+    var alone: Bool { livingAgents.isEmpty && activeSubagents == 0 }
+    /// Whose dialog a Notification alone is about: nil — the main agent's, `unknownSubagent` — cannot be told.
+    var asker: String? {
+        if inTurn { return alone ? nil : unknownSubagent }
+        return livingAgents.count == 1 ? livingAgents.first : turn == .done ? unknownSubagent : nil
+    }
     /// The claude run by hand in a shell: its session and `CLAUDE_PID`; and another session that already sent a prompt.
     public internal(set) var shellSession: String?
     public internal(set) var shellPid: Int32?
@@ -86,8 +94,8 @@ public struct LeafStatus: Equatable, Sendable {
     mutating func close(finished d: HookDetail) {
         let owner = d.subagent ? d.owner ?? unknownSubagent : nil
         func mine(_ r: OpenRequest) -> Bool { r.source == .permissionRequest && r.owner == owner }
-        // A sandbox's network prompt names no call: it ends with the command that needed it.
-        if d.tool == nil || d.tool == "Bash" { requests.removeAll { $0.source == .prompt } }
+        // A sandbox's network prompt names no call: it ends with a command of the agent it surely belongs to.
+        if d.tool == nil || d.tool == "Bash" { requests.removeAll { $0.source == .prompt && $0.owner == owner } }
         if let f = d.fingerprint, let i = requests.firstIndex(where: { mine($0) && $0.fingerprint == f }) {
             requests.remove(at: i)
             return
@@ -253,6 +261,7 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
             s.turn = code > 0 ? .failed : .idle
         }
         s.activeSubagents = 0
+        (s.startedAgents, s.backgroundAgents, s.livingAgents) = ([], [], [])
         (s.shellSession, s.shellPid, s.shellRival) = (nil, nil, nil)
     case .relaunched: s = LeafStatus()
     }
@@ -278,7 +287,8 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
         s.turnAttention = nil
     }
     func ends(_ state: AgentState, _ a: Attention?) {
-        s.requests.removeAll { $0.owner == nil }
+        // A network prompt of unknown owner has no other sure end.
+        s.requests.removeAll { $0.owner == nil || $0.source == .prompt }
         s.activeSubagents = 0
         s.turn = state
         s.turnAttention = a
@@ -287,10 +297,11 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
     case .sessionStart:
         guard source != "compact" else { return }
         s.requests = []
+        if source == "startup" { (s.startedAgents, s.backgroundAgents, s.livingAgents) = ([], [], []) }
         ends(.idle, nil)
     case .prompt:
         guard !sub else { return }  // a prompt to a subagent
-        s.requests.removeAll { $0.owner == nil }
+        s.requests.removeAll { $0.owner == nil || $0.source == .prompt }
         s.activeSubagents = 0
         s.interrupted = nil
         works()
@@ -298,6 +309,7 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
         if detail.backgrounded, let id = detail.agentId, s.backgroundAgents.count < 200 {
             s.backgroundAgents.insert(id)
             s.startedAgents.remove(id)
+            s.livingAgents.insert(id)
         }
         s.close(finished: detail)
         if !sub { works() }
@@ -306,12 +318,16 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
         if !sub { works() }
         if s.inTurn { s.activeSubagents = min(s.activeSubagents + 1, 99) }
     case .subagentRun:
-        if let id = detail.agentId, !s.backgroundAgents.contains(id), s.startedAgents.count < 200 { s.startedAgents.insert(id) }
+        guard let id = detail.agentId, s.livingAgents.count < 200 else { return }
+        s.livingAgents.insert(id)
+        if !s.backgroundAgents.contains(id) { s.startedAgents.insert(id) }
     case .subagentStop:
         s.activeSubagents = max(s.activeSubagents - 1, 0)
         guard let id = detail.agentId else { return }
         s.startedAgents.remove(id)
+        s.livingAgents.remove(id)
         s.requests.removeAll { $0.owner == id }
+        if !s.inTurn, s.alone { s.requests.removeAll { $0.source == .prompt } }  // nobody is left to ask
     case .permissionRequest:
         // Both are the agent's question to the user, not a tool to allow.
         ask(.permissionRequest, detail.tool == "AskUserQuestion" || detail.tool == "ExitPlanMode" ? .question : .permission, owner: owner)
@@ -320,9 +336,10 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
         case "permission_prompt":
             if let i = s.requests.firstIndex(where: { $0.source == .permissionRequest && !$0.notified }) {
                 s.requests[i].notified = true
+                // It names no dialog: a subagent's own network prompt sends the same. «Разрешить» must not answer that one.
+                if s.requests[i].owner != nil || !s.alone { s.requests[i].sure = false }
             } else if !s.requests.contains(where: { $0.source == .prompt && $0.attention.text == detail.text }) {
-                // No `agent_id` here: after a finished turn only a background subagent can ask.
-                ask(.prompt, .permission, owner: s.turn == .done ? unknownSubagent : nil, notified: true)
+                ask(.prompt, .permission, owner: s.asker, notified: true)
             }
         case "elicitation_dialog", "elicitation_url_dialog":
             if !s.requests.contains(where: { $0.source == .elicitation }) { ask(.elicitation, .question, owner: owner) }
@@ -340,6 +357,7 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
     case .stop, .codexNotify:
         if let going = detail.going {
             s.requests.removeAll { r in r.owner.map { $0 == unknownSubagent ? going.isEmpty : !going.contains($0) } ?? true }
+            s.livingAgents.formIntersection(going)
         }
         ends(.done, attention(.done, nil, nil, detail.text))
         s.unseen = true
@@ -355,6 +373,7 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
         // Esc sends no SubagentStop for the foreground subagents it ends; background ones go on.
         s.requests.removeAll { r in r.owner.map { s.startedAgents.contains($0) } ?? true }
         s.activeSubagents = 0
+        s.livingAgents.subtract(s.startedAgents)
         s.startedAgents = []
         if s.turn == .working || s.turn == .waiting { ends(.idle, nil) }
     case .sessionEnd:

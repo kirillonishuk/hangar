@@ -189,6 +189,66 @@ private func board(_ signals: [AgentSignal], _ leaf: UUID, agent: SessionAgent? 
         #expect(!allowed([hook(.notification, type: "permission_prompt")]))
     }
 
+    /// A Notification names no agent: while a subagent lives it may be about that one's network dialog (HD-181).
+    @Test func aNotificationWithALivingSubagentTakesAllowAway() {
+        let leaf = UUID(), notice = hook(.notification, type: "permission_prompt")
+        func allowed(_ signals: [AgentSignal]) -> Bool {
+            let s = board([hook(.prompt)] + signals, leaf).status(leaf)
+            #expect(s.state == .waiting)
+            return s.canAllow(s.attention?.requestKey)
+        }
+        let own = hook(.permissionRequest, call("a")), subs = hook(.permissionRequest, call("a", owner: "bg"))
+        let started = hook(.subagentRun, HookDetail(agentId: "bg"))
+        let back = hook(.tool, HookDetail(tool: "Agent", agentId: "bg", backgrounded: true))
+        let gone = hook(.subagentStop, HookDetail(agentId: "bg"))
+        #expect(allowed([started, back, subs]))
+        #expect(!allowed([started, back, subs, notice]))
+        #expect(!allowed([subs, notice]))  // its start was missed
+        #expect(!allowed([started, back, own, notice]))
+        #expect(!allowed([hook(.subagentStart), own, notice]))  // launched, not reported yet
+        #expect(!allowed([started, back, hook(.stop, HookDetail(going: ["bg"])), hook(.prompt), own, notice]))
+        // None lives: the notification is this dialog's.
+        #expect(allowed([started, back, gone, own, notice]))
+        #expect(allowed([started, back, hook(.stop, HookDetail(going: ["shell"])), hook(.prompt), own, notice]))
+        #expect(allowed([started, hook(.interrupt), hook(.prompt), own, notice]))
+    }
+
+    // MARK: The sandbox's network prompt (a Notification only)
+
+    @Test func aNetworkPromptEndsByItsOwnAgentsCommand() {
+        let notice = hook(.notification, type: "permission_prompt")
+        let main = run([hook(.prompt), notice])
+        #expect(run([hook(.tool, call("curl", owner: "a1"))], from: main).state == .waiting)
+        #expect(run([hook(.tool, call("curl"))], from: main).state == .working)
+        // A subagent lives: whose prompt it is is not known, so no command ends it, only the turn.
+        let either = run([hook(.prompt), hook(.subagentRun, HookDetail(agentId: "a1")), notice])
+        for d in [call("curl"), call("curl", owner: "a1")] { #expect(run([hook(.tool, d)], from: either).state == .waiting) }
+        #expect(run([hook(.stop)], from: either).state == .done)
+    }
+
+    /// It came after «готово», and a background shell keeps the list from ever being empty.
+    @Test func aLateNetworkPromptEndsWithTheNextPromptOrTurn() {
+        let listed = hook(.stop, HookDetail(going: ["shell", "bg"]))
+        let late = run([hook(.prompt), hook(.subagentRun, HookDetail(agentId: "bg")), hook(.tool, HookDetail(tool: "Agent", agentId: "bg", backgrounded: true)),
+                        listed, hook(.notification, type: "permission_prompt")])
+        #expect(late.state == .waiting)
+        #expect(run([hook(.prompt)], from: late).state == .working)
+        #expect(run([listed], from: late).state == .done)
+        #expect(run([hook(.stopFailure)], from: late).state == .limit)
+        // A subagent's own API error is no end of the turn.
+        #expect(run([hook(.stopFailure, HookDetail(owner: "other"))], from: late).state == .waiting)
+        // Only that subagent can ask: its command ends it, another's does not.
+        #expect(run([hook(.tool, call("curl", owner: "bg"))], from: late).state == .done)
+        #expect(run([hook(.tool, call("curl", owner: "x"))], from: late).state == .waiting)
+        // Two live: neither's command proves anything.
+        let two = run([hook(.prompt), hook(.subagentRun, HookDetail(agentId: "bg")), hook(.subagentRun, HookDetail(agentId: "x")),
+                       hook(.stop, HookDetail(going: ["shell", "bg", "x"])), hook(.notification, type: "permission_prompt")])
+        #expect(run([hook(.tool, call("curl", owner: "x"))], from: two).state == .waiting)
+        #expect(run([hook(.prompt)], from: two).state == .working && run([listed], from: two).state == .done)
+        // Nobody is left to ask.
+        #expect(run([hook(.subagentStop, HookDetail(agentId: "bg"))], from: late).state == .done)
+    }
+
     @Test func typingTakesAllowAwayButNotTheRequest() {
         let leaf = UUID()
         var b = board([hook(.prompt), hook(.permissionRequest, call("a"))], leaf)

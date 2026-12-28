@@ -133,7 +133,7 @@ import Workspace
         case segmentFiles, segmentChanges, segmentChangesTitle, changesWholeBranch, changesHintToBase, changesHintUncommitted, changesHintToUncommitted
         case openInEditorTab, copyRelativePath, taskArchived, undoArchive, keepAwakeShort
         case chatsArchivedMany, undoIncomplete, removeProjectCopies, archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
-        case riskHidden, riskSubmodules, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
+        case riskHidden, riskSubmodules, riskUnchecked, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
         case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreOtherRepoHere, restoreNoProject, restoreNoProjectInfo, restoreHeldDetached, restoreHeldByRemovalDetached, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
         case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
@@ -827,6 +827,7 @@ import Workspace
     static func riskIgnored(_ files: String) -> String { f(.riskIgnored, files) }
     static func riskHidden(_ files: String) -> String { f(.riskHidden, files) }
     static func riskSubmodules(_ names: String) -> String { f(.riskSubmodules, names) }
+    static func riskUnchecked(_ names: String) -> String { f(.riskUnchecked, names) }
     static func riskNested(_ paths: String) -> String { f(.riskNested, paths) }
     static func riskOperation(_ name: String) -> String { f(.riskOperation, name) }
     static func riskSaved(_ branch: String) -> String { f(.riskSaved, branch) }

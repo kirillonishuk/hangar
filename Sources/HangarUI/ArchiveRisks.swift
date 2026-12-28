@@ -23,7 +23,7 @@ struct WorktreeCheck: Equatable {
         func same(_ now: String?, _ then: String?) -> Bool { now == nil || now == then }
         return changes.allSatisfy { ok.changes[$0.key] == $0.value } && Set(ignored).isSubset(of: ok.ignored)
             && Set(own.hidden).isSubset(of: ok.own.hidden) && Set(own.submodules).isSubset(of: ok.own.submodules)
-            && Set(own.nested).isSubset(of: ok.own.nested) && same(own.looseCommit, ok.own.looseCommit)
+            && Set(own.unchecked).isSubset(of: ok.own.unchecked) && Set(own.nested).isSubset(of: ok.own.nested) && same(own.looseCommit, ok.own.looseCommit)
             && same(own.operation, ok.own.operation) && same(own.lock, ok.own.lock)
     }
 
@@ -32,7 +32,7 @@ struct WorktreeCheck: Equatable {
         // A nested repository also shows as one untracked folder.
         let files = changes.keys.filter { !own.nested.contains($0.hasSuffix("/") ? String($0.dropLast()) : $0) }.sorted()
         let wiped = [(files, L10n.riskUncommitted), (ignored, L10n.riskIgnored), (own.hidden, L10n.riskHidden),
-                     (own.submodules, L10n.riskSubmodules), (own.nested, L10n.riskNested)]
+                     (own.submodules, L10n.riskSubmodules), (own.unchecked, L10n.riskUnchecked), (own.nested, L10n.riskNested)]
             .filter { !$0.0.isEmpty }.map { $0.1(riskNames($0.0)) } + [own.operation.map(L10n.riskOperation)].compactMap { $0 }
         var lines = wiped.isEmpty ? [] : [([header] + wiped.map { "• " + $0 }).joined(separator: "\n")]
         if let commit = own.looseCommit { lines.append(L10n.riskSaved(Git.savedBranch(for: commit))) }
@@ -43,7 +43,7 @@ struct WorktreeCheck: Equatable {
     /// The same for the CLI and MCP.
     var summary: [String] {
         let lists = [("uncommitted files", changes.keys.sorted()), ("ignored files", ignored), ("edits hidden from git", own.hidden),
-                     ("commits or stashes of submodules", own.submodules), ("work in nested checkouts", own.nested)]
+                     ("commits or stashes of submodules", own.submodules), ("submodules that could not be checked", own.unchecked), ("work in nested checkouts", own.nested)]
         return lists.filter { !$0.1.isEmpty }.map { "\($0.0) (\($0.1.prefix(5).joined(separator: ", "))\($0.1.count > 5 ? ", …" : ""))" }
             + [own.operation.map { "an unfinished \($0)" }, own.looseCommit.map { "commits on no branch (kept as \(Git.savedBranch(for: $0)))" },
                own.lock.map { "a lock\($0.isEmpty ? "" : " (\($0))")" }].compactMap { $0 }
@@ -94,9 +94,11 @@ func checkWorktree(_ path: String, git: Git, runner: Runner) async throws -> Wor
     guard try await isDirectory(path, runner: runner) else {
         return WorktreeCheck(missing: true, own: try await git.copyRisks(path: path))
     }
-    var check = WorktreeCheck(changes: try await git.dirtyFingerprint(path: path), ignored: try await git.ignoredFiles(path: path))
+    var own = try await git.copyRisks(path: path)
+    var check = WorktreeCheck(changes: try await git.dirtyFingerprint(path: path), ignored: try await git.ignoredFiles(path: path) + own.ignoredInSubmodules)
+    own.ignoredInSubmodules = []
     if !check.ignored.isEmpty { check.ignored = try await git.ignoredAtRisk(check.ignored, worktree: path, top: try await git.toplevel()) }
-    check.own = try await git.copyRisks(path: path)
+    check.own = own
     return check
 }
 

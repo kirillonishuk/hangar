@@ -29,6 +29,8 @@ public struct PendingRemoval: Codable, Identifiable, Equatable, Sendable {
     public var keptReason: String?
     /// A kept one may go through on another try (the disk or git failed, the folder did not change).
     public var canRetry = false
+    /// The kept folder is at `movedAside`: it could not be moved back.
+    public var keptAside: Bool?
 
     public init(id: UUID, projectId: UUID, taskIds: [UUID], name: String, host: String?, path: String, realPath: String,
                 mainFolder: String, deadline: Date, fingerprint: String, lockAgreed: Bool) {

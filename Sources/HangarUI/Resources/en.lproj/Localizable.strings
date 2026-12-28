@@ -344,7 +344,7 @@
 "copyKept" = "The copy of “%1$@” was kept: %2$@";
 "keptNotACopy" = "the folder is no longer a copy of this project";
 "keptNoMark" = "nothing confirms it may be deleted";
-"keptChanged" = "something in it changed";
+"keptChanged" = "its git state changed";
 "keptChangedFile" = "“%@” changed";
 "keptRestoreFailed" = "the chat could not be restored";
 "worktreeNotFound" = "Copy not found: %@";
@@ -460,6 +460,7 @@
 "riskIgnored" = "files outside git: %@";
 "riskHidden" = "edits hidden from git: %@";
 "riskSubmodules" = "commits and stashes of the submodule: %@";
+"riskUnchecked" = "contents of a submodule that could not be checked: %@";
 "riskNested" = "work in a nested copy: %@";
 "riskOperation" = "an unfinished %@";
 "riskSaved" = "Commits outside branches are kept in the branch %@.";

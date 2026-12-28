@@ -57,6 +57,9 @@ import TestSupport
         #expect(await x.app.archiveRemovingWorktree(x.id, force: true, shown: risks) == .archived(worktreeRemoved: true))
     }
 
+    private func chmod(_ mode: Int, _ path: String) throws {
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: path)
+    }
     private func exists(_ p: String) -> Bool { FileManager.default.fileExists(atPath: p) }
     private func write(_ text: String, _ p: String) throws { try text.write(toFile: p, atomically: true, encoding: .utf8) }
     private func registered(_ x: Setup) async throws -> Bool { try await x.t.git("worktree", "list", "--porcelain", in: x.t.repo).contains("/x\n") }
@@ -158,7 +161,7 @@ import TestSupport
         x.app.perform { $0.pendingRemovals[0].stage = .removing }
         try write("late", x.wt + "/late.txt")
         x.app.resumeRemovals(host: nil)
-        #expect(await waitUntil { x.record?.keptReason == L10n.keptChanged })
+        #expect(await waitUntil { x.record?.keptReason == L10n.keptChangedFile("late.txt") })
         #expect(exists(x.wt + "/late.txt"))
     }
 
@@ -265,6 +268,7 @@ import TestSupport
     /// Row 12: anything changed in the folder keeps it.
     @Test(arguments: ["new", "edit", "commit", "ignored", "moved in", "deleted", "branch"]) func anyChangeKeepsTheFolder(kind: String) async throws {
         let x = try await make(); defer { x.t.cleanup() }
+        let named = ["new": "new.txt", "edit": "a.txt", "ignored": ".env", "deleted": ".env"]
         switch kind {
         case "new": try write("n", x.wt + "/new.txt")
         case "edit": try write("e", x.wt + "/a.txt")
@@ -280,7 +284,7 @@ import TestSupport
         case "deleted": try FileManager.default.removeItem(atPath: x.wt + "/.env")
         default: _ = try await x.t.git("checkout", "-q", "-b", "y", in: x.wt)
         }
-        await expectKept(x, kind == "ignored" ? L10n.keptChangedFile(".env") : nil)
+        await expectKept(x, kind == "moved in" ? nil : named[kind].map(L10n.keptChangedFile) ?? L10n.keptChanged)
         #expect(try await registered(x))
         #expect(await x.app.restoreFromArchive(x.id) == .restored)
         #expect(x.app.worktreeRemovals.items.isEmpty)
@@ -393,6 +397,67 @@ import TestSupport
         #expect(!row.canRetry && row.path == x.record?.realPath)
         next.app.worktreeRemovals.dismiss(row.id)
         #expect(next.record == nil && next.app.worktreeRemovals.items.isEmpty && exists(x.wt + "/new.txt"))
+    }
+
+    /// Row 15: the move fails, «Повторить» checks and goes on.
+    @Test func failedMoveIsRetried() async throws {
+        let x = try await make()
+        defer { try? chmod(0o755, x.t.worktrees); x.t.cleanup() }
+        try chmod(0o555, x.t.worktrees)
+        await expectKept(x)
+        let row = try #require(x.app.worktreeRemovals.visible.first)
+        #expect(row.canRetry && row.path == x.record?.realPath)
+        try chmod(0o755, x.t.worktrees)
+        x.app.worktreeRemovals.retry(row.id)
+        #expect(await waitUntil { x.record == nil && !exists(x.wt) })
+        #expect(try await !registered(x))
+    }
+
+    /// The stage can't be saved: a crash after the move would leave nobody to finish, so nothing moves.
+    @Test func stageIsOnDiskBeforeTheMove() async throws {
+        let x = try await make(), dir = x.t.root + "/state"
+        defer { try? chmod(0o755, dir); x.t.cleanup() }
+        try chmod(0o555, dir)
+        await expectKept(x)
+        #expect(try await registered(x))
+    }
+
+    /// «Повторить» for a folder left aside: the user may have worked in it, so it goes back and is checked like any other.
+    @Test func retryOfAFolderLeftAsideChecksItAgain() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let r = try #require(x.record)
+        try FileManager.default.moveItem(atPath: r.realPath, toPath: r.movedAside)
+        x.app.keep(r.id, "stuck", retry: true, aside: true)
+        try write("mine", r.movedAside + "/mine.txt")
+        x.app.worktreeRemovals.retry(r.id)
+        #expect(await waitUntil { x.record?.keptReason == L10n.keptChangedFile("mine.txt") })
+        #expect(exists(x.wt + "/mine.txt") && !exists(r.movedAside) && x.record?.keptAside == nil)
+        #expect(await x.app.restoreFromArchive(x.id) == .restored)
+    }
+
+    /// Moved aside, git keeps its record and the way back is taken: the row points where the folder is, and no launch deletes it.
+    @Test func folderThatCannotGoBackIsNeverSwept() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let r = try #require(x.record), admin = x.t.repo + "/.git/worktrees/x"
+        defer { try? chmod(0o755, x.t.repo + "/.git/worktrees") }
+        x.app.perform { $0.pendingRemovals[0].stage = .removing }
+        try FileManager.default.moveItem(atPath: r.realPath, toPath: r.movedAside)
+        try await x.git.forgetWorktree(path: r.realPath, mark: UUID(), unlock: false)  // another's mark: not touched
+        _ = try await x.t.git("worktree", "lock", "--reason", "late", x.wt, in: x.t.repo)  // `remove` refuses
+        try chmod(0o555, x.t.worktrees)  // and so does the way back
+        #expect(await !x.app.runRemoval(r.id))
+        try chmod(0o755, x.t.worktrees)
+        let row = try #require(x.app.worktreeRemovals.visible.first)
+        #expect(row.path == r.movedAside && row.canRetry && exists(row.path + "/.env") && exists(admin))
+        #expect(await waitUntil { (try? relaunch(x).record?.keptAside) == true })
+        let next = try relaunch(x)
+        next.app.resumeRemovals(host: nil)
+        await next.app.sweepTombstones(host: nil)
+        #expect(next.app.worktreeRemovals.visible.first?.path == r.movedAside)
+        next.app.worktreeRemovals.dismiss(r.id)
+        #expect(next.record == nil)
+        await next.app.sweepTombstones(host: nil)
+        #expect(next.app.worktreeRemovals.items.isEmpty && exists(r.movedAside + "/.env"))
     }
 
     // MARK: The chat or its project goes meanwhile

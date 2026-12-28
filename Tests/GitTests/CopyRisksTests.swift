@@ -188,4 +188,98 @@ import Testing
         try fm.removeItem(atPath: wt + "/src/del")
         #expect(try await g.changedSinceMark(path: wt) != nil)
     }
+
+    /// Submodule `libs/sub` with a submodule `deep` of its own, both clean; their `.gitignore` names `.env` and `node_modules`.
+    private func addSubmodules(_ t: TempRepo, _ wt: String) throws {
+        for (name, inner) in [("deep", nil), ("lib", "deep")] as [(String, String?)] {
+            let repo = t.root + "/" + name
+            try t.git("init", "-q", "-b", "main", repo, in: t.root)
+            try write(".env\nnode_modules/\n", repo + "/.gitignore")
+            try write("1", repo + "/l.txt")
+            if let inner { try t.git("submodule", "--quiet", "add", t.root + "/" + inner, inner, in: repo) }
+            try t.git("add", "-A", in: repo)
+            try t.git("commit", "-qm", "1", in: repo)
+        }
+        try t.git("submodule", "--quiet", "add", t.root + "/lib", "libs/sub", in: wt)
+        try t.git("submodule", "--quiet", "update", "--init", "--recursive", in: wt)
+        try t.git("commit", "-qm", "sub", in: wt)
+    }
+
+    /// `status --ignored` of the copy says nothing about these.
+    @Test func ignoredAndHiddenFilesOfSubmodules() async throws {
+        let (t, g, wt) = try make(); defer { t.cleanup() }
+        try addSubmodules(t, wt)
+        #expect(try await g.copyRisks(path: wt) == CopyRisks())
+        try write("S=1", wt + "/libs/sub/.env")
+        try write("S=2", wt + "/libs/sub/deep/.env")
+        #expect(try await g.ignoredFiles(path: wt).isEmpty)
+        #expect(try await g.dirtyFingerprint(path: wt).isEmpty)
+        #expect(try await Set(g.copyRisks(path: wt).ignoredInSubmodules) == ["libs/sub/.env", "libs/sub/deep/.env"])
+        try t.git("update-index", "--skip-worktree", "l.txt", in: wt + "/libs/sub/deep")
+        try write("edit", wt + "/libs/sub/deep/l.txt")
+        #expect(try await g.copyRisks(path: wt).hidden == ["libs/sub/deep/l.txt"])
+    }
+
+    /// Files where a submodule is not set up: git shows nothing at all.
+    @Test func submoduleGitCannotReadIsNamed() async throws {
+        let (t, g, wt) = try make(); defer { t.cleanup() }
+        try addSubmodules(t, wt)
+        try t.git("submodule", "--quiet", "deinit", "-f", "libs/sub", in: wt)
+        #expect(try await g.copyRisks(path: wt).unchecked.isEmpty)
+        try write("mine", wt + "/libs/sub/notes.txt")
+        #expect(try await g.copyRisks(path: wt).unchecked == ["libs/sub"])
+        try FileManager.default.removeItem(atPath: wt + "/libs/sub/notes.txt")
+        try write("gitdir: /nowhere", wt + "/libs/sub/.git")
+        #expect(try await g.copyRisks(path: wt).unchecked == ["libs/sub"])
+    }
+
+    /// Caches made anywhere are no change; a file that came, went or moved is, and is named.
+    @Test func cachesMadeAfterTheMarkAreNoChange() async throws {
+        let (t, g, wt) = try make(); defer { t.cleanup() }
+        try addSubmodules(t, wt)
+        for d in ["/src/old", "/pkg/dist"] { try mkdir(wt + d) }
+        for f in ["/src/del", "/src/old/f", "/pkg/dist/a.js"] { try write("1", wt + f) }
+        try t.git("add", "-f", "pkg/dist/a.js", in: wt)
+        try t.git("commit", "-qm", "built", in: wt)
+        try write("2", wt + "/pkg/dist/a.js")  // changed already, agreed to
+        func fresh() async throws {
+            try await Task.sleep(for: .milliseconds(20))
+            try await g.markPending(UUID(), path: wt)
+            try await Task.sleep(for: .milliseconds(20))
+            #expect(try await g.changedSinceMark(path: wt) == nil)
+        }
+        let real = try await Runner.local.run(["/bin/pwd", "-P"], wt).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        try await fresh()
+        let before = try await g.copyFingerprint(path: wt)
+        for d in ["/src/__pycache__", "/node_modules/x", "/.claude/.cache", "/libs/sub/node_modules"] { try mkdir(wt + d) }
+        for f in ["/.DS_Store", "/src/.DS_Store", "/src/__pycache__/a.pyc", "/.claude/.cache/x", "/libs/sub/node_modules/y"] { try write("1", wt + f) }
+        #expect(try await g.changedSinceMark(path: wt) == nil)
+        #expect(try await g.copyFingerprint(path: wt) == before)
+        try write("3", wt + "/pkg/dist/a.js")  // the second edit of a changed tracked file
+        #expect(try await g.changedSinceMark(path: wt) == real + "/pkg/dist/a.js")
+        try await fresh()
+        try write("work", wt + "/pkg/dist/new.ts")
+        #expect(try await g.changedSinceMark(path: wt) == real + "/pkg/dist/new.ts")
+        try await fresh()
+        try FileManager.default.removeItem(atPath: wt + "/src/del")
+        #expect(try await g.changedSinceMark(path: wt) == real + "/src/del")
+        try await fresh()
+        try FileManager.default.moveItem(atPath: wt + "/src/old", toPath: wt + "/src/new")
+        #expect(try await g.changedSinceMark(path: wt)?.hasPrefix(real + "/src/") == true)
+        try await fresh()
+        try write("S", wt + "/libs/sub/deep/.env")
+        #expect(try await g.changedSinceMark(path: wt) == real + "/libs/sub/deep/.env")
+    }
+
+    /// The record goes only for the removal that marked it.
+    @Test func forgetAsksForItsOwnMark() async throws {
+        let (t, g, wt) = try make(); defer { t.cleanup() }
+        let id = UUID()
+        try await g.markPending(id, path: wt)
+        try FileManager.default.moveItem(atPath: wt, toPath: t.root + "/aside")
+        try await g.forgetWorktree(path: wt, mark: UUID(), unlock: true)
+        #expect(try await g.pendingMark(path: wt) == id)
+        try await g.forgetWorktree(path: wt, mark: id, unlock: true)
+        #expect(try await g.pendingMark(path: wt) == nil)
+    }
 }

@@ -183,6 +183,15 @@ extension AppState {
         worktreeRemovals.startMoving(key)
         defer { worktreeRemovals.doneMoving(key) }
         do {
+            if r.keptAside == true, try await isDirectory(r.movedAside, runner: runner) {
+                // The row led the user into it: back in place first, then every check again.
+                do { try await renameFolder(r.movedAside, to: r.realPath, runner: runner) } catch {
+                    if await away() { return false }
+                    keep(id, error.localizedDescription, retry: true, aside: true)
+                    return false
+                }
+                perform { s in s.pendingRemovals.firstIndex { $0.id == id }.map { s.pendingRemovals[$0].keptAside = nil } }
+            }
             if try await !isDirectory(r.movedAside, runner: runner) {
                 guard try await isDirectory(r.realPath, runner: runner) else {
                     try await forgetMissing(r.realPath, git: git, mark: id, unlock: r.lockAgreed)
@@ -207,7 +216,11 @@ extension AppState {
             }
             do { try await git.forgetWorktree(path: r.realPath, mark: id, unlock: r.lockAgreed) } catch {
                 // git keeps its record: the folder goes back to it, nothing is half removed.
-                try await renameFolder(r.movedAside, to: r.realPath, runner: runner)
+                do { try await renameFolder(r.movedAside, to: r.realPath, runner: runner) } catch {
+                    if await away() { return false }
+                    keep(id, error.localizedDescription, retry: true, aside: true)
+                    return false
+                }
                 throw error
             }
         } catch {
@@ -234,19 +247,24 @@ extension AppState {
     private func reasonToKeep(_ r: PendingRemoval, git: Git, runner: Runner) async throws -> String? {
         guard try await linkedWorktree(r.realPath, mainFolder: r.mainFolder, runner: runner) == r.realPath else { return L10n.keptNotACopy }
         guard try await git.pendingMark(path: r.realPath) == r.id else { return L10n.keptNoMark }
-        guard try await git.copyFingerprint(path: r.realPath) == r.fingerprint else { return L10n.keptChanged }
+        func changed() async throws -> String? {
+            guard let file = try await git.changedSinceMark(path: r.realPath) else { return nil }
+            return file.hasPrefix(r.realPath + "/") ? L10n.keptChangedFile((file as NSString).lastPathComponent) : L10n.keptChanged
+        }
+        guard try await git.copyFingerprint(path: r.realPath) == r.fingerprint else { return try await changed() ?? L10n.keptChanged }
         if let commit = try await git.copyRisks(path: r.realPath).looseCommit { try await git.saveCommit(commit) }
-        guard let file = try await git.changedSinceMark(path: r.realPath) else { return nil }
-        return file.hasPrefix(r.realPath + "/") ? L10n.keptChangedFile((file as NSString).lastPathComponent) : L10n.keptChanged
+        return try await changed()  // last: nothing runs in the copy between it and the move
     }
 
     /// The folder stays; the row says why until the user closes it or restores the chat.
-    func keep(_ id: UUID, _ reason: String, retry: Bool) {
+    /// `aside`: it could not even be put back, so it stays under the name it was moved to.
+    func keep(_ id: UUID, _ reason: String, retry: Bool, aside: Bool = false) {
         perform { s in
             guard let i = s.pendingRemovals.firstIndex(where: { $0.id == id }) else { return }
             s.pendingRemovals[i].stage = .waiting
             s.pendingRemovals[i].keptReason = reason
             s.pendingRemovals[i].canRetry = retry
+            s.pendingRemovals[i].keptAside = aside ? true : nil
         }
         if let r = pendingRemoval(id) { showKept(r, reason) }
     }
@@ -258,7 +276,7 @@ extension AppState {
             perform { s in s.pendingRemovals.firstIndex { $0.id == r.id }.map { s.pendingRemovals[$0].keptReason = nil } }
             Task { await self.runRemoval(r.id) }
         }
-        worktreeRemovals.keep(r.id, name: r.name, path: r.realPath, local: r.host == nil, reason: reason, retry: r.canRetry ? retry : nil) { [weak self] in
+        worktreeRemovals.keep(r.id, name: r.name, path: r.keptAside == true ? r.movedAside : r.realPath, local: r.host == nil, reason: reason, retry: r.canRetry ? retry : nil) { [weak self] in
             self?.dropRemoval(r.id)
         }
     }

@@ -31,6 +31,8 @@ func deleteTombstone(_ tomb: String, runner: Runner) async throws {
     guard tomb.hasSuffix(tombstoneSuffix) else { throw TombstoneError(message: "\(tomb) is not a tombstone") }
     let script = #"""
     [ -e "$1" ] || [ -L "$1" ] || exit 0
+    # First: a folder moved aside that still has it was never given up for deletion (the sweep leaves it).
+    [ -L "$1" ] || rm -f -- "$1/.git" 2>/dev/null
     rm -rf -- "$1" 2>/dev/null && exit 0
     chmod -R u+w -- "$1" 2>/dev/null; chflags -R nouchg -- "$1" 2>/dev/null
     rm -rf -- "$1" 2>&1 | head -3 >&2
@@ -175,7 +177,13 @@ extension AppState {
                 return path
             }
             let dirs = Set(worktrees.map(parent) + [parent(worktreePath(projectPath: project.path, root: project.worktreeRoot, branch: "x"))])
-            let script = #"for d; do for t in "$d"/*.hangar-removing; do [ -d "$t" ] && printf '%s\n' "$t"; done; done; exit 0"#
+            // `x.<id>.hangar-removing` with its `.git`: whole, kept for the user whose row is closed (HD-178).
+            let script = #"""
+            for d; do for t in "$d"/*.hangar-removing; do
+              case "$t" in *.????????-????-????-????-????????????.hangar-removing) [ -e "$t/.git" ] && continue ;; esac
+              [ -d "$t" ] && printf '%s\n' "$t"
+            done; done; exit 0
+            """#
             let runner = runner(for: project)
             guard let found = try? await runner.run(["sh", "-c", script, "sh"] + dirs.sorted(), "/") else { continue }
             // One being deleted already (a reconnect mid-removal) is left to that delete.

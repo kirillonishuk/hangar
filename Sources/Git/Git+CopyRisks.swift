@@ -11,6 +11,10 @@ public struct CopyRisks: Equatable, Sendable {
     public var looseCommit: String?
     /// Submodules (deinitialised ones too) with commits or stashes that are on none of their remotes.
     public var submodules: [String] = []
+    /// Submodules git can't look into: whatever they hold may be lost.
+    public var unchecked: [String] = []
+    /// Ignored files inside submodules (theirs too), relative to the copy: `status --ignored` of the copy never shows them.
+    public var ignoredInSubmodules: [String] = []
     /// Nested checkouts with changes or commits of their own, relative to the copy.
     public var nested: [String] = []
     /// Tracked files whose edits git was told not to show (`skip-worktree`, `assume-unchanged`).
@@ -45,7 +49,43 @@ private let skipCaches: String = {
     return #"\( "# + names.joined(separator: " -o ") + #" \) -prune"#
 }()
 
+/// Pathspec leaving out new files of the same caches when no `.gitignore` names them (Finder's `.DS_Store`); a new file in
+/// a `dist` git does not ignore may be someone's work.
+private let exceptCaches = reinstallableNames.subtracting(["dist"]).sorted().map { "':(exclude,glob)**/\($0)' ':(exclude,glob)**/\($0)/**'" }.joined(separator: " ")
+
 private let markName = "hangar-pending"
+/// Next to the mark: every file of the copy when it was marked, so a deleted or moved one can be told and named.
+private let listName = "hangar-pending-files"
+
+/// `links DIR`: its submodules' paths. `roots DIR`: it and every submodule folder in it, submodules' own included.
+private let submoduleShell = #"""
+links() { list=$(git -c core.quotePath=false -C "$1" ls-files -s) || return 1; printf '%s\n' "$list" | sed -n 's/^160000 [0-9a-f]* [0-9]*\#t//p'; }
+roots() {
+  printf '%s\n' "$1"
+  links "$1" | while IFS= read -r s; do
+    [ -d "$1/$s" ] || continue
+    if [ -e "$1/$s/.git" ]; then roots "$1/$s"; else printf '%s\n' "$1/$s"; fi
+  done
+}
+
+"""#
+
+/// `scan [MARK]`: the copy's files (only those changed after MARK), caches left out — except what git tracks or shows as new
+/// in a folder with a cache's name (`pkg/dist/a.js`), and submodules that have such a name. A `!` line: something could not be read.
+private let scanShell = submoduleShell + #"""
+scan() {
+  roots "$x" | while IFS= read -r r; do
+    find "$r/." \#(skipCaches) -o ! -type d ${1:+-cnewer "$1"} -print || echo '!'
+    [ -e "$r/.git" ] || continue
+    (cd "$r" && { git ls-files -z --cached; git ls-files -z --others --exclude-standard -- . \#(exceptCaches); } | xargs -0 -n 500 sh -c '
+      r=$1 m=$2; shift 2
+      [ $# -gt 0 ] || exit 0
+      for f; do shift; set -- "$@" "$r/./$f"; done
+      find "$@" -maxdepth 0 ! -type d ${m:+-cnewer "$m"} -print 2>/dev/null; exit 0' sh "$r" "${1:-}") || echo '!'
+  done | sed 's#/\./#/#'
+}
+
+"""#
 
 extension Git {
     /// `path` may be gone already: what its git record still holds is told then. `repo` is the main folder.
@@ -61,6 +101,29 @@ extension Git {
           c=$(loose) || exit 1
           [ -z "$c" ] || printf 'loose %s\n' "$(git --git-dir="$dir" rev-parse HEAD)"
         fi
+        \#(submoduleShell)
+        hidden() {
+          git -c core.quotePath=false -C "$1" ls-files -v | LC_ALL=C sed -n 's/^[a-zS] //p' | (cd "$1" && while IFS= read -r f; do
+            [ -f "$f" ] && [ ! -L "$f" ] || continue
+            case "$(git ls-files -s -- ":(literal)$f")" in
+              *" $(git hash-object -- "$f") "*) ;;
+              *) printf 'hidden %s\n' "$2$f" ;;
+            esac
+          done)
+        }
+        subs() {
+          links "$1" | while IFS= read -r s; do
+            d=$1/$s p=$2$s
+            [ -d "$d" ] || continue
+            if [ ! -e "$d/.git" ]; then [ -z "$(ls -A "$d")" ] || printf 'unchecked %s\n' "$p"; continue; fi
+            if top=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null) && [ "$top" -ef "$d" ] \
+              && out=$(git -c core.quotePath=false -C "$d" ls-files --others --ignored --exclude-standard --directory 2>/dev/null); then
+              printf '%s\n' "$out" | while IFS= read -r i; do [ -z "$i" ] || printf 'ignored %s/%s\n' "$p" "$i"; done
+              hidden "$d" "$p/"
+              subs "$d" "$p/"
+            else printf 'unchecked %s\n' "$p"; fi
+          done
+        }
         own() { git --git-dir="$1" rev-list --max-count=1 HEAD --all --not --remotes 2>/dev/null \
           || git --git-dir="$1" rev-list --max-count=1 --all --not --remotes 2>/dev/null || echo unknown; }
         if [ -d "$dir/modules" ]; then
@@ -80,13 +143,8 @@ extension Git {
           fi
           { [ -n "$c" ] || [ -n "$(git -C "$d" status --porcelain 2>/dev/null | head -n 1)" ]; } && printf 'nested %s\n' "${d#./}"
         done
-        git -c core.quotePath=false ls-files -v | LC_ALL=C sed -n 's/^[a-zS] //p' | while IFS= read -r f; do
-          [ -f "$f" ] && [ ! -L "$f" ] || continue
-          case "$(git ls-files -s -- ":(literal)$f")" in
-            *" $(git hash-object -- "$f") "*) ;;
-            *) printf 'hidden %s\n' "$f" ;;
-          esac
-        done
+        hidden "$x" ""
+        subs "$x" ""
         exit 0
         """#
         var risks = CopyRisks()
@@ -100,6 +158,8 @@ extension Git {
             case "submodule": risks.submodules.append(value.replacingOccurrences(of: "/modules/", with: "/"))
             case "nested": risks.nested.append(value)
             case "hidden": risks.hidden.append(value)
+            case "unchecked": risks.unchecked.append(value)
+            case "ignored": risks.ignoredInSubmodules.append(value)
             default: break
             }
         }
@@ -117,9 +177,12 @@ extension Git {
 
     // MARK: The mark of a pending removal, in the copy's git dir
 
-    /// Written before the last check: `changedSinceMark` compares against its time.
+    /// Written before the last check: `changedSinceMark` compares against its time and the files there were.
     public func markPending(_ id: UUID, path: String) async throws {
-        _ = try await sh(locate + #"[ -n "$dir" ] && printf '%s\n' "$3" > "$dir/\#(markName)""#, path, id.uuidString)
+        _ = try await sh(locate + scanShell + #"""
+        [ -n "$dir" ] && printf '%s\n' "$3" > "$dir/\#(markName)" || exit 1
+        [ -d "$x" ] && scan | LC_ALL=C sort -u > "$dir/\#(listName)" && ! grep -qx '!' "$dir/\#(listName)"
+        """#, path, id.uuidString)
     }
 
     public func pendingMark(path: String) async throws -> UUID? {
@@ -129,7 +192,7 @@ extension Git {
 
     /// Done when there is none; throws when it is still there.
     public func clearPendingMark(path: String) async throws {
-        _ = try await sh(locate + #"[ -z "$dir" ] || rm -f -- "$dir/\#(markName)""#, path)
+        _ = try await sh(locate + #"[ -z "$dir" ] || rm -f -- "$dir/\#(markName)" "$dir/\#(listName)""#, path)
     }
 
     /// Removes git's record of a copy whose folder is gone from `path`, and only that record (`worktree prune` takes those of
@@ -141,35 +204,39 @@ extension Git {
         [ -z "$3" ] || [ "$(cat "$dir/\#(markName)" 2>/dev/null)" = "$3" ] || exit 0
         cd "$2" || exit 1
         if [ "$4" = unlock ] && [ -e "$dir/locked" ]; then git worktree unlock "$x" || exit 1; fi
-        [ ! -e "$x" ] && [ ! -L "$x" ] || exit 0
         git worktree remove "$x"
         """#, path, mark?.uuidString ?? "", unlock ? "unlock" : "")
     }
 
-    /// One hash of HEAD, the status letters, the index, the lock and the unfinished operation.
+    /// One hash of HEAD, the status letters (new caches left out), the index, the lock and the unfinished operation.
     public func copyFingerprint(path: String) async throws -> String {
         try await sh(locate + #"""
         [ -n "$dir" ] && cd "$x" || exit 1
         # Checked apart: a failure inside the pipe below would only hash as an empty answer.
         git status --porcelain >/dev/null && git ls-files -s >/dev/null || exit 1
         { git rev-parse --verify --quiet HEAD; git symbolic-ref --quiet HEAD
-          git status --porcelain=v1 -z --untracked-files=all --ignore-submodules=none; git ls-files -s -z
+          git status --porcelain=v1 -z --untracked-files=all --ignore-submodules=untracked -- . \#(exceptCaches); git ls-files -s -z
           [ -e "$dir/locked" ] && { echo locked; cat "$dir/locked"; }
           for f in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG; do [ -e "$dir/$f" ] && echo "$f"; done
         } | git hash-object --stdin
         """#, path).trimmed
     }
 
-    /// The first thing in the copy (its submodules' git dirs included) changed after the mark, caches left out; nil — nothing.
-    /// By change time, so an edit with its old date put back, a file moved in and a deletion all show.
+    /// One file of the copy (its submodules and their git dirs included) changed, added, moved or deleted after the mark,
+    /// caches left out (`scanShell`); nil — none. By change time, so an edit with its old date put back shows too. Folders
+    /// don't count: a cache or `.DS_Store` made in one changes it as well.
     public func changedSinceMark(path: String) async throws -> String? {
-        let out = try await sh(locate + #"""
-        [ -n "$dir" ] && [ -d "$x" ] && [ -e "$dir/\#(markName)" ] || exit 1
-        set -- "$x"; [ -d "$dir/modules" ] && set -- "$x" "$dir/modules"
-        out=$(find "$@" \#(skipCaches) -o -cnewer "$dir/\#(markName)" -print) || exit 1
+        try await sh(locate + scanShell + #"""
+        [ -n "$dir" ] && [ -d "$x" ] && [ -e "$dir/\#(markName)" ] && [ -e "$dir/\#(listName)" ] || exit 1
+        out=$(scan "$dir/\#(markName)"; [ ! -d "$dir/modules" ] || find "$dir/modules" -cnewer "$dir/\#(markName)" -print || echo '!')
+        printf '%s\n' "$out" | grep -qx '!' && exit 1
+        if [ -z "$out" ]; then
+          now=$(scan | LC_ALL=C sort -u)
+          printf '%s\n' "$now" | grep -qx '!' && exit 1
+          out=$(printf '%s\n' "$now" | LC_ALL=C comm -3 - "$dir/\#(listName)" | tr -d '\t')
+        fi
         printf '%s\n' "$out" | head -n 1
-        """#, path).trimmed
-        return out.isEmpty ? nil : out
+        """#, path).trimmed.nilIfEmpty
     }
 
     private func sh(_ script: String, _ path: String, _ more: String...) async throws -> String {
@@ -177,4 +244,8 @@ extension Git {
         guard r.status == 0 else { throw GitError(args: ["checking", path], status: r.status, stderr: r.stderr.trimmed) }
         return r.stdout
     }
+}
+
+private extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

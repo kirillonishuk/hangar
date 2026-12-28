@@ -954,7 +954,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
             selectedTaskId = nil
         }
         tasks.removeAll { $0.projectId == id }
-        pendingRemovals.removeAll { $0.projectId == id && $0.stage == .waiting }
+        pendingRemovals.removeAll { $0.projectId == id && !$0.isAside }
         projects.removeAll { $0.id == id }
     }
 

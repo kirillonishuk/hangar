@@ -35,6 +35,9 @@ enum RestoreOutcome: Equatable {
     case heldBySession(name: String, branch: String?)
     /// Nothing changed: the folder still belongs to another archived session and waits for its removal (HD-178).
     case heldByRemoval(name: String, branch: String?)
+    /// Restored from the branch in a new copy; the old folder with what was not committed stays in `folder` (HD-178).
+    /// `orphan`: as in `restoredKeeping`, something else sat at the path too.
+    case restoredLeaving(folder: String, orphan: String?)
     /// Restored from the branch: the folder had been removed by then, what was not committed is gone (HD-178).
     case restoredTooLate(branch: String)
 }
@@ -210,7 +213,7 @@ extension AppState {
             return try await isDirectory(git.repo, runner: runner(for: project)) ? .otherRepository(path: path, repo: repo) : .projectMissing(path: git.repo)
         }
         let holder = openSessions(at: [path], host: project.host).first { !state.sameFamily(task, $0) }
-        let pending = state.pendingRemoval(host: project.host, path: path).flatMap { ownsRemoval(task, $0) ? nil : $0 }
+        let pending = state.pendingRemoval(host: project.host, path: path).flatMap { $0.keptAside == true || ownsRemoval(task, $0) ? nil : $0 }
         guard holder != nil || pending != nil else { return nil }
         let normalize = pathNormalizer(project), place = normalize(path)
         // Listed without a branch — detached: nobody's branch. Not listed — what the holder was opened on.
@@ -274,8 +277,10 @@ extension AppState {
                 switch outcome {
                 case .restored:
                     if cancelled == .tooLate { outcome = .restoredTooLate(branch: branch) }
-                    if case .leftAside(let folder) = cancelled { outcome = .restoredKeeping(folder) }
-                case .restoredKeeping, .restoredTooLate: break
+                    if case .leftAside(let folder) = cancelled { outcome = .restoredLeaving(folder: folder, orphan: nil) }
+                case .restoredKeeping(let orphan):
+                    if case .leftAside(let folder) = cancelled { outcome = .restoredLeaving(folder: folder, orphan: orphan) }
+                case .restoredTooLate, .restoredLeaving: break
                 case .branchMissing, .failed, .otherRepository, .projectMissing, .heldBySession, .heldByRemoval: return outcome
                 }
                 guard state.tasks.contains(where: { $0.id == id && $0.archived }) else { return outcome }
@@ -343,6 +348,8 @@ extension AppState {
     switch outcome {
     case .restored: nil
     case .restoredKeeping(let orphan): (L10n.orphanKept, orphan)
+    case let .restoredLeaving(folder, orphan):
+        (L10n.restoredLeaving, L10n.restoredLeavingInfo(folder) + (orphan.map { "\n\n" + L10n.orphanKept + " " + $0 } ?? ""))
     case .restoredTooLate(let branch): (L10n.restoredTooLate, L10n.restoredTooLateInfo(branch))
     case .branchMissing(let branch): (L10n.restoreFailed, L10n.branchGone(branch))
     case let .otherRepository(path, repo): (L10n.restoreOtherRepo, path == repo ? L10n.restoreOtherRepoHere(path) : L10n.restoreOtherRepoInfo(path, repo))
@@ -357,7 +364,7 @@ extension AppState {
 @MainActor func restoreArchivedTask(_ id: UUID, ctx: ActionContext, reselect: Bool = false, withoutWorktree: Bool = false) async {
     let outcome = await ctx.app.restoreFromArchive(id, withoutWorktree: withoutWorktree)
     switch outcome {
-    case .restored, .restoredKeeping, .restoredTooLate:
+    case .restored, .restoredKeeping, .restoredLeaving, .restoredTooLate:
         ctx.app.syncStatuslines(task: id)
         if reselect { ctx.app.select(taskId: id) }
     case .branchMissing(let branch):

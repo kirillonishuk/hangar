@@ -248,6 +248,17 @@ extension Git {
         """#, path, mark?.uuidString ?? "", unlock ? "unlock" : "")
     }
 
+    /// The one step that lets a copy moved aside be deleted: git forgets it, and in the same command it gets the name `tombstone`.
+    /// Cut short anywhere, the folder still has its old name and stays. Throws when git's record is not the one this removal
+    /// marked, or something sits at `path` again.
+    public func giveUp(path: String, aside: String, tombstone: String, mark: UUID, unlock: Bool) async throws {
+        _ = try await sh(#"if [ -e "$1" ] || [ -L "$1" ]; then echo "$1 is in use again" >&2; exit 1; fi"# + "\n" + locate + #"""
+        [ -n "$dir" ] && [ "$(cat "$dir/\#(markName)")" = "$3" ] && cd "$2" || exit 1
+        if [ "$4" = unlock ] && [ -e "$dir/locked" ]; then git worktree unlock "$x" || exit 1; fi
+        git worktree remove "$x" && mv -- "$5" "$6"
+        """#, path, mark.uuidString, unlock ? "unlock" : "", aside, tombstone)
+    }
+
     /// One hash of HEAD, the status letters (new caches left out), the index, the lock and the unfinished operation.
     public func copyFingerprint(path: String) async throws -> String {
         try await sh(locate + #"""

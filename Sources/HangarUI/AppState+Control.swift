@@ -67,12 +67,14 @@ extension AppState {
             }
             let outcome = await restoreFromArchive(taskId)
             switch outcome {
-            case .restored, .restoredKeeping, .restoredTooLate:
+            case .restored, .restoredKeeping, .restoredLeaving, .restoredTooLate:
                 guard let task = state.tasks.first(where: { $0.id == taskId && !$0.archived }) else {
                     return fail(ControlError(code: .notFound, message: "session \"\(ref)\" is gone"))
                 }
                 let note: String? = switch outcome {
                 case .restoredKeeping(let orphan): "the folder without .git was kept as \(orphan)"
+                case let .restoredLeaving(folder, orphan): "this is a new worktree of the branch; the uncommitted changes stayed in the old one, moved to \(folder)"
+                    + (orphan.map { "; the folder without .git was kept as \($0)" } ?? "")
                 case .restoredTooLate(let branch): "the old worktree was already deleted: this is a new one on branch \(branch), without the uncommitted changes"
                 default: nil
                 }

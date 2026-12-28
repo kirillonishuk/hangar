@@ -344,6 +344,7 @@
 "copyKept" = "The copy of “%1$@” was kept: %2$@";
 "keptNotACopy" = "the folder is no longer a copy of this project";
 "keptNoMark" = "nothing confirms it may be deleted";
+"keptForgotten" = "git no longer knows it, its files are in %@";
 "keptChanged" = "its git state changed";
 "keptChangedFile" = "“%@” changed";
 "keptRestoreFailed" = "the chat could not be restored";
@@ -481,6 +482,8 @@
 "restoreHeldByRemoval" = "That chat is archived, but its copy is not deleted yet: it is on branch %@. Restore this chat once it is gone.";
 "restoredTooLate" = "The copy was already deleted";
 "restoredTooLateInfo" = "The chat is open in a new copy of branch %@, without the uncommitted changes.";
+"restoredLeaving" = "The chat is open in a new copy of its branch";
+"restoredLeavingInfo" = "It has no uncommitted changes: they stayed in the folder of the old copy, which git no longer knows.\n\n%@\n\nHangar will not delete it. The row at the bottom reminds you of it until you close it.";
 "orphanKept" = "The folder without .git was kept as";
 "branchGone" = "Branch “%@” no longer exists";
 "branchGoneInfo" = "The copy can't be re-created. Restore the chat in the project folder?";

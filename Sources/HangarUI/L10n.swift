@@ -136,7 +136,7 @@ import Workspace
         case riskHidden, riskSubmodules, riskUnchecked, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
         case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreOtherRepoHere, restoreNoProject, restoreNoProjectInfo, restoreHeldDetached, restoreHeldByRemovalDetached, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
-        case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
+        case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptForgotten, restoredLeaving, restoredLeavingInfo, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
         case agentInCopy, agentInCopyDetached, adoptCopy, adoptCopyHelp, adoptCopyDetached, hideAgentBar, worktreesNotIgnoredNotice, excludeWillAdd, hideFromGitButtonLong
         case diffBinary, diffImageBefore, diffImageAfter, diffTooLarge, diffModeChange, diffRenamedFrom, diffNotChanged, diffNotAFile, diffTabHelp, diffNoChanges, diffChangeCounter, diffPrevChange, diffNextChange
         case terminalFindPlaceholder, terminalFindCounter, terminalFindNone, terminalFindUp, terminalFindDown, terminalFindClose
@@ -846,6 +846,8 @@ import Workspace
     static func restoreNoProjectInfo(_ path: String) -> String { f(.restoreNoProjectInfo, path) }
     static var restoredTooLate: String { s(.restoredTooLate) }
     static func restoredTooLateInfo(_ branch: String) -> String { f(.restoredTooLateInfo, branch) }
+    static var restoredLeaving: String { s(.restoredLeaving) }
+    static func restoredLeavingInfo(_ folder: String) -> String { f(.restoredLeavingInfo, folder) }
     static var orphanKept: String { s(.orphanKept) }
     static func branchGone(_ name: String) -> String { f(.branchGone, name) }
     static var branchGoneInfo: String { s(.branchGoneInfo) }
@@ -871,6 +873,7 @@ import Workspace
     static func copyKept(_ name: String, _ why: String) -> String { f(.copyKept, name, why) }
     static var keptNotACopy: String { s(.keptNotACopy) }
     static var keptNoMark: String { s(.keptNoMark) }
+    static func keptForgotten(_ folder: String) -> String { f(.keptForgotten, folder) }
     static var keptChanged: String { s(.keptChanged) }
     static func keptChangedFile(_ file: String) -> String { f(.keptChangedFile, file) }
     static var keptRestoreFailed: String { s(.keptRestoreFailed) }

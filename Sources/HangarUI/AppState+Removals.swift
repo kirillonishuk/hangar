@@ -19,8 +19,17 @@ enum PreparedRemoval {
 
 enum CancelledRemoval: Equatable {
     case none, inTime, tooLate
-    /// Git forgot the copy while it was moved aside: it can't be a copy again, the folder stays there, whole.
+    /// Git forgot the copy while it was moved aside: it can't be a copy again, the folder stays there, whole, with its row.
     case leftAside(String)
+}
+
+/// Where the folder of a removal is, by the disk alone.
+private enum RemovalPlace {
+    case inPlace
+    /// Moved for the last look. `whole`: git still has its record, so it can go back.
+    case aside(whole: Bool)
+    /// Looked at and forgotten by git: being deleted.
+    case givenUp
 }
 
 /// The wipe of a copy its chat left (HD-178): the folder waits in its place, then everything is checked again, and any
@@ -71,9 +80,9 @@ extension AppState {
         worktreeRemovals.keep(UUID(), name: task.name, path: path, local: local, reason: why, retry: nil) {}
     }
 
-    /// Chats ask for their folders back. At once and on disk: none of those is wiped any more, whatever happens next (a quit
-    /// too), unless it is being deleted already; the check of one stops, and one just moved aside goes back. What is returned
-    /// ends the claim: a folder whose chat could not come back stays, with a row saying so.
+    /// Chats ask for their folders back. Saved at once, at every stage, before anything is tried: a folder that can still be put
+    /// back is then never wiped, whatever happens next (a quit too). The check of one stops, one moved aside goes back. What is
+    /// returned ends the claim: a folder whose chat could not come back stays, with a row saying so.
     func claimRemovals(of chats: [UUID]) -> () -> Void {
         let tasks = state.tasks.filter { chats.contains($0.id) }
         // Their own copies only: a sub-chat's copy goes in time though its parent is back, and the other way round (HD-128).
@@ -86,9 +95,9 @@ extension AppState {
         let returning = Set(chats).subtracting(returningTasks), claimed = Set(mine).subtracting(cancelledRemovals)
         returningTasks.formUnion(returning)
         cancelledRemovals.formUnion(claimed)
-        if state.pendingRemovals.contains(where: { mine.contains($0.id) && $0.stage != .looked && $0.keptReason == nil }) {
+        if state.pendingRemovals.contains(where: { mine.contains($0.id) && !$0.isRefused }) {
             perform { s in
-                for i in s.pendingRemovals.indices where mine.contains(s.pendingRemovals[i].id) && s.pendingRemovals[i].stage != .looked && s.pendingRemovals[i].keptReason == nil {
+                for i in s.pendingRemovals.indices where mine.contains(s.pendingRemovals[i].id) && !s.pendingRemovals[i].isRefused {
                     s.pendingRemovals[i].keptReason = L10n.keptRestoreFailed
                     s.pendingRemovals[i].canRetry = false
                 }
@@ -102,9 +111,11 @@ extension AppState {
             returningTasks.subtract(returning.subtracting(archivingTasks))
             cancelledRemovals.subtract(claimed)
             for r in state.pendingRemovals where claimed.contains(r.id) {
-                if let reason = r.keptReason { showKept(r, reason) }
-                // Too late: what was being deleted goes on; or the folder has yet to be returned.
-                if r.stage != .waiting { Task { await self.runRemoval(r.id) } }
+                if r.stage == .removing {
+                    Task { await self.runRemoval(r.id) }  // returns the folder, or goes on deleting it: too late
+                } else if let reason = r.keptReason {
+                    showKept(r, reason)
+                }
             }
         }
     }
@@ -122,28 +133,37 @@ extension AppState {
         r.taskIds.contains(task.id) || state.tasks.contains { r.taskIds.contains($0.id) && state.sameFamily(task, $0) }
     }
 
+    /// Asks the machine; throws when it can't tell.
+    private func place(_ r: PendingRemoval, git: Git, runner: Runner) async throws -> RemovalPlace {
+        if try await isDirectory(r.tombstone, runner: runner) { return .givenUp }
+        guard try await isDirectory(r.movedAside, runner: runner) else { return .inPlace }
+        return .aside(whole: try await git.pendingMark(movedTo: r.movedAside) == r.id)
+    }
+
+    /// Git forgot the folder while it was aside: nobody deletes it, its row says where it is until «×».
+    private func leaveAside(_ r: PendingRemoval, runner: Runner) async throws {
+        try await putGitLinkAway(r.movedAside, runner: runner)
+        keep(r.id, L10n.keptForgotten(r.movedAside), retry: false, aside: true)
+    }
+
     /// A chat of this folder opens again: its removal is called off, the mark first — without it nothing is ever wiped.
     /// `tooLate`: the folder is gone. Throws when the mark can't be removed (the caller keeps the folder then).
     func cancelRemoval(host: String?, path: String) async throws -> CancelledRemoval {
         guard let r = pendingRemoval(host: host, path: path) else { return .none }
         let runner = runner(host: host), git = Git(repo: r.mainFolder, runner: runner)
-        var there = try await isWorktree(r.realPath, runner: runner)
-        if !there {
-            // Deleting starts only once git's record is gone: moved aside with the record there, the folder is whole.
-            if try await git.pendingMark(movedTo: r.movedAside) == r.id {
-                try await renameFolder(r.movedAside, to: r.realPath, runner: runner)
-                there = true
-            } else if r.stage != .looked, try await isDirectory(r.movedAside, runner: runner) {
-                dropRemoval(r.id)
-                saveNow()
-                return .leftAside(r.movedAside)
-            } else if try await git.pendingMark(path: r.realPath) == r.id {
+        switch try await place(r, git: git, runner: runner) {
+        case .givenUp: return .tooLate  // its record finishes that
+        case .aside(whole: false):
+            try await leaveAside(r, runner: runner)
+            return .leftAside(r.movedAside)
+        case .aside(whole: true): try await renameFolder(r.movedAside, to: r.realPath, runner: runner)
+        case .inPlace: break
+        }
+        guard try await isWorktree(r.realPath, runner: runner) else {
+            if try await git.pendingMark(path: r.realPath) == r.id {
                 try await forgetMissing(r.realPath, git: git, mark: r.id, unlock: r.lockAgreed)
             }
-        }
-        guard there else {
-            // Being deleted: its record finishes that.
-            if pendingRemoval(r.id)?.stage != .looked { dropRemoval(r.id) }
+            dropRemoval(r.id)
             return .tooLate
         }
         try await git.clearPendingMark(path: r.realPath)
@@ -183,8 +203,9 @@ extension AppState {
     /// Launch (local) and host connect: waits go on, a wipe cut short is finished, kept folders are told about again.
     func resumeRemovals(host: String?) {
         for r in state.pendingRemovals where r.host == host {
-            if r.stage != .waiting {
-                Task { await runRemoval(r.id) }  // asked back before a quit: only returns the folder
+            // One asked back goes to its place now if it can.
+            if r.stage == .removing || (r.isAside && r.isRefused) {
+                Task { await runRemoval(r.id) }
             } else if let reason = r.keptReason {
                 showKept(r, reason)
             } else {
@@ -197,7 +218,7 @@ extension AppState {
     /// open chat, or its host is away — then the next connect goes on).
     @discardableResult
     func runRemoval(_ id: UUID) async -> Bool {
-        guard let r = pendingRemoval(id), r.keptReason == nil || r.stage == .removing, runningRemovals.insert(id).inserted else { return false }
+        guard let r = pendingRemoval(id), r.keptReason == nil || r.isAside, runningRemovals.insert(id).inserted else { return false }
         defer { runningRemovals.remove(id) }
         let runner = runner(host: r.host), git = Git(repo: r.mainFolder, runner: runner)
         // Asked over the wire too: a connection that just dropped still counts as connected.
@@ -209,42 +230,48 @@ extension AppState {
         guard await !away() else { return false }
         let key = removalKey(host: r.host, path: r.path)
         await worktreeRemovals.untilMoved(key)
-        guard let now = pendingRemoval(id), now.keptReason == nil || now.stage == .removing, !cancelledRemovals.contains(id) else { return false }
+        guard let now = pendingRemoval(id), !cancelledRemovals.contains(id) else { return false }
         worktreeRemovals.startMoving(key)
         defer { worktreeRemovals.doneMoving(key) }
-        /// The folder in its place again; false — it can't be (then its row points to where it is) or the host is away.
-        func putBack() async -> Bool {
-            do { try await renameFolder(r.movedAside, to: r.realPath, runner: runner) } catch {
-                if await !away() { keep(id, error.localizedDescription, retry: true, aside: true) }
-                return false
+        /// Brings a folder moved aside back to its place while git knows it; the others stay where they are.
+        func settle() async throws -> RemovalPlace {
+            let place = try await place(r, git: git, runner: runner)
+            switch place {
+            case .givenUp: return place
+            case .aside(whole: false):
+                try await leaveAside(r, runner: runner)
+                return place
+            case .aside(whole: true):
+                do { try await renameFolder(r.movedAside, to: r.realPath, runner: runner) } catch {
+                    if await !away() { keep(id, error.localizedDescription, retry: true, aside: true) }
+                    return place
+                }
+            case .inPlace: break
             }
-            perform { s in
-                guard let i = s.pendingRemovals.firstIndex(where: { $0.id == id }) else { return }
-                s.pendingRemovals[i].keptAside = nil
-                s.pendingRemovals[i].stage = .waiting
-                // Asked back while it was aside: as `claimRemovals` leaves the others.
-                if cancelledRemovals.contains(id) { s.pendingRemovals[i].keptReason = L10n.keptRestoreFailed }
-            }
-            if cancelledRemovals.contains(id) { saveNow() }
-            return true
-        }
-        do {
-            if try await isDirectory(r.movedAside, runner: runner) {
-                // Moved, and git's record is still there: a quit came before the last look, or the folder could not go back then
-                // and its row led the user into it. In its place first, then every check again.
-                if try await git.pendingMark(movedTo: r.movedAside) == id {
-                    guard await putBack() else { return false }
-                } else if now.stage != .looked {
-                    // Nobody looked at it since the move, and git no longer knows it (`worktree prune`): not Hangar's to delete.
-                    keep(id, L10n.keptNoMark, retry: false, aside: true)
-                    return false
+            if pendingRemoval(id)?.isAside == true {
+                perform { s in
+                    guard let i = s.pendingRemovals.firstIndex(where: { $0.id == id }) else { return }
+                    s.pendingRemovals[i].keptAside = nil
+                    s.pendingRemovals[i].stage = .waiting
                 }
             }
-            if let reason = pendingRemoval(id)?.keptReason {
-                keep(id, reason, retry: false)
-                return false
-            }
-            if try await !isDirectory(r.movedAside, runner: runner) {
+            return .inPlace
+        }
+        func inUse() -> Bool { !openSessions(at: [r.path, r.realPath], host: r.host, deeper: true).isEmpty }
+        /// Nobody wants the folder: no open chat works in it, none asked for it back.
+        func mayGo() -> Bool { pendingRemoval(id).map { $0.keptReason == nil } == true && !inUse() }
+        /// In its place and not wiped: an open chat's now, or its row says why (a restore under way tells that itself).
+        func stay(_ why: String? = nil) {
+            if inUse() { return dropRemoval(id) }
+            guard !cancelledRemovals.contains(id), let kept = pendingRemoval(id), let why = kept.keptReason ?? why else { return }
+            keep(id, why, retry: kept.canRetry)
+        }
+        do {
+            switch try await settle() {
+            case .aside: return false
+            case .givenUp: break
+            case .inPlace:
+                if pendingRemoval(id)?.keptReason != nil { stay(); return false }
                 guard try await isDirectory(r.realPath, runner: runner) else {
                     try await forgetMissing(r.realPath, git: git, mark: id, unlock: r.lockAgreed)
                     let finish = afterRemoval.removeValue(forKey: id)
@@ -253,7 +280,7 @@ extension AppState {
                     return true
                 }
                 // Moved and wiped before a crash, and the path is in use again: not the folder this record is about.
-                if now.stage != .waiting, try await git.pendingMark(path: r.realPath) != id {
+                if now.stage == .removing, try await git.pendingMark(path: r.realPath) != id {
                     dropRemoval(id)
                     return false
                 }
@@ -261,53 +288,36 @@ extension AppState {
                     keep(id, reason, retry: false)
                     return false
                 }
-                guard !claimed(r) else { return false }
-                perform { s in s.pendingRemovals.firstIndex { $0.id == id }.map { s.pendingRemovals[$0].stage = .removing } }
-                try saveState()
-                try await moveWorktreeAside(r.realPath, to: r.movedAside, git: git, runner: runner)
-                // Nobody finds the folder by its path any more: what was written up to the move shows now.
-                let late: String?
+                guard mayGo() else { stay(); return false }
                 do {
-                    late = try await stoppable([id]) { try await self.changed(r, git: git, movedTo: r.movedAside) }
+                    perform { s in s.pendingRemovals.firstIndex { $0.id == id }.map { s.pendingRemovals[$0].stage = .removing } }
+                    try saveState()
+                    try await moveWorktreeAside(r.realPath, to: r.movedAside, git: git, runner: runner)
+                    // Nobody finds the folder by its path any more: what was written up to the move shows now.
+                    let late = try await stoppable([id]) { try await self.changed(r, git: git, movedTo: r.movedAside) }
+                    guard late == nil, mayGo() else {
+                        if case .inPlace = try await settle() { stay(late) }
+                        return false
+                    }
+                    try await git.giveUp(path: r.realPath, aside: r.movedAside, tombstone: r.tombstone, mark: id, unlock: r.lockAgreed)
                 } catch {
-                    guard await putBack() else { return false }
-                    throw error
+                    switch try await settle() {
+                    case .inPlace: throw error
+                    case .aside: return false
+                    case .givenUp: break
+                    }
                 }
-                // The saved refusal counts too: a restore that failed has ended its claim by now.
-                if late != nil || cancelledRemovals.contains(id) || pendingRemoval(id)?.keptReason != nil || !openSessions(at: [r.path, r.realPath], host: r.host, deeper: true).isEmpty {
-                    if await putBack(), !claimed(r), let late { keep(id, late, retry: false) }
-                    return false
-                }
-                perform { s in s.pendingRemovals.firstIndex { $0.id == id }.map { s.pendingRemovals[$0].stage = .looked } }
-                do { try saveState() } catch {
-                    guard await putBack() else { return false }
-                    throw error
-                }
-            }
-            do { try await git.forgetWorktree(path: r.realPath, mark: id, unlock: r.lockAgreed) } catch {
-                // git keeps its record: the folder goes back to it, nothing is half removed.
-                guard await putBack() else { return false }
-                throw error
             }
         } catch {
             if cancelledRemovals.contains(id) { return false }
             if await away() { return false }
-            keep(id, error.localizedDescription, retry: true)
+            keep(id, error.localizedDescription, retry: true, aside: pendingRemoval(id)?.isAside == true)
             return false
         }
         let finish = afterRemoval.removeValue(forKey: id)
-        Task { await deleteMovedAside(r, runner: runner) }
+        Task { await deleteGivenUp(r, runner: runner) }
         await finish?()
         return true
-    }
-
-    /// An open chat works in the folder (it is the chat's then), or a restore of its own chat waits for this one to end.
-    private func claimed(_ r: PendingRemoval) -> Bool {
-        if !openSessions(at: [r.path, r.realPath], host: r.host, deeper: true).isEmpty {
-            dropRemoval(r.id)
-            return true
-        }
-        return cancelledRemovals.contains(r.id) || pendingRemoval(r.id)?.keptReason != nil
     }
 
     /// nil: this very copy, unchanged since the user agreed. The commits no ref holds are saved on the way.
@@ -325,16 +335,18 @@ extension AppState {
     }
 
     /// The folder stays; the row says why until the user closes it or restores the chat.
-    /// `aside`: it could not even be put back, so it stays under the name it was moved to.
+    /// `aside`: it stays under the name it was moved to. A refused one stays refused: no «Повторить» may wipe it.
     func keep(_ id: UUID, _ reason: String, retry: Bool, aside: Bool = false) {
         perform { s in
             guard let i = s.pendingRemovals.firstIndex(where: { $0.id == id }) else { return }
             s.pendingRemovals[i].stage = .waiting
-            s.pendingRemovals[i].keptReason = reason
-            s.pendingRemovals[i].canRetry = retry
+            if !(retry && s.pendingRemovals[i].isRefused) {
+                s.pendingRemovals[i].keptReason = reason
+                s.pendingRemovals[i].canRetry = retry
+            }
             s.pendingRemovals[i].keptAside = aside ? true : nil
         }
-        if let r = pendingRemoval(id) { showKept(r, reason) }
+        if let r = pendingRemoval(id) { showKept(r, r.keptReason ?? reason) }
     }
 
     private func showKept(_ r: PendingRemoval, _ reason: String) {
@@ -350,8 +362,8 @@ extension AppState {
     }
 
     /// The record goes once the folder is deleted: until then a launch finishes the job.
-    private func deleteMovedAside(_ r: PendingRemoval, runner: Runner) async {
-        let item = worktreeRemovals.begin(name: r.name, path: r.movedAside, local: runner.isLocal)
-        await deleteTombstoneTracked(r.movedAside, item: item, runner: runner) { [weak self] in self?.dropRemoval(r.id) }
+    private func deleteGivenUp(_ r: PendingRemoval, runner: Runner) async {
+        let item = worktreeRemovals.begin(name: r.name, path: r.tombstone, local: runner.isLocal)
+        await deleteTombstoneTracked(r.tombstone, item: item, runner: runner) { [weak self] in self?.dropRemoval(r.id) }
     }
 }

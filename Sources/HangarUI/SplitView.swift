@@ -1006,7 +1006,8 @@ final class PaneFrameView: NSView {
         view.onInput = { [weak self] in self?.app.typed(leafId: leaf.id) }
         view.onNotification = { [weak self] in self?.app.signal(.desktopNotification(text: $0), leaf: leaf.id) }
         view.onRelaunch = { [weak self] keepsStatus in
-            if !keepsStatus { self?.app.relaunched(leafId: leaf.id) }
+            // Reattached (HD-181): nobody knows which dialog the session shows now.
+            if keepsStatus { self?.app.typed(leafId: leaf.id) } else { self?.app.relaunched(leafId: leaf.id) }
             self?.lastVisible[leaf.id] = nil  // the new surface needs its visibility applied
             self?.sync()
         }

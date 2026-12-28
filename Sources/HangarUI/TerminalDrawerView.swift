@@ -258,7 +258,8 @@ import Workspace
         view.onOpenURL = { [weak self] text in self?.app.openTerminalLink(text, leafId: leaf.id) }
         view.onNotification = { [weak self] in self?.app.signal(.desktopNotification(text: $0), leaf: leaf.id) }
         view.onRelaunch = { [weak self] keepsStatus in
-            if !keepsStatus { self?.app.signal(.relaunched, leaf: leaf.id) }
+            // Reattached (HD-181): nobody knows which dialog the session shows now.
+            if keepsStatus { self?.app.typed(leafId: leaf.id) } else { self?.app.signal(.relaunched, leaf: leaf.id) }
             self?.lastVisible[leaf.id] = nil  // the new surface needs its visibility applied
             self?.sync()
         }

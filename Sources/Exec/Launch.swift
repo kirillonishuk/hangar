@@ -41,7 +41,7 @@ public func launchSpec(for leaf: Leaf, tabId: UUID, config: HangarConfig, socket
     // An empty OSC 7 drops Ghostty's idea of the folder: it would itself resolve a clicked relative path against the tab's
     // start folder, while the agent may have moved on (HD-173). A shell keeps it: its own OSC 7 follows `cd`.
     let forgetPwd = leaf.kind == .claude || leaf.kind == .codex ? #"printf "\e]7;\a"; "# : ""
-    let script = (open == nil ? "" : OpenShim.exportPath) + forgetPwd + inner + #"; c=$?; printf "\e]133;C\a\e]133;D;%d\a" $c; exit $c"#
+    let script = (open == nil ? "" : OpenShim.exportPath) + forgetPwd + inner + #"; c=$?; printf "\e]133;C\a\e]133;D;%d\a" $c; exit $c"# + leafMark(leaf.id)
     var env = ["HANGAR_TAB_ID": tabId.uuidString, "HANGAR_LEAF_ID": leaf.id.uuidString, "HANGAR_SOCKET": socketPath]
     env["HANGAR_OPEN_DIR"] = open?.bin
     env["HANGAR_PORT"] = port.map(String.init)  // the task's port (HD-060)

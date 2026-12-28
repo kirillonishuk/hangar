@@ -1,5 +1,6 @@
 import AppKit
 import ControlServer
+import Exec
 import Foundation
 import Testing
 @testable import HangarUI
@@ -419,6 +420,98 @@ import Workspace
         #expect(tab(app, a, t)?.root.leaves.map(\.id) == [left])
     }
 
+    /// HD-194: a program in a shell is named and asked about; a prompt closes at once (above).
+    @Test func closingARunningProgramAsks() throws {
+        let (app, a, t, left, right) = try splitApp()
+        defer { cleanup() }
+        app.probePrograms = { [right: ForegroundProgram(name: "npm run dev", pids: [7])] }
+        var asked: [(String, String, String)] = []
+        var pending: (() -> Void)?
+        var ctx = ActionContext(app: app)
+        ctx.confirm = { m, i, b, then in asked.append((m, i, b)); pending = then }
+        Action.closeTab.perform(.tab(task: a, tab: t), ctx)
+        #expect(asked.last.map { $0 == (L10n.programRunning("npm run dev"), L10n.tabProgramInfo, L10n.closeTab) } == true)
+        Action.closePane.perform(.leaf(task: a, tab: t, leaf: right), ctx)
+        #expect(asked.last.map { $0 == (L10n.programRunning("npm run dev"), L10n.paneProgramInfo, L10n.closePane) } == true)
+        #expect(asked.count == 2 && tab(app, a, t)?.root.leaves.count == 2)
+        let confirm = try #require(pending)
+        confirm()
+        #expect(tab(app, a, t)?.root.leaves.map(\.id) == [left])
+    }
+
+    /// Removing a chat or a project says what it stops, agents and programs alike.
+    @Test func removingNamesWhatStops() throws {
+        let (app, a, t, left, right) = try splitApp(.claude)
+        defer { cleanup() }
+        app.probePrograms = { [right: ForegroundProgram(name: "npm run dev", pids: [7])] }
+        app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
+        let task = try #require(app.state.tasks.first { $0.id == a })
+        let stops = "\n\n" + L10n.riskAgent(task.name) + "\n\n" + L10n.riskProgram("npm run dev")
+        var infos: [String] = []
+        var ctx = ActionContext(app: app)
+        ctx.confirm = { _, i, _, _ in infos.append(i) }
+        Action.removeProject.perform(.project(task.projectId), ctx)
+        Action.removeFreeChat.perform(.task(a), ctx)
+        #expect(infos == [L10n.removeProjectInfo + stops, L10n.removeFreeChatInfo + stops])
+    }
+
+    /// ⌘Q: the decision and the question come from one look at the processes.
+    @Test func quitCountsAndNamesPrograms() throws {
+        let (app, _, _, _, right) = try splitApp()
+        defer { cleanup() }
+        var looks = 0
+        app.probePrograms = { looks += 1; return [right: ForegroundProgram(name: "npm run dev", pids: [7])] }
+        let ask = { (confirmed: Bool, forced: Bool) in app.quitDecision(creating: false, confirmed: confirmed, asking: false, forced: forced) }
+        guard case .ask(let risks) = ask(false, false) else { Issue.record("not asked"); return }
+        #expect(looks == 1 && risks == QuitRisks(programs: ["npm run dev"]) && risks.count == 1)
+        #expect(risks.question?.message == L10n.programsQuit("npm run dev") && risks.question?.info == L10n.programsQuitInfo)
+        #expect(QuitRisks(unsaved: 1, work: QuitWork(agents: 1), programs: ["vim"]).count == 3)
+        #expect(QuitRisks(unsaved: 1, programs: ["vim"]).question?.info == L10n.editorUnsavedInfo + "\n\n" + L10n.riskProgram("vim"))
+        #expect(QuitRisks(work: QuitWork(agents: 1)).question?.message == L10n.quitWork(QuitWork(agents: 1)))
+        #expect(QuitRisks().question == nil)
+        #expect(ask(true, false) == .terminateNow && ask(false, true) == .terminateNow && looks == 1)
+        app.probePrograms = { [:] }
+        #expect(ask(false, false) == .terminateNow)
+        app.diffUnsaved = { 2 }  // unsaved text alone asks too
+        #expect(ask(false, false) == .ask(QuitRisks(unsaved: 2)))
+    }
+
+    /// The process table can't be read: ask, once, rather than stop something silently.
+    @Test func unknownProgramsAsk() throws {
+        let (app, a, t, _, _) = try splitApp()
+        defer { cleanup() }
+        app.probePrograms = { nil }
+        var asked: [String] = []
+        var ctx = ActionContext(app: app)
+        ctx.confirm = { m, i, _, _ in asked += [m, i] }
+        Action.closeTab.perform(.tab(task: a, tab: t), ctx)
+        #expect(asked == [L10n.programUnknown, L10n.programUnknownInfo])
+        #expect(app.quitDecision(creating: false, confirmed: false, asking: false, forced: false) == .ask(QuitRisks(programs: [unknownProgram])))
+        #expect(QuitRisks(programs: [unknownProgram]).question?.message == L10n.programUnknown)
+        #expect(app.programsStop([unknownProgram]) == "\n\n" + L10n.programUnknown)
+        #expect(ArchiveRisks(programs: [t: unknownProgram]).summary == "whatever runs in its terminals (could not check)")
+    }
+
+    /// An agent has its own question: idle it closes without one, working it is asked about once and the program is named there.
+    @Test func agentsAreNotPrograms() throws {
+        let (app, a, t, left, right) = try splitApp(.claude)
+        defer { cleanup() }
+        app.probePrograms = { [left: ForegroundProgram(name: "claude", pids: [5]), right: ForegroundProgram(name: "claude", pids: [7])] }
+        #expect(app.runningPrograms(of: app.state.tasks) == ["claude"])  // no hooks: nobody else asks about it
+        var start = EventMessage(tab: t, leaf: right, kind: .sessionStart, session: "s")
+        start.claudePid = 7
+        app.handle(.event(start))
+        #expect(app.runningPrograms(of: app.state.tasks).isEmpty)
+        app.probePrograms = { [right: ForegroundProgram(name: "vim", pids: [8])] }
+        app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
+        var asked: [(String, String)] = []
+        var ctx = ActionContext(app: app)
+        ctx.confirm = { m, i, _, _ in asked.append((m, i)) }
+        Action.closeTab.perform(.tab(task: a, tab: t), ctx)
+        #expect(asked.count == 1 && asked.first?.0 == L10n.paneAgentWorking)
+        #expect(asked.first?.1 == L10n.tabAgentWorkingInfo + "\n\n" + L10n.riskProgram("vim"))
+    }
+
     /// Ruling R1: closing a whole tab with a working agent asks too.
     @Test func closeTabWithWorkingAgentAsks() throws {
         let (app, a, t, left, _) = try splitApp(.claude)
@@ -517,7 +610,7 @@ import Workspace
 
     /// Unsaved files and a working agent in one tab: one question, the unsaved one (it loses data).
     @Test func closeTabUnsavedWinsOverWorkingAgent() throws {
-        let (app, a, t, left, _) = try splitApp(.claude)
+        let (app, a, t, left, right) = try splitApp(.claude)
         defer { cleanup() }
         var editor = UUID()
         app.perform { s in
@@ -527,11 +620,12 @@ import Workspace
         app.editorUnsaved = { $0 == editor ? ["/repo/a.ts"] : [] }
         app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
         #expect(app.state(ofLeaf: left) == .working)
+        app.probePrograms = { [right: ForegroundProgram(name: "vim", pids: [8])] }
         var asked: [String] = []
         var ctx = ActionContext(app: app)
-        ctx.confirm = { m, _, _, _ in asked.append(m) }
+        ctx.confirm = { m, i, _, _ in asked += [m, i] }
         Action.closeTab.perform(.tab(task: a, tab: t), ctx)
-        #expect(asked == [L10n.editorUnsavedTitle("a.ts")])
+        #expect(asked == [L10n.editorUnsavedTitle("a.ts"), L10n.editorUnsavedInfo + "\n\n" + L10n.riskProgram("vim")])
         #expect(tab(app, a, t) != nil)
     }
 

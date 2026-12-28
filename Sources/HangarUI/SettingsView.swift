@@ -126,22 +126,15 @@ struct SettingsView: View {
                         (.system, L10n.languageSystem), (.ru, L10n.languageRu), (.en, L10n.languageEn),
                     ]) { lang in save { try app.setLanguage(lang) } }
                 }
-                row(L10n.defaultAgent, hint: L10n.s(.defaultAgentHint)) {
-                    Segmented(selection: app.config.defaultAgent, options: [(.claude, "claude"), (.codex, "codex")]) { kind in
-                        save { try app.setConfig("default_agent", kind.rawValue) { $0.defaultAgent = kind } }
+                if app.offersCodex {
+                    row(L10n.defaultAgent, hint: L10n.s(.defaultAgentHint)) {
+                        Segmented(selection: app.config.defaultAgent, options: [(.claude, "claude"), (.codex, "codex")]) { kind in
+                            save { try app.setConfig("default_agent", kind.rawValue) { $0.defaultAgent = kind } }
+                        }
                     }
                 }
-                row(L10n.externalEditor, hint: L10n.s(.externalEditorHint)) {
-                    TextField("", text: $model.externalEditor)
-                        .focused($editingExternal)
-                        .inputField(focused: editingExternal, mono: true,
-                                    placeholder: model.externalEditor.isEmpty ? L10n.externalEditorPlaceholder : nil)
-                        .onSubmit { model.commitExternalEditor() }
-                        .onChange(of: editingExternal) { _, focused in if !focused { model.commitExternalEditor() } }
-                        .frame(minWidth: Theme.settingsFieldWidth / 2, maxWidth: Theme.settingsFieldWidth)
-                }
                 // Not a notification: it keeps the Mac awake (HD-160).
-                row(L10n.keepAwakeShort, hint: L10n.keepAwakeTitle) {
+                row(L10n.keepAwakeShort, hint: L10n.keepAwakeHint) {
                     CardSwitch(on: app.config.keepAwake) { on in
                         save { try app.setConfig("keep_awake", flag: on) { $0.keepAwake = on } }
                     }
@@ -306,8 +299,9 @@ struct SettingsView: View {
             .help(text)
     }
 
-    /// Three sections (DESIGN «секции через 20»): the master switch and macOS's permission; the events, dimmed while the
-    /// master is off (they only shape the banners); the Dock badge, SSH bell and sleep, which work without banners.
+    /// Three sections (DESIGN «секции через 20»): the master switch, whether banners also come over Hangar itself, and macOS's
+    /// permission; the events, dimmed while the master is off (they only shape the banners); the Dock badge and SSH bell,
+    /// which work without banners — their hints say what is left then (HD-195).
     private var notifications: some View {
         let on = app.config.notifications
         return VStack(alignment: .leading, spacing: Theme.settingsSectionGap) {
@@ -317,11 +311,18 @@ struct SettingsView: View {
                         save { try app.setConfig("notifications", flag: on) { $0.notifications = on } }
                     }
                 }
+                row(L10n.notifyWhenActiveTitle, hint: L10n.notifyWhenActiveHelp) {
+                    CardSwitch(on: app.config.notifyWhenActive) { on in
+                        save { try app.setConfig("notify_when_active", flag: on) { $0.notifyWhenActive = on } }
+                    }
+                }
+                .opacity(on ? 1 : Theme.Opacity.inactive)
+                .disabled(!on)
                 if app.notificationAuthorization != nil { permissionRow }
             }
             CardSection(title: L10n.notifySectionEvents) {
                 ForEach(Array(notificationReasons.enumerated()), id: \.element) { i, reason in
-                    row(reasonTitle(reason), first: i == 0) {
+                    row(reasonTitle(reason), hint: reason == .limit ? L10n.limitNotificationsHelp : nil, first: i == 0) {
                         soundMenu(reason)
                         CardSwitch(on: app.notifyEnabled(reason)) { on in save { try app.setNotify(reason, on) } }
                     }
@@ -332,21 +333,16 @@ struct SettingsView: View {
                         save { try app.setConfig("allow_from_notification", flag: on) { $0.allowFromNotification = on } }
                     }
                 }
-                row(L10n.notifyWhenActiveTitle, hint: L10n.notifyWhenActiveHelp) {
-                    CardSwitch(on: app.config.notifyWhenActive) { on in
-                        save { try app.setConfig("notify_when_active", flag: on) { $0.notifyWhenActive = on } }
-                    }
-                }
             }
             .opacity(on ? 1 : Theme.Opacity.inactive)
             .disabled(!on)
             CardSection(title: L10n.notifySectionSystem) {
-                row(L10n.dockBadgeTitle, hint: L10n.dockBadgeHelp, first: true) {
+                row(L10n.dockBadgeTitle, hint: L10n.dockBadgeHelp(banners: on), first: true) {
                     CardSwitch(on: app.config.dockBadge) { on in
                         save { try app.setConfig("dock_badge", flag: on) { $0.dockBadge = on } }
                     }
                 }
-                row(L10n.sshTerminalBellTitle, hint: L10n.sshTerminalBellHelp) {
+                row(L10n.sshTerminalBellTitle, hint: L10n.sshTerminalBellHelp(banners: on)) {
                     CardSwitch(on: app.config.sshTerminalBell) { on in
                         save { try app.setConfig("ssh_terminal_bell", flag: on) { $0.sshTerminalBell = on } }
                     }
@@ -406,8 +402,8 @@ struct SettingsView: View {
         }
     }
 
-    /// The config file; then what the editor does through tsserver / language servers (HD-109: not the look, so not in
-    /// «Оформление»): format on save and the servers themselves.
+    /// The config file; then what is not the editor's look, so not in «Оформление» (HD-109, HD-195): format on save, the
+    /// external editor, and the language servers.
     private var advanced: some View {
         VStack(alignment: .leading, spacing: Theme.settingsSectionGap) {
             CardSection {
@@ -418,6 +414,15 @@ struct SettingsView: View {
                     CardSwitch(on: app.config.editorOptions.formatOnSave) { on in
                         save { try app.setEditorAppearance("editor_format_on_save", flag: on) { $0.editorOptions.formatOnSave = on } }
                     }
+                }
+                row(L10n.externalEditor, hint: L10n.s(.externalEditorHint)) {
+                    TextField("", text: $model.externalEditor)
+                        .focused($editingExternal)
+                        .inputField(focused: editingExternal, mono: true,
+                                    placeholder: model.externalEditor.isEmpty ? L10n.externalEditorPlaceholder : nil)
+                        .onSubmit { model.commitExternalEditor() }
+                        .onChange(of: editingExternal) { _, focused in if !focused { model.commitExternalEditor() } }
+                        .frame(minWidth: Theme.settingsFieldWidth / 2, maxWidth: Theme.settingsFieldWidth)
                 }
             }
             languageServers

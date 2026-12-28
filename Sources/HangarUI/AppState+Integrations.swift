@@ -197,6 +197,13 @@ extension AppState {
         return result
     }
 
+    /// Settings speak of Codex once it is on this Mac (or not looked up yet) or a connected server, or something of it was turned on (HD-195).
+    var offersCodex: Bool {
+        integrations.agentCLI[.codex] != .some(nil) || config.codexIntegration == true || config.codexSkill
+            || config.defaultAgent == .codex || config.agentCommands[.codex] != LeafKind.codex.rawValue
+            || remote.hosts.values.contains { $0.state == .connected && $0.report?.tools[.codex] != nil }
+    }
+
     /// The agent's CLI on this Mac (login shell), looked up until found.
     func agentCLIPath(_ agent: MCPAgent) async -> String? {
         if let known = integrations.agentCLI[agent], let path = known { return path }

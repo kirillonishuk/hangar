@@ -230,7 +230,7 @@ enum Action: CaseIterable {
             Task { await archiveTask(id, ctx: ctx) }
         case (.removeFreeChat, .task(let id)):
             guard let task = app.state.tasks.first(where: { $0.id == id }) else { return }
-            ctx.confirm(L10n.removeFreeChatConfirm(task.name), L10n.removeFreeChatInfo, L10n.removeFreeChatButton) { app.removeFreeChat(id) }
+            ctx.confirm(L10n.removeFreeChatConfirm(task.name), L10n.removeFreeChatInfo + app.workStops(of: [task]), L10n.removeFreeChatButton) { app.removeFreeChat(id) }
         case (.restore, .task(let id)): Task { await restoreArchivedTask(id, ctx: ctx) }
         case (.deletePermanently, .task(let id)):
             guard let task = app.state.tasks.first(where: { $0.id == id }) else { return }
@@ -253,6 +253,7 @@ enum Action: CaseIterable {
             // Copies waiting to be wiped are not Hangar's business any more (HD-178): they stay, and nothing else names them later.
             let copies = app.state.pendingRemovals.filter { $0.projectId == id && $0.stage == .waiting }.map(\.realPath)
             let info = L10n.removeProjectInfo + (copies.isEmpty ? "" : "\n\n" + L10n.removeProjectCopies + "\n" + copies.joined(separator: "\n"))
+                + app.workStops(of: app.state.tasks.filter { $0.projectId == id })
             ctx.confirm(L10n.removeProjectConfirm(project.name), info, L10n.remove) {
                 app.revertProjectStatuslines(projectId: id)  // queued before the project's folders are forgotten
                 app.perform { $0.removeProject(id: id) }
@@ -266,12 +267,12 @@ enum Action: CaseIterable {
         case (.detachPane, .leaf(_, _, let leaf)): app.detachLeaf(leaf, toIndex: nil)
         case (.closeTab, .tab(let task, let tab)):
             let leaves = app.state.tasks.first { $0.id == task }?.tabs.first { $0.id == tab }?.root.leaves ?? []
-            askBeforeClosing(leaves, ctx, agentInfo: L10n.tabAgentWorkingInfo, button: L10n.closeTab) {
+            askBeforeClosing(leaves, ctx, agentInfo: L10n.tabAgentWorkingInfo, programInfo: L10n.tabProgramInfo, button: L10n.closeTab) {
                 app.perform { $0.closeTab(taskId: task, tabId: tab) }
             }
         case (.closePane, .leaf(_, _, let id)):
             guard let leaf = app.leaf(id: id) else { return }
-            askBeforeClosing([leaf], ctx, agentInfo: L10n.paneAgentWorkingInfo, button: L10n.closePane) { app.closeLeaf(id) }
+            askBeforeClosing([leaf], ctx, agentInfo: L10n.paneAgentWorkingInfo, programInfo: L10n.paneProgramInfo, button: L10n.closePane) { app.closeLeaf(id) }
         case (.reconnect, _): if let host = app.project(of: target)?.host { app.reconnect(host: host) }
         case (.toggleDrawer, .task(let id)):
             if let toggle = ctx.toggleDrawer { toggle(id) } else { app.perform { $0.toggleDrawer(taskId: id) } }
@@ -279,17 +280,22 @@ enum Action: CaseIterable {
         }
     }
 
-    /// Closing these panes loses unsaved editor files or stops an agent mid-task: one question first (unsaved wins, it
-    /// loses data); otherwise `close` at once.
-    @MainActor private func askBeforeClosing(_ leaves: [Leaf], _ ctx: ActionContext, agentInfo: String, button: String,
+    /// Closing these panes loses unsaved editor files, stops an agent mid-task or a program in a shell (HD-194): one question
+    /// first (unsaved wins, it loses data; the programs are named in any of them); otherwise `close` at once.
+    @MainActor private func askBeforeClosing(_ leaves: [Leaf], _ ctx: ActionContext, agentInfo: String, programInfo: String, button: String,
                                              close: @escaping () -> Void) {
         let app = ctx.app
         let unsaved = leaves.filter { $0.kind == .editor }.flatMap { app.editorUnsaved?($0.id) ?? [] }
+        let programs = app.runningPrograms(in: leaves)
         if !unsaved.isEmpty {
             let names = unsaved.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
-            ctx.confirm(L10n.editorUnsavedTitle(names), L10n.editorUnsavedInfo, L10n.editorDontSave, close)
+            ctx.confirm(L10n.editorUnsavedTitle(names), L10n.editorUnsavedInfo + app.programsStop(programs), L10n.editorDontSave, close)
         } else if leaves.contains(where: { [.working, .waiting, .unknown].contains(app.state(ofLeaf: $0.id)) }) {  // waiting: mid-task (R5)
-            ctx.confirm(L10n.paneAgentWorking, agentInfo, button, close)
+            ctx.confirm(L10n.paneAgentWorking, agentInfo + app.programsStop(programs), button, close)
+        } else if programs.contains(unknownProgram) {
+            ctx.confirm(L10n.programUnknown, L10n.programUnknownInfo, button, close)
+        } else if !programs.isEmpty {
+            ctx.confirm(L10n.programRunning(riskNames(programs)), programInfo, button, close)
         } else {
             close()
         }

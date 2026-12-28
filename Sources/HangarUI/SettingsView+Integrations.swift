@@ -12,7 +12,12 @@ extension SettingsView {
                     .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
             }
             agentCard(.claude)
-            agentCard(.codex)
+            if app.offersCodex {
+                agentCard(.codex)
+            } else {
+                Text(verbatim: L10n.s(.intCodexLater)).font(Theme.Typography.secondary.font()).foregroundStyle(Theme.ui.text3)
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -38,8 +43,11 @@ extension SettingsView {
                             if agent == .claude { $0.claudeIntegration = v } else { $0.codexIntegration = v }
                         }
                     }
-                    .help(L10n.intAgentOffHelp)
                 }
+            }
+            if found != .some(nil) {
+                Text(verbatim: L10n.intAgentOffHelp).font(Theme.Typography.secondary.font()).foregroundStyle(Theme.ui.text3)
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
             }
             VStack(spacing: 0) {
                 if found == .some(nil) {

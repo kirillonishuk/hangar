@@ -1303,9 +1303,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         case .terminateNow: return true
         case .cancelCreating: notifyCreatingTask(); return false
         case .alreadyAsking: return false
-        case .ask:
+        case .ask(let risks):
             // Closing the last window quits: ask once (confirmQuit sets quitConfirmed), then close without a second question.
-            confirmQuit { [weak self] ok in
+            confirmQuit(risks) { [weak self] ok in
                 if ok { self?.window?.close() }
             }
             return false
@@ -1320,12 +1320,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     /// Sheet (not modal) on the main window; `then(true)` = quit confirmed. Never stacks a second alert:
     /// with one already up, `then(false)` right away; also when a copy began to be created meanwhile (CLI/MCP).
     /// `then` is always called exactly once.
-    public func confirmQuit(then: @escaping @MainActor (Bool) -> Void) {
-        let unsaved = (app.unsavedEditorFiles().count + (app.diffUnsaved?() ?? 0))
+    public func confirmQuit(_ risks: QuitRisks, then: @escaping @MainActor (Bool) -> Void) {
         // An open sheet («Новый чат», settings) may hold typed text; `terminate` itself never gets here past one.
         let sheetOpen = NSApp.windows.contains { $0.attachedSheet != nil }
-        let text = unsaved > 0 ? (L10n.editorUnsavedQuit(unsaved), L10n.editorUnsavedInfo)
-            : quitConfirmation(app.quitWork) ?? (sheetOpen ? (L10n.sheetOpenQuit, L10n.sheetOpenQuitInfo) : nil)
+        let text = risks.question ?? (sheetOpen ? (L10n.sheetOpenQuit, L10n.sheetOpenQuitInfo) : nil)
         guard let window, let text else { then(true); return }
         guard !quitAlertShown else { then(false); return }
         quitAlertShown = true
@@ -1352,19 +1350,20 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
 
     /// For `applicationShouldTerminate`.
     public func currentQuitDecision(forced: Bool = false) -> QuitDecision {
-        quitDecision(creating: creatingCopy, working: app.quitWork.count + (app.unsavedEditorFiles().count + (app.diffUnsaved?() ?? 0)),
-                     confirmed: quitConfirmed,
-                     asking: quitAlertShown, forced: forced)
+        app.quitDecision(creating: creatingCopy, confirmed: quitConfirmed, asking: quitAlertShown, forced: forced)
     }
 
     /// «Выйти» in the «state.json is newer» alert (HD-179), once that alert is gone: a normal quit, but past the other open
     /// sheets, which would hold `terminate`.
     public func quitAfterStateAlert() {
-        switch currentQuitDecision() {
+        let decision = currentQuitDecision()
+        switch decision {
         case .cancelCreating: notifyCreatingTask()
         case .alreadyAsking: break  // the question was open under the alert: its answer decides
         case .ask, .terminateNow:
-            confirmQuit { [weak self] ok in
+            var risks = QuitRisks()
+            if case .ask(let found) = decision { risks = found }
+            confirmQuit(risks) { [weak self] ok in
                 guard ok else { return }
                 quitAfterSheet {
                     // Again: one may have begun since the answer, and the sheets must not go for a quit that is refused.

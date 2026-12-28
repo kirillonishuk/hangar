@@ -333,19 +333,21 @@ extension AppState {
     }
 }
 
-/// Alert texts for quitting while agents work; nil when none do.
-@MainActor func quitConfirmation(_ work: QuitWork) -> (message: String, info: String)? {
-    work.count > 0 ? (L10n.quitWork(work), L10n.agentsWorkingInfo) : nil
+/// Alert texts for quitting while agents, their background work (HD-190) or programs in terminals (HD-194) run; nil when nothing does.
+@MainActor func quitConfirmation(_ work: QuitWork, programs: [String] = []) -> (message: String, info: String)? {
+    if work.count > 0 { return (L10n.quitWork(work), L10n.agentsWorkingInfo + (programs.isEmpty ? "" : "\n\n" + programsLine(programs))) }
+    if programs.contains(unknownProgram) { return (L10n.programUnknown, L10n.programUnknownInfo) }
+    return programs.isEmpty ? nil : (L10n.programsQuit(riskNames(programs)), L10n.programsQuitInfo)
 }
 
 /// What quitting stops, by kind (HD-190).
-struct QuitWork: Equatable {
+struct QuitWork: Equatable, Sendable {
     var agents = 0, subagents = 0, commands = 0, others = 0, scheduled = 0
     var count: Int { agents + subagents + commands + others + scheduled }
 }
 
 public enum QuitDecision: Equatable, Sendable {
-    case terminateNow, ask(Int), cancelCreating, alreadyAsking
+    case terminateNow, ask(QuitRisks), cancelCreating, alreadyAsking
 }
 
 /// Logout / restart / shutdown quit reasons (`kAEQuitReason` of the quit Apple event).
@@ -363,9 +365,9 @@ public func isForcedQuit(sigterm: Bool, reason: OSType?) -> Bool {
 /// A forced quit (`isForcedQuit`) never asks (state is saved anyway); otherwise a worktree being
 /// created wins (quitting would leave it half-made); then working agents, unless already confirmed.
 /// `asking`: the confirm sheet is already up, so a repeated ⌘Q/close is refused (no second sheet, no pending reply).
-public func quitDecision(creating: Bool, working: Int, confirmed: Bool, asking: Bool, forced: Bool) -> QuitDecision {
+public func quitDecision(creating: Bool, risks: QuitRisks, confirmed: Bool, asking: Bool, forced: Bool) -> QuitDecision {
     if forced { return .terminateNow }
     if creating { return .cancelCreating }
-    guard working > 0, !confirmed else { return .terminateNow }
-    return asking ? .alreadyAsking : .ask(working)
+    guard risks.count > 0, !confirmed else { return .terminateNow }
+    return asking ? .alreadyAsking : .ask(risks)
 }

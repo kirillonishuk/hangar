@@ -135,6 +135,9 @@ import Workspace
         case removeProjectCopies, archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
         case riskHidden, riskSubmodules, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
         case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreOtherRepoHere, restoreNoProject, restoreNoProjectInfo, restoreHeldDetached, restoreHeldByRemovalDetached, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
+        case keepAwakeHint, limitNotificationsHelp, dockBadgeHelpQuiet, sshTerminalBellHelpQuiet, intCodexLater
+        case terminalFont, terminalFontHint, terminalFontNoFile, openFile
+        case riskProgram, programRunning, programUnknown, programUnknownInfo, tabProgramInfo, paneProgramInfo, programsQuit, programsQuitInfo
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
         case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
         case agentInCopy, agentInCopyDetached, adoptCopy, adoptCopyHelp, adoptCopyDetached, hideAgentBar, worktreesNotIgnoredNotice, excludeWillAdd, hideFromGitButtonLong
@@ -594,6 +597,7 @@ import Workspace
     static var integrationSaveFailed: String { s(.integrationSaveFailed) }
     static var notificationsTitle: String { s(.notificationsTitle) }
     static var limitNotificationsTitle: String { s(.limitNotificationsTitle) }
+    static var limitNotificationsHelp: String { f(.limitNotificationsHelp, intLimitsTitle, s(.settingsIntegrations)) }
     static var toggleOn: String { s(.toggleOn) }
     static var toggleOff: String { s(.toggleOff) }
     static func agentPermission(_ agent: String) -> String { f(.agentPermission, agent) }
@@ -613,7 +617,7 @@ import Workspace
     static var notifyWhenActiveTitle: String { s(.notifyWhenActiveTitle) }
     static var notifyWhenActiveHelp: String { s(.notifyWhenActiveHelp) }
     static var sshTerminalBellTitle: String { s(.sshTerminalBellTitle) }
-    static var sshTerminalBellHelp: String { s(.sshTerminalBellHelp) }
+    static func sshTerminalBellHelp(banners: Bool) -> String { s(banners ? .sshTerminalBellHelp : .sshTerminalBellHelpQuiet) }
     static var notificationPermissionTitle: String { s(.notificationPermissionTitle) }
     static var notificationsAllowedInSystem: String { s(.notificationsAllowedInSystem) }
     static var notificationsNotAsked: String { s(.notificationsNotAsked) }
@@ -657,6 +661,7 @@ import Workspace
 
     // Keep awake
     static var keepAwakeTitle: String { s(.keepAwakeTitle) }
+    static var keepAwakeHint: String { f(.keepAwakeHint, keepScreenOn) }
     static var keepAwakeOffHelp: String { s(.keepAwakeOffHelp) }
     static func keepAwakeActiveHelp(_ n: Int) -> String { f(.keepAwakeActiveHelp, n) }
     static var keepAwakeGraceHelp: String { s(.keepAwakeGraceHelp) }
@@ -717,7 +722,7 @@ import Workspace
     static var commandCopied: String { s(.commandCopied) }
     static var mcpHint: String { s(.mcpHint) }
     static var dockBadgeTitle: String { s(.dockBadgeTitle) }
-    static var dockBadgeHelp: String { s(.dockBadgeHelp) }
+    static func dockBadgeHelp(banners: Bool) -> String { s(banners ? .dockBadgeHelp : .dockBadgeHelpQuiet) }
     static func settingsInvalidJSON(_ line: Int) -> String { f(.settingsInvalidJSON, line) }
     static var settingsUnsupported: String { s(.settingsUnsupported) }
     static var fileChanged: String { s(.fileChanged) }
@@ -861,6 +866,14 @@ import Workspace
     static var archiveChanged: String { s(.archiveChanged) }
     static func riskUnsaved(_ files: String) -> String { f(.riskUnsaved, files) }
     static func riskAgent(_ chats: String) -> String { f(.riskAgent, chats) }
+    static func riskProgram(_ names: String) -> String { f(.riskProgram, names) }
+    static var programUnknown: String { s(.programUnknown) }
+    static var programUnknownInfo: String { s(.programUnknownInfo) }
+    static func programRunning(_ names: String) -> String { f(.programRunning, names) }
+    static var tabProgramInfo: String { s(.tabProgramInfo) }
+    static var paneProgramInfo: String { s(.paneProgramInfo) }
+    static func programsQuit(_ names: String) -> String { f(.programsQuit, names) }
+    static var programsQuitInfo: String { s(.programsQuitInfo) }
     static var riskGoesLater: String { s(.riskGoesLater) }
     static func riskGoesLaterIn(_ chat: String) -> String { f(.riskGoesLaterIn, chat) }
     static var riskGoesNow: String { s(.riskGoesNow) }

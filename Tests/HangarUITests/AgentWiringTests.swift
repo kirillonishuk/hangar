@@ -464,31 +464,34 @@ import Workspace
         L10n.language = .ru
         #expect(quitConfirmation(QuitWork(agents: 2))?.message == "Работают агенты: 2. Выйти?")
         #expect(quitConfirmation(QuitWork(agents: 2))?.info == "Их процессы будут завершены.")
+        #expect(quitConfirmation(QuitWork(agents: 0), programs: ["npm run dev", "vim"])?.message == "Ещё работает: npm run dev, vim. Выйти?")
+        #expect(quitConfirmation(QuitWork(agents: 2), programs: ["vim"])?.message == "Работают агенты: 2. Выйти?")
+        #expect(quitConfirmation(QuitWork(agents: 2), programs: ["vim"])?.info == "Их процессы будут завершены.\n\nВ терминале остановится: vim")
         L10n.language = .en
         #expect(quitConfirmation(QuitWork(agents: 2))?.message == "Agents: 2 still running. Quit?")
         #expect(quitConfirmation(QuitWork(agents: 2))?.info == "Their processes will be terminated.")
     }
 
     @Test func quitDecisionOrder() {
-        #expect(quitDecision(creating: false, working: 0, confirmed: false, asking: false, forced: false) == .terminateNow)
-        #expect(quitDecision(creating: false, working: 3, confirmed: false, asking: false, forced: false) == .ask(3))
-        #expect(quitDecision(creating: false, working: 3, confirmed: true, asking: false, forced: false) == .terminateNow)
-        #expect(quitDecision(creating: true, working: 3, confirmed: false, asking: false, forced: false) == .cancelCreating)
-        #expect(quitDecision(creating: true, working: 0, confirmed: true, asking: false, forced: false) == .cancelCreating)
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 0)), confirmed: false, asking: false, forced: false) == .terminateNow)
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: false, forced: false) == .ask(QuitRisks(work: QuitWork(agents: 3))))
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: true, asking: false, forced: false) == .terminateNow)
+        #expect(quitDecision(creating: true, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: false, forced: false) == .cancelCreating)
+        #expect(quitDecision(creating: true, risks: QuitRisks(work: QuitWork(agents: 0)), confirmed: true, asking: false, forced: false) == .cancelCreating)
     }
 
     /// A second ⌘Q / close while the confirm sheet is up is refused, never a second sheet or a pending reply.
     @Test func quitWhileAskingIsRefused() {
-        #expect(quitDecision(creating: false, working: 3, confirmed: false, asking: true, forced: false) == .alreadyAsking)
-        #expect(quitDecision(creating: true, working: 3, confirmed: false, asking: true, forced: false) == .cancelCreating)
-        #expect(quitDecision(creating: false, working: 3, confirmed: false, asking: true, forced: true) == .terminateNow)
-        #expect(quitDecision(creating: false, working: 0, confirmed: false, asking: true, forced: false) == .terminateNow)
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: true, forced: false) == .alreadyAsking)
+        #expect(quitDecision(creating: true, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: true, forced: false) == .cancelCreating)
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: true, forced: true) == .terminateNow)
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 0)), confirmed: false, asking: true, forced: false) == .terminateNow)
     }
 
     /// Logout/shutdown and SIGTERM quit at once: no confirm sheet, not even for a worktree being created.
     @Test func forcedQuitNeverAsks() {
-        #expect(quitDecision(creating: false, working: 3, confirmed: false, asking: false, forced: true) == .terminateNow)
-        #expect(quitDecision(creating: true, working: 3, confirmed: false, asking: true, forced: true) == .terminateNow)
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: false, forced: true) == .terminateNow)
+        #expect(quitDecision(creating: true, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: true, forced: true) == .terminateNow)
         #expect(isForcedQuit(sigterm: true, reason: nil))
         #expect(isForcedQuit(sigterm: false, reason: OSType(kAEShutDown)))
         #expect(!isForcedQuit(sigterm: false, reason: OSType(kAEQuitAll)))
@@ -556,7 +559,7 @@ import Workspace
         event(app, tab: 0, .permissionRequest)
         #expect(app.state(ofLeaf: leaf(app, 0).id) == .waiting && app.keepAwake.held && log.delays.isEmpty)
         #expect(app.workingLeafCount == 1 && app.quitWork.count == 1)
-        #expect(quitDecision(creating: false, working: app.quitWork.count, confirmed: false, asking: false, forced: false) == .ask(1))
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: app.quitWork), confirmed: false, asking: false, forced: false) == .ask(QuitRisks(work: QuitWork(agents: 1))))
         event(app, tab: 0, .stop)
         #expect(log.delays == [.seconds(120)] && log.released.isEmpty)
         try app.setConfig("keep_awake", flag: false) { $0.keepAwake = false }

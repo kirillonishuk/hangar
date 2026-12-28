@@ -3,6 +3,7 @@
 # `exit` or `NSApp.terminate`): SwiftPM passes such a run though the tests after it never ran. Every bundle that starts
 # must print its closing line. Usage: scripts/test.sh [swift test options]
 set -uo pipefail
+cd "$(dirname "$0")/.." || exit 1
 
 log=$(mktemp -t hangar-test)
 trap 'rm -f "$log"' EXIT
@@ -12,6 +13,6 @@ started=$(grep -c 'Test run started\.' "$log")
 passed=$(grep -cE 'Test run with .* passed after' "$log")
 want=$(ls -d Tests/*Tests | wc -l)  # a full run starts every bundle
 [[ " $*" =~ \ --(filter|skip)([\ =]|$) ]] && want=1
-[ "$started" -ge "$want" ] && [ "$started" -eq "$passed" ] && exit 0
+[ "$started" -ge 1 ] && [ "$started" -ge "$want" ] && [ "$started" -eq "$passed" ] && exit 0
 echo "::error::$started test process(es) started, $passed finished, at least $((want)) expected: one ended early or never started (or no test matched)." >&2
 exit 1

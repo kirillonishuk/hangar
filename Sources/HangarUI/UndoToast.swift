@@ -20,6 +20,8 @@ struct ArchivedChats: Equatable {
     /// Set by the window: restores through `undoArchive` (it needs the window's alerts).
     @ObservationIgnored var onUndo: (ArchivedChats) -> Void = { _ in }
     @ObservationIgnored private var hide: DispatchWorkItem?
+    /// Archives still under way.
+    @ObservationIgnored private var announced: [ArchivedChats] = []
     /// The pointer is over the toast: no hide is scheduled until it leaves.
     @ObservationIgnored private var held = false
     @ObservationIgnored private let delay: TimeInterval
@@ -35,6 +37,25 @@ struct ArchivedChats: Equatable {
     /// A newer archive replaces the toast and restarts its timer.
     func show(_ chats: ArchivedChats) {
         present(chats, message: nil)
+    }
+
+    /// Its copies are still being checked (HD-178): stays until `finish` or `withdraw`.
+    func announce(_ chats: ArchivedChats) {
+        announced.append(chats)
+        show(chats)
+    }
+
+    /// Archived. Announced before: only its timer starts, and a toast replaced or closed meanwhile doesn't come back.
+    func finish(_ chats: ArchivedChats) {
+        guard let i = announced.firstIndex(of: chats) else { return show(chats) }
+        announced.remove(at: i)
+        if self.chats == chats { arm() }
+    }
+
+    /// Not archived after all.
+    func withdraw(_ chats: ArchivedChats) {
+        announced.removeAll { $0 == chats }
+        if self.chats == chats { dismiss() }
     }
 
     func show(message text: String, undo: (() -> Void)? = nil) {
@@ -58,15 +79,10 @@ struct ArchivedChats: Equatable {
     private func arm() {
         hide?.cancel()
         hide = nil
-        guard !held else { return }
+        guard !held, !announced.contains(where: { $0 == chats }) else { return }
         let item = DispatchWorkItem { [weak self] in self?.dismiss() }
         hide = item
         schedule(delay, item)
-    }
-
-    /// Only if it is about these chats.
-    func dismiss(_ archived: ArchivedChats) {
-        if chats == archived { dismiss() }
     }
 
     func dismiss() {

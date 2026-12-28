@@ -253,9 +253,9 @@ import TestSupport
         }
         var ctx = ctx0
         let toast = ArchiveUndo(schedule: { _, _ in })
-        ctx.didArchive = { toast.show($0) }
-        ctx.archiving = { toast.show($0) }
-        ctx.didNotArchive = { toast.dismiss($0) }
+        ctx.didArchive = { toast.finish($0) }
+        ctx.archiving = { toast.announce($0) }
+        ctx.didNotArchive = { toast.withdraw($0) }
         ctx.confirm = { m, i, _, then in calls.confirms.append((m, i)); if calls.confirms.count == 1 { then() } }
         await archiveTask(id, ctx: ctx)
         #expect(await waitUntil { app.archivingTasks.isEmpty && (calls.confirms.count == 2 || !calls.errors.isEmpty || archived(app, id)) })
@@ -394,6 +394,39 @@ import TestSupport
         release()
         #expect(await !x.app.runRemoval(r.id))
         #expect(exists(x.own + "/child.txt") && x.app.worktreeRemovals.visible.contains { $0.id == r.id && $0.failure == L10n.keptRestoreFailed })
+    }
+
+    /// Parent and sub-chat in copies of their own: one brought back says nothing about the other's folder, which goes in time.
+    @Test(arguments: [false, true]) func restoreOfOneLeavesTheOthersWait(child: Bool) async throws {
+        let x = try await archivedPair()
+        defer { x.t.cleanup() }
+        #expect(await x.app.restoreFromArchive(child ? x.child : x.id) == .restored)
+        let left = try #require(x.app.state.pendingRemovals.first)
+        #expect(x.app.state.pendingRemovals.count == 1 && left.taskIds == [child ? x.id : x.child] && left.keptReason == nil)
+        #expect(x.app.worktreeRemovals.items.isEmpty)
+        #expect(await x.app.runRemoval(left.id))
+        #expect(exists(child ? x.own : x.wt) && !exists(child ? x.wt : x.own))
+    }
+
+    /// The toast of an archive that takes long: not back over another chat's, nor after «×»; it waits for the end to hide.
+    @Test func toastOfALongArchive() {
+        var hides: [DispatchWorkItem] = []
+        let toast = ArchiveUndo(schedule: { hides.append($1) })
+        let a = ArchivedChats(ids: [UUID()]), b = ArchivedChats(ids: [UUID()])
+        toast.announce(a)
+        #expect(toast.chats == a && hides.isEmpty)
+        toast.finish(a)
+        #expect(toast.chats == a && hides.count == 1)
+        toast.announce(a)
+        toast.finish(b)  // nothing to check: shown at the end only
+        toast.finish(a)
+        #expect(toast.chats == b)
+        toast.announce(a)
+        toast.dismiss()
+        toast.finish(a)
+        #expect(toast.chats == nil)
+        toast.finish(a)
+        #expect(toast.chats == a)
     }
 
     /// Hangar stops right after the first chat is back: the next launch wipes none of the others.

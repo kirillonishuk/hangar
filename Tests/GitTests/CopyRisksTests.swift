@@ -302,7 +302,7 @@ import Testing
 
     /// The last look, at the copy already moved aside: anything written after the look before the move shows, without git
     /// repointing its record at the new place.
-    @Test(arguments: ["none", "ignored", "in dist", "commit", "submodule"]) func lookAfterTheMove(kind: String) async throws {
+    @Test(arguments: ["none", "ignored", "in dist", "new in dist", "new in a submodule's dist", "commit", "submodule"]) func lookAfterTheMove(kind: String) async throws {
         let (t, g, wt) = try make(); defer { t.cleanup() }
         try addSubmodules(t, wt)
         try mkdir(wt + "/pkg/dist")
@@ -317,13 +317,18 @@ import Testing
         switch kind {
         case "ignored": try write("2", wt + "/.env")
         case "in dist": try write("2", wt + "/pkg/dist/a.js")
+        case "new in dist": try write("2", wt + "/pkg/dist/report.txt")
+        case "new in a submodule's dist":
+            try mkdir(wt + "/libs/sub/dist")
+            try write("2", wt + "/libs/sub/dist/report.txt")
         case "commit": try t.git("commit", "-q", "--allow-empty", "-m", "late", in: wt)
         case "submodule": try write("S", wt + "/libs/sub/deep/.env")
         default: break
         }
         #expect(try await g.pendingMark(movedTo: aside) == nil)
         try FileManager.default.moveItem(atPath: wt, toPath: aside)
-        let expected: String? = ["ignored": "./.env", "in dist": "./pkg/dist/a.js", "commit": "git", "submodule": "./libs/sub/deep/.env"][kind]
+        let expected: String? = ["ignored": "./.env", "in dist": "./pkg/dist/a.js", "new in dist": "./pkg/dist/report.txt",
+                                 "new in a submodule's dist": "./libs/sub/dist/report.txt", "commit": "git", "submodule": "./libs/sub/deep/.env"][kind]
         #expect(try await g.changedSinceMark(path: wt, movedTo: aside) == expected)
         #expect(try await g.pendingMark(movedTo: aside) == id)
         #expect(try t.git("worktree", "list", "--porcelain", in: t.repo).contains("/x\n"))

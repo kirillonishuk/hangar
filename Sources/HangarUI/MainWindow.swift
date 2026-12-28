@@ -774,9 +774,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
                 self?.confirm(message, info, button, checkbox: checkbox, then)
             },
             showError: { [weak self] message, info in self?.showError(message, info) },
-            didArchive: { [weak self] in self?.column.archiveUndo.show($0) },
-            archiving: { [weak self] in self?.column.archiveUndo.show($0) },
-            didNotArchive: { [weak self] in self?.column.archiveUndo.dismiss($0) })
+            didArchive: { [weak self] in self?.column.archiveUndo.finish($0) },
+            archiving: { [weak self] in self?.column.archiveUndo.announce($0) },
+            didNotArchive: { [weak self] in self?.column.archiveUndo.withdraw($0) })
     }
 
     /// The terminal leaf whose surface or find bar has the keyboard.

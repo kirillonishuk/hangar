@@ -267,12 +267,14 @@ extension AppState {
                 if try await repairedWorktree(path, git: git, runner: runner),
                    let refusal = try await folderTaken(task, path: path, branch: branch, git: git, project: project) { return refusal }
                 // Before the chat opens (HD-178): no removal of its folder is left behind it.
-                let tooLate = try await cancelRemoval(host: project.host, path: path) == .tooLate
+                let cancelled = try await cancelRemoval(host: project.host, path: path)
                 // A folder still registered (kept by a failed removal) is found by its path, whatever its branch is called now.
                 branch = await followRegisteredBranch(id, path: path, git: git, project: project) ?? branch
                 var outcome = try await reviveWorktree(path, branch: branch, git: git, runner: runner)
                 switch outcome {
-                case .restored: if tooLate { outcome = .restoredTooLate(branch: branch) }
+                case .restored:
+                    if cancelled == .tooLate { outcome = .restoredTooLate(branch: branch) }
+                    if case .leftAside(let folder) = cancelled { outcome = .restoredKeeping(folder) }
                 case .restoredKeeping, .restoredTooLate: break
                 case .branchMissing, .failed, .otherRepository, .projectMissing, .heldBySession, .heldByRemoval: return outcome
                 }
@@ -310,7 +312,8 @@ extension AppState {
     case .failed(let details):
         ctx.didNotArchive(chats)
         ctx.showError(L10n.archiveFailed, details)
-    case .undone, .inProgress: break
+    case .undone: ctx.didNotArchive(chats)
+    case .inProgress: break
     }
 }
 

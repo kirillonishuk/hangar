@@ -4,7 +4,9 @@ import Foundation
 /// place until then; the same id sits in the copy's git dir, and only a match of the two allows the wipe.
 /// Kept apart from tasks and projects: it holds all the removal needs.
 public struct PendingRemoval: Codable, Identifiable, Equatable, Sendable {
-    public enum Stage: String, Codable, Sendable { case waiting, removing }
+    /// `removing`: saved before the folder is moved aside. `looked`: the last look at it there found no change; only then may it
+    /// be deleted, and git's record goes first.
+    public enum Stage: String, Codable, Sendable { case waiting, removing, looked }
 
     public var id: UUID
     public var projectId: UUID
@@ -23,7 +25,6 @@ public struct PendingRemoval: Codable, Identifiable, Equatable, Sendable {
     public var fingerprint: String
     /// It was locked by someone and the user agreed to remove it all the same.
     public var lockAgreed: Bool
-    /// `removing`: saved before the folder is moved aside.
     public var stage = Stage.waiting
     /// Why it was not wiped; the folder then stays until the user decides.
     public var keptReason: String?
@@ -47,10 +48,13 @@ public struct PendingRemoval: Codable, Identifiable, Equatable, Sendable {
         self.lockAgreed = lockAgreed
     }
 
-    /// Where the folder is moved just before it is deleted: its own name per removal, so no other folder is ever in the way.
     /// Where a kept folder is.
     public var folder: String { keptAside == true ? movedAside : realPath }
+    /// Where the folder is moved just before it is deleted: its own name per removal, so no other folder is ever in the way.
     public var movedAside: String { realPath + "." + id.uuidString.lowercased() + ".hangar-removing" }
+
+    /// Its folder is not at `path` for good (deleted from aside, or left there): another copy at `path` has a record of its own.
+    public var isAside: Bool { stage == .looked || keptAside == true }
 
     /// What is left of the wait; never longer than `limit`, also when the clock was set back meanwhile.
     public func remaining(at now: Date, limit: TimeInterval) -> TimeInterval { min(max(deadline.timeIntervalSince(now), 0), limit) }
@@ -59,7 +63,8 @@ public struct PendingRemoval: Codable, Identifiable, Equatable, Sendable {
 extension WorkspaceState {
     public func pendingRemoval(host: String?, path: String) -> PendingRemoval? {
         let key = worktreeKey(path)
-        return pendingRemovals.first { $0.host == host && (worktreeKey($0.path) == key || worktreeKey($0.realPath) == key) }
+        let here = pendingRemovals.filter { $0.host == host && (worktreeKey($0.path) == key || worktreeKey($0.realPath) == key) }
+        return here.first { !$0.isAside } ?? here.first
     }
 
     /// A deleted session no longer waits for its folder. Its last one gone without the folder: the user declined deleting it.

@@ -334,6 +334,48 @@ import TestSupport
         #expect(!FileManager.default.fileExists(atPath: copy) && !FileManager.default.fileExists(atPath: r.movedAside))
     }
 
+    /// The server drops during the last look, and the chat is asked back meanwhile: the next connect returns the folder.
+    @Test func askedBackWhileTheServerIsAway() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try await setUp(h)
+        let (id, copy) = try await remoteCopy(h, s)
+        #expect(await h.app.archiveRemovingWorktree(id, force: true) == .archived(worktreeRemoved: true))
+        let r = try #require(h.app.state.pendingRemovals.first)
+        h.app.perform { $0.pendingRemovals[0].stage = .removing }
+        try FileManager.default.moveItem(atPath: copy, toPath: r.movedAside)
+        try h.flag("fail", "refused")
+        guard case .failed = await h.app.restoreFromArchive(id) else { Issue.record("restored"); return }
+        try FileManager.default.removeItem(atPath: h.fakeDir + "/fail")
+        h.remote.disconnect("dev")
+        #expect(await h.remote.connect("dev") == .connected)
+        h.app.resumeRemovals(host: "dev")
+        #expect(await waitUntil { FileManager.default.fileExists(atPath: copy) || h.app.state.pendingRemovals.isEmpty })
+        #expect(await waitUntil { h.app.state.pendingRemovals.first?.stage == .waiting })
+        #expect(h.app.state.pendingRemovals.first?.keptReason == L10n.keptRestoreFailed)
+        #expect(await h.app.restoreFromArchive(id) == .restored)
+        #expect(FileManager.default.fileExists(atPath: copy + "/.env"))
+    }
+
+    /// The server drops while the folder, looked at and forgotten by git, is being deleted: the next connect finishes.
+    @Test func connectionLostDuringTheDeletion() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try await setUp(h)
+        let (id, copy) = try await remoteCopy(h, s)
+        #expect(await h.app.archiveRemovingWorktree(id, force: true) == .archived(worktreeRemoved: true))
+        let r = try #require(h.app.state.pendingRemovals.first)
+        h.app.perform { $0.pendingRemovals[0].stage = .looked }
+        try FileManager.default.moveItem(atPath: copy, toPath: r.movedAside)
+        try await RemoteHostsTests.offMain { try Self.git(["worktree", "prune"], in: s.server) }
+        try h.flag("fail", "refused")
+        #expect(await !h.app.runRemoval(r.id))
+        #expect(h.app.state.pendingRemovals.first?.stage == .looked && FileManager.default.fileExists(atPath: r.movedAside + "/.env"))
+        try FileManager.default.removeItem(atPath: h.fakeDir + "/fail")
+        h.remote.disconnect("dev")
+        #expect(await h.remote.connect("dev") == .connected)
+        h.app.resumeRemovals(host: "dev")
+        #expect(await waitUntil { h.app.state.pendingRemovals.isEmpty && !FileManager.default.fileExists(atPath: r.movedAside) })
+    }
+
     @Test func remoteDeleteChecksServer() async throws {
         let h = try await Harness(); defer { h.cleanup() }
         let s = try await setUp(h)

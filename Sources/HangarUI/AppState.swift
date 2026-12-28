@@ -59,6 +59,9 @@ enum ProjectEndRow: Hashable {
     /// The user showed that panel in a window too narrow for it: it stays until hidden or until the window fits it.
     var keepsInspector = false
     var keepsSidebar = false
+    /// What the user had chosen before showing it: hiding it again in that window is no new choice.
+    @ObservationIgnored private var inspectorBeforeKept = false
+    @ObservationIgnored private var railBeforeKept = false
     /// What is on screen: the saved flags, «Только чат» and the adaptive window together.
     var inspectorShown: Bool { state.inspectorVisible && !state.chatOnly && !autoHidesInspector }
     var sidebarRail: Bool { state.sidebarCollapsed || state.chatOnly || autoRailsSidebar }
@@ -1015,8 +1018,9 @@ enum ProjectEndRow: Hashable {
     /// ⌥⌘I and the window bar's button act on what is on screen: an inspector the narrow window hid comes back (HD-162).
     func toggleInspector() {
         if inspectorShown {
+            let visible = keepsInspector && inspectorBeforeKept
             keepsInspector = false
-            perform { $0.inspectorVisible = false }
+            perform { $0.inspectorVisible = visible }
         } else {
             revealInspector()
         }
@@ -1025,11 +1029,30 @@ enum ProjectEndRow: Hashable {
     /// Shows the inspector even in a narrow window (the sidebar goes to its rail instead) and leaves «Только чат».
     func revealInspector() {
         guard !inspectorShown else { didChange?(); return }
+        inspectorBeforeKept = state.inspectorVisible
         keepsInspector = true  // dropped by the window when it isn't needed
         keepsSidebar = false  // the last panel asked for wins the room
         perform {
             $0.inspectorVisible = true
             $0.chatOnly = false
+        }
+    }
+
+    /// ⌘0 and the window bar's button, also on what is on screen (HD-162): a rail expands even in a narrow window (the
+    /// inspector goes first) and leaves «Только чат».
+    func toggleSidebar() {
+        if sidebarRail {
+            railBeforeKept = state.sidebarCollapsed
+            keepsSidebar = true  // dropped by the window when it isn't needed
+            keepsInspector = false  // the last panel asked for wins the room
+            perform {
+                $0.sidebarCollapsed = false
+                $0.chatOnly = false
+            }
+        } else {
+            let rail = !keepsSidebar || railBeforeKept
+            keepsSidebar = false
+            perform { $0.sidebarCollapsed = rail }
         }
     }
 

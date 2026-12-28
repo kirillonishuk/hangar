@@ -539,25 +539,14 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         syncInspector()
     }
 
-    /// Animates only the width (ease-in-out); the rows keep their markers in place. In a window too narrow for the
-    /// expanded sidebar it expands anyway (the inspector goes first, HD-162); «Только чат» ends.
+    /// Animates only the width (ease-in-out); the rows keep their markers in place.
     private func toggleSidebar() {
         sidebarAnimation?.invalidate()
         sidebarAnimation = nil
         let from = sidebarItem.viewController.view.frame.width
         togglingSidebar = true
         defer { togglingSidebar = false }
-        if app.sidebarRail {
-            app.keepsSidebar = true  // dropped by `syncPanels` when it isn't needed
-            app.keepsInspector = false  // the last panel asked for wins the room
-            app.perform {
-                $0.sidebarCollapsed = false
-                $0.chatOnly = false
-            }
-        } else {
-            app.keepsSidebar = false
-            app.perform { $0.sidebarCollapsed = true }
-        }
+        app.toggleSidebar()
         if Motion.reduced { applySidebarWidth(); return }
         let to = targetSidebarWidth
         sidebarItem.minimumThickness = min(from, to, Theme.sidebarRailWidth)

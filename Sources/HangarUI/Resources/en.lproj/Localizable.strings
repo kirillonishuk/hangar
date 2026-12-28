@@ -110,6 +110,7 @@
 "removeFromHangar" = "Remove from Hangar";
 "removeProjectConfirm" = "Remove project “%@” from Hangar?";
 "removeProjectInfo" = "The project and its chats disappear from Hangar. The folder on disk stays.";
+"removeProjectCopies" = "Copies of archived chats stay on disk too:";
 "remove" = "Remove";
 "splitRight" = "Split Right";
 "splitDown" = "Split Down";
@@ -143,6 +144,7 @@
 "branchDirtyHint" = "Switch once there are none: discard what you don’t need in Changes.";
 "branchDirtyNewHint" = "A new branch takes the changes along.";
 "branchCheckedOutInChat" = "Branch “%1$@” is open in chat “%2$@”: a branch can’t be checked out in two folders at once.";
+"branchInArchivedCopy" = "Branch “%1$@” is held by the copy of the archived chat “%2$@”. Restore it, or wait until the copy is deleted.";
 "branchCheckedOutAt" = "Branch “%1$@” is open in another folder: %2$@";
 "branchIgnoredOverwrite" = "The branch tracks files that are ignored here, and git would silently replace them: %@. Move them away and try again.";
 "branchOperationInProgress" = "A git %@ is not finished: complete or abort it, then switch.";

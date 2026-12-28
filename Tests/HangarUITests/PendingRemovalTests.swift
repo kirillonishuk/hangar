@@ -376,4 +376,65 @@ import TestSupport
         next.app.worktreeRemovals.dismiss(row.id)
         #expect(next.record == nil && next.app.worktreeRemovals.items.isEmpty && exists(x.wt + "/new.txt"))
     }
+
+    // MARK: The chat or its project goes meanwhile
+
+    private func context(_ x: Setup, _ asked: @escaping (String, String) -> Void = { _, _ in }) -> ActionContext {
+        var ctx = ActionContext(app: x.app)
+        ctx.confirm = { title, info, _, then in asked(title, info); then() }
+        return ctx
+    }
+
+    /// Row 20: the project removed: nothing is wiped, the question names the copy; a row about a kept one goes too.
+    @Test(arguments: [false, true]) func removedProjectKeepsTheCopy(kept: Bool) async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        if kept {
+            try write("n", x.wt + "/new.txt")
+            await expectKept(x)
+        }
+        let r = try #require(x.record)
+        var info = ""
+        Action.removeProject.perform(.project(r.projectId), context(x) { info = $1 })
+        #expect(info.contains(L10n.removeProjectCopies) && info.contains(r.realPath))
+        #expect(x.app.state.projects.isEmpty && x.record == nil && x.app.worktreeRemovals.items.isEmpty)
+        #expect(await !x.app.runRemoval(r.id))
+        #expect(exists(x.wt + "/.env"))
+    }
+
+    /// Row 21: deleted forever without the folder: it stays.
+    @Test func deletedChatWithoutTheCheckboxKeepsTheCopy() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let r = try #require(x.record)
+        await deleteTaskPermanently(x.id, alsoWorktree: false, ctx: context(x), git: x.git)
+        #expect(x.app.state.tasks.isEmpty && x.record == nil)
+        #expect(await !x.app.runRemoval(r.id))
+        #expect(exists(x.wt + "/.env"))
+    }
+
+    /// Row 22: with the folder: at once, by the same checks; what was not agreed to then asks, and declined still waits.
+    @Test func deletedChatWithTheCheckboxGoesAtOnce() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        try write("n", x.wt + "/new.txt")
+        let first = x.record
+        var no = context(x), asked: [String] = []
+        no.confirm = { _, info, _, _ in asked.append(info) }
+        await deleteTaskPermanently(x.id, alsoWorktree: true, ctx: no, git: x.git)
+        #expect(asked.count == 1 && asked.first?.contains("new.txt") == true)
+        #expect(x.record == first && exists(x.wt + "/new.txt"))
+        #expect(try await x.git.pendingMark(path: x.wt) == first?.id)
+        await deleteTaskPermanently(x.id, alsoWorktree: true, ctx: context(x), git: x.git)
+        #expect(await waitUntil { x.app.state.tasks.isEmpty && x.record == nil && !exists(x.wt) })
+        #expect(try await !registered(x))
+    }
+
+    /// The branch is busy while the copy waits: the refusal says whose it is.
+    @Test func branchInTheWaitingCopyIsExplained() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let p = x.app.state.projects[0].id, r = try #require(x.record)
+        let expected = L10n.branchInArchivedCopy("x", "x")
+        #expect(x.app.branchMessage(.checkedOutElsewhere(branch: "x", path: r.realPath), projectId: p) == expected)
+        #expect(x.app.branchHolder("x", at: x.wt, projectId: p) == expected)
+        #expect(await x.app.wipeNow())
+        #expect(x.app.branchHolder("x", at: x.wt, projectId: p) == nil)
+    }
 }

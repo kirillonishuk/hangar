@@ -65,7 +65,7 @@ import Workspace
 
     @ObservationIgnored private let chatNames: @MainActor () -> [String]
     /// The project's open chat in a folder, for «Ветка открыта в чате …».
-    @ObservationIgnored private let chatAt: @MainActor (String) -> String?
+    @ObservationIgnored private let branchHolder: @MainActor (_ branch: String, _ path: String) -> String?
     @ObservationIgnored private let project: Project
     @ObservationIgnored private let git: Git
     @ObservationIgnored private var remotes: [String] = []
@@ -89,10 +89,10 @@ import Workspace
     /// `known`: what `probe` answered, so the sheet's first frame already shows or leaves out «Где работать» and the
     /// folder's branch.
     init(project: Project, git: Git, taskBranches: Set<String>, known: Probe? = nil,
-         chatNames: @escaping @MainActor () -> [String] = { [] }, chatAt: @escaping @MainActor (String) -> String? = { _ in nil }) {
+         chatNames: @escaping @MainActor () -> [String] = { [] }, branchHolder: @escaping @MainActor (String, String) -> String? = { _, _ in nil }) {
         self.project = project
         self.chatNames = chatNames
-        self.chatAt = chatAt
+        self.branchHolder = branchHolder
         self.git = git
         self.taskBranches = taskBranches
         worktree = project.worktreeByDefault
@@ -326,7 +326,7 @@ import Workspace
         switch classifyCopyBranch(branch, branches: branches, remotes: remotes, checkedOut: checkedOut) {
         case .local, .remote: return nil
         case .checkedOut(let name, let path):
-            return chatAt(path).map { L10n.branchCheckedOutInChat(name, $0) } ?? L10n.branchCheckedOutAt(name, path)
+            return branchHolder(name, path) ?? L10n.branchCheckedOutAt(name, path)
         case .new:
             if branch.isEmpty { return L10n.branchRequired }
             return await git.isValidBranchName(branch) ? nil : L10n.branchInvalid

@@ -127,11 +127,7 @@ extension AppState {
         }
     }
 
-    func dropRemoval(_ id: UUID) {
-        worktreeRemovals.finish(id)
-        afterRemoval[id] = nil
-        if pendingRemoval(id) != nil { perform { $0.pendingRemovals.removeAll { $0.id == id } } }
-    }
+    func dropRemoval(_ id: UUID) { perform { $0.pendingRemovals.removeAll { $0.id == id } } }
 
     /// One call at the end of the wait, on a clock that runs during sleep and ignores clock changes.
     func scheduleRemoval(_ removal: PendingRemoval) {

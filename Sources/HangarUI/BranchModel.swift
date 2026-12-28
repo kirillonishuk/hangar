@@ -204,7 +204,7 @@ extension AppState {
         switch e {
         case .dirty(let n): L10n.branchDirty(L10n.fileCount(n)) + " " + L10n.branchDirtyHint
         case .checkedOutElsewhere(let branch, let path):
-            folderChatName(at: path, projectId: projectId).map { L10n.branchCheckedOutInChat(branch, $0) } ?? L10n.branchCheckedOutAt(branch, path)
+            branchHolder(branch, at: path, projectId: projectId) ?? L10n.branchCheckedOutAt(branch, path)
         case .wouldOverwriteIgnored(let paths):
             L10n.branchIgnoredOverwrite(paths.prefix(3).joined(separator: ", ") + (paths.count > 3 ? ", …" : ""))
         case .operationInProgress(let op): L10n.branchOperationInProgress(op)
@@ -214,6 +214,12 @@ extension AppState {
     }
 
     /// The open chat of this project whose folder is `path` (git prints real paths; a local chat may keep a symlinked one).
+    /// Which chat keeps `branch` busy in the folder at `path`: an open one, or an archived one whose copy still waits (HD-178).
+    func branchHolder(_ branch: String, at path: String, projectId: UUID) -> String? {
+        folderChatName(at: path, projectId: projectId).map { L10n.branchCheckedOutInChat(branch, $0) }
+            ?? pendingRemoval(host: project(projectId)?.host, path: path).map { L10n.branchInArchivedCopy(branch, $0.name) }
+    }
+
     func folderChatName(at path: String, projectId: UUID) -> String? {
         let local = project(projectId)?.host == nil
         let canonical: (String) -> String = { local ? realPath($0) : $0 }

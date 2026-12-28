@@ -242,7 +242,10 @@ enum Action: CaseIterable {
             }
         case (.removeProject, .project(let id)):
             guard let project = app.project(id) else { return }
-            ctx.confirm(L10n.removeProjectConfirm(project.name), L10n.removeProjectInfo, L10n.remove) {
+            // Copies waiting to be wiped are not Hangar's business any more (HD-178): they stay, and nothing else names them later.
+            let copies = app.state.pendingRemovals.filter { $0.projectId == id && $0.stage == .waiting }.map(\.realPath)
+            let info = L10n.removeProjectInfo + (copies.isEmpty ? "" : "\n\n" + L10n.removeProjectCopies + "\n" + copies.joined(separator: "\n"))
+            ctx.confirm(L10n.removeProjectConfirm(project.name), info, L10n.remove) {
                 app.revertProjectStatuslines(projectId: id)  // queued before the project's folders are forgotten
                 app.perform { $0.removeProject(id: id) }
             }

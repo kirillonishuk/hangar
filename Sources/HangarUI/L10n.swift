@@ -109,7 +109,7 @@ import Workspace
         case ok, exitStatus, stateCorrupt, stateUnreadable, stateNewer, stateNewerInfo
         case clipboardRead, clipboardPasteUnsafe, allow
         case branchRequired, branchInvalid, branchExists, fetchFailed, createWithoutFetch, fetchCancelled, noCommits
-        case branchDirty, branchDirtyHint, branchDirtyNewHint, branchCheckedOutInChat, branchCheckedOutAt, branchIgnoredOverwrite, branchOperationInProgress
+        case branchDirty, branchDirtyHint, branchDirtyNewHint, branchCheckedOutInChat, branchInArchivedCopy, branchCheckedOutAt, branchIgnoredOverwrite, branchOperationInProgress
         case worktreeLabel, newBranch, refreshHelp
         case whereToWork, whereFolder, whereFolderBranch, whereFolderCommit, whereFolderShared, whereCopy, whereCopyHint
         case copyNeedsCommit, branchFrom, taskFor, taskLater, chatNumbered, createHelp
@@ -132,7 +132,7 @@ import Workspace
         case fileCountOne, fileCountFew, fileCountMany, statusShowChanges
         case segmentFiles, segmentChanges, segmentChangesTitle, changesWholeBranch, changesHintToBase, changesHintUncommitted, changesHintToUncommitted
         case openInEditorTab, copyRelativePath, taskArchived, undoArchive, keepAwakeShort
-        case archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
+        case removeProjectCopies, archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
         case riskHidden, riskSubmodules, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
         case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
@@ -431,6 +431,7 @@ import Workspace
     static var branchDirtyHint: String { s(.branchDirtyHint) }
     static var branchDirtyNewHint: String { s(.branchDirtyNewHint) }
     static func branchCheckedOutInChat(_ branch: String, _ chat: String) -> String { f(.branchCheckedOutInChat, branch, chat) }
+    static func branchInArchivedCopy(_ branch: String, _ chat: String) -> String { f(.branchInArchivedCopy, branch, chat) }
     static func branchCheckedOutAt(_ branch: String, _ path: String) -> String { f(.branchCheckedOutAt, branch, path) }
     static func branchIgnoredOverwrite(_ files: String) -> String { f(.branchIgnoredOverwrite, files) }
     /// `op` is git's own word: merge, rebase, am, cherry-pick, revert, bisect.
@@ -810,6 +811,7 @@ import Workspace
     static var sendToChatRefusedInfo: String { s(.sendToChatRefusedInfo) }
     static var taskArchived: String { s(.taskArchived) }
     static var undoArchive: String { s(.undoArchive) }
+    static var removeProjectCopies: String { s(.removeProjectCopies) }
     static func archiveRiskTitle(_ chat: String) -> String { f(.archiveRiskTitle, chat) }
     static func deleteRiskTitle(_ chat: String) -> String { f(.deleteRiskTitle, chat) }
     static var archiveChanged: String { s(.archiveChanged) }

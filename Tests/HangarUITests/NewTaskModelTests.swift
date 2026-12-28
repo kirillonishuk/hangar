@@ -204,7 +204,7 @@ import TestSupport
         try await t.git("worktree", "add", "-q", "-b", "busy", t.repo + ".worktrees/busy", "main", in: t.repo)
         let project = Project(name: "p", location: .local(path: t.repo), worktreeByDefault: true)
         let m = NewTaskModel(project: project, git: Git(repo: t.repo), taskBranches: [],
-                             chatAt: { $0.hasSuffix(".worktrees/busy") ? "Чужой чат" : nil })
+                             branchHolder: { $1.hasSuffix(".worktrees/busy") ? L10n.branchCheckedOutInChat($0, "Чужой чат") : nil })
         await m.load()
         m.name = "n"
         m.pickBranch("busy")

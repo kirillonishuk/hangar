@@ -496,7 +496,13 @@ enum EmptyProjectRow: Hashable {
         let remoteBefore = liveRemoteLeaves()
         let hostsBefore = Set(state.projects.compactMap(\.host))
         let selectedBefore = state.selectedTaskId
+        let removalsBefore = state.pendingRemovals.map(\.id)
         mutate(&state)
+        // A chat or project gone with its waiting removal (HD-178): the folder stays, the row about it goes.
+        for id in removalsBefore where pendingRemoval(id) == nil {
+            worktreeRemovals.finish(id)
+            afterRemoval[id] = nil
+        }
         // Archived or closed leaves drop their status (and their attention) here.
         let live = liveLeafIds
         // A host whose last project went is forgotten (after its sessions are killed).

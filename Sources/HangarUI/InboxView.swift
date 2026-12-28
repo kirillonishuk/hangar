@@ -138,7 +138,7 @@ private struct InboxRow: View {
                 .padding(.horizontal, Theme.Inbox.rowPaddingH)
             }
             .environment(\.rowHighlight, RowHighlight(radius: Theme.Radius.control))
-            .help([n.title, mark].compactMap { $0 }.joined(separator: "\n"))
+            .help([n.title, mark, mark == nil ? nil : n.body].compactMap { $0 }.joined(separator: "\n"))
             if replying {
                 // Several lines: ↩ is a new line, ⌘↩ or «Отправить» sends.
                 VStack(alignment: .trailing, spacing: Theme.Inbox.lineGap) {

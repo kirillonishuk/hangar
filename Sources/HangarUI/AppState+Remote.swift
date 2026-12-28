@@ -16,18 +16,25 @@ extension AppState {
                                 onMessage: { [weak self] in self?.handleRemote(host: $0, $1) })
         hosts.onConnected = { [weak self] host in
             guard let self else { return }
-            Task { await self.findSurvivors(host: host) }
+            // Unknown from before, and nothing can end it now.
+            if remote.hosts[host]?.hears != true {
+                for (id, s) in statuses.leaves where s.lost != nil && remoteLeafHost(id) == host { signal(.relaunched, leaf: id) }
+            }
             flushKills(host)
             inspectorHostConnected(host)
             refreshHeads(host: host)
             Task { await self.sweepTombstones(host: host) }
             // An older `hangar-remote` is replaced before the host's tabs start: their hooks need its pids (HD-119).
             guard autoUpgradeRemote, remote.hosts[host]?.report?.remoteOutdated(current: hangarRemoteVersion) == true else {
-                onHostConnected?(host)
-                Task { await self.integrateHost(host) }
+                Task {
+                    await self.findSurvivors(host: host)  // before the tabs start: a session made now is no survivor
+                    self.onHostConnected?(host)
+                    await self.integrateHost(host)
+                }
                 return
             }
             Task {
+                await self.findSurvivors(host: host)
                 await self.upgradeRemoteScript(host)
                 self.onHostConnected?(host)
                 await self.integrateHost(host)
@@ -52,8 +59,9 @@ extension AppState {
         return hosts
     }
 
-    /// The agent of a server's leaf reports to Hangar (HD-191): it did, or its hooks are installed there.
+    /// The agent of a server's leaf reports to Hangar (HD-191): its hooks can reach it, and they did or are installed there.
     private func hooksTell(_ leaf: Leaf, host: String) -> Bool {
+        guard remote.hosts[host]?.hears == true else { return false }
         if leaf.kind != .codex, statuses.status(leaf.id).claudeHooks { return true }
         guard let agent = leaf.kind.integrationAgent, hostDecision(host) == true, integrationOn(agent) == true,
               agent == .claude ? config.claudeHooks : config.codexNotify else { return false }

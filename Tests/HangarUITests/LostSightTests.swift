@@ -35,6 +35,7 @@ import Workspace
         #expect(await waitUntil { h.app.state(ofLeaf: dev.leaf) == .unknown })
         // Nowhere does it claim to wait or to work; the entry stays, marked and without «Разрешить».
         let t = task(h, dev)
+        #expect(h.app.longestWait(of: t) == nil)
         #expect(h.app.waitingElsewhere().isEmpty && h.app.tabBadge(t.projectId) == ProjectBadge(state: .unknown))
         #expect(h.app.projectWord(t.projectId) == nil && h.app.workingLeafCount == 1)
         let item = try #require(h.app.attentionItems.first { $0.leafId == dev.leaf })
@@ -116,19 +117,14 @@ import Workspace
         defer { L10n.language = .system }
         L10n.language = .ru
         let h = try await Harness(); defer { h.cleanup() }
-        let dev = h.leaf("dev"), other = h.leaf("other"), local = h.leaf("local")
-        try h.app.setConfig("claude_integration", flag: true) { $0.claudeIntegration = true }
-        try h.app.setConfig("claude_hooks", flag: hooks) { $0.claudeHooks = hooks }
-        for host in ["dev", "other"] { h.app.setHostDecision(host, connect: true) }
-        let tmux = h.bin + "/tmux"
-        try writeScript("#!/bin/sh\necho 'tmux 3.4'\n[ \"$3\" = list-sessions ] && echo \(remoteSessionName(dev.leaf)) || :\n", to: tmux)
-        try await RemoteHostsTests.run(tmux, ["-V"])
-        for host in ["dev", "other"] {
-            #expect(await h.remote.connect(host) == .connected)
-            await h.app.findSurvivors(host: host)
-        }
+        let dev = h.leaf("dev"), local = h.leaf("local")
+        // The same host, the same hooks: only its session is gone.
+        let ended = try restored(h, .claude, in: dev)
+        try await tmux(h, sessions: [dev.leaf], hooks: hooks)
+        #expect(await h.remote.connect("dev") == .connected)
+        await h.app.findSurvivors(host: "dev")
         #expect(h.app.state(ofLeaf: dev.leaf) == (hooks ? .unknown : .idle))
-        #expect(h.app.state(ofLeaf: other.leaf) == .idle && h.app.state(ofLeaf: local.leaf) == .idle)
+        #expect(h.app.state(ofLeaf: ended) == .idle && h.app.state(ofLeaf: local.leaf) == .idle)
         guard hooks else { return }
         #expect(h.app.sessionStatus(of: task(h, dev)).text == "неизвестно: Hangar перезапущен")
         // A new process there tells of itself.
@@ -136,6 +132,101 @@ import Workspace
         #expect(h.app.state(ofLeaf: dev.leaf) == .idle)
         await h.app.findSurvivors(host: "dev")
         #expect(h.app.state(ofLeaf: dev.leaf) == .idle)
+    }
+
+    /// Connected, the restored tabs start: a new process is no survivor. Codex tells nothing of its start, so nothing would end it.
+    @Test func aTabStartedByTheConnectionIsNoSurvivor() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let codex = try restored(h, .codex, in: h.leaf("dev"))
+        let list = try await tmux(h, sessions: [])
+        var started = false
+        h.app.onHostConnected = { _ in
+            try? remoteSessionName(codex).write(toFile: list, atomically: true, encoding: .utf8)
+            started = true
+        }
+        #expect(await h.remote.connect("dev") == .connected)
+        #expect(await waitUntil { started })
+        try await Task.sleep(nanoseconds: 300_000_000)  // a look that came too late would end by now
+        #expect(h.app.state(ofLeaf: codex) == .idle)
+    }
+
+    private func restored(_ h: Harness, _ kind: LeafKind, in l: (tab: UUID, leaf: UUID)) throws -> UUID {
+        let t = task(h, l)
+        var tab = UUID()
+        h.app.perform { tab = $0.addTab(taskId: t.id, kind: kind) }
+        let leaf = try #require(task(h, l).tabs.first { $0.id == tab }).root.leaves[0].id
+        h.app.restoredLeaves.insert(leaf)
+        return leaf
+    }
+
+    /// A tmux on the fake server that lists `sessions` (a file, its path returned); the agents' hooks are on, nothing is installed.
+    @discardableResult private func tmux(_ h: Harness, sessions: [UUID], hooks: Bool = true) async throws -> String {
+        h.app.autoUpgradeRemote = false
+        try h.app.setConfig("claude_integration", flag: true) { $0.claudeIntegration = true }
+        try h.app.setConfig("claude_hooks", flag: hooks) { $0.claudeHooks = hooks }
+        try h.app.setConfig("codex_integration", flag: true) { $0.codexIntegration = true }
+        h.app.setHostDecision("dev", connect: true)
+        let tmux = h.bin + "/tmux", list = h.root + "/sessions"
+        try sessions.map(remoteSessionName).joined(separator: "\n").write(toFile: list, atomically: true, encoding: .utf8)
+        try writeScript("#!/bin/sh\nb=${0%/*}\n[ \"$3\" = list-sessions ] && cat \"${b%/*}/sessions\" || echo 'tmux 3.4'\n", to: tmux)
+        try await RemoteHostsTests.run(tmux, ["-V"])
+        return list
+    }
+
+    /// A dialog that opened out of sight may still be on screen: «Разрешить» stays off until a Stop, though the agent was heard.
+    @Test(arguments: [LostSight.Reason.connection, .relaunch]) func nothingIsAllowedBlindlyAfterALoss(reason: LostSight.Reason) async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let dev = h.leaf("dev")
+        func allowed(_ agent: String?) -> Bool {
+            hook(h, dev, .permissionRequest) { ($0.tool, $0.command, $0.fromAgent, $0.inSubagent) = ("Bash", "make", agent, agent == nil ? nil : true) }
+            let s = h.app.statuses.status(dev.leaf)
+            defer { hook(h, dev, .tool) { ($0.tool, $0.command, $0.fromAgent, $0.inSubagent) = ("Bash", "make", agent, agent == nil ? nil : true) } }
+            return s.canAllow(s.attention?.requestKey)
+        }
+        func jobs(_ ids: String...) -> (inout EventMessage) -> Void {
+            { $0.backgroundTasks = ids.map { BackgroundTask(id: $0, kind: .subagent, title: $0) } }
+        }
+        hook(h, dev, .prompt)
+        #expect(allowed("a1"))
+        h.app.signal(.lost(reason), leaf: dev.leaf)
+        #expect(!allowed("a1"))
+        #expect(!allowed(nil) && h.app.state(ofLeaf: dev.leaf) == .working)
+        #expect(!allowed("a1"))
+        // Claude starts a turn of its own while a subagent's dialog is open.
+        hook(h, dev, .prompt)
+        #expect(!allowed("a1"))
+        // The main agent's dialog is over; one of a subagent that lived then may not be.
+        hook(h, dev, .stop, jobs("a1"))
+        #expect(!allowed("a2"))
+        hook(h, dev, .prompt)
+        hook(h, dev, .stop, jobs())
+        hook(h, dev, .prompt)
+        #expect(allowed(nil) && allowed("a3"))
+    }
+
+    /// No socket forwarded or no client for it there: no hook can come, so nothing would end «неизвестно».
+    @Test func aServerThatCannotTellIsNeverUnknown() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let dev = h.leaf("dev")
+        try h.flag("noforward")
+        #expect(await h.remote.connect("dev") == .connected)
+        hook(h, dev, .prompt)
+        h.killMaster()
+        #expect(await waitUntil { h.lost == ["dev"] })
+        #expect(h.app.state(ofLeaf: dev.leaf) == .working)
+        try FileManager.default.removeItem(atPath: h.fakeDir + "/noforward")
+        #expect(await h.remote.connect("dev") == .connected)
+        h.remote.disconnect("dev")
+        #expect(h.app.state(ofLeaf: dev.leaf) == .unknown)
+        // Back, but refused this time: what is unknown would stay so.
+        try h.flag("noforward")
+        #expect(await h.remote.connect("dev") == .connected)
+        #expect(h.app.state(ofLeaf: dev.leaf) == .idle)
+        var info = try #require(h.remote.hosts["dev"])
+        info.forwarding = true
+        #expect(info.canHear)
+        info.report?.socketClient = nil
+        #expect(!info.canHear)
     }
 
     @Test func unknownNeverClaimsMore() {

@@ -16,6 +16,10 @@ public struct HostInfo: Equatable {
     public var report: ServerReport?
     /// The host socket is forwarded to the server: agent statuses and limits arrive.
     public var forwarding = false
+    /// Hooks can reach Hangar: the socket is there and something on the server can write to it.
+    public var canHear: Bool { forwarding && report?.socketClient != nil }
+    /// `canHear` of the last connection, kept after its loss.
+    public var hears = false
     public var authFailed = false
     /// The login shell (path) is csh/tcsh: given up with a readable reason, no retry.
     public var unsupportedShell: String?
@@ -278,7 +282,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         // Checked right before `.connected` with no suspension in between; a later death finds `.connected` (see `lost`).
         if link.died { link.master.exit(); return failed(host, link, .unreachable("connection lost")) }
         link.attempts = 0; link.reconnecting = false
-        set(host) { $0 = HostInfo(state: .connected, home: home, report: report, forwarding: forwarding, authFailed: false) }
+        set(host) { $0 = HostInfo(state: .connected, home: home, report: report, forwarding: forwarding, authFailed: false); $0.hears = $0.canHear }
         onConnected?(host)
     }
 

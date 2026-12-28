@@ -89,8 +89,11 @@ public struct LeafStatus: Equatable, Sendable {
     public internal(set) var background = BackgroundWork()
     /// The last turn ended without a list: `background` is history, not to be shown; a command in it may still run.
     public internal(set) var backgroundStale = false
-    /// Subagents taken off the list with an open request: while one lives, its dialog may still be the one on screen.
+    /// Subagents whose dialog may be on screen without a request here (taken off the list, or out of sight): while one lives.
     var hiddenAsking: Set<String> = []
+    /// Out of sight anyone may have opened a dialog (HD-191). Being heard does not end it, nor does a prompt (Claude starts
+    /// turns itself, a subagent's dialog open): only a Stop, which closes the main agent's and names the living subagents.
+    var unseenDialogs = false
     var alone: Bool { livingAgents.isEmpty && activeSubagents == 0 }
     /// Whose dialog a Notification alone is about: nil — the main agent's, `unknownSubagent` — cannot be told.
     var asker: String? {
@@ -113,7 +116,7 @@ public struct LeafStatus: Equatable, Sendable {
     /// A new process: whatever ran behind the old one is gone.
     mutating func forgetBackground() {
         (startedAgents, backgroundAgents, livingAgents, background, backgroundStale) = ([], [], [], BackgroundWork(), false)
-        hiddenAsking = []
+        (hiddenAsking, unseenDialogs) = ([], false)
     }
 
     mutating func notePrompt(_ id: String?) {
@@ -125,7 +128,7 @@ public struct LeafStatus: Equatable, Sendable {
     mutating func open(_ r: OpenRequest) {
         for i in requests.indices { requests[i].sure = false }
         var r = r
-        if !hiddenAsking.isDisjoint(with: livingAgents) { r.sure = false }
+        if unseenDialogs || !hiddenAsking.isDisjoint(with: livingAgents) { r.sure = false }
         requests = (requests + [r]).suffix(16)
     }
 
@@ -318,6 +321,7 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
         guard reason == .relaunch || s.mayChange else { return status }
         for i in s.requests.indices { (s.requests[i].stale, s.requests[i].sure) = (true, false) }
         s.backgroundStale = true
+        s.unseenDialogs = true
         if s.lost == nil { s.lost = LostSight(reason: reason, at: now) }
     }
     if s.turn != .done { s.unseen = false }
@@ -424,6 +428,7 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
                 r.owner.map { $0 == unknownSubagent ? going.isEmpty : !going.contains($0) && !detail.aliveRows.contains($0) } ?? true
             }
             s.livingAgents = detail.aliveRows.union(going)
+            if s.unseenDialogs { (s.hiddenAsking, s.unseenDialogs) = (s.hiddenAsking.union(s.livingAgents), false) }
         }
         endRows()
         if let background = detail.background { s.background = background }

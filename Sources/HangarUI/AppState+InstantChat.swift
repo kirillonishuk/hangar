@@ -69,13 +69,13 @@ extension AppState {
         return .folderBusy(task, copy: copy)
     }
 
-    /// An agent of another open chat works or waits in this chat's folder. Asked per pane: one that moved to its own copy
+    /// An agent of another open chat works or waits (or may, HD-191) in this chat's folder. Asked per pane: one that moved to its own copy
     /// (HD-134) leaves the folder to the others of its chat.
     private func folderIsBusy(besides task: HangarTask) -> Bool {
         guard let project = project(task.projectId) else { return false }
         return openSessions(at: [project.path], host: project.host).contains { other in
             other.id != task.id && other.tabs.flatMap(\.root.leaves).contains {
-                ($0.kind == .claude || $0.kind == .codex) && [.working, .waiting].contains(state(ofLeaf: $0.id))
+                ($0.kind == .claude || $0.kind == .codex) && [.working, .waiting, .unknown].contains(state(ofLeaf: $0.id))
                     && agentCopy(ofLeaf: $0.id, in: other) == nil
             }
         }

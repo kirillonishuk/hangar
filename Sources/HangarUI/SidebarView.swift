@@ -85,6 +85,7 @@ struct SidebarView: View {
     /// «Настройки» as icons, their names and keys in the tooltips; stacked in the rail.
     private var bottomBar: some View {
         VStack(spacing: 0) {
+            if !collapsed, !app.state.attentionOnly { WaitingElsewhere(ctx: ctx) }
             if !collapsed, let project = app.selectedProject { ProjectProblemRow(ctx: ctx, project: project) }
             if !app.limitRows.isEmpty {
                 if collapsed { LimitsRailTile(app: app) } else { LimitsBlock(app: app) }

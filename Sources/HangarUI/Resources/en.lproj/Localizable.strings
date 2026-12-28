@@ -102,9 +102,10 @@
 "copyPath" = "Copy Path";
 "linkNotFound" = "Link leads nowhere: its target is not in Hangar";
 "terminalLinkMissing" = "File not found: %@";
-"attentionOnly" = "Waiting only";
 "allWaiting" = "Everyone Waiting";
 "allWaitingClose" = "Back to the tab";
+"waitingElsewhere" = "Waiting in Other Projects";
+"waitingMore" = "%ld more";
 "nobodyWaiting" = "Nobody is waiting";
 "openIn" = "Open in %@";
 "openFailed" = "Couldn't open in %@";
@@ -543,7 +544,6 @@
 "cmdShowFiles" = "Show Files";
 "cmdShowChanges" = "Show Changes";
 "cmdLimits" = "Subscription Limits";
-"cmdAttentionOnly" = "Waiting Only";
 "thisMac" = "This Mac";
 "notifySectionEvents" = "Events";
 "notifySectionSystem" = "Dock and system";
@@ -1066,6 +1066,11 @@
 "subChatsFew" = "%d sub-chats";
 "subChatsMany" = "%d sub-chats";
 "subChatsWorking" = "%d working";
+"subChatsWaitingOne" = "%d sub-chat waiting";
+"subChatsWaitingFew" = "%d sub-chats waiting";
+"subChatsWaitingMany" = "%d sub-chats waiting";
+"subChatLimit" = "sub-chat at limit";
+"subChatError" = "sub-chat failed";
 "subChatsShow" = "Show sub-chats";
 "subChatsHide" = "Hide sub-chats";
 "subChatDone" = "Sub-chat finished";

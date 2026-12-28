@@ -284,4 +284,26 @@ import Workspace
         #expect(f.app.state.tasks.first { $0.id == sub.task }?.archived == true)
         #expect(f.app.state.tasks.first { $0.id == f.parent }?.archived == true)
     }
+
+    /// A folded parent names what its sub-chats need, the most urgent first, else counts them.
+    @Test func foldedParentSaysWhatItsSubChatsNeed() async throws {
+        let f = try Fixture(dir: dir)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = try await f.spawn("a"), b = try await f.spawn("b")
+        func folded() -> (text: String, state: AgentState?)? { f.app.foldedSubChats(of: f.app.state.tasks.first { $0.id == f.parent }!) }
+        #expect(folded() == nil)  // their own rows say it
+        f.app.toggleSubsCollapsed(f.parent)
+        #expect(folded()?.state == nil && folded()?.text.hasPrefix(L10n.subChatsCounter(2, working: 0)) == true)
+        f.app.handle(.event(EventMessage(tab: a.tab, leaf: a.leaf, kind: .stopFailure, error: "boom")))
+        #expect(folded()?.text == L10n.subChatError && folded()?.state == .failed)
+        f.app.handle(.event(EventMessage(tab: b.tab, leaf: b.leaf, kind: .permissionRequest, tool: "Bash", command: "make")))
+        #expect(folded()?.text == L10n.subChatsWaiting(1) && folded()?.state == .waiting)
+        // The account's limit is reached: every row says so, but only those whose agent stopped are called out.
+        f.app.handle(.event(EventMessage(tab: b.tab, leaf: b.leaf, kind: .stopFailure, error: "rate_limit")))
+        #expect(folded()?.text == L10n.subChatLimit && folded()?.state == .limit)
+        #expect(f.app.attentionGroups().flatMap(\.tasks).map(\.id) == [a.task, b.task])
+        f.app.archive(taskId: a.task)
+        f.app.archive(taskId: b.task)
+        #expect(folded() == nil)
+    }
 }

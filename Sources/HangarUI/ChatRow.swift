@@ -57,6 +57,7 @@ struct ChatRow: View {
                             Text(verbatim: place).lineLimit(1).truncationMode(.tail)
                                 .font(Theme.Typography.secondary.font())
                                 .foregroundStyle(selected ? Theme.ui.onAccent : Theme.ui.text3)
+                                .frame(minWidth: Theme.rowPlaceMin, alignment: .leading)
                                 .layoutPriority(-1)
                         }
                     }
@@ -102,9 +103,9 @@ struct ChatRow: View {
         if !asleep, needsAction(state) {
             // «ждёт» (with its time after 5 minutes), «ошибка», «на лимите».
             word(state == .waiting ? rowWaitingWord(since: app.longestWait(of: task)?.attention.since, now: now) : L10n.rowStatus(state),
-                 color: state == .failed ? Theme.ui.failedText : Theme.ui.waiting, selected: selected)
-        } else if nests, let counter = foldedCounter {
-            word(counter, color: Theme.ui.text3, selected: selected)
+                 color: color(state), selected: selected)
+        } else if nests, let folded = app.foldedSubChats(of: task) {
+            word(folded.text, color: folded.state.map(color) ?? Theme.ui.text3, selected: selected)
         } else if free, let used = app.state.freeChat(ofTask: task.id)?.lastUsedAt {
             word(freeChatTime(used, now: now), color: Theme.ui.text3, selected: selected)  // recomputed on redraw, no timer
         } else if task.pinned, place == nil {
@@ -120,19 +121,16 @@ struct ChatRow: View {
             .fixedSize()
     }
 
-    /// «2 подчата · 1 работает» at a folded parent's end; nil — not folded or no sub-chats.
-    private var foldedCounter: String? {
-        guard task.subsCollapsed else { return nil }
-        let counts = app.subChatCounts(of: task.id)
-        return counts.total > 0 ? L10n.subChatsCounter(counts.total, working: counts.working) : nil
-    }
+    private func color(_ state: AgentState) -> Color { state == .failed ? Theme.ui.failedText : Theme.ui.waiting }
 
     // MARK: Tooltip, menu
 
     private func help(_ name: String, now: Date) -> String {
         if collapsed { return host == nil ? "\(app.placeName(of: task)) › \(name)" : name }
         if host != nil { return L10n.plainSSHHint }
-        return Self.help(name: place.map { "\($0) › \(name)" } ?? name, status: app.sessionStatus(of: task, now: now).text, note: task.note)
+        // The row's end has room for one word: its own comes first, a sub-chat's is here too.
+        let status = [app.sessionStatus(of: task, now: now).text, nests ? app.foldedSubChats(of: task)?.text : nil].compactMap { $0 }.joined(separator: "\n")
+        return Self.help(name: place.map { "\($0) › \(name)" } ?? name, status: status, note: task.note)
     }
 
     /// The full name (the row may cut it), then the status, then the agent's note.

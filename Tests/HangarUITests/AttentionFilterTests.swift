@@ -32,6 +32,47 @@ import Workspace
         #expect(groups.map { $0.tasks.map(\.id) } == [[free], [waiting, failed], [pinned]])
     }
 
+    @Test func limitAndServersCountToo() {
+        var s = WorkspaceState()
+        let p = s.addProject(name: "app", path: "/a")
+        let limited = s.addTask(projectId: p, name: "limited")
+        let shell = s.openHostShell(host: "dev").task
+        let free = s.addFreeChat(name: "free", kind: .claude, autoNamed: false).task
+        let states: [UUID: AgentState] = [limited: .limit, shell: .waiting, free: .waiting]
+        let groups = attentionGroups(s) { states[$0.id] ?? .idle }
+        #expect(groups.map(\.title) == [L10n.sectionChats, L10n.sectionSSHHosts, "app"])
+        #expect(groups.map { $0.tasks.map(\.id) } == [[free], [shell], [limited]])
+        #expect(Set(groups.map(\.id)).count == 3)
+    }
+
+    /// Whoever needs the user is either on the selected tab or in the block under it: any state, any place, any tab.
+    @Test(arguments: [AgentState.waiting, .failed, .limit]) func nobodyWaitsUnseen(state: AgentState) {
+        var s = WorkspaceState()
+        let shown = s.addProject(name: "shown", path: "/a"), closed = s.addProject(name: "closed", path: "/b")
+        var all: [UUID] = []
+        for p in [shown, closed] {
+            let parent = s.addTask(projectId: p, name: "parent")
+            let pinned = s.addTask(projectId: p, name: "pinned")
+            s.setPinned(taskId: pinned, true)
+            let sub = s.addSubSession(parent: parent, name: "sub", kind: .claude)!.task
+            let subOfPinned = s.addSubSession(parent: pinned, name: "subOfPinned", kind: .claude)!.task
+            all += [parent, pinned, sub, subOfPinned]
+        }
+        s.hideTab(closed)
+        let free = (0..<9).map { s.addFreeChat(name: "f\($0)", kind: .claude, autoNamed: false).task }
+        let shell = s.openHostShell(host: "dev").task
+        all += free + [shell]
+        let groups = attentionGroups(s) { _ in state }
+        #expect(Set(groups.flatMap(\.tasks).map(\.id)) == Set(all))
+        for tab in [shown, closed, nil] {
+            let below = waitingElsewhere(groups, selected: tab).map(\.id)
+            let own = tab.map { s.tasks(in: $0).map(\.id) } ?? free + [shell] + s.tasks.filter { $0.pinned }.map(\.id)
+            #expect(Set(below).isDisjoint(with: own) && Set(below).union(own) == Set(all))
+            #expect(below.count == Set(below).count)
+        }
+        #expect(waitingElsewhere(attentionGroups(s) { _ in .working }, selected: shown).isEmpty)
+    }
+
     @Test func nothingWaitingIsEmpty() {
         var s = WorkspaceState()
         let p = s.addProject(name: "app", path: "/a")
@@ -44,6 +85,6 @@ import Workspace
         // keyCode 3 is the F key in any layout (А in Russian).
         #expect(shortcut(keyCode: 3, modifiers: [.command, .option]) == .attentionFilter)
         #expect(Shortcut.attentionFilter.label == "⌥⌘F")
-        #expect(L10n.help(L10n.attentionOnly, .attentionFilter).hasSuffix("— ⌥⌘F"))
+        #expect(L10n.help(L10n.allWaiting, .attentionFilter).hasSuffix("— ⌥⌘F"))
     }
 }

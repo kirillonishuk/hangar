@@ -102,9 +102,10 @@
 "copyPath" = "Скопировать путь";
 "linkNotFound" = "Ссылка никуда не ведёт: её цели в Hangar нет";
 "terminalLinkMissing" = "Файл не найден: %@";
-"attentionOnly" = "Только ждущие";
 "allWaiting" = "Все, кто ждёт";
 "allWaitingClose" = "Вернуться к вкладке";
+"waitingElsewhere" = "Ждут в других проектах";
+"waitingMore" = "Ещё %ld";
 "nobodyWaiting" = "Никто не ждёт";
 "openIn" = "Открыть в %@";
 "openFailed" = "Не удалось открыть в %@";
@@ -543,7 +544,6 @@
 "cmdShowFiles" = "Показать файлы";
 "cmdShowChanges" = "Показать изменения";
 "cmdLimits" = "Лимиты подписок";
-"cmdAttentionOnly" = "Только ждущие";
 "thisMac" = "Этот Mac";
 "notifySectionEvents" = "События";
 "notifySectionSystem" = "Dock и система";
@@ -1066,6 +1066,11 @@
 "subChatsFew" = "%d подчата";
 "subChatsMany" = "%d подчатов";
 "subChatsWorking" = "%d работает";
+"subChatsWaitingOne" = "%d подчат ждёт";
+"subChatsWaitingFew" = "%d подчата ждут";
+"subChatsWaitingMany" = "%d подчатов ждут";
+"subChatLimit" = "подчат на лимите";
+"subChatError" = "ошибка в подчате";
 "subChatsShow" = "Показать подчаты";
 "subChatsHide" = "Скрыть подчаты";
 "subChatDone" = "Подчат закончил";

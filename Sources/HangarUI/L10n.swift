@@ -101,7 +101,7 @@ import Workspace
         case urgentNotice, muteSession, unmuteSession, projectNotificationsAll, projectNotificationsUrgent, projectNotificationsOff
         case projectNotificationsTitle, notifySegmentAll, notifySegmentUrgent, notifySegmentOff, mutedSessionHelp
         case revealInFinder, copyPath, openIn, openFailed, deletePermanently, deleteTaskConfirm, deleteTaskInfo, delete
-        case linkNotFound, terminalLinkMissing, attentionOnly, allWaiting, allWaitingClose, nobodyWaiting, inbox, inboxRecentDone, inboxDismiss, inboxClear, cmdNextAttention
+        case linkNotFound, terminalLinkMissing, allWaiting, allWaitingClose, waitingElsewhere, waitingMore, nobodyWaiting, inbox, inboxRecentDone, inboxDismiss, inboxClear, cmdNextAttention
         case alsoDeleteWorktree, deleteAnyway, worktreeRemoveFailed, branchKept
         case projectSettingsEllipsis, projectSettings, removeFromHangar, removeProjectConfirm, removeProjectInfo, remove, splitRight, splitDown
         case drawerTitle, drawerToggle, drawerHelp
@@ -166,7 +166,7 @@ import Workspace
         case editorRenameOtherFiles, editorRenameRefused, editorRainbowTitle, editorTodoTitle, editorDependencyReadOnly, tsReady, tsLoading, tsStopped, tsNoTypeScript, tsNoNode, tsNotConnected, tsTooltip, tsUnavailableTip, lspLoading, lspStopped, lspMissing, lspMissingTip, lspTooltip, lspSection, lspInstalledFrom, lspNotInstalled, lspFromProject, lspSourceProject, lspTsDetail, lspNeedsXcode, lspXcodeTip, lspNeedsNode, lspNeedsGo, lspDownload, lspDownloadTip, lspRemove, lspRetry, lspDownloading, lspInstalling, lspToolFailed, lspNoAsset, lspDownloadFailed, lspNotOwned, lspNoExecutable, lspNotExecutable, downloadTooLarge
         case paletteSearch, paletteTasks, paletteFiles, paletteCommands, paletteEmpty, paletteLoading, paletteNoCommand, paletteNoFolder, palettePathNoSession, palettePathRemote, paletteModeQuick, paletteModeCommands, paletteModePath, paletteHintQuick, paletteHintCommands, paletteHintPath, cmdQuickOpen, cmdCommandPalette
         case cmdArchiveTask, cmdPrevTask, cmdNextTask, cmdPrevTab, cmdNextTab, cmdToggleSidebar, cmdToggleInspector, cmdChatOnly
-        case cmdNewTab, cmdCloseTab, cmdShowFiles, cmdShowChanges, cmdLimits, cmdAttentionOnly
+        case cmdNewTab, cmdCloseTab, cmdShowFiles, cmdShowChanges, cmdLimits
         case thisMac, notifySectionEvents, notifySectionSystem, cmdNextWorking
         case updateTo, updateAvailableHelp, updateSheetTitle, updateCurrent, updateNoNotes, updateInstall, updateRestart
         case updateLater, updateSkip, updateDownloading, updateDownloadingPlain, updatePreparing, updateReady, updateQuitHint
@@ -200,7 +200,7 @@ import Workspace
         // Chats without a project
         case sectionChats, newFreeChat, allFreeChats, noProject, removeFromList, removeFreeChatConfirm, removeFreeChatInfo
         case freeChatsScope, freeChatsSearch, freeChatsEmpty, today, freeTimeNow, freeTimeMinutes, freeTimeHours, removeFreeChatButton
-        case subChatsOne, subChatsFew, subChatsMany, subChatsWorking, subChatsShow, subChatsHide
+        case subChatsOne, subChatsFew, subChatsMany, subChatsWorking, subChatsWaitingOne, subChatsWaitingFew, subChatsWaitingMany, subChatLimit, subChatError, subChatsShow, subChatsHide
         case subagentsShow, subagentsHide, subagentRunning, subagentDone, subagentFailed, subagentUnderMinute, subagentMinutes
         case subagentHours, subagentPrompt, subagentReport, subagentRemoteNote, subagentPendingNote, subagentUnavailableNote, subagentRow
         case subagentPanelTitle, subagentPanelClose
@@ -732,8 +732,9 @@ import Workspace
     static var copyPath: String { s(.copyPath) }
     static var linkNotFound: String { s(.linkNotFound) }
     static func terminalLinkMissing(_ a: String) -> String { f(.terminalLinkMissing, a) }
-    static var attentionOnly: String { s(.attentionOnly) }
     static var allWaiting: String { s(.allWaiting) }
+    static var waitingElsewhere: String { s(.waitingElsewhere) }
+    static func waitingMore(_ n: Int) -> String { f(.waitingMore, n) }
     static var allWaitingClose: String { s(.allWaitingClose) }
     static var nobodyWaiting: String { s(.nobodyWaiting) }
     static var inbox: String { s(.inbox) }
@@ -1210,7 +1211,7 @@ import Workspace
         case .settings: settings
         case .quickOpen: s(.cmdQuickOpen)
         case .commandPalette: s(.cmdCommandPalette)
-        case .attentionFilter: s(.cmdAttentionOnly)
+        case .attentionFilter: s(.allWaiting)
         case .nextAttention: s(.cmdNextAttention)
         case .nextWorking: s(.cmdNextWorking)
         case .keepScreenOn: s(.cmdKeepScreenOn)
@@ -1305,6 +1306,10 @@ extension L10n {
     static func subChatsCounter(_ n: Int, working: Int) -> String {
         count(n, .subChatsOne, .subChatsFew, .subChatsMany) + (working > 0 ? " · " + f(.subChatsWorking, Int32(clamping: working)) : "")
     }
+    /// «1 подчат ждёт», «2 подчата ждут» at a folded parent's end.
+    static func subChatsWaiting(_ n: Int) -> String { count(n, .subChatsWaitingOne, .subChatsWaitingFew, .subChatsWaitingMany) }
+    static var subChatLimit: String { s(.subChatLimit) }
+    static var subChatError: String { s(.subChatError) }
     static var subChatsShow: String { s(.subChatsShow) }
     /// «2 субагента работают» under a chat: the running ones only (spec agent-subagents §4, HD-149).
     static func subagentsCounter(_ running: Int) -> String {

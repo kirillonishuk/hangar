@@ -44,6 +44,7 @@ struct GutterRow<Marker: View, Expanded: View, Rail: View>: View {
 struct SectionHeader: View {
     let title: String
     let collapsed: Bool
+    var top = Theme.sectionHeaderTop
     var buttonIcon: Icon = .add
     var buttonHelp = ""
     /// Without hover too (nothing else says how to add the first one, or how to leave).
@@ -76,7 +77,7 @@ struct SectionHeader: View {
             }
         }
         .allowsHitTesting(!collapsed)
-        .padding(.top, collapsed ? 0 : Theme.sectionHeaderTop)
+        .padding(.top, collapsed ? 0 : top)
         .animation(Motion.ease(Theme.sidebarAnimation), value: collapsed)
     }
 }

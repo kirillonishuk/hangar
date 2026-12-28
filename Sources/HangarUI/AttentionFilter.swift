@@ -2,25 +2,71 @@ import AgentStatus
 import SwiftUI
 import Workspace
 
-/// Chats of one tab that need the user.
-struct AttentionGroup: Equatable {
+/// Chats of one tab that need the user; «Общее» has two: chats without a project and servers' terminals.
+struct AttentionGroup: Equatable, Identifiable {
     /// nil: «Общее».
     var project: UUID?
     var title: String
     var tasks: [HangarTask]
+    var id: String { project?.uuidString ?? title }
 }
 
-/// «Все, кто ждёт» (HD-067): per tab in their order, closed ones too, its open chats whose agent waits or failed; tabs left
-/// empty are dropped.
+/// «Все, кто ждёт» (HD-067): per tab in their order, closed ones too, its open chats that wait, failed or hit the limit;
+/// groups left empty are dropped.
 @MainActor func attentionGroups(_ state: WorkspaceState, status: (HangarTask) -> AgentState) -> [AttentionGroup] {
-    func waiting(_ tasks: [HangarTask]) -> [HangarTask] { tasks.filter { [.waiting, .failed].contains(status($0)) } }
-    let free = waiting(state.freeChatTasks.filter { !$0.archived })
-    let projects = state.projects.map { AttentionGroup(project: $0.id, title: $0.name, tasks: waiting(state.tasks(in: $0.id))) }
-    return ([AttentionGroup(project: nil, title: L10n.sectionChats, tasks: free)] + projects).filter { !$0.tasks.isEmpty }
+    let all = [AttentionGroup(project: nil, title: L10n.sectionChats, tasks: state.freeChatTasks.filter { !$0.archived }),
+               AttentionGroup(project: nil, title: L10n.sectionSSHHosts, tasks: state.hostShells.flatMap { state.tasks(in: $0.id) })]
+        + state.projects.map { AttentionGroup(project: $0.id, title: $0.name, tasks: state.tasks(in: $0.id)) }
+    return all.compactMap { group in
+        var group = group
+        group.tasks.removeAll { !needsAction(status($0)) }
+        return group.tasks.isEmpty ? nil : group
+    }
+}
+
+/// «Ждут в других проектах» (HD-185): everyone of `groups` whose row is not on the selected tab. «Общее» lists the pinned
+/// chats of every project itself.
+func waitingElsewhere(_ groups: [AttentionGroup], selected: UUID?) -> [HangarTask] {
+    groups.filter { $0.project != selected }.flatMap(\.tasks).filter { selected != nil || !$0.pinned }
 }
 
 extension AppState {
-    func attentionGroups() -> [AttentionGroup] { HangarUI.attentionGroups(state) { displayState(of: $0) } }
+    func attentionGroups() -> [AttentionGroup] { HangarUI.attentionGroups(state) { callingState(of: $0) } }
+
+    /// The chat's shown state if an agent of its own waits, failed or stopped on the limit, else idle: with the account at
+    /// its limit every chat's row says «на лимите», and a list of all of them would hide who stopped.
+    func callingState(of task: HangarTask) -> AgentState {
+        let leaves = task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 }
+        return leaves.contains { needsAction(state(ofLeaf: $0.id)) } ? displayState(of: task) : .idle
+    }
+
+    func waitingElsewhere() -> [HangarTask] { HangarUI.waitingElsewhere(attentionGroups(), selected: state.selectedProjectId) }
+}
+
+/// Above the limits, only while somebody waits: up to three rows, the rest a number. It grows upwards, so the chats above
+/// don't move under the pointer. A click opens the chat and its tab.
+struct WaitingElsewhere: View {
+    let ctx: ActionContext
+
+    var body: some View {
+        let app = ctx.app
+        let waiting = app.waitingElsewhere()
+        if !waiting.isEmpty {
+            let all = { app.perform { $0.attentionOnly = true } }
+            let help = L10n.help(L10n.allWaiting, .attentionFilter)
+            VStack(spacing: 0) {
+                SectionHeader(title: L10n.waitingElsewhere, collapsed: false, top: 0, buttonIcon: .chevronUp, buttonHelp: help, buttonAlwaysVisible: true, button: all)
+                ForEach(waiting.prefix(Theme.waitingElsewhereRows)) { task in
+                    ChatRow(ctx: ctx, task: task, place: app.placeName(of: task), nests: false, collapsed: false)
+                }
+                if waiting.count > Theme.waitingElsewhereRows {
+                    SidebarLinkRow(title: L10n.waitingMore(waiting.count - Theme.waitingElsewhereRows), help: help, collapsed: false, action: all)
+                }
+            }
+            .padding(.vertical, Theme.Space.s1)
+            .overlay(alignment: .top) { Rectangle().fill(Theme.ui.line).frame(height: 1) }
+        }
+    }
 }
 
 /// The sidebar while ⌥⌘F is on: everyone who waits, whatever the tab. A click opens the chat and its tab, the list stays;
@@ -40,7 +86,7 @@ struct WaitingList: View {
                 .padding(.leading, Theme.sectionHeaderX)
                 .frame(maxWidth: .infinity, minHeight: Theme.Height.rowSidebar, alignment: .leading)
         }
-        ForEach(groups, id: \.project) { group in
+        ForEach(groups) { group in
             SectionHeader(title: group.title, collapsed: collapsed)
             ForEach(group.tasks) { task in ChatRow(ctx: ctx, task: task, nests: false, collapsed: collapsed) }
         }

@@ -28,10 +28,18 @@ extension AppState {
         perform { $0.setSubsCollapsed(taskId: id, !task.subsCollapsed) }
     }
 
-    /// A folded parent's counter: open sub-chats (recursively) and how many of them work.
-    func subChatCounts(of id: UUID) -> (total: Int, working: Int) {
-        let all = state.withSubSessions([state.tasks.first { $0.id == id }].compactMap { $0 }, expandedOnly: false).dropFirst()
-        return (all.count, all.filter { displayState(of: $0.task) == .working }.count)
+    /// A folded parent's end: «1 подчат ждёт», «подчат на лимите», «ошибка в подчате» (`state` says which), else
+    /// «2 подчата · 1 работает»; nil — not folded or no open sub-chats, at any depth.
+    func foldedSubChats(of task: HangarTask) -> (text: String, state: AgentState?)? {
+        guard task.subsCollapsed else { return nil }
+        let subs = state.withSubSessions([task], expandedOnly: false).dropFirst().map(\.task)
+        guard !subs.isEmpty else { return nil }
+        let states = subs.map(callingState)
+        let waiting = states.filter { $0 == .waiting }.count
+        if waiting > 0 { return (L10n.subChatsWaiting(waiting), .waiting) }
+        if states.contains(.limit) { return (L10n.subChatLimit, .limit) }
+        if states.contains(.failed) { return (L10n.subChatError, .failed) }
+        return (L10n.subChatsCounter(subs.count, working: subs.filter { displayState(of: $0) == .working }.count), nil)
     }
 
     // MARK: Creation

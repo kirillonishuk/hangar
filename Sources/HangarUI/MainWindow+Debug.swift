@@ -162,7 +162,7 @@ extension MainWindowController {
             "quickOpen": .quickOpen, "commandPalette": .commandPalette, "sessions": .sessions, "findInFiles": .findInFiles,
             "nextAttention": .nextAttention, "runAction": .runAction, "shortcuts": .shortcuts, "chatOnly": .chatOnly,
             "commonTab": .commonTab, "prevProject": .prevProject, "nextProject": .nextProject, "allProjects": .allProjects,
-            "keepScreenOn": .keepScreenOn,
+            "keepScreenOn": .keepScreenOn, "attentionFilter": .attentionFilter,
         ]
         switch parts.first ?? "" {
         case "task":

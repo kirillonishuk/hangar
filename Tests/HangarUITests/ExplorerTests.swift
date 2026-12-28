@@ -985,6 +985,43 @@ extension ExplorerFlowTests {
             #expect(w.read("new.ts") != nil && w.read("dropped.ts") == nil)
         }
 
+        /// The second click before SwiftUI has served the first one's request to the tree (a busy main thread): the editor
+        /// has the keyboard for good, or ⌘⌫ meant for the text would delete the file.
+        @Test func aQuickDoubleClickTakesTheKeyboardFromTheTree() async throws {
+            let w = try await World(["a.ts", "c.ts"])
+            defer { w.close() }
+            let p = Panes(w)
+            defer { p.window.close() }
+            for (name, fromTree) in [("c.ts", false), ("a.ts", true)] {
+                if fromTree { w.model.requestListFocus(.files) } else { p.area.focusActiveLeaf() }
+                try #require(await p.keeps(fromTree ? p.list : p.area))
+                w.app.openTreeFile(name, double: false)
+                w.app.openTreeFile(name, double: true)
+                try #require(await waitUntil { p.area.shownEditor?.session.files[w.root + "/" + name]?.refused == false })
+                #expect(await p.keeps(p.area), "\(name): \(String(describing: p.window.firstResponder))")
+            }
+        }
+
+        /// ↓ from the search field, then a click on a result before the list has taken the keyboard.
+        @Test func aSearchResultTakesTheKeyboardFromTheList() async throws {
+            let w = try await World(["a.ts"])
+            defer { w.close() }
+            let p = Panes(w), results = NSHostingView(rootView: SearchPanel(app: w.app))
+            defer { p.window.close() }
+            results.frame = p.list.frame
+            p.list.isHidden = true
+            p.window.contentView!.addSubview(results)
+            try #require(await waitUntil { w.app.search.target != nil })
+            w.app.search.text = "text"
+            w.app.search.run()
+            try #require(await waitUntil { !w.app.search.results.files.isEmpty })
+            w.app.search.listFocusRequest += 1
+            try #require(await waitUntil { p.inside(results) })
+            w.app.search.listFocusRequest += 1
+            w.app.openInEditor(path: w.root + "/a.ts", line: 1)
+            #expect(await p.keeps(p.area), "\(String(describing: p.window.firstResponder))")
+        }
+
         /// Closing the tab of what went away gives the keyboard to no pane, so the next ⌘Z is the tree's again. An undo from
         /// the toast leaves it in the pane it was in.
         @Test func operationsLeaveTheKeyboardAlone() async throws {

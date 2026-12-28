@@ -10,6 +10,8 @@ swift test --disable-xctest "$@" 2>&1 | tee "$log" || exit 1
 
 started=$(grep -c 'Test run started\.' "$log")
 passed=$(grep -cE 'Test run with .* passed after' "$log")
-[ "$started" -gt 0 ] && [ "$started" -eq "$passed" ] && exit 0
-echo "::error::$started test process(es) started, $passed finished: one ended early (or no test matched)." >&2
+want=$(ls -d Tests/*Tests | wc -l)  # a full run starts every bundle
+[[ " $*" =~ \ --(filter|skip)([\ =]|$) ]] && want=1
+[ "$started" -ge "$want" ] && [ "$started" -eq "$passed" ] && exit 0
+echo "::error::$started test process(es) started, $passed finished, at least $((want)) expected: one ended early or never started (or no test matched)." >&2
 exit 1

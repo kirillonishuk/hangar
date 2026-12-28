@@ -20,7 +20,7 @@ private enum ShortRoots {
     private static func all() -> [(path: String, pid: pid_t)] {
         ((try? FileManager.default.contentsOfDirectory(atPath: "/tmp")) ?? []).compactMap { name in
             let parts = name.split(separator: "-")
-            guard parts.count == 3, parts[0] == "hr", let pid = pid_t(parts[1]), pid > 0 else { return nil }
+            guard parts.count == 3, parts[0] == "hr", parts[2].count == 6, parts[2].allSatisfy(\.isHexDigit), let pid = pid_t(parts[1]), pid > 0 else { return nil }
             return ("/tmp/" + name, pid)
         }
     }

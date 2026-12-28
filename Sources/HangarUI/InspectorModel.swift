@@ -57,6 +57,12 @@ struct RefreshParts: OptionSet, Sendable {
         listFocusRequest += 1
     }
 
+    /// The keyboard goes elsewhere: a request the list hasn't served yet must not take it back.
+    func dropListFocus() {
+        listFocusRequest += 1
+        listFocusServed = listFocusRequest
+    }
+
     /// The request as `segment`'s list sees it: 0 (none) while it is for the other list.
     func listFocus(_ segment: Segment) -> Int { listFocusSegment == segment ? listFocusRequest : 0 }
     private(set) var badges: [String: FileChange] = [:]

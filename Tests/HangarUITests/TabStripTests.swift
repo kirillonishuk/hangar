@@ -84,6 +84,50 @@ import Workspace
         #expect(TabStrip.reveal(index: 1, widths: [lo, lo], offset: 40, viewport: viewport) == 0)
     }
 
+    /// A bar hardly wider than a tab, or narrower: the tab whole comes before its margins, from either side.
+    @Test func revealMarginGivesWayInANarrowBar() {
+        let widths = Array(repeating: lo, count: 5), step = lo + gap
+        for (offset, side) in [(CGFloat(0), "right"), (4 * step, "left")] {
+            let at = TabStrip.reveal(index: 2, widths: widths, offset: offset, viewport: lo + 10)
+            #expect(TabStrip.whole(widths: widths, offset: at, viewport: lo + 10)[2], "from the \(side)")
+        }
+        #expect(TabStrip.reveal(index: 2, widths: widths, offset: 0, viewport: lo - 20) == 2 * step + lo - (lo - 20))
+    }
+
+    /// Chat columns of 420, 520 and 640 with the longest names, a short branch and no buttons: a tab always fits; the
+    /// action's name goes first, then the branch is cut, then gone. Nothing sticks out of the bar.
+    @Test func theBarSharesItsWidth() {
+        let long = Theme.branchNameMax
+        let cases: [(width: CGFloat, branch: CGFloat?, action: CGFloat?, names: (Bool, Bool))] = [
+            (420, long, long, (true, false)), (520, long, long, (true, false)), (640, long, long, (true, true)),
+            (420, 30, 40, (true, true)), (420, long, nil, (true, false)), (420, nil, long, (false, true)), (420, nil, nil, (false, false)),
+            (300, long, long, (false, false)),
+        ]
+        for c in cases {
+            let bar = TabStrip.bar(width: c.width, branch: c.branch, action: c.action)
+            #expect((bar.branch != nil) == c.names.0 && bar.action == c.names.1, "\(c)")
+            #expect(bar.strip >= Theme.tabStripMin, "\(c)")
+            var used = bar.strip + Theme.tabTitleTrailing
+            if c.branch != nil { used += Theme.Space.s1 + BranchButton.width(name: bar.branch) }
+            if let a = c.action { used += Theme.Space.s1 + RunActionButton.width(name: bar.action ? a : nil) }
+            #expect(used == c.width, "\(c)")
+            let l = TabStrip.layout(natural: Array(repeating: 400, count: 6), whole: Array(repeating: true, count: 6), width: bar.strip - Theme.tabTitleLeading - Theme.tabTitleTrailing)
+            let at = TabStrip.reveal(index: 3, widths: l.widths, offset: 0, viewport: l.viewport)
+            #expect(TabStrip.whole(widths: l.widths, offset: at, viewport: l.viewport)[3], "\(c)")
+        }
+        #expect(TabStrip.bar(width: 420, branch: long, action: long).branch! >= Theme.branchNameMin)
+        #expect(TabStrip.bar(width: 520, branch: long, action: long).branch == long)
+    }
+
+    /// The least strip draws one tab whole, a file's long name too: with only «⌄» and «+» left there is no chat to click.
+    @Test func theLeastStripShowsTheActiveTab() {
+        let l = TabStrip.layout(natural: [400, 150, 380], whole: [true, false, true], width: Theme.tabStripMin - Theme.tabTitleLeading - Theme.tabTitleTrailing)
+        for i in 0..<3 {
+            let at = TabStrip.reveal(index: i, widths: l.widths, offset: 0, viewport: l.viewport)
+            #expect(l.widths[i] >= lo && TabStrip.whole(widths: l.widths, offset: at, viewport: l.viewport)[i], "\(i)")
+        }
+    }
+
     @Test func clampKeepsOffsetInsideContent() {
         #expect(TabStrip.clamp(-5, viewport: 100, content: 300) == 0)
         #expect(TabStrip.clamp(250, viewport: 100, content: 300) == 200)

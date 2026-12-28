@@ -34,14 +34,26 @@ struct RunActionButton: View {
     let app: AppState
     let task: HangarTask
     let action: ResolvedAction
+    /// `TabStrip.bar`: a narrow bar has no room for the name (it is in the tooltip).
+    let showsName: Bool
     @State private var hoverRun = false
     @State private var hoverMenu = false
     @State private var anchor = MenuAnchor()
 
+    static func nameWidth(_ name: String) -> CGFloat {
+        min(ceil((name as NSString).size(withAttributes: [.font: Theme.Typography.secondary.nsFont()]).width), Theme.runActionNameMax)
+    }
+
+    nonisolated static func width(name: CGFloat?) -> CGFloat {
+        2 * Theme.Space.s2 + Theme.Icon.inline + (name.map { $0 + Theme.Space.iconGap } ?? 0) + 1 + Theme.Height.controlSmall
+    }
+
     private func showMenu() {
         let id = task.id
         let now = app.state.tasks.first { $0.id == id } ?? task  // as it is now (its action leaves are renewed on restarts)
-        PopoverMenu.show(actionMenuEntries(app: app, task: now), below: anchor.view)
+        var menu = PopoverMenuContent(actionMenuEntries(app: app, task: now))
+        menu.insideWindow = true
+        PopoverMenu.show(menu, below: anchor.view)
         Task { await app.loadRepoActions(now) }  // the next opening has the file as it is now
     }
 
@@ -51,13 +63,14 @@ struct RunActionButton: View {
             Button { app.runAction(action.name, taskId: task.id) } label: {
                 HStack(spacing: Theme.Space.iconGap) {
                     IconView(icon: .play, size: Theme.Icon.inline)
-                    Text(verbatim: action.name)
-                        .font(Theme.Typography.secondary.font())
-                        .foregroundStyle(Theme.ui.text1)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                        .frame(maxWidth: Theme.runActionNameMax, alignment: .leading)
-                        .fixedSize(horizontal: true, vertical: false)  // hugs a short name, cuts a long one at the max
+                    if showsName {
+                        Text(verbatim: action.name)
+                            .font(Theme.Typography.secondary.font())
+                            .foregroundStyle(Theme.ui.text1)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .frame(width: Self.nameWidth(action.name), alignment: .leading)
+                    }
                 }
                 .padding(.leading, Theme.Space.s2)
                 .padding(.trailing, Theme.Space.s2)

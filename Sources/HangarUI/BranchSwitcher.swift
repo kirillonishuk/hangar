@@ -135,6 +135,7 @@ import Workspace
     content.note = { switcher.note }
     content.checkColumn = false  // the check and «+» share the icon slot (mockup)
     content.onClose = onClose
+    content.insideWindow = true
     let before = PopoverMenu.panel
     PopoverMenu.show(content, below: view)
     // A click on the open switcher's button only closes it.

@@ -63,6 +63,8 @@ enum EmptyProjectRow: Hashable {
     var inspectorShown: Bool { state.inspectorVisible && !state.chatOnly && !autoHidesInspector }
     var sidebarRail: Bool { state.sidebarCollapsed || state.chatOnly || autoRailsSidebar }
     /// ⌃⌘P and ⌘O: the menus of the window bar's «⌄» and «+» (set by `ProjectTabsView`).
+    /// Grows with every explicit choice of a project, also of the selected one: its tab scrolls into sight.
+    var projectChoice = 0
     @ObservationIgnored var showProjectsMenu: (() -> Void)?
     @ObservationIgnored var showAddProjectMenu: (() -> Void)?
     /// Row or tab currently edited inline (F2 / double-click).
@@ -795,6 +797,7 @@ enum EmptyProjectRow: Hashable {
     /// CLI/MCP leave the selection alone.
     @discardableResult func addProject(path: String, select: Bool = false) -> UUID {
         if let known = localProject(at: path)?.id {
+            if select { projectChoice += 1 }
             perform { s in if select { s.selectProject(known) } else { s.showTab(known) } }
             return known
         }

@@ -3,18 +3,24 @@ import SwiftUI
 import Workspace
 
 /// The chat's live HEAD (branch, or short hash when detached), `mono` 12 in a 22 box with a `line2` border, at the
-/// right of the chat's tab bar; a long name is cut in the middle, the whole one is in the tooltip. Opens the branch
+/// right of the chat's tab bar; a long name is cut in the middle, or gone in a narrow bar, the whole one is in the tooltip. Opens the branch
 /// switcher (spec §3.2) under itself, with the `accent` border and ring while it is open.
 struct BranchButton: View {
     let app: AppState
     let task: HangarTask
     let branch: String
+    /// The name's width from `TabStrip.bar`; nil: only the icon.
+    let name: CGFloat?
     @State private var hover = false
     @State private var open = false
     @State private var anchor = MenuAnchor()
 
-    /// As wide as the name, up to a cap, so the box hugs a short one and still shrinks in a narrow bar.
-    private static func nameWidth(_ name: String) -> CGFloat {
+    nonisolated static func width(name: CGFloat?) -> CGFloat {
+        2 * (Theme.Space.iconGap + Theme.Icon.inline) + Theme.Space.s1 + (name.map { $0 + Theme.Space.s1 } ?? 0)
+    }
+
+    /// As wide as the name, up to a cap, so the box hugs a short one.
+    static func nameWidth(_ name: String) -> CGFloat {
         min(ceil((name as NSString).size(withAttributes: [.font: Theme.Typography.mono.nsFont()]).width), Theme.branchNameMax)
     }
 
@@ -28,12 +34,14 @@ struct BranchButton: View {
         Button(action: show) {
             HStack(spacing: Theme.Space.s1) {
                 IconView(icon: .branch, size: Theme.Icon.inline)
-                Text(verbatim: branch)
-                    .font(Theme.Typography.mono.font())
-                    .foregroundStyle(Theme.ui.text1)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                    .frame(maxWidth: Self.nameWidth(branch), alignment: .leading)
+                if let name {
+                    Text(verbatim: branch)
+                        .font(Theme.Typography.mono.font())
+                        .foregroundStyle(Theme.ui.text1)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .frame(width: name, alignment: .leading)
+                }
                 IconView(icon: .chevronDown, size: Theme.Icon.inline)
             }
             .padding(.leading, Theme.Space.iconGap)

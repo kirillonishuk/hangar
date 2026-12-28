@@ -136,6 +136,15 @@ import Workspace
         #expect(app.state.selectedProjectId == hidden && app.unseenProjects(visible: [shown, hidden]) == nil)
     }
 
+    /// Out of sight on its limit: the hourglass, not «?» — nobody asks anything.
+    @Test func closedTabOnItsLimitShowsTheLimit() throws {
+        let (app, shown, _, _, leaf) = try makeApp()
+        defer { cleanup() }
+        app.handle(.event(EventMessage(tab: app.state.tasks[0].tabs[0].id, leaf: leaf, kind: .stopFailure, error: "rate_limit")))
+        let unseen = app.unseenProjects(visible: [shown])
+        #expect(unseen?.count == 1 && unseen?.state == .limit)
+    }
+
     @Test func keysWalkTheShownTabs() throws {
         let (app, shown, hidden, _, _) = try makeApp()
         defer { cleanup() }
@@ -208,6 +217,50 @@ import Workspace
         #expect(ProjectStrip.room(width: fixed + 120) == Theme.ProjectTabs.minWidth)
     }
 
+    /// Renames and other tabs' «×» or additions: the selected tab stays in sight if it was, and a bar scrolled away
+    /// from it stays where it is. A choice, of the selected tab too, always brings it into sight.
+    @Test func theStripFollowsTheSelectedTabOnlyWhenItWasInSight() {
+        let ids = (0..<8).map { _ in UUID() }
+        let laid = { (ids: [UUID], widths: [CGFloat]) in ProjectStrip.Laid(ids: ids, widths: widths, room: 400) }
+        let old = laid(ids, Array(repeating: 120, count: 8)), step = 120 + Theme.tabGap
+        let end = old.clamp(.infinity)
+        func scroll(_ from: CGFloat, _ new: ProjectStrip.Laid, _ i: Int, chosen: Bool = false) -> CGFloat {
+            ProjectStrip.scroll(from, from: old, to: new, tab: ids[i], chosen: chosen)
+        }
+        #expect(old.shows(ids[2], at: 0) && !old.shows(ids[3], at: 0))
+        // Its own name, or one to its left, grows.
+        for renamed in [2, 0] {
+            var w = old.widths
+            w[renamed] = 200
+            #expect(!laid(ids, w).shows(ids[2], at: 0))
+            #expect(laid(ids, w).shows(ids[2], at: scroll(0, laid(ids, w), 2)))
+        }
+        // Scrolled to the far end from a selected first tab: others are closed one by one, one is added.
+        let closed = laid(ids.filter { $0 != ids[6] }, Array(repeating: 120, count: 7))
+        #expect(scroll(end, closed, 0) == closed.clamp(.infinity) && !closed.shows(ids[0], at: closed.clamp(.infinity)))
+        let added = laid(ids + [UUID()], Array(repeating: 120, count: 9))
+        #expect(scroll(step, added, 0) == step)
+        // Chosen again, and the first layout of the window.
+        #expect(scroll(end, old, 0, chosen: true) == 0)
+        #expect(ProjectStrip.scroll(0, from: .init(ids: ids, widths: old.widths, room: 0), to: old, tab: ids[7], chosen: false) == end)
+        // «Общее» has no place in the strip.
+        #expect(ProjectStrip.scroll(end + 500, from: old, to: old, tab: nil, chosen: true) == end)
+    }
+
+    /// The same project again is a choice too: its tab may be scrolled away.
+    @Test func everyChoiceOfAProjectCounts() throws {
+        let (app, shown, _, _, _) = try makeApp()
+        defer { cleanup() }
+        let before = app.projectChoice
+        app.selectProject(shown)
+        app.selectProject(number: 1)
+        app.projectMenu("shown").compactMap(\.item).first?.action()
+        app.addProject(path: try #require(app.project(shown)?.path), select: true)
+        #expect(app.projectChoice == before + 4 && app.state.selectedProjectId == shown)
+        app.addProject(path: try folder("cli"))
+        #expect(app.projectChoice == before + 4)
+    }
+
     /// Slots count the shown tabs, the list also has closed ones: the tab lands right before the shown one it was dropped at.
     @Test func aDropLandsBetweenTheShownNeighbours() throws {
         let ids = (0..<5).map { _ in UUID() }  // 1 and 3 are closed
@@ -251,5 +304,27 @@ import Workspace
         for x in [toggle - 6, 600, 700, 800, 896] { #expect(moves(x), "\(x)") }
         window.contentViewController = nil
         window.close()
+    }
+}
+
+/// `TabStrip.bar` counts on these: a button wider than its number would push the tabs out of the bar.
+@MainActor @Suite struct ChatBarButtonTests {
+    @Test func buttonsAreAsWideAsCounted() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-bar-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var s = WorkspaceState()
+        let task = s.addTask(projectId: s.addProject(name: "p", path: "/tmp"), name: "t")
+        let app = AppState(state: s, store: StateStore(directory: dir), config: .init(), configURL: dir.appendingPathComponent("c.toml"), socketPath: "/tmp/hg-test/hangar.sock")
+        let chat = try #require(app.state.tasks.first { $0.id == task })
+        for name in ["main", "feature/a-really-long-branch-name-that-never-ends"] {
+            for w in [nil, 47, BranchButton.nameWidth(name)] as [CGFloat?] {
+                #expect(NSHostingView(rootView: BranchButton(app: app, task: chat, branch: name, name: w)).fittingSize.width == BranchButton.width(name: w))
+            }
+            let action = ResolvedAction(ProjectAction(name: name, command: "true"), source: .repo)
+            for shows in [true, false] {
+                #expect(NSHostingView(rootView: RunActionButton(app: app, task: chat, action: action, showsName: shows)).fittingSize.width
+                    == RunActionButton.width(name: shows ? RunActionButton.nameWidth(name) : nil))
+            }
+        }
     }
 }

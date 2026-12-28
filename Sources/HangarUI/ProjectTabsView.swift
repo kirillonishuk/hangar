@@ -16,12 +16,14 @@ struct ProjectTabsView: View {
     @State private var moreAnchor = MenuAnchor()
     @State private var addAnchor = MenuAnchor()
 
-    /// What brings the selected (or renamed) tab back into sight.
-    private struct RevealKey: Equatable { let tab: UUID?, count: Int, renaming: Bool }
+    /// What moves the strip: its layout, and the choice of a tab (selected or renamed).
+    private struct ScrollKey: Equatable { let laid: ProjectStrip.Laid, tab: UUID?, renamed: UUID?, choice: Int }
 
-    private var revealed: UUID? {
-        if case .project(let id)? = app.renaming { return id }
-        return app.state.selectedProjectId
+    private func scrollKey(_ shown: [Project], room: CGFloat) -> ScrollKey {
+        var renamed: UUID?
+        if case .project(let id)? = app.renaming { renamed = id }
+        return ScrollKey(laid: .init(ids: shown.map(\.id), widths: widths(shown, room: room), room: room),
+                         tab: app.state.selectedProjectId, renamed: renamed, choice: app.projectChoice)
     }
 
     var body: some View {
@@ -36,12 +38,14 @@ struct ProjectTabsView: View {
                     .background(MenuAnchorView(anchor: addAnchor))
             }
             .frame(maxHeight: .infinity)
-            .onChange(of: width, initial: true) { _, w in
-                room = w
-                reveal()
+            .onChange(of: scrollKey(shown, room: width), initial: true) { old, new in
+                room = new.laid.room
+                guard room > 0 else { return }
+                // The first call has the same key twice.
+                let chosen = old == new || new.tab != old.tab || new.choice != old.choice || (new.renamed != nil && new.renamed != old.renamed)
+                scroll = ProjectStrip.scroll(scroll, from: old.laid, to: new.laid, tab: new.renamed ?? new.tab, chosen: chosen)
             }
         }
-        .onChange(of: RevealKey(tab: revealed, count: app.shownProjects.count, renaming: app.renaming != nil)) { reveal() }
         .onAppear {
             app.showProjectsMenu = showAll
             app.showAddProjectMenu = showAdd
@@ -71,14 +75,6 @@ struct ProjectTabsView: View {
     private func whole(_ widths: [CGFloat], room: CGFloat) -> [Bool] {
         let port = viewport(widths, room: room)
         return TabStrip.whole(widths: widths, offset: TabStrip.clamp(scroll, viewport: port, content: TabStrip.content(widths)), viewport: port)
-    }
-
-    private func reveal() {
-        let shown = app.shownProjects
-        guard room > 0, let i = shown.firstIndex(where: { $0.id == revealed }) else { return }
-        let w = widths(shown, room: room), port = viewport(w, room: room)
-        let target = TabStrip.reveal(index: i, widths: w, offset: TabStrip.clamp(scroll, viewport: port, content: TabStrip.content(w)), viewport: port, margin: 0)
-        if target != scroll { scroll = target }
     }
 
     // MARK: Strip

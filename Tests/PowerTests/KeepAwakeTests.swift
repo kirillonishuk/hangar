@@ -1,3 +1,5 @@
+import Foundation
+import IOKit.pwr_mgt
 import Testing
 @testable import Power
 import TestSupport
@@ -199,6 +201,20 @@ import TestSupport
         #expect(!k.setScreenOn(true) && !k.screenOn)
         fake.failCreate = false
         #expect(k.setScreenOn(true) && k.screenOn && fake.created.count == 2)
+    }
+
+    /// The real IOPM calls, held for a moment: each kind is the type `pmset -g assertions` shows for this process.
+    @Test func systemKindsAreTheRightAssertions() throws {
+        for (kind, type) in [(PowerAssertions.Kind.system, "PreventUserIdleSystemSleep"), (.display, "PreventUserIdleDisplaySleep")] {
+            let name = "Hangar test \(UUID().uuidString)"
+            let id = try #require(PowerAssertions.system.create(kind, name))
+            defer { PowerAssertions.system.release(id) }
+            var all: Unmanaged<CFDictionary>?
+            #expect(IOPMCopyAssertionsByProcess(&all) == kIOReturnSuccess)
+            let byPid = try #require(all?.takeRetainedValue() as? [Int: [[String: Any]]])
+            let mine = byPid[Int(getpid())]?.first { $0[kIOPMAssertionNameKey] as? String == name }
+            #expect(mine?[kIOPMAssertionTypeKey] as? String == type)
+        }
     }
 
     @Test func taskScheduleRunsAndCancels() async {

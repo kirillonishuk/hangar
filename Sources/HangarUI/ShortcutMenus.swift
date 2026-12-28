@@ -77,6 +77,11 @@ final class ShownKeysMenu: NSMenu {
     return menu
 }
 
+/// The checkmark of a menu item; only «Не гасить экран» has one (HD-189).
+@MainActor func shortcutMenuState(_ sc: Shortcut, app: AppState) -> NSControl.StateValue {
+    sc == .keepScreenOn && app.keepAwake.screenOn ? .on : .off
+}
+
 // MARK: Cheatsheet
 
 /// A cheatsheet line: tabs 1…9 are one line.

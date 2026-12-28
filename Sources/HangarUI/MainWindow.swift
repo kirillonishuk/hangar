@@ -1146,7 +1146,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
 
     /// Under a sheet the keys do nothing (the monitor skips them), so neither do the menus.
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        if item.representedObject as? Shortcut == .keepScreenOn { item.state = app.keepAwake.screenOn ? .on : .off }
+        if let sc = item.representedObject as? Shortcut { item.state = shortcutMenuState(sc, app: app) }
         return item.action != #selector(menuShortcut(_:)) || window?.attachedSheet == nil
     }
 

@@ -39,8 +39,9 @@ extension AppState {
             let legacyHost = remoteLeafHost(leaf.id).map { (remote.hosts[$0]?.report?.remoteVersion ?? 0) < firstPidRemoteVersion } ?? false
             let own = e.kind == .codexNotify || fromTabAgent(status, kind: e.kind, session: e.session, source: e.source, detail: detail)
                 || legacyHost && legacyTakesId(status, kind: e.kind, session: e.session, source: e.source, agentPid: e.agentPid)
-            if leaf.kind == agent, own, let id = validSessionId(e.session), leaf.agentSessionId != id {
-                perform { $0.setAgentSessionId(leafId: leaf.id, id) }
+            if leaf.kind == agent, own, let id = validSessionId(e.session) {
+                if leaf.agentSessionId != id { perform { $0.setAgentSessionId(leafId: leaf.id, id) } }
+                noteConversation(id, before: leaf, kind: e.kind, source: e.source)
             }
             // Where the tab's agent works now (HD-134): its own hooks, or the installed ones of its conversation (Stop).
             // A subagent's hooks carry the same conversation id, but it may work in its own copy (HD-173).

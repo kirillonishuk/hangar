@@ -18,6 +18,8 @@ public enum LaunchError: Error, Equatable {
     case preparing
     /// A project action's tab that was not asked to run (restored, or stopped for good, HD-133): ↩ runs it.
     case actionNotStarted
+    /// Claude's conversations could not be read: nobody can say whether the tab's one is there (HD-192); ↩ tries again.
+    case conversationsUnreadable
 }
 
 /// Command a terminal tab is started with. Ghostty runs it via /usr/bin/login (exit code always 0),
@@ -121,8 +123,9 @@ public func tabAgentSettings(hookCLI: String) -> String {
 }
 
 /// Where a claude conversation stands on this Mac (HD-119): `resume` — its transcript was recorded in `cwd`; `start` — none
-/// (nothing was said), start it under its id; `foreign` — recorded in another folder, so claude would never find it from here.
-public enum TranscriptChoice: Equatable, Sendable { case resume, start, foreign }
+/// (nothing was said, or claude deleted it), start it under its id; `foreign` — recorded in another folder, so claude would
+/// never find it from here; `unreadable` — not found, but a folder could not be read.
+public enum TranscriptChoice: Equatable, Sendable { case resume, start, foreign, unreadable }
 
 /// The transcript is `<configDir>/projects/*/<id>.jsonl` — first the folder claude names after `cwd` (a copy made for a
 /// moved worktree, HD-122, wins over the original elsewhere), then any; its folder is the first `cwd` among its first lines
@@ -130,9 +133,19 @@ public enum TranscriptChoice: Equatable, Sendable { case resume, start, foreign 
 public func transcriptChoice(id: String, cwd: String, configDir: URL) -> TranscriptChoice {
     let projects = configDir.appendingPathComponent("projects")
     let own = [cwd, URL(fileURLWithPath: cwd).resolvingSymlinksInPath().path].compactMap(claudeProjectFolder)
-    let folders = own + ((try? FileManager.default.contentsOfDirectory(atPath: projects.path)) ?? [])
-    guard let file = folders.lazy.map({ projects.appendingPathComponent($0).appendingPathComponent(id + ".jsonl") })
-        .first(where: { FileManager.default.fileExists(atPath: $0.path) }) else { return .start }
+    var unreadable = false
+    func there(_ path: String) -> Bool {
+        var st = stat()
+        if stat(path, &st) == 0 { return true }
+        if errno != ENOENT, errno != ENOTDIR { unreadable = true }
+        return false
+    }
+    var names: [String] = []
+    if there(projects.path) {
+        do { names = try FileManager.default.contentsOfDirectory(atPath: projects.path) } catch { unreadable = true }
+    }
+    guard let file = (own + names).lazy.map({ projects.appendingPathComponent($0).appendingPathComponent(id + ".jsonl") })
+        .first(where: { there($0.path) }) else { return unreadable ? .unreadable : .start }
     guard let handle = try? FileHandle(forReadingFrom: file) else { return .resume }
     defer { try? handle.close() }
     func real(_ p: String) -> String { URL(fileURLWithPath: p).resolvingSymlinksInPath().standardizedFileURL.path }
@@ -186,12 +199,17 @@ public struct LaunchMode: Equatable, Sendable {
     public var initialPrompt: String?
     /// A restored agent tab had no conversation id (saved before HD-119): it starts anew and says so.
     public var unlinked: Bool
+    /// The tab's conversation is not on disk any more: a new one was begun, and the tab says so (HD-192).
+    public var lost: LostConversation?
     public init(restoring: Bool, initialPrompt: String?, unlinked: Bool = false) {
         self.restoring = restoring
         self.initialPrompt = initialPrompt
         self.unlinked = unlinked
     }
 }
+
+/// `spoken`: something was said in it; `unknown`: a chat from before HD-192, where maybe nothing was.
+public enum LostConversation: Equatable, Sendable { case spoken, unknown }
 
 public enum LaunchContext: Equatable, Sendable {
     /// New task or tab; the prompt goes only into this first launch.

@@ -37,6 +37,8 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
     public internal(set) var tabHidden = false
     /// The chat last shown in it; may be archived or gone by now.
     public internal(set) var lastTaskId: UUID?
+    /// Copies of its deleted chats: History still lists the conversations recorded there (HD-192).
+    public var formerFolders: [String]?
 
     public init(id: UUID = UUID(), name: String, location: Location, lastBaseBranch: String? = nil, collapsed: Bool = false,
                 worktreeByDefault: Bool = false, worktreeRoot: String? = nil, worktreeCopy: [String]? = nil,
@@ -54,7 +56,7 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, name, location, lastBaseBranch, collapsed, worktreeByDefault, worktreeRoot, worktreeCopy, setupCommand, notifications
-        case actions, approvedActions, lastAction, hiddenActions, tabHidden, lastTaskId
+        case actions, approvedActions, lastAction, hiddenActions, tabHidden, lastTaskId, formerFolders
     }
 
     /// `collapsed` and the worktree fields were added later; older files decode with the default.
@@ -75,6 +77,7 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
         hiddenActions = try? c.decodeIfPresent([String].self, forKey: .hiddenActions)
         tabHidden = (try? c.decodeIfPresent(Bool.self, forKey: .tabHidden)) ?? false
         lastTaskId = try? c.decodeIfPresent(UUID.self, forKey: .lastTaskId)
+        formerFolders = try? c.decodeIfPresent([String].self, forKey: .formerFolders)
     }
 
     public var path: String {
@@ -340,6 +343,10 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
     public var openFolders: [String]?
     /// Its agent's progress note (`sessions_note`, one sanitised line); kept until the agent replaces or clears it.
     public var note: String?
+    /// The conversations the user talked in here (HD-192); always saved, also empty: no key means a chat from before.
+    public internal(set) var conversations: [ChatConversation] = []
+    /// It was saved before HD-192: conversations of its tabs closed until then are unknown for good.
+    public internal(set) var conversationsPartial = false
 
     /// Branch of a worktree task; nil for main-folder tasks.
     public var branch: String? {
@@ -365,7 +372,7 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, projectId, name, mode, order, archived, tabs, activeTabId, pinned, drawer, port, archivedAt, archivedChanges, muted
-        case autoNamed, parentTaskId, subsCollapsed, note, openFolders
+        case autoNamed, parentTaskId, subsCollapsed, note, openFolders, conversations, conversationsPartial
     }
 
     /// `pinned`, `drawer`, `port` and the `archived…` details were added later; older files decode with the default.
@@ -387,6 +394,13 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
         subsCollapsed = try c.decodeIfPresent(Bool.self, forKey: .subsCollapsed) ?? false
         note = try c.decodeIfPresent(String.self, forKey: .note)
         openFolders = try c.decodeIfPresent([String].self, forKey: .openFolders)
+        if let list = try? c.decode([ChatConversation].self, forKey: .conversations) {
+            conversations = list
+            conversationsPartial = (try? c.decodeIfPresent(Bool.self, forKey: .conversationsPartial)) ?? false
+        } else {
+            conversations = tabConversations
+            conversationsPartial = true
+        }
     }
 }
 
@@ -952,7 +966,8 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
 
     /// Only archived tasks can be deleted; removes it from the state (files on disk stay).
     public mutating func deleteTask(id: UUID) {
-        guard tasks.contains(where: { $0.id == id && $0.archived }) else { return }
+        guard let task = tasks.first(where: { $0.id == id && $0.archived }) else { return }
+        rememberFolder(of: task)
         tasks.removeAll { $0.id == id }
         forgetRemovals(of: id)
         if selectedTaskId == id { select(taskId: nil) }

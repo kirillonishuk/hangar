@@ -209,6 +209,8 @@ enum ProjectEndRow: Hashable {
     /// (they launch without it).
     @ObservationIgnored var transcriptSyncs: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored var transcriptSyncFailed: Set<UUID> = []
+    /// Where each claude tab's current conversation began, until its first prompt puts it on the chat's list (HD-192).
+    @ObservationIgnored var conversationStarts: [UUID: (id: String, origin: ChatConversation.Origin?)] = [:]
     /// A leaf's conversation copy finished: the window starts the waiting leaf again.
     @ObservationIgnored var onTranscriptSynced: ((UUID) -> Void)?
     /// A remote project's last definite repository probe: its sheets open with it at once, no ssh round trip first (HD-122).
@@ -713,6 +715,9 @@ enum ProjectEndRow: Hashable {
         // An action runs only when asked (HD-133): a restored or never-run action tab waits for ↩.
         if leaf.action != nil, !actionLaunches(context, remote: remoteLeafHost(leaf.id) != nil) { throw LaunchError.actionNotStarted }
         if leaf.cwd == state.chatsFolder { ensureChatsFolder() }
+        // Before anything replaces the tab's conversation id: a launch that waits or fails must find it as it was.
+        if integrationGate(leaf.kind, host: nil) { throw LaunchError.awaitingConsent }
+        if leaf.kind == .claude, remoteLeafHost(leaf.id) == nil, !folderExists(leaf.cwd) { throw LaunchError.missingCwd(leaf.cwd) }
         var mode = launchMode(for: leaf, context)
         // An agent resumes only by its own id (HD-119): without one it starts anew.
         if mode.restoring, leaf.kind == .claude || leaf.kind == .codex, validSessionId(leaf.agentSessionId) == nil {
@@ -727,7 +732,15 @@ enum ProjectEndRow: Hashable {
            UUID(uuidString: id) != nil {
             switch transcriptChoice(id: id, cwd: leaf.cwd, configDir: claudeConfigDir) {
             case .resume: break
-            case .start: mode.restoring = false  // nothing was said: started under the same id
+            case .unreadable: throw LaunchError.conversationsUnreadable
+            case .start:
+                mode.restoring = false
+                if let lost = lostConversation(id, of: leaf.id) {
+                    mode.lost = lost
+                    newId = true
+                } else {
+                    conversationStarts[leaf.id] = (id, claudeFolderKnown ? .here : nil)  // nothing was said: started under the same id
+                }
             case .foreign:
                 mode.restoring = false
                 mode.unlinked = true
@@ -736,12 +749,13 @@ enum ProjectEndRow: Hashable {
         }
         // A new claude conversation is born under an id stored right away: the tab knows its chat before any hook.
         if newId {
-            leaf.agentSessionId = UUID().uuidString.lowercased()
+            let id = UUID().uuidString.lowercased()
+            leaf.agentSessionId = id
+            conversationStarts[leaf.id] = (id, .here)
             setAgentSessionIdQuietly(leaf)
         }
         // Tabs and the drawer alike get the task's port (HD-060).
         let port = state.tasks.first { $0.drawer.leaf?.id == leaf.id || $0.tabs.contains { $0.root.leaf(id: leaf.id) != nil } }?.port
-        if integrationGate(leaf.kind, host: nil) { throw LaunchError.awaitingConsent }
         uiLog.info("launch leaf=\(leaf.id.uuidString.prefix(8), privacy: .public) kind=\(leaf.kind.rawValue, privacy: .public) restoring=\(mode.restoring) prompt=\(mode.initialPrompt != nil)")
         if let host = hostShellHost(ofLeaf: leaf.id) {
             // state.json is editable: a host that is not safe on an ssh command line never launches.

@@ -837,6 +837,17 @@ import Workspace
         #expect(w.app.sessionFolders(w.project) == ["/work/shop", "/work/wt/api-cache", "/work/wt/fix-ci"])
     }
 
+    /// HD-192: a deleted chat's conversations stay in the list and the search, its copy gone or not.
+    @Test func deletedChatsConversationsStay() async throws {
+        let (w, m) = try await loaded()
+        w.app.perform { $0.deleteTask(id: w.closed) }
+        #expect(w.app.sessionFolders(w.project) == ["/work/shop", "/work/wt/api-cache", "/work/wt/fix-ci"])
+        await m.reload()
+        #expect(m.conversationRows.map(\.conversation.id) == [idA, idX, idB, idC])
+        m.query = "зависимостей"
+        #expect(m.conversationRows.map(\.conversation.id) == [idB])
+    }
+
     @Test func sessionsIsACommandOnCommandY() {
         #expect(shortcut(keyCode: 16, modifiers: .command) == .sessions)  // Y by keyCode: works in the ru layout (Н)
         #expect(Shortcut.sessions.label == "⌘Y")

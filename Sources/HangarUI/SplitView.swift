@@ -309,12 +309,15 @@ final class PaneFrameView: NSView {
             actionIdle = false
             let (spec, mode) = try make(context)
             self.mode = mode
-            setBar(mode.unlinked ? L10n.conversationNotLinked : nil)
+            setBar(mode.lost.map(L10n.conversationLost) ?? (mode.unlinked ? L10n.conversationNotLinked : nil))
             launch(spec)
             return true
         } catch LaunchError.missingCwd(let path) {
             missingFolder = context
             setBar("\(L10n.folderMissing(path)) · \(L10n.relaunchHint)")
+        } catch LaunchError.conversationsUnreadable {
+            missingFolder = context  // ↩ starts the same launch again
+            setBar("\(L10n.conversationsUnreadable) · \(L10n.relaunchHint)")
         } catch LaunchError.actionNotStarted {
             actionIdle = true
             setBar("\(L10n.actionNotRunning) · \(L10n.actionRunHint)")

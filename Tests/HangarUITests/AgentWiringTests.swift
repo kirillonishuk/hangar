@@ -112,6 +112,7 @@ import Workspace
         let spec = try launchSpec(for: leaf(app, 0), tabId: app.state.tasks[0].tabs[0].id, config: app.config,
                                   socketPath: app.socketPath, userShell: "/bin/zsh", restoring: true, initialPrompt: nil)
         #expect(spec.command.contains("--resume s1"))
+        event(app, tab: 0, .prompt, session: "s1", pid: 42)  // the first one puts the conversation on the chat's list (HD-192)
         let after = changes
         event(app, tab: 0, .prompt, session: "s1", pid: 42)
         #expect(changes == after)

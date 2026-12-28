@@ -47,6 +47,9 @@
 "remoteNoGit" = "Remote folder without git — no file tree";
 "sessionDetached" = "Connection lost. Enter to reconnect";
 "conversationNotLinked" = "The previous conversation wasn’t linked — open it from History";
+"conversationLost" = "The conversation’s record is gone. Claude deletes old ones, usually after 30 days. A new one was started";
+"conversationLostUnknown" = "No record of the conversation: nothing was said in it, or Claude deleted it. A new one was started";
+"conversationsUnreadable" = "Couldn’t read Claude’s conversations";
 "emptyNoTask" = "Select a chat or create a new one";
 "emptyNoTabs" = "Start an agent or a terminal";
 "terminalTab" = "Terminal";

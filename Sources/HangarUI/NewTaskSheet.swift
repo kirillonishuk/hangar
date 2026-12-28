@@ -57,7 +57,7 @@ struct NewTaskSheet: View {
         .onAppear { focus = model.promptOpen ? .message : .name }
         .onChange(of: model.promptOpen) { onPromptOpen(model.promptOpen) }
         .onChange(of: model.branch) {
-            if !model.branchFollowsName { Task { await model.validateBranch() } }
+            if !model.branchIsSuggested { Task { await model.validateBranch() } }
         }
     }
 
@@ -127,7 +127,7 @@ struct NewTaskSheet: View {
         SheetField(label: L10n.newBranch) {
             // The field gets the whole row: next to the base it was squeezed to a few letters by a long base name (HD-153).
             HStack(spacing: Theme.pickGap) {
-                TextField("", text: $model.branch)
+                TextField("", text: $model.branch, prompt: Text(verbatim: model.suggestedBranch))
                     .focused($focus, equals: .branch)
                     .onSubmit(openPrompt)
                     // ↓ as in a completer: the existing branches matching what is typed (HD-169).
@@ -365,7 +365,7 @@ struct NewTaskSheet: View {
 /// The existing branches (remote, then local) under «Ветка копии», searched by what is typed; a pick puts it in the field (HD-169).
 @MainActor func copyBranchMenu(_ model: NewTaskModel, picked: @escaping () -> Void) -> PopoverMenuContent {
     branchMenu(selection: nil, branches: model.branches, defaultBase: model.defaultBase, taskBranches: model.taskBranches,
-               defaultOption: nil, query: model.branchFollowsName ? "" : model.branch) { name in
+               defaultOption: nil, query: model.branchIsSuggested ? "" : model.branch) { name in
         if let name { model.pickBranch(name) }
         picked()
     }

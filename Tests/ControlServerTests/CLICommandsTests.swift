@@ -7,6 +7,8 @@ import ControlServer
         let table: [([String], CLIParse)] = [
             (["sessions", "create", "--project", "p", "--name", "N", "--worktree", "--base", "origin/main", "--prompt", "do it"],
              .call(.tasksCreate(project: "p", name: "N", worktree: true, base: "origin/main", prompt: "do it"), json: false)),
+            (["sessions", "create", "--project", "p", "--name", "N", "--worktree", "--branch", "feat/x"],
+             .call(.tasksCreate(project: "p", name: "N", worktree: true, base: nil, branch: "feat/x", prompt: nil), json: false)),
             (["sessions", "create", "--name", "N", "--project", "p"],
              .call(.tasksCreate(project: "p", name: "N", worktree: false, base: nil, prompt: nil), json: false)),
             (["tabs", "send", "--tab", "ab12", "hello", "world", "--enter"],
@@ -78,6 +80,7 @@ import ControlServer
     @Test func usageErrors() {
         let table: [[String]] = [
             ["sessions", "create", "--project", "p", "--name", "N", "--base", "main"],
+            ["sessions", "create", "--project", "p", "--name", "N", "--branch", "feat/x"],
             ["sessions", "list", "--frob"],
             ["sessions", "create", "--project", "p"],
             ["tabs", "read", "--tab", "x", "--lines", "abc"],

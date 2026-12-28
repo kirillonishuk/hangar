@@ -7,8 +7,8 @@ private let translit: [Character: String] = [
     "ь": "", "э": "e", "ю": "yu", "я": "ya",
 ]
 
-/// Task name -> git branch name: transliterated, lowercase, only `[a-z0-9._]` and single `-`; always passes
-/// `git check-ref-format --branch`. Distinct names may share a slug: the caller resolves collisions.
+/// The folder name of a copy made before HD-182 (then named after its branch), so restore still knows it: transliterated,
+/// lowercase, only `[a-z0-9._]` and single `-`.
 public func branchSlug(_ name: String) -> String {
     var latin = ""
     for ch in name.lowercased() {
@@ -32,23 +32,34 @@ public func branchSlug(_ name: String) -> String {
     return trimmed.isEmpty ? "task" : trimmed
 }
 
-/// A name to use as the branch verbatim: only `[A-Za-z0-9._/-]` (so no space, control, `~^:?*[\\`, `@{`, and nothing a
-/// shell or URL quotes), plus the rest of `git check-ref-format --branch` rules, in Swift since it runs per keystroke.
-/// shortcut: other characters git accepts (Cyrillic, `!`, `@`) still give the slug; widen if users ask.
-public func isBranchName(_ name: String) -> Bool {
-    guard !name.isEmpty, name != "HEAD", !name.hasPrefix("-"), !name.hasSuffix("."), !name.contains("..") else { return false }
-    guard name.unicodeScalars.allSatisfy({ ("a"..."z").contains($0) || ("A"..."Z").contains($0) || ("0"..."9").contains($0)
-        || "._/-".unicodeScalars.contains($0) }) else { return false }
-    return name.split(separator: "/", omittingEmptySubsequences: false).allSatisfy {
-        !$0.isEmpty && !$0.hasPrefix(".") && !$0.hasSuffix(".lock")
-    }
+/// A copy's folder, and its branch unless the user named one (decision HD-182).
+public func copyName(_ number: Int) -> String { "worktree-\(number)" }
+
+/// The number a folder or branch name takes: `worktree-3` itself, a branch under it (`worktree-3/x`: git can't have both)
+/// and a folder moved aside for deletion (`worktree-3.<id>.hangar-removing`). Case ignored, as on APFS.
+public func copyNumber(_ name: String) -> Int? {
+    let lower = name.lowercased()
+    guard lower.hasPrefix("worktree-") else { return nil }
+    let rest = lower.dropFirst("worktree-".count)
+    let digits = rest.prefix { ("0"..."9").contains($0) }
+    guard rest.count == digits.count || [".", "/"].contains(rest[digits.endIndex]) else { return nil }
+    return Int(digits)
 }
 
-/// Default: `<dirname>/<basename>.worktrees/<slug>`; with `root`: `<root>/<slug>`.
-public func worktreePath(projectPath: String, root: String?, branch: String) -> String {
-    let base = root.map(trimmedPath) ?? defaultWorktreeRoot(projectPath: projectPath)
-    return (base == "/" ? "" : base) + "/" + branchSlug(branch)
+/// The smallest number nothing has taken.
+public func nextCopyNumber(taken: Set<Int>) -> Int {
+    var n = 1
+    while taken.contains(n) { n += 1 }
+    return n
 }
+
+/// The folder a project's copies go to: its own setting, else the default one.
+public func copiesFolder(projectPath: String, root: String?) -> String {
+    root.map(trimmedPath) ?? defaultWorktreeRoot(projectPath: projectPath)
+}
+
+/// `name` in `copiesFolder`.
+public func copyPath(in folder: String, name: String) -> String { (folder == "/" ? "" : folder) + "/" + name }
 
 /// The folder all of a project's copies go to by default: next to it, `<dirname>/<basename>.worktrees`, never inside
 /// (editors watch everything under the project). String-only, no stat or symlink resolution: the path may be on a server.

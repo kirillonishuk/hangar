@@ -34,7 +34,7 @@ extension AppState {
     /// MCP/CLI `sessions_spawn` and the «New Sub-chat» sheet: the sub-session, its agent started at once with the prompt.
     /// It works in the parent's own folder (the same worktree or main folder, HD-131); `worktree` — in a new worktree instead.
     func spawnSubSession(parent parentId: UUID, name: String, prompt: String, kind: LeafKind, worktree: Bool,
-                         base: String?) async -> Result<UUID, ControlError> {
+                         base: String?, branch: String? = nil) async -> Result<UUID, ControlError> {
         guard let parent = state.tasks.first(where: { $0.id == parentId && !$0.archived }) else {
             return .failure(ControlError(code: .notFound, message: "parent is gone"))
         }
@@ -44,7 +44,7 @@ extension AppState {
             guard !free, let project = project(parent.projectId) else {
                 return .failure(ControlError(code: .badParams, message: "a chat without a project has no repository for a worktree"))
             }
-            switch await countingCreation({ await worktreeMode(project, name: name, base: base) }) {
+            switch await countingCreation({ await worktreeMode(project, base: base, branch: branch) }) {
             case .success(let m): (mode, setup) = m
             case .failure(let e): return .failure(e)
             }

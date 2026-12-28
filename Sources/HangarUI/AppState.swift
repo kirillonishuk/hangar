@@ -282,6 +282,8 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored var codexNotFound = false
     /// CLI/MCP `tasks create` calls in progress: like the new-task sheet's create, they hold off ⌘Q.
     private(set) var controlCreating = 0
+    /// Copies are made one at a time per copies folder, whoever asks (HD-182).
+    @ObservationIgnored let copyQueue = CopyQueue()
     /// Starts, types into and reads terminals for CLI/MCP; set by the terminal area.
     @ObservationIgnored var terminals: TerminalAccess?
     /// Runtime only, never saved; not observed (written on keystrokes).
@@ -571,6 +573,15 @@ enum EmptyProjectRow: Hashable {
     /// Branches of the project's worktree tasks (archived too: archive keeps the branch), labelled in the base picker.
     func taskBranches(_ projectId: UUID) -> Set<String> {
         Set(state.tasks.filter { $0.projectId == projectId }.compactMap(\.branch))
+    }
+
+    /// Folders of every copy on `host` the app knows of: all chats, archived too, and those waiting to be deleted.
+    func copyPaths(host: String?) -> [String] {
+        let projects = Set(state.projects.filter { $0.host == host }.map(\.id))
+        return state.tasks.compactMap { task in
+            guard projects.contains(task.projectId), case .worktree(let path, _, _) = task.mode else { return nil }
+            return path
+        } + state.pendingRemovals.filter { $0.host == host }.map(\.path)
     }
 
     /// Pinned tasks (any project), shown only in the PINNED section.

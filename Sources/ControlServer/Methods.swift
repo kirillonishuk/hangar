@@ -120,6 +120,8 @@ public enum ControlMethod: String, CaseIterable, Sendable {
                 ParamSpec(name: "name", type: .string(maxBytes: Self.maxNameChars * 4), required: true, summary: "Session name, 1-200 characters."),
                 ParamSpec(name: "worktree", type: .bool, required: false, summary: "Create a git worktree instead of using the main folder."),
                 ParamSpec(name: "base", type: .string(maxBytes: 255), required: false, summary: "Base branch for the worktree (only with worktree)."),
+                ParamSpec(name: "branch", type: .string(maxBytes: 255), required: false,
+                          summary: "Branch of the worktree (only with worktree): a new name, or an existing branch to check out as it is. Default: a new worktree-N."),
                 ParamSpec(name: "prompt", type: .string(maxBytes: Self.maxPrompt), required: false, summary: "Start the default agent's tab with this prompt."),
             ]
         case .tabsOpen:
@@ -163,6 +165,8 @@ public enum ControlMethod: String, CaseIterable, Sendable {
                 ParamSpec(name: "worktree", type: .bool, required: false,
                           summary: "Work in a new git worktree of the parent's project instead of the parent's own folder (default: the same worktree or main folder as the parent)."),
                 ParamSpec(name: "base", type: .string(maxBytes: 255), required: false, summary: "Base branch for the worktree (only with worktree)."),
+                ParamSpec(name: "branch", type: .string(maxBytes: 255), required: false,
+                          summary: "Branch of the worktree (only with worktree): a new name, or an existing branch to check out as it is. Default: a new worktree-N."),
                 ParamSpec(name: "parent", type: ref, required: false,
                           summary: "Parent session id/prefix/name or a tab/leaf id; default: the calling chat (HANGAR_LEAF_ID)."),
             ]
@@ -220,7 +224,7 @@ public enum ControlCall: Equatable, Sendable {
     /// `host`: checked with `validSSHHost` by the app (Exec is not linked into the CLI).
     case projectsAdd(path: String, host: String? = nil)
     case tasksList(project: String?, git: Bool = false)
-    case tasksCreate(project: String, name: String, worktree: Bool, base: String?, prompt: String?)
+    case tasksCreate(project: String, name: String, worktree: Bool, base: String?, branch: String? = nil, prompt: String?)
     case tabsOpen(task: String, kind: TabKind, prompt: String?)
     case tabsSend(tab: String, text: String?, keys: [SendKey], wait: Bool = false)
     case tabsRead(tab: String, lines: Int)
@@ -232,7 +236,7 @@ public enum ControlCall: Equatable, Sendable {
     case sshOpen(host: String)
     case linksCreate(kind: LinkKind, ref: String)
     /// `parent`: a session ref or a tab/leaf id (the CLI/MCP fill in `HANGAR_LEAF_ID`).
-    case tasksSpawn(parent: String?, name: String, prompt: String, agent: TabKind?, worktree: Bool, base: String?)
+    case tasksSpawn(parent: String?, name: String, prompt: String, agent: TabKind?, worktree: Bool, base: String?, branch: String? = nil)
     case tasksWait(sessions: [String], parent: String?, timeout: Int)
     /// `task`: a session ref or a tab/leaf id (the CLI/MCP fill in `HANGAR_LEAF_ID`).
     case actionsList(task: String)
@@ -280,9 +284,10 @@ public enum ControlCall: Equatable, Sendable {
         case let .tasksList(project, git):
             p["project"] = project
             if git { p["git"] = true }
-        case let .tasksCreate(project, name, worktree, base, prompt):
+        case let .tasksCreate(project, name, worktree, base, branch, prompt):
             p = ["project": project, "name": name, "worktree": worktree]
             p["base"] = base
+            p["branch"] = branch
             p["prompt"] = prompt
         case let .tabsOpen(task, kind, prompt):
             p = ["task": task, "kind": kind.rawValue]
@@ -300,12 +305,13 @@ public enum ControlCall: Equatable, Sendable {
         case let .tasksRestore(task): p = ["task": task]
         case let .sshOpen(host): p = ["host": host]
         case let .linksCreate(kind, ref): p = ["kind": kind.rawValue, "ref": ref]
-        case let .tasksSpawn(parent, name, prompt, agent, worktree, base):
+        case let .tasksSpawn(parent, name, prompt, agent, worktree, base, branch):
             p = ["name": name, "prompt": prompt]
             p["parent"] = parent
             p["agent"] = agent?.rawValue
             if worktree { p["worktree"] = true }
             p["base"] = base
+            p["branch"] = branch
         case let .tasksWait(sessions, parent, timeout):
             p = ["timeout": timeout]
             if !sessions.isEmpty { p["sessions"] = sessions }
@@ -430,7 +436,8 @@ public enum ControlCall: Equatable, Sendable {
             let name = try validName(v.strings["name"]!)
             let worktree = v.bools["worktree"] ?? false
             if v.strings["base"] != nil, !worktree { throw bad("\"base\" requires worktree: true") }
-            return .tasksCreate(project: v.strings["project"]!, name: name, worktree: worktree, base: v.strings["base"], prompt: v.strings["prompt"])
+            if v.strings["branch"] != nil, !worktree { throw bad("\"branch\" requires worktree: true") }
+            return .tasksCreate(project: v.strings["project"]!, name: name, worktree: worktree, base: v.strings["base"], branch: v.strings["branch"], prompt: v.strings["prompt"])
         case .tabsOpen:
             let kind = TabKind(rawValue: v.strings["kind"]!)!
             if v.strings["prompt"] != nil, kind != .claude, kind != .codex { throw bad("\"prompt\" is only for claude and codex tabs") }
@@ -454,10 +461,11 @@ public enum ControlCall: Equatable, Sendable {
             let name = try validName(v.strings["name"]!)
             let worktree = v.bools["worktree"] ?? false
             if v.strings["base"] != nil, !worktree { throw bad("\"base\" requires worktree: true") }
+            if v.strings["branch"] != nil, !worktree { throw bad("\"branch\" requires worktree: true") }
             let prompt = v.strings["prompt"]!
             guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw bad("\"prompt\" must not be blank") }
             return .tasksSpawn(parent: v.strings["parent"], name: name, prompt: prompt, agent: v.strings["agent"].flatMap(TabKind.init(rawValue:)),
-                               worktree: worktree, base: v.strings["base"])
+                               worktree: worktree, base: v.strings["base"], branch: v.strings["branch"])
         case .tasksWait:
             return .tasksWait(sessions: v.lists["sessions"] ?? [], parent: v.strings["parent"], timeout: v.ints["timeout"] ?? ControlMethod.waitDefaultSeconds)
         case .actionsList:

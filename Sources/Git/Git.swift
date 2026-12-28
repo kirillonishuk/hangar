@@ -129,22 +129,33 @@ public struct Git: Sendable {
 
     // MARK: Worktrees
 
-    /// On failure a branch created by this call is deleted (git creates it before checking the folder).
+    /// The branch first, on its own: `git branch` either creates it or refuses, so whose it is is never a guess (a
+    /// refusal is a `GitError` with `args[0] == "branch"`). When the copy then fails, only what this call made is removed.
     /// `track`: the new branch follows `base` (a remote-only branch checked out as itself, HD-169); otherwise no upstream (HD-042).
     public func addWorktree(path: String, newBranch: String, base: String, track: Bool = false) async throws {
-        let existed = await refExists("refs/heads/" + newBranch)
-        do {
-            try await exec(["worktree", "add", track ? "--track" : "--no-track", "-b", newBranch, "--", path, base])
-        } catch {
-            // Safe: the branch was just created at `base` and has no commits of its own (a tracked remote's commits stay on the remote).
-            if !existed, await refExists("refs/heads/" + newBranch) { _ = try? await exec(["branch", "-D", "--", newBranch]) }
+        let commit = try await exec(["rev-parse", "--verify", base + "^{commit}"]).trimmed
+        try await exec(["branch", track ? "--track" : "--no-track", "--", newBranch, base])
+        do { try await addWorktree(path: path, existingBranch: newBranch, undoing: true) } catch {
+            // A commit made on it meanwhile keeps it; git itself refuses while something has it checked out.
+            if (try? await exec(["rev-parse", "--verify", "--quiet", "refs/heads/" + newBranch]).trimmed) == commit {
+                _ = try? await exec(["branch", "-D", "--", newBranch])
+            }
             throw error
         }
     }
 
-    /// Checks out a kept branch again (restore from archive, decision HD-057): no `-b`, nothing is created.
-    public func addWorktree(path: String, existingBranch: String) async throws {
-        try await exec(["worktree", "add", "--", path, existingBranch])
+    /// Checks out an existing branch: nothing is created but the copy. `undoing`: a failed add can still leave the copy (a
+    /// `post-checkout` hook that failed), and it is then removed; restore (HD-057) keeps it, its next try finds it whole.
+    public func addWorktree(path: String, existingBranch: String, undoing: Bool = false) async throws {
+        let before = undoing ? Set(try await worktrees().map(\.path)) : []
+        do { try await exec(["worktree", "add", "--", path, existingBranch]) } catch {
+            // git lists real paths. Only a folder that is git's copy now, was not one before, and is on our branch.
+            if undoing, let real = await resolvedPath(path), !before.contains(real),
+               let now = try? await worktrees(), now.contains(where: { $0.path == real && $0.branch == existingBranch }) {
+                _ = try? await exec(["worktree", "remove", "--force", "--", path])
+            }
+            throw error
+        }
     }
 
     /// A git failure (not "no such branch") throws: restore must not offer dropping the worktree on a broken connection.

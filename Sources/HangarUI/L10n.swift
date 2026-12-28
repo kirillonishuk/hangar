@@ -108,7 +108,7 @@ import Workspace
         case closeTab, projectName, projectPath, chooseEllipsis, defaultBranch, worktreeFolder, creatingWorktreeWait, worktreeRootInsideProject, worktreesInsideNotice, keepWorktreesBeside, keepWorktreesBesideHelp, pathMustBeAbsolute, branchAuto, save
         case ok, exitStatus, stateCorrupt, stateUnreadable, stateNewer, stateNewerInfo
         case clipboardRead, clipboardPasteUnsafe, allow
-        case branchRequired, branchInvalid, branchExists, fetchFailed, createWithoutFetch, fetchCancelled, noCommits
+        case branchInvalid, branchExists, fetchFailed, createWithoutFetch, fetchCancelled, noCommits
         case branchDirty, branchDirtyHint, branchDirtyNewHint, branchCheckedOutInChat, branchInArchivedCopy, branchCheckedOutAt, branchIgnoredOverwrite, branchOperationInProgress
         case worktreeLabel, newBranch, refreshHelp
         case whereToWork, whereFolder, whereFolderBranch, whereFolderCommit, whereFolderShared, whereCopy, whereCopyHint
@@ -423,7 +423,6 @@ import Workspace
     static var escCancel: String { s(.escCancel) }
     static var cancel: String { s(.cancel) }
     static var create: String { s(.create) }
-    static var branchRequired: String { s(.branchRequired) }
     static var branchInvalid: String { s(.branchInvalid) }
     static func branchExists(_ name: String) -> String { f(.branchExists, name) }
     // Branch switcher (HD-114): «Есть незакоммиченные изменения (3 файла).»

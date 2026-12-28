@@ -122,13 +122,13 @@ private let leaf = "11111111-2222-4333-8444-555555555555"
         let calls: [ControlCall] = [
             .projectsList, .projectsAdd(path: "/tmp/p"), .projectsAdd(path: "~/app", host: "dev"), .tasksList(project: nil), .tasksList(project: "app"),
             .tasksCreate(project: "app", name: "Fix", worktree: false, base: nil, prompt: nil),
-            .tasksCreate(project: "app", name: "Fix", worktree: true, base: "main", prompt: "go"),
+            .tasksCreate(project: "app", name: "Fix", worktree: true, base: "main", branch: "b", prompt: "go"),
             .tabsOpen(task: "t1", kind: .shell, prompt: nil), .tabsOpen(task: "t1", kind: .claude, prompt: "hi"),
             .tabsSend(tab: "ab12", text: "ls", keys: [.enter, .ctrlC]), .tabsSend(tab: "ab12", text: nil, keys: [.up]),
             .tabsRead(tab: "ab12", lines: 100), .tasksArchive(task: "t1"), .doctor,
             .tasksRestore(task: "t1"), .tasksList(project: nil, git: true), .sshOpen(host: "u@dev"), .linksCreate(kind: .task, ref: "t1"),
             .tasksSpawn(parent: "leaf1", name: "Release", prompt: "ship it", agent: nil, worktree: false, base: nil),
-            .tasksSpawn(parent: nil, name: "R", prompt: "go", agent: .codex, worktree: true, base: "main"),
+            .tasksSpawn(parent: nil, name: "R", prompt: "go", agent: .codex, worktree: true, base: "main", branch: "b"),
             .tasksWait(sessions: [], parent: "leaf1", timeout: 110), .tasksWait(sessions: ["a", "b"], parent: nil, timeout: 5),
             .actionsList(task: "t1"), .actionsRun(task: "leaf1", name: "Dev server"),
             .tasksNote(task: "leaf1", note: "Task 3/7"), .tasksNote(task: nil, note: nil),
@@ -175,6 +175,8 @@ private let leaf = "11111111-2222-4333-8444-555555555555"
         badParams("projects.add", #"{"path":"/a","host":7}"#)
         badParams("tasks.create", #"{"project":"p","name":"n","base":"main"}"#)
         badParams("tasks.create", #"{"project":"p","name":"n","worktree":false,"base":"main"}"#)
+        badParams("tasks.create", #"{"project":"p","name":"n","branch":"b"}"#)
+        badParams("tasks.create", #"{"project":"p","name":"n","worktree":true,"branch":""}"#)
         badParams("tabs.open", #"{"task":"t","kind":"shell","prompt":"x"}"#)
         badParams("tabs.send", #"{"tab":"t"}"#)
         badParams("tabs.send", #"{"tab":"t","keys":[]}"#)

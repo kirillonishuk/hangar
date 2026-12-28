@@ -158,23 +158,21 @@ import Workspace
         defer { cleanup() }
 
         let r = try await ok(app, .tasksCreate(project: "repo", name: "Fix login", worktree: true, base: "main", prompt: nil), TaskResult.self)
-        #expect(r.task.mode == "worktree" && r.task.branch == "fix-login" && r.task.base == "main")
+        #expect(r.task.mode == "worktree" && r.task.branch == "worktree-1" && r.task.base == "main")
         #expect(FileManager.default.fileExists(atPath: r.task.path))
-        let j = try await ok(app, .tasksCreate(project: "repo", name: "feat/JS-13333", worktree: true, base: "main", prompt: nil), TaskResult.self)
-        #expect(j.task.branch == "feat/JS-13333" && j.task.path == t.repo + ".worktrees/feat-js-13333")
+        let j = try await ok(app, .tasksCreate(project: "repo", name: "Login", worktree: true, base: "main", branch: "feat/JS-13333", prompt: nil), TaskResult.self)
+        #expect(j.task.branch == "feat/JS-13333" && j.task.path == t.repo + ".worktrees/worktree-2")
         #expect(app.controlCreating == 0)
         // The sheet's remembered choice is the user's, not the CLI's.
         let repoProject = try #require(app.state.projects.first { $0.name == "repo" })
         #expect(!repoProject.worktreeByDefault && repoProject.lastBaseBranch == nil)
 
-        // A name without letters still gives a branch (the slug falls back to "task").
-        let punct = try await ok(app, .tasksCreate(project: "repo", name: "!!!", worktree: true, base: nil, prompt: nil), TaskResult.self)
-        #expect(punct.task.branch == "task")
-        #expect(app.controlCreating == 0)
         // Wire messages are English, never L10n.
-        #expect(branchProblemMessage("", branches: []) == "session name gives an empty branch name")
-        #expect(branchProblemMessage("main", branches: [Branch(name: "main", isRemote: false, lastCommit: Date())]) == #"branch "main" already exists"#)
-        #expect(branchProblemMessage("a..b", branches: []) == #"invalid branch name "a..b""#)
+        let taken = await error(app, .tasksCreate(project: "repo", name: "Again", worktree: true, base: nil, branch: "feat/JS-13333", prompt: nil))
+        #expect(taken?.message.hasPrefix(#"branch "feat/JS-13333" is already checked out at /"#) == true)
+        let bad = await error(app, .tasksCreate(project: "repo", name: "Again", worktree: true, base: nil, branch: "a..b", prompt: nil))
+        #expect(bad?.message == #"invalid branch name "a..b""#)
+        #expect(app.controlCreating == 0)
 
         let noBase = await error(app, .tasksCreate(project: "repo", name: "Other", worktree: true, base: "nope", prompt: nil))
         #expect(noBase?.code == .notFound)
@@ -183,7 +181,29 @@ import Workspace
         let notGit = await error(app, .tasksCreate(project: "plain", name: "Other", worktree: true, base: nil, prompt: nil))
         #expect(notGit?.code == .failed && notGit?.message == "not a git repository")
         #expect(app.controlCreating == 0)
-        #expect(app.state.tasks.count == 3)
+        #expect(app.state.tasks.count == 2)
+    }
+
+    /// Two at once (another agent, the sheet): different copies. An archived chat's number stays taken without its folder
+    /// and branch, for every project with this copies folder (HD-182).
+    @Test func copiesAreNumberedAcrossChats() async throws {
+        let t = try await repoWithCommit()
+        defer { t.cleanup() }
+        let app = try makeApp { s in s.addProject(name: "repo", path: t.repo) }
+        defer { cleanup() }
+        func create(_ name: String) async throws -> String {
+            try await ok(app, .tasksCreate(project: "repo", name: name, worktree: true, base: nil, prompt: nil), TaskResult.self).task.path
+        }
+        async let a = create("a")
+        async let b = create("b")
+        let root = t.repo + ".worktrees/worktree-"
+        #expect(try await Set([a, b]) == [root + "1", root + "2"])
+        let first = try #require(app.state.tasks.first { app.path(of: .task($0.id)) == root + "1" })
+        try await t.git("worktree", "remove", "--force", root + "1", in: t.repo)
+        try await t.git("branch", "-D", "worktree-1", in: t.repo)
+        app.perform { $0.archiveTask(id: first.id) }
+        #expect(try await create("c") == root + "3")
+        #expect(app.copyPaths(host: nil).count == 3 && app.copyPaths(host: "dev").isEmpty)
     }
 
     /// CLI/MCP never run the lockfile's suggested command (no consent); a command saved to the project runs.
@@ -253,7 +273,7 @@ import Workspace
         #expect(r.task == wt.task.id && r.archived && r.worktreeRemoved)
         #expect(app.state.tasks.first { $0.id == wt.task.id }?.archived == true)
         #expect(await app.wipeNow() && !FileManager.default.fileExists(atPath: wt.task.path))
-        #expect(try await t.git("branch", "--list", "x", in: t.repo) != "")
+        #expect(try await t.git("branch", "--list", "worktree-1", in: t.repo) != "")
         #expect(await error(app, .tasksArchive(task: wt.task.id.uuidString))?.code == .notFound)
 
         // A main-folder task: just archived.
@@ -304,14 +324,14 @@ import Workspace
         #expect(await app.wipeNow() && !FileManager.default.fileExists(atPath: wt.task.path))
 
         let r = try await ok(app, .tasksRestore(task: "y"), TaskResult.self)
-        #expect(r.task.id == wt.task.id && r.task.branch == "y")
+        #expect(r.task.id == wt.task.id && r.task.branch == "worktree-1")
         #expect(app.state.tasks.first { $0.id == wt.task.id }?.archived == false)
         #expect(FileManager.default.fileExists(atPath: wt.task.path))
 
         // Branch gone: nothing changes, the error says why.
         _ = try await ok(app, .tasksArchive(task: "y"), ArchiveResult.self)
         #expect(await app.wipeNow())
-        _ = try await t.git("branch", "-D", "y", in: t.repo)
+        _ = try await t.git("branch", "-D", "worktree-1", in: t.repo)
         let gone = await error(app, .tasksRestore(task: "y"))
         #expect(gone?.code == .failed && gone?.message.contains("branch") == true)
         #expect(app.state.tasks.first { $0.id == wt.task.id }?.archived == true)

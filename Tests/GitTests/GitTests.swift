@@ -122,6 +122,61 @@ import Exec
         #expect(FileManager.default.fileExists(atPath: path + "/keep.txt"))
     }
 
+    /// A failing `post-checkout` hook: git leaves the copy and the branch behind; the failed add takes both away again.
+    @Test(arguments: [false, true]) func failedHookLeavesNothing(existing: Bool) async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        let g = Git(repo: t.repo), path = t.worktrees + "/worktree-1"
+        if existing { try t.git("branch", "mine", in: t.repo) }
+        try t.failingPostCheckoutHook()
+        await #expect(throws: GitError.self) {
+            if existing { try await g.addWorktree(path: path, existingBranch: "mine", undoing: true) } else {
+                try await g.addWorktree(path: path, newBranch: "worktree-1", base: "origin/main")
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: path))
+        #expect(try await g.worktrees().count == 1)
+        #expect(try t.git("branch", "--list", "worktree-1", in: t.repo).isEmpty)
+        #expect(try t.git("branch", "--list", "mine", in: t.repo).isEmpty == !existing)
+    }
+
+    /// Someone makes the branch, with a commit, just before our `git branch`: it refuses and their branch stays.
+    @Test func foreignBranchInTheLastMomentStays() async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        let racing = Runner(isLocal: true) { args, cwd in
+            if args.starts(with: ["git", "branch", "--no-track"]) {
+                try t.git("branch", "worktree-1", in: t.repo)
+                try t.git("checkout", "-q", "worktree-1", in: t.repo)
+                try t.commit(file: "theirs.txt", on: "worktree-1")
+                try t.git("checkout", "-q", "main", in: t.repo)
+            }
+            return try await Runner.local.run(args, cwd)
+        }
+        do {
+            try await Git(repo: t.repo, runner: racing).addWorktree(path: t.worktrees + "/worktree-1", newBranch: "worktree-1", base: "origin/main")
+            Issue.record("expected GitError")
+        } catch let e as GitError { #expect(e.args.first == "branch") }
+        #expect(try t.git("ls-tree", "--name-only", "worktree-1", in: t.repo).contains("theirs.txt"))
+        #expect(!FileManager.default.fileExists(atPath: t.worktrees + "/worktree-1"))
+    }
+
+    /// The failed copy's branch got a commit meanwhile: not ours to delete any more.
+    @Test func newBranchWithACommitSurvivesAFailedCopy() async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        let racing = Runner(isLocal: true) { args, cwd in
+            if args.starts(with: ["git", "worktree", "add"]) {
+                try t.git("checkout", "-q", "worktree-1", in: t.repo)
+                try t.commit(file: "theirs.txt", on: "worktree-1")
+                try t.git("checkout", "-q", "main", in: t.repo)
+                return RunResult(status: 128, stdout: "", stderr: "fatal: no space")
+            }
+            return try await Runner.local.run(args, cwd)
+        }
+        await #expect(throws: GitError.self) {
+            try await Git(repo: t.repo, runner: racing).addWorktree(path: t.worktrees + "/worktree-1", newBranch: "worktree-1", base: "origin/main")
+        }
+        #expect(try t.git("ls-tree", "--name-only", "worktree-1", in: t.repo).contains("theirs.txt"))
+    }
+
     @Test func branchNameValidation() async throws {
         let t = try TempRepo(); defer { t.cleanup() }
         let g = Git(repo: t.repo)

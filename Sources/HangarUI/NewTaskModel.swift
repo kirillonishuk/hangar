@@ -10,13 +10,9 @@ import Workspace
     enum Availability: Equatable { case loading, notRepository, noCommits, ready, hostOffline(String) }
     enum FetchState: Equatable { case idle, running, done, failed(String), cancelled, noRemote }
 
-    var name = "" {
-        didSet { if !branchEdited { suggestBranch() } }
-    }
-    /// The first message for the agent; names the chat (and its branch) while «Название» is empty.
-    var message = "" {
-        didSet { if !branchEdited, name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { suggestBranch() } }
-    }
+    var name = ""
+    /// The first message for the agent; names the chat while «Название» is empty.
+    var message = ""
     /// «Задание для …» unfolded; the sheet opens as it was left last time (HD-164).
     var promptOpen = false
     /// Who gets the chat's first tab (HD-164; the settings' default agent until chosen).
@@ -27,13 +23,15 @@ import Workspace
     var chatNameIsAuto: Bool { isNumberedChatName(name: name, message: message) }
     /// The project folder's HEAD, for «В папке проекта»; nil until loaded or outside git.
     private(set) var head: Head?
-    /// Follows the slug of `name` until the user edits it; clearing it makes it follow again.
+    /// `suggestedBranch` until the user types another; cleared, the copy gets the suggested one again (HD-182).
     var branch = "" {
         // The field writes its unchanged text back when it gets focus: that is not an edit (the suggestion keeps following).
         didSet { if !suggesting, branch != oldValue { branchEdited = !branch.isEmpty; if !branchEdited { clearBranchError() } } }
     }
-    /// The «из названия» hint; redrawn through `branch`, which every change of it accompanies.
-    var branchFollowsName: Bool { !branchEdited }
+    /// `worktree-N` with the next free number, also the copy's folder; empty until the repository is loaded.
+    private(set) var suggestedBranch = ""
+    /// Not typed or picked by the user.
+    var branchIsSuggested: Bool { !branchEdited }
     var worktree: Bool
     var base: String?
     private(set) var branches: [Branch] = []
@@ -66,6 +64,11 @@ import Workspace
     @ObservationIgnored private let chatNames: @MainActor () -> [String]
     /// The project's open chat in a folder, for «Ветка открыта в чате …».
     @ObservationIgnored private let branchHolder: @MainActor (_ branch: String, _ path: String) -> String?
+    /// Every copy the app knows of on the project's machine: all its projects' chats, archived ones too (HD-182).
+    @ObservationIgnored private let copyPaths: @MainActor () -> [String]
+    @ObservationIgnored private let copyQueue: CopyQueue
+    /// What was in the copies folder when it was last read (load, fetch, create).
+    @ObservationIgnored private var folderNames: [String] = []
     @ObservationIgnored private let project: Project
     @ObservationIgnored private let git: Git
     @ObservationIgnored private var remotes: [String] = []
@@ -89,10 +92,13 @@ import Workspace
     /// `known`: what `probe` answered, so the sheet's first frame already shows or leaves out «Где работать» and the
     /// folder's branch.
     init(project: Project, git: Git, taskBranches: Set<String>, known: Probe? = nil,
-         chatNames: @escaping @MainActor () -> [String] = { [] }, branchHolder: @escaping @MainActor (String, String) -> String? = { _, _ in nil }) {
+         chatNames: @escaping @MainActor () -> [String] = { [] }, branchHolder: @escaping @MainActor (String, String) -> String? = { _, _ in nil },
+         copyPaths: @escaping @MainActor () -> [String] = { [] }, copyQueue: CopyQueue = CopyQueue()) {
         self.project = project
         self.chatNames = chatNames
         self.branchHolder = branchHolder
+        self.copyPaths = copyPaths
+        self.copyQueue = copyQueue
         self.git = git
         self.taskBranches = taskBranches
         worktree = project.worktreeByDefault
@@ -156,6 +162,7 @@ import Workspace
         defaultBase = try? await git.defaultBranch()
         remotes = (try? await git.remotes()) ?? []
         checkedOut = (try? await git.checkedOutBranches()) ?? [:]
+        folderNames = await git.namesInCopiesFolder(copiesRoot)
         lastFetch = await git.lastFetch()
         if let last = project.lastBaseBranch, branches.contains(where: { $0.name == last }) {
             base = last
@@ -164,7 +171,7 @@ import Workspace
         }
         if project.setupCommand == nil { setupCommand = WorktreeDefaults(lockfiles: (try? await git.lockfiles()) ?? []).command }
         availability = .ready
-        if !branchEdited { suggestBranch() }
+        suggestBranch()
         // The sheet closed while loading: its fetch would outlive it (`runFetch`'s task doesn't inherit cancellation).
         guard !Task.isCancelled else { return }
         await refresh()
@@ -213,7 +220,7 @@ import Workspace
         branchError = problem
     }
 
-    /// The field was cleared (it follows the name again): nothing to complain about.
+    /// The field was cleared (the suggested branch again): nothing to complain about.
     private func clearBranchError() { branchError = nil }
 
     /// nil keeps the sheet open: fetch failed/cancelled (offer «Create without fetch»), bad branch, or git error.
@@ -232,27 +239,10 @@ import Workspace
             default: break
             }
         }
-        // Captured once: the fields stay editable while git runs.
-        let typed = branch
-        // Another chat may have taken the branch since the sheet opened.
-        checkedOut = (try? await git.checkedOutBranches()) ?? checkedOut
-        let target = classifyCopyBranch(typed, branches: branches, remotes: remotes, checkedOut: checkedOut)
-        let branch = target.name
         guard let base else { return nil }
-        branchError = await branchProblem(typed)
-        guard branchError == nil else { return nil }
-        let path = worktreePath(projectPath: project.path, root: project.worktreeRoot, branch: branch)
-        do {
-            switch target {
-            case .new: try await git.addWorktree(path: path, newBranch: branch, base: base)
-            case .local: try await git.addWorktree(path: path, existingBranch: branch)
-            case .remote(_, let upstream): try await git.addWorktree(path: path, newBranch: branch, base: upstream, track: true)
-            case .checkedOut: return nil
-            }
-        } catch {
-            createError = (error as? GitError)?.errorDescription ?? error.localizedDescription
-            return nil
-        }
+        // Captured once: the fields stay editable while git runs.
+        let typed = branchEdited ? branch : nil
+        guard let (path, branch) = await copyQueue.run(host: project.host, folder: copiesRoot, { await addCopy(typed: typed, base: base) }) else { return nil }
         // A project without its own list gets its package manager's (from the lockfiles at the top).
         var copy = project.worktreeCopy
         if copy == nil { copy = WorktreeDefaults(lockfiles: (try? await git.lockfiles()) ?? []).copy }
@@ -261,6 +251,47 @@ import Workspace
         setupScript = worktreeSetupScript(failures: failures, command: command)
         if project.setupCommand == nil { commandToSave = command }
         return .worktree(path: path, branch: branch, base: base)
+    }
+
+    /// The copy's folder and branch, both `worktree-N` unless the user named the branch. Only a taken number is tried
+    /// again with the next one; any other failure is shown, and a typed branch is never replaced.
+    private func addCopy(typed: String?, base: String) async -> (path: String, branch: String)? {
+        for attempt in 1... {
+            // Another chat, window or program may have taken the branch or the number since the sheet opened.
+            await rereadNames()
+            let number = nextCopyNumber(taken: takenNumbers)
+            let target = typed.map { classifyCopyBranch($0, branches: branches, remotes: remotes, checkedOut: checkedOut) }
+                ?? .new(copyName(number))
+            if let typed {
+                branchError = await branchProblem(typed)
+                guard branchError == nil else { return nil }
+            }
+            let path = copyPath(in: copiesRoot, name: copyName(number)), branch = target.name
+            do {
+                switch target {
+                case .new: try await git.addWorktree(path: path, newBranch: branch, base: base)
+                case .local: try await git.addWorktree(path: path, existingBranch: branch, undoing: true)
+                case .remote(_, let upstream): try await git.addWorktree(path: path, newBranch: branch, base: upstream, track: true)
+                case .checkedOut: return nil
+                }
+                return (path, branch)
+            } catch {
+                if typed == nil, attempt < 5, (error as? GitError)?.args.first == "branch" {
+                    await rereadNames()
+                    if takenNumbers.contains(number) { continue }
+                }
+                createError = (error as? GitError)?.errorDescription ?? error.localizedDescription
+                return nil
+            }
+        }
+        return nil
+    }
+
+    private func rereadNames() async {
+        branches = (try? await git.listBranches()) ?? branches
+        checkedOut = (try? await git.checkedOutBranches()) ?? checkedOut
+        folderNames = await git.namesInCopiesFolder(copiesRoot)
+        suggestBranch()
     }
 
     /// Copies the ignored items `patterns` select from the main checkout's top into the new worktree (a whole
@@ -290,12 +321,11 @@ import Workspace
         if let failure {
             fetch = .failed(failure)
         } else {
-            branches = (try? await git.listBranches()) ?? branches
+            await rereadNames()
             lastFetch = await git.lastFetch()
             guard fetchId == id else { return }
             fetchedThisOpen = true
             fetch = .done
-            if !branchEdited { suggestBranch() }
         }
         fetchTask = nil
         fetchId = nil
@@ -328,7 +358,7 @@ import Workspace
         case .checkedOut(let name, let path):
             return branchHolder(name, path) ?? L10n.branchCheckedOutAt(name, path)
         case .new:
-            if branch.isEmpty { return L10n.branchRequired }
+            if branch.isEmpty { return nil }  // the suggested one
             return await git.isValidBranchName(branch) ? nil : L10n.branchInvalid
         }
     }
@@ -340,36 +370,42 @@ import Workspace
         branch = short == picked ? picked.name : name
     }
 
-    /// `name` itself if it has `/`, is a branch name and doesn't start with a remote (`feat/JS-1`, decision HD-048), else its slug; if that branch (local, or
-    /// remote of the same name; case-insensitive, as refs on macOS' disk) or its worktree folder exists, `-2`, `-3`, …
-    private func suggestBranch() {
-        let trimmed = chatName
-        var suggestion = ""
-        if !trimmed.isEmpty {
-            let taken = Set(branches.map { b in
-                guard b.isRemote, let r = remotes.first(where: { b.name.hasPrefix($0 + "/") }) else { return b.name.lowercased() }
-                return String(b.name.dropFirst(r.count + 1)).lowercased()
-            })
-            // `origin/x` as a local branch would be ambiguous with the remote-tracking one; `release/1.2` next to
-            // `release` (or `a` next to `a/b`) can't exist at all: a ref is either a file or a folder.
-            let lower = trimmed.lowercased()
-            let verbatim = trimmed.contains("/") && isBranchName(trimmed)
-                && !remotes.contains(String(trimmed.prefix { $0 != "/" }))
-                && !taken.contains { lower.hasPrefix($0 + "/") || $0.hasPrefix(lower + "/") }
-            let slug = verbatim ? trimmed : branchSlug(trimmed)
-            suggestion = slug
-            var n = 1
-            // A remote folder can't be stat'ed here (and runs on every keystroke): `worktree add` reports a taken one.
-            while taken.contains(suggestion.lowercased()) || project.host == nil && FileManager.default.fileExists(
-                atPath: worktreePath(projectPath: project.path, root: project.worktreeRoot, branch: suggestion)) {
-                n += 1
-                suggestion = "\(slug)-\(n)"
-            }
+    private var copiesRoot: String { copiesFolder(projectPath: project.path, root: project.worktreeRoot) }
+
+    /// Numbers taken by the app's copies in this folder (an archived chat's folder may be gone, its number isn't free), by
+    /// what is on disk there, and by the repository's branches: `x` on a remote too, a new `x` would shadow it (HD-169).
+    private var takenNumbers: Set<Int> {
+        let key = worktreeKey(copiesRoot)
+        let ours = copyPaths().map { $0 as NSString }.filter { worktreeKey($0.deletingLastPathComponent) == key }.map(\.lastPathComponent)
+        let names = branches.map { b in
+            guard b.isRemote, let r = remotes.first(where: { b.name.hasPrefix($0 + "/") }) else { return b.name }
+            return String(b.name.dropFirst(r.count + 1))
         }
+        return Set((ours + folderNames + names).compactMap(copyNumber))
+    }
+
+    private func suggestBranch() {
+        suggestedBranch = copyName(nextCopyNumber(taken: takenNumbers))
+        guard !branchEdited else { return }
         suggesting = true
-        branch = suggestion
+        branch = suggestedBranch
         suggesting = false
         branchError = nil
+    }
+}
+
+/// One copy at a time per copies folder: the sheet, CLI/MCP and sub-chats pick their numbers one after another.
+@MainActor final class CopyQueue {
+    private var waiting: [String: [CheckedContinuation<Void, Never>]] = [:]
+
+    func run<T>(host: String?, folder: String, _ work: () async -> T) async -> T {
+        let key = (host ?? "") + "\n" + worktreeKey(folder)
+        if waiting[key] == nil { waiting[key] = [] } else { await withCheckedContinuation { waiting[key]?.append($0) } }
+        defer {
+            // Handed over, not released: nobody can slip in between.
+            if waiting[key]?.isEmpty == false { waiting[key]?.removeFirst().resume() } else { waiting[key] = nil }
+        }
+        return await work()
     }
 }
 

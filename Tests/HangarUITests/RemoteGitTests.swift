@@ -37,12 +37,12 @@ import TestSupport
     }
 
     /// Server: `main` with a.txt + .gitignore (`.env`), branch `old`; a.txt modified, new.txt untracked.
-    /// Mac decoy: another repo at the project path, plus `app.worktrees/fix-login` and `app.worktrees/old` folders.
+    /// Mac decoy: another repo at the project path, plus `app.worktrees/worktree-1` and `app.worktrees/old` folders.
     private func setUp(_ h: Harness, connect: Bool = true) async throws -> Setup {
         let mac = h.root + "/mac/app", server = h.root + "/server/app"
         try await RemoteHostsTests.offMain {
             let fm = FileManager.default
-            for d in [mac, server, mac + ".worktrees/fix-login", mac + ".worktrees/old"] {
+            for d in [mac, server, mac + ".worktrees/worktree-1", mac + ".worktrees/old"] {
                 try fm.createDirectory(atPath: d, withIntermediateDirectories: true)
             }
             try Self.git(["init", "-q", "-b", "main"], in: mac)
@@ -245,11 +245,22 @@ import TestSupport
         #expect(model.base == "main")
         model.worktree = true
         model.name = "Fix login"
-        // The decoy's `app.worktrees/fix-login` exists on this Mac only: the server's folder is free.
-        #expect(model.branch == "fix-login")
+        // The decoy's `app.worktrees/worktree-1` exists on this Mac only: the server's number is free.
+        #expect(model.branch == "worktree-1")
+        #expect(log(h).contains("ls -1A"))
         let mode = await model.create(skipFetch: false)
-        #expect(mode == .worktree(path: s.mac + ".worktrees/fix-login", branch: "fix-login", base: "main"))
-        #expect(FileManager.default.fileExists(atPath: s.server + ".worktrees/fix-login/a.txt"))
+        #expect(mode == .worktree(path: s.mac + ".worktrees/worktree-1", branch: "worktree-1", base: "main"))
+        #expect(FileManager.default.fileExists(atPath: s.server + ".worktrees/worktree-1/a.txt"))
+        // The server's own folders and the chats there count, this Mac's chats don't.
+        try FileManager.default.createDirectory(atPath: s.server + ".worktrees/worktree-2", withIntermediateDirectories: true)
+        h.app.perform { st in
+            _ = st.addTask(projectId: s.project, name: "c", mode: .worktree(path: s.mac + ".worktrees/worktree-3", branch: "gone", base: "main"))
+            let here = st.addProject(name: "here", path: s.mac)
+            _ = st.addTask(projectId: here, name: "d", mode: .worktree(path: s.mac + ".worktrees/worktree-4", branch: "gone", base: "main"))
+        }
+        let next = NewTaskModel(project: project, git: h.app.git(for: project), taskBranches: [], copyPaths: { h.app.copyPaths(host: "dev") })
+        await next.load()
+        #expect(next.branch == "worktree-4")
         #expect(log(h).contains(" worktree add "))
         #expect(log(h).contains("date -r"))
         #expect(Self.snapshot(h.root + "/mac") == before)

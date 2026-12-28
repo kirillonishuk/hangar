@@ -93,7 +93,7 @@ extension AppState {
             case .failed(let details): return fail(ControlError(code: .failed, message: details))
             }
 
-        case let .tasksCreate(ref, name, worktree, base, prompt):
+        case let .tasksCreate(ref, name, worktree, base, branch, prompt):
             let projectId: UUID
             switch resolveProject(ref) {
             case .success(let p): projectId = p
@@ -101,7 +101,7 @@ extension AppState {
             }
             var mode = TaskMode.mainFolder, setup: String?
             if worktree, let project = project(projectId) {
-                switch await countingCreation({ await worktreeMode(project, name: name, base: base) }) {
+                switch await countingCreation({ await worktreeMode(project, base: base, branch: branch) }) {
                 case .success(let m): (mode, setup) = m
                 case .failure(let e): return fail(e)
                 }
@@ -201,8 +201,8 @@ extension AppState {
             let tail = screenTail(screen, lines: lines)
             return .ok(id, ScreenResult(tab: target.tab, leaf: target.leaf, text: tail.text, lines: tail.lines, truncated: tail.truncated))
 
-        case let .tasksSpawn(parentRef, name, prompt, agent, worktree, base):
-            return await spawn(id, parentRef: parentRef, name: name, prompt: prompt, agent: agent, worktree: worktree, base: base)
+        case let .tasksSpawn(parentRef, name, prompt, agent, worktree, base, branch):
+            return await spawn(id, parentRef: parentRef, name: name, prompt: prompt, agent: agent, worktree: worktree, base: base, branch: branch)
 
         case let .tasksWait(refs, parentRef, timeout):
             var ids: [UUID] = []
@@ -297,7 +297,7 @@ extension AppState {
 
     /// `sessions_spawn` (spec sub-sessions §5): a chat under the parent, its agent started at once with the prompt.
     private func spawn(_ id: Int, parentRef: String?, name: String, prompt: String, agent: TabKind?, worktree: Bool,
-                       base: String?) async -> ControlResponse {
+                       base: String?, branch: String?) async -> ControlResponse {
         func fail(_ e: ControlError) -> ControlResponse { ControlResponse(id: id, body: .failure(e)) }
         guard let parentRef else { return fail(ControlError(code: .badParams, message: "not inside a Hangar chat: pass parent")) }
         let parentId: UUID
@@ -307,7 +307,7 @@ extension AppState {
         }
         let kind: LeafKind = agent == .codex ? .codex : agent == .claude ? .claude : config.defaultAgent
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines) + Self.subSessionPromptSuffix
-        switch await spawnSubSession(parent: parentId, name: name, prompt: text, kind: kind, worktree: worktree, base: base) {
+        switch await spawnSubSession(parent: parentId, name: name, prompt: text, kind: kind, worktree: worktree, base: base, branch: branch) {
         case .failure(let e): return fail(e)
         case .success(let taskId):
             guard let task = state.tasks.first(where: { $0.id == taskId }) else { return fail(ControlError(code: .failed, message: "sub-session is gone")) }
@@ -499,10 +499,11 @@ extension AppState {
     }
 
     /// The new-task sheet's path without the sheet (decision HD-045): fetch, branch check, worktree path, copy; a failed fetch fails.
-    func worktreeMode(_ project: Project, name: String, base: String?) async -> Result<(TaskMode, setup: String?), ControlError> {
+    func worktreeMode(_ project: Project, base: String?, branch: String?) async -> Result<(TaskMode, setup: String?), ControlError> {
         typealias R = Result<(TaskMode, setup: String?), ControlError>
         let failed = { (message: String) in R.failure(ControlError(code: .failed, message: message)) }
-        let model = NewTaskModel(project: project, git: git(for: project), taskBranches: taskBranches(project.id))
+        let model = NewTaskModel(project: project, git: git(for: project), taskBranches: taskBranches(project.id),
+                                 copyPaths: { [weak self] in self?.copyPaths(host: project.host) ?? [] }, copyQueue: copyQueue)
         await model.load()
         switch model.availability {
         case .notRepository: return failed("not a git repository")
@@ -518,12 +519,12 @@ extension AppState {
         }
         guard model.base != nil else { return failed("no default branch; pass base") }
         model.worktree = true
-        model.name = name
+        if let branch { model.branch = branch }
         if let mode = await model.create(skipFetch: false) { return .success((mode, model.setupScript)) }
         var fetchError: String?
         if case .failed(let message) = model.fetch { fetchError = message }
         // branchError is L10n text for the sheet; the wire gets fixed English.
-        let branchError = model.branchError.map { _ in branchProblemMessage(model.branch, branches: model.branches) }
+        let branchError = model.branchError.map { _ in branchProblemMessage(model.copyBranch) }
         return failed(model.createError ?? branchError ?? fetchError ?? "worktree was not created")
     }
 }
@@ -560,10 +561,9 @@ func remoteAddWarnings(_ info: HostInfo) -> [String] {
 }
 
 /// English counterpart of `NewTaskModel`'s branch problems (empty, already exists, else invalid).
-func branchProblemMessage(_ branch: String, branches: [Branch]) -> String {
-    if branch.isEmpty { return "session name gives an empty branch name" }
-    if branches.contains(where: { !$0.isRemote && $0.name == branch }) { return "branch \"\(branch)\" already exists" }
-    return "invalid branch name \"\(branch)\""
+func branchProblemMessage(_ branch: CopyBranch) -> String {
+    if case .checkedOut(let name, let path) = branch { return "branch \"\(name)\" is already checked out at \(path)" }
+    return "invalid branch name \"\(branch.name)\""
 }
 
 /// Codex has no turn-start event (decision HD-043), so its working state is read off the screen.

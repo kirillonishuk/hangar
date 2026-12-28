@@ -124,7 +124,7 @@ func repairedWorktree(_ path: String, git: Git, runner: Runner) async throws -> 
 
 /// Restore's folder step (decision HD-057): a valid worktree stays; one with `.git` (even a dangling link) gets
 /// `git worktree repair` and is otherwise left untouched (`.failed`). A folder without `.git` is touched only when its
-/// name is the branch's worktree name: empty, it goes; with files, it is renamed to `<path>.hangar-orphan-<time>`
+/// name is a copy's (`worktree-N`, or the branch's one from before HD-182): empty, it goes; with files, it is renamed to `<path>.hangar-orphan-<time>`
 /// (`.restoredKeeping`). Never deletes user files.
 func reviveWorktree(_ path: String, branch: String, git: Git, runner: Runner) async throws -> RestoreOutcome {
     if try await repairedWorktree(path, git: git, runner: runner) { return .restored }
@@ -132,7 +132,8 @@ func reviveWorktree(_ path: String, branch: String, git: Git, runner: Runner) as
     var orphan: String?
     if try await isDirectory(path, runner: runner) {
         if try await hasGitEntry(path, runner: runner) { return .failed("\(path) is not a valid worktree, left in place") }
-        guard (path as NSString).lastPathComponent == branchSlug(branch) else {
+        let name = (path as NSString).lastPathComponent
+        guard name == branchSlug(branch) || copyNumber(name).map(copyName) == name else {
             return .failed("\(path) has no .git and is not the worktree folder of \(branch), left in place")
         }
         // Half-removed by a quit mid `worktree remove` (an older build), or someone's files: an empty folder goes, a full one is kept aside.
@@ -174,7 +175,7 @@ extension AppState {
                 guard task.projectId == project.id, case .worktree(let path, _, _) = task.mode else { return nil }
                 return path
             }
-            let dirs = Set(worktrees.map(parent) + [parent(worktreePath(projectPath: project.path, root: project.worktreeRoot, branch: "x"))])
+            let dirs = Set(worktrees.map(parent) + [copiesFolder(projectPath: project.path, root: project.worktreeRoot)])
             let script = #"for d; do for t in "$d"/*.hangar-removing; do [ -d "$t" ] && printf '%s\n' "$t"; done; done; exit 0"#
             let runner = runner(for: project)
             guard let found = try? await runner.run(["sh", "-c", script, "sh"] + dirs.sorted(), "/") else { continue }

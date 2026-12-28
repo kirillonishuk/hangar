@@ -75,6 +75,12 @@ extension Git {
         parseWorktreeList(try await exec(["--no-optional-locks", "worktree", "list", "--porcelain"]))
     }
 
+    /// Everything in the copies folder, hidden entries too, in one command; empty when there is no such folder.
+    public func namesInCopiesFolder(_ folder: String) async -> [String] {
+        let r = try? await runner.run(["sh", "-c", #"cd -- "$1" 2>/dev/null && ls -1A"#, "sh", folder], "/")
+        return (r?.stdout ?? "").split(separator: "\n").map(String.init)
+    }
+
     /// `path` with symlinks resolved on the repository's machine (`pwd -P`); nil when it can't be entered.
     public func resolvedPath(_ path: String) async -> String? {
         guard let r = try? await runner.run(["sh", "-c", #"cd -- "$1" 2>/dev/null && pwd -P"#, "sh", path], "/"), r.status == 0 else { return nil }

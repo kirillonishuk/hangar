@@ -186,15 +186,17 @@ private func toolResult(_ r: [String: Any]) -> (text: String?, isError: Bool?) {
         var s = session(app)
         for (name, args) in [("tasks_list", "{}"), ("tasks_archive", #"{"task":"t","yes":true}"#), ("tasks_restore", #"{"task":"t"}"#),
                              ("sessions_restore", #"{"task":"t"}"#), ("tabs_open", #"{"session":"t","kind":"shell"}"#),
-                             ("tasks_create", #"{"project":"p","name":"N"}"#)] {
+                             ("tasks_create", #"{"project":"p","name":"N"}"#),
+                             ("sessions_create", #"{"project":"p","name":"N","worktree":true,"branch":"feat/x"}"#)] {
             #expect(toolResult(try object(s.handle(call(name, args)))).isError == false, "\(name)")
         }
         #expect(app.calls == [.tasksList(project: nil), .tasksArchive(task: "t"), .tasksRestore(task: "t"), .tasksRestore(task: "t"),
                               .tabsOpen(task: "t", kind: .shell, prompt: nil),
-                              .tasksCreate(project: "p", name: "N", worktree: false, base: nil, prompt: nil)])
+                              .tasksCreate(project: "p", name: "N", worktree: false, base: nil, prompt: nil),
+                              .tasksCreate(project: "p", name: "N", worktree: true, base: nil, branch: "feat/x", prompt: nil)])
         let both = toolResult(try object(s.handle(call("sessions_restore", #"{"session":"a","task":"b"}"#))))
         #expect(both.isError == true)
-        #expect(app.calls.count == 6)
+        #expect(app.calls.count == 7)
         #expect(ControlMethod.tasksList.toolName == "sessions_list" && ControlMethod.tasksList.legacyToolName == "tasks_list")
         #expect(ControlMethod.tabsOpen.toolName == ControlMethod.tabsOpen.legacyToolName)
     }

@@ -146,4 +146,20 @@ import Testing
         #expect(try await reviveWorktree(wt, branch: "x", git: git, runner: .local) == .restored)
         #expect(try await t.git("symbolic-ref", "--short", "HEAD", in: wt) == "x")
     }
+
+    /// (e) `worktree-4` is a copy's folder whatever branch is in it (HD-182): gone or without `.git`, it comes back there.
+    @Test func restoreKnowsNumberedFolders() async throws {
+        let (t, wt, git) = try await archived()
+        defer { t.cleanup() }
+        let numbered = (wt as NSString).deletingLastPathComponent + "/worktree-4"
+        try FileManager.default.createDirectory(atPath: numbered, withIntermediateDirectories: true)
+        try "mine".write(toFile: numbered + "/notes.txt", atomically: true, encoding: .utf8)
+        guard case .restoredKeeping(let orphan) = try await reviveWorktree(numbered, branch: "x", git: git, runner: .local) else {
+            Issue.record("not restored"); return
+        }
+        #expect(exists(orphan + "/notes.txt") && exists(numbered + "/.git"))
+        _ = try await t.git("worktree", "remove", "--force", numbered, in: t.repo)
+        #expect(try await reviveWorktree(numbered, branch: "x", git: git, runner: .local) == .restored)
+        #expect(try await t.git("symbolic-ref", "--short", "HEAD", in: numbered) == "x")
+    }
 }

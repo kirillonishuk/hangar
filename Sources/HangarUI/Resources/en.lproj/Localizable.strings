@@ -137,7 +137,6 @@
 "clipboardPasteUnsafe" = "Paste text that may run commands?";
 "allow" = "Allow";
 
-"branchRequired" = "Enter a branch name";
 "branchInvalid" = "Invalid branch name";
 "branchExists" = "Branch “%@” already exists";
 "branchDirty" = "There are uncommitted changes (%@).";

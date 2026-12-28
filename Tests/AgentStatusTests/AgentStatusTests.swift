@@ -4,7 +4,7 @@ import Testing
 
 private func status(_ state: AgentState, hooks: Bool = false, session: String? = nil) -> LeafStatus {
     var s = LeafStatus()
-    s.state = state
+    s.turn = state
     s.claudeHooks = hooks
     s.sessionId = session
     return s
@@ -16,7 +16,8 @@ private func fold(_ s: LeafStatus, _ signal: AgentSignal) -> LeafStatus { AgentS
 @Suite struct AgentStatusTests {
     @Test func foldTable() {
         let rows: [(LeafStatus, AgentSignal, AgentState)] = [
-            (status(.done), .hook(.sessionStart, session: "a", notificationType: nil), .done),
+            (status(.done), .hook(.sessionStart, session: "a", notificationType: nil), .idle),
+            (status(.working), .hook(.sessionStart, session: "a", notificationType: nil, source: "compact"), .working),
             (status(.idle), .hook(.prompt, session: nil, notificationType: nil), .working),
             (status(.waiting), .hook(.tool, session: nil, notificationType: nil), .working),
             (status(.working), .hook(.notification, session: nil, notificationType: nil), .waiting),
@@ -61,6 +62,9 @@ private func fold(_ s: LeafStatus, _ signal: AgentSignal) -> LeafStatus { AgentS
         #expect(s.state == .waiting)
         s = fold(s, .hook(.tool, session: nil, notificationType: nil))
         #expect(s.state == .working)
+        s = fold(s, .hook(.interrupt, session: nil, notificationType: nil))
+        #expect(s.state == .idle && s.attention == nil && !s.unseen)
+        s = fold(s, .hook(.prompt, session: nil, notificationType: nil))
         s = fold(s, .hook(.stop, session: nil, notificationType: nil))
         #expect(s.state == .done)
     }

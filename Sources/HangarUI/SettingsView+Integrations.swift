@@ -64,6 +64,7 @@ extension SettingsView {
             FunctionRow(title: L10n.intHooksTitle, subtitle: L10n.intHooksClaudeSub, first: true) {
                 flag(.claude, "claude_hooks", app.config.claudeHooks) { c, v in c.claudeHooks = v }
             }
+            .help(L10n.intHooksClaudeHelp)
             FunctionRow(title: L10n.intLimitsTitle, subtitle: L10n.intLimitsSub) {
                 flag(.claude, "claude_limits", app.config.claudeLimits) { c, v in c.claudeLimits = v }
             }

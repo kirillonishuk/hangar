@@ -41,8 +41,9 @@ struct SidebarSubagents: View {
     }
 
     private func item(_ s: Subagent, leaf: UUID, now: Date) -> some View {
-        let elapsed = L10n.subagentElapsed(s.elapsed(now: now))
-        let label = L10n.subagentRow(s.title, s.type, L10n.subagentState(s.state), elapsed)
+        let elapsed = s.elapsed(now: now).map(L10n.subagentElapsed)
+        let state = L10n.subagentState(s.state)
+        let label = elapsed.map { L10n.subagentRow(s.title, s.type, state, $0) } ?? [s.title, s.type, state].joined(separator: " · ")
         return HoverRow(action: { open(leaf, s.id) }) { _ in
             GutterRow(collapsed: false, textX: textX, indent: indent + Theme.subChatIndent, trailing: Theme.sessionRowTrailing) {
                 StatusDot(state: s.dotState, seen: s.dotSeen)
@@ -50,7 +51,7 @@ struct SidebarSubagents: View {
                 HStack(spacing: Theme.rowEndGap) {
                     Text(verbatim: s.title).lineLimit(1).truncationMode(.tail).foregroundStyle(Theme.ui.text1)
                     Spacer(minLength: 0)
-                    Text(verbatim: elapsed)
+                    Text(verbatim: elapsed ?? "")
                         .font(Theme.Typography.caption.font())
                         .foregroundStyle(Theme.ui.text3)
                         .monospacedDigit()

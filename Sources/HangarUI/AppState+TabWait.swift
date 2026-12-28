@@ -17,14 +17,15 @@ func tabWaitOver(_ state: AgentState, for f: TabWaitFor) -> Bool {
 extension AppState {
     /// A hook of `leaf`: the last message (questions and failures carry the text the caller needs too) and the count of
     /// turn ends that `next` waits for. Codex reports only its turn end (no start), so ends are counted, not starts.
-    func noteAgentTurn(leaf: UUID, kind: HookKind, message: String?) {
+    /// `asked`: the hook opened a request; `interrupted`: Esc ended the turn.
+    func noteAgentTurn(leaf: UUID, kind: HookKind, message: String?, asked: Bool, interrupted: Bool) {
         let st = state(ofLeaf: leaf)
         if kind == .prompt {
             lastAgentMessage[leaf] = nil
         } else if let message, !message.isEmpty, kind == .stop || kind == .codexNotify || [.waiting, .failed, .limit].contains(st) {
             lastAgentMessage[leaf] = message
         }
-        if [.stop, .codexNotify, .stopFailure].contains(kind) || kind == .notification && st == .waiting {
+        if [.stop, .codexNotify, .stopFailure].contains(kind) || asked || interrupted {
             turnEnds[leaf, default: 0] += 1
         }
         wakeTabWaiters(leaf)

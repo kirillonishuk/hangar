@@ -58,6 +58,19 @@ import Workspace
         }
     }
 
+    /// Esc in a sub-chat: it did not finish, its caller has to say what next (HD-181).
+    @Test func interruptedSubSessionNeedsInput() async throws {
+        let f = try Fixture(dir: dir)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sub = try await f.spawn()
+        f.hook(.prompt, tab: sub.tab, leaf: sub.leaf, message: "ship it")
+        f.hook(.interrupt, tab: sub.tab, leaf: sub.leaf)
+        func status() -> SubSessionStatus { f.app.subSessionStatus(of: f.app.state.tasks.first { $0.id == sub.task }!) }
+        #expect(status() == .needsInput)
+        f.hook(.prompt, tab: sub.tab, leaf: sub.leaf, message: "go on")
+        #expect(status() == .running)
+    }
+
     @Test func spawnCreatesAChildOfTheCaller() async throws {
         let f = try Fixture(dir: dir)
         defer { try? FileManager.default.removeItem(at: dir) }

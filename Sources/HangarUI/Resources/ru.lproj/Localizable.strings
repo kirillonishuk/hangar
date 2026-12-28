@@ -955,6 +955,7 @@
 /* Integrations by function (HD-111) */
 "intHooksTitle" = "Статусы и уведомления";
 "intHooksClaudeSub" = "статус чата в сайдбаре и уведомления";
+"intHooksClaudeHelp" = "Набор хуков подобран под версию Claude в терминале. Если другая, более старая копия (например, в расширении VS Code) предупреждает о незнакомых хуках, выключите этот пункт.";
 "intHooksCodexSub" = "статус «готово» в сайдбаре и уведомления";
 "intLimitsTitle" = "Лимиты";
 "intLimitsSub" = "5 ч и неделя: сайдбар и уведомления";
@@ -1134,6 +1135,7 @@
 "subagentReport" = "Итог";
 "subagentRemoteNote" = "Ход работы виден только у чатов на этом Mac.";
 "subagentPendingNote" = "Ход работы появится, когда субагент начнёт.";
+"subagentUnavailableNote" = "Ход работы для этого чата недоступен.";
 "subagentPanelTitle" = "Субагент";
 "subagentPanelClose" = "Закрыть (Esc)";
 "subagentRow" = "%@ · %@ · %@ · %@";

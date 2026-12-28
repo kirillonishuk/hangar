@@ -21,14 +21,17 @@ public struct SubSessionWatch: Equatable, Sendable {
     public var background: Int?
     /// What this episode already reported; nil — nothing yet.
     public var reported: SubSessionStatus?
+    /// Esc ended its last turn: it did not finish, someone has to tell it what next.
+    public var interrupted = false
     /// The agent's last message (Stop / codex notify), bounded at the trust boundary.
     public var lastMessage: String?
 
     public init(created: Date) { lastEvent = created }
 
     /// A hook of the agent leaf. `state` is the leaf's state after it; working starts a new episode.
-    public mutating func hook(state: AgentState, background: Int?, message: String?, isStop: Bool, now: Date) {
+    public mutating func hook(state: AgentState, background: Int?, message: String?, isStop: Bool, interrupted: Bool = false, now: Date) {
         lastEvent = now
+        if interrupted { self.interrupted = true } else if state == .working || isStop { self.interrupted = false }
         if state == .working {
             if reported != nil { reported = nil }
             started = true
@@ -53,6 +56,7 @@ public func subSessionStatus(_ w: SubSessionWatch, state: AgentState, detached: 
     case .working: return .running
     case .done, .idle: break
     }
+    if w.interrupted { return .needsInput }
     guard w.started else { return .running }
     let quietFor = now.timeIntervalSince(w.lastEvent)
     if let bg = w.background, bg > 0 {

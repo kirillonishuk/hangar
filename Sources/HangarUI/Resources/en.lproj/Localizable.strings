@@ -955,6 +955,7 @@
 /* Integrations by function (HD-111) */
 "intHooksTitle" = "Statuses and notifications";
 "intHooksClaudeSub" = "chat status in the sidebar and notifications";
+"intHooksClaudeHelp" = "The hooks match the version of Claude in the terminal. If another, older copy (for example, in the VS Code extension) warns about unknown hooks, turn this off.";
 "intHooksCodexSub" = "“done” status in the sidebar and notifications";
 "intLimitsTitle" = "Limits";
 "intLimitsSub" = "5h and weekly: sidebar and notifications";
@@ -1134,6 +1135,7 @@
 "subagentReport" = "Result";
 "subagentRemoteNote" = "Progress is shown only for chats on this Mac.";
 "subagentPendingNote" = "Progress appears once the subagent starts.";
+"subagentUnavailableNote" = "Progress isn't available for this chat.";
 "subagentPanelTitle" = "Subagent";
 "subagentPanelClose" = "Close (Esc)";
 "subagentRow" = "%@ · %@ · %@ · %@";

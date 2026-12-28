@@ -247,8 +247,8 @@ import Workspace
         let moves = { (x: CGFloat) in bar.hitTest(NSPoint(x: x, y: y)) is WindowDragArea.DragView }
         let toggle = root.metrics.leading, common = toggle + Theme.Height.controlRegular + Theme.Space.s2
         let first = common + Theme.ProjectTabs.commonWidth + Theme.tabGap
-        for x in [toggle + 14, common + 4, common + 28, first + 4, first + 40, first + 70, 830, 880] { #expect(!moves(x), "\(x)") }
-        for x in [toggle - 6, 600, 700, 800, 896] { #expect(moves(x), "\(x)") }
+        for x in [toggle + 14, common + 4, common + 28, first + 4, first + 40, first + 70, 802, 830, 880] { #expect(!moves(x), "\(x)") }
+        for x in [toggle - 6, 600, 700, 780, 896] { #expect(moves(x), "\(x)") }
         window.contentViewController = nil
         window.close()
     }

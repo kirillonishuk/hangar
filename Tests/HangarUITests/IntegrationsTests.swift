@@ -61,6 +61,7 @@ private final class FakeAgents: @unchecked Sendable {
         app.findAgentDirs = nil
         app.integrationCLI = cli
         app.findAgentCLI = { found.contains($0) ? "/fake/\($0.rawValue)" : nil }
+        app.findClaudeVersion = { nil }
         app.mcpRunner = (agents ?? FakeAgents(claudeJSON: claudeJSON)).runner
         return app
     }
@@ -107,6 +108,27 @@ private final class FakeAgents: @unchecked Sendable {
         // Again: nothing to change, nothing run.
         await app.integrateAtLaunch()
         #expect(agents.calls.count == 2)
+    }
+
+    /// HD-181: claude updates itself, so every write asks its version anew; the sheet's diff shows the same hooks.
+    @Test func newHooksFollowTheInstalledVersion() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = try makeApp("claude_integration = true\n")
+        final class Version { var now: String? = "2.1.300"; var asked = 0 }
+        let v = Version()
+        app.findClaudeVersion = { v.asked += 1; return v.now }
+        await app.applyLocal(.claude)
+        #expect(read(claudeURL)?.contains("event session-end") == true && read(claudeURL)?.contains("event interrupt") == false)
+        v.now = "2.1.335"
+        let choice = AgentChoice(hooks: true, limits: true, statusline: false, mcp: false)
+        let plan = await app.previewAgent(.claude, choice: choice)
+        #expect(plan.first?.diff.contains { if case let .added(l) = $0 { l.contains("event interrupt") } else { false } } == true)
+        await app.applyLocal(.claude)
+        #expect(read(claudeURL)?.contains("event interrupt") == true && v.asked == 3)
+        v.now = nil
+        let before = read(claudeURL)
+        await app.applyLocal(.claude)
+        #expect(read(claudeURL) == before)
     }
 
     @Test func mcpLeavesForeignAndFollowsTheSwitch() async throws {

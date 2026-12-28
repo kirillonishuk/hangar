@@ -94,12 +94,89 @@ import Workspace
             hook(app, tab, leaf, .subagentRun) { $0.agentId = "a\(n)" }
             hook(app, tab, leaf, .tool) { $0.tool = "Agent"; $0.toolUseId = "t\(n)"; $0.agentId = "a\(n)"; $0.backgrounded = true }
         }
-        hook(app, tab, leaf, .stop) { $0.backgroundIds = ["a0", "a1"] }
+        hook(app, tab, leaf, .stop) { $0.backgroundTasks = ["a0", "a1"].map { BackgroundTask(id: $0, kind: .subagent) } }
         #expect(app.subagentRows(of: task).count == 2)
         hook(app, tab, leaf, .prompt)
-        hook(app, tab, leaf, .stop) { $0.backgroundIds = ["a1", "shell-7"] }
+        hook(app, tab, leaf, .stop) { $0.backgroundTasks = [BackgroundTask(id: "a1", kind: .subagent), BackgroundTask(id: "shell-7", kind: .command)] }
         #expect(app.subagentRows(of: task).map(\.item.title) == ["Implement Task 6"])
         #expect(app.subagent(leaf: leaf, id: "t0")?.state == .failed)
+    }
+
+    /// Three in the background, then «готово»: rows and counts; `/clear` keeps them, the next Stop corrects, «Убрать» holds.
+    @Test func backgroundWorkBehindTheAnswer() throws {
+        let (app, task, tab, leaf) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        hook(app, tab, leaf, .prompt)
+        for n in 0..<3 {
+            hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "t\(n)"; $0.title = "Job \(n)" }
+            hook(app, tab, leaf, .tool) { $0.tool = "Agent"; $0.toolUseId = "t\(n)"; $0.agentId = "a\(n)"; $0.backgrounded = true }
+        }
+        func stop(_ agents: [String]) {
+            hook(app, tab, leaf, .stop) {
+                $0.backgroundTasks = agents.map { BackgroundTask(id: $0, kind: .subagent, title: "Listed") } + [BackgroundTask(id: "sh", kind: .command)]
+                $0.scheduled = 1
+            }
+        }
+        stop(["a0", "a1", "a2"])
+        #expect(app.state(of: task) == .done && app.subagentRows(of: task).count == 3)
+        #expect(app.backgroundWork(of: task) == BackgroundWork(commands: 1, scheduled: 1))
+        hook(app, tab, leaf, .sessionStart) { $0.source = "clear"; $0.session = "sess-2" }
+        #expect(app.subagentRows(of: task).map(\.item.title) == ["Job 0", "Job 1", "Job 2"])
+        #expect(app.subagentRows(of: task).allSatisfy { $0.item.session == "sess-1" })
+        app.hideSubagents(app.subagentRows(of: task).filter { $0.item.id == "t0" })
+        hook(app, tab, leaf, .prompt) { $0.session = "sess-2" }
+        hook(app, tab, leaf, .stop) {
+            $0.session = "sess-2"
+            $0.backgroundTasks = ["a0", "a2", "a9"].map { BackgroundTask(id: $0, kind: .subagent, title: "Listed") }
+        }
+        #expect(app.subagentRows(of: task).map(\.item.title) == ["Job 2", "Listed"])
+        #expect(app.backgroundWork(of: task) == BackgroundWork())
+        app.hideSubagents(app.subagentRows(of: task))
+        #expect(app.subagentRows(of: task).isEmpty)
+        hook(app, tab, leaf, .subagentRun) { $0.session = "sess-2"; $0.agentId = "a0" }
+        #expect(app.subagentRows(of: task).map(\.item.title) == ["Job 0"])
+    }
+
+    /// Esc ends the foreground row at once; a wake-up cut by Esc leaves the background one until a Stop.
+    @Test func escEndsTheForegroundRows() throws {
+        let (app, task, tab, leaf) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        hook(app, tab, leaf, .prompt) { $0.promptId = "p1" }
+        hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "bg"; $0.title = "Bg" }
+        hook(app, tab, leaf, .tool) { $0.tool = "Agent"; $0.toolUseId = "bg"; $0.agentId = "b1"; $0.backgrounded = true }
+        hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "fg"; $0.title = "Fg" }
+        hook(app, tab, leaf, .interrupt) { $0.promptId = "p1" }
+        #expect(app.subagentRows(of: task).map(\.item.title) == ["Bg"])
+        hook(app, tab, leaf, .prompt) { $0.promptId = "p2" }
+        hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "fg2"; $0.title = "Fg 2" }
+        hook(app, tab, leaf, .interrupt) { $0.promptId = "p1" }  // late: not this turn's
+        #expect(app.subagentRows(of: task).count == 2)
+        hook(app, tab, leaf, .stop) { $0.backgroundTasks = [] }
+        #expect(app.subagentRows(of: task).isEmpty)
+    }
+
+    /// A claude run by hand in a shell has rows too; they go with it.
+    @Test func aShellsClaudeHasRows() throws {
+        let (app, task, _, _) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        app.perform { $0.toggleDrawer(taskId: task.id) }
+        let leaf = try #require(app.state.tasks.first { $0.id == task.id }?.drawer.leaf?.id)
+        func now() -> HangarTask { app.state.tasks.first { $0.id == task.id }! }
+        func launch(_ session: String) {
+            hook(app, leaf, leaf, .prompt) { $0.session = session }
+            hook(app, leaf, leaf, .subagentStart) { $0.session = session; $0.toolUseId = "t-\(session)"; $0.title = session }
+        }
+        launch("s1")
+        #expect(app.subagentRows(of: now()).map(\.item.title) == ["s1"])
+        // A `claude -p` inside is not the shell's own.
+        hook(app, leaf, leaf, .subagentStart) { $0.session = "nested"; $0.toolUseId = "n"; $0.title = "nested" }
+        #expect(app.subagentRows(of: now()).map(\.item.title) == ["s1"])
+        // Killed, another one took the shell (no pid: with its second prompt).
+        launch("s2")
+        launch("s2")
+        #expect(app.subagentRows(of: now()).map(\.item.title) == ["s2"])
+        hook(app, leaf, leaf, .sessionEnd) { $0.session = "s2"; $0.source = "other" }
+        #expect(app.subagentRows(of: now()).isEmpty)
     }
 
     /// Esc sends no Stop: the next prompt ends the foreground subagent left running; the background one stays.
@@ -290,6 +367,123 @@ import Workspace
         hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "t1"; $0.title = "Scan" }
         hook(app, tab, leaf, .subagentRun) { $0.agentId = "a1" }
         #expect(app.subagentTranscriptURL(leaf: leaf, agentId: "a1") == nil)  // no file
+    }
+
+    /// A shell's claude keeps its conversation id apart from the tab's; it may have been started in any folder.
+    @Test func aShellsSubagentHasItsTranscript() throws {
+        let (app, task, _, _) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        app.perform { $0.toggleDrawer(taskId: task.id); $0.select(taskId: task.id) }
+        let leaf = try #require(app.state.tasks.first { $0.id == task.id }?.drawer.leaf?.id)
+        hook(app, leaf, leaf, .prompt)
+        hook(app, leaf, leaf, .subagentStart) { $0.toolUseId = "t1"; $0.title = "Scan" }
+        app.openSubagentPanel(leaf: leaf, id: "t1")
+        app.syncSubagentPanel(windowVisible: true)
+        let model = try #require(app.subagentPanel)
+        #expect(model.note == L10n.subagentPendingNote)
+        // It runs, but its transcript is nowhere to be found (another CLAUDE_CONFIG_DIR).
+        hook(app, leaf, leaf, .tool) { $0.tool = "Agent"; $0.toolUseId = "t1"; $0.agentId = "a1"; $0.backgrounded = true }
+        #expect(model.url == nil && model.note == L10n.subagentUnavailableNote)
+        let subs = app.claudeConfigDir.appendingPathComponent("projects/-elsewhere/sess-1/subagents")
+        try FileManager.default.createDirectory(at: subs, withIntermediateDirectories: true)
+        try (#"{"type":"user","message":{"role":"user","content":"Go"}}"# + "\n").write(to: subs.appendingPathComponent("agent-a1.jsonl"), atomically: true, encoding: .utf8)
+        // Written after its start: the subagent's own next event finds it; others don't search all folders again.
+        hook(app, leaf, leaf, .tool) { $0.tool = "Read" }
+        hook(app, leaf, leaf, .subagentStart) { $0.toolUseId = "t2"; $0.title = "Other" }
+        #expect(model.url == nil)
+        hook(app, leaf, leaf, .tool) { $0.tool = "Read"; $0.inSubagent = true; $0.fromAgent = "a1" }
+        #expect(model.prompt == "Go" && model.note == nil)
+        hook(app, leaf, leaf, .sessionStart) { $0.session = "sess-2"; $0.source = "clear" }
+        #expect(app.subagentTranscriptURL(leaf: leaf, agentId: "a1") != nil)
+        app.closeSubagentPanel()
+    }
+
+    /// Row and request follow one rule: a foreground subagent of a background one outlives the main turn, one of the main agent does not.
+    @Test func aRequestLivesAsLongAsItsRow() throws {
+        for kind in [HookKind.stop, .stopFailure, .interrupt, .prompt] {
+            let (app, task, tab, leaf) = try makeApp()
+            defer { try? FileManager.default.removeItem(at: dir) }
+            func ask(_ agent: String) {
+                hook(app, tab, leaf, .permissionRequest) {
+                    ($0.tool, $0.command, $0.fingerprint) = ("Bash", agent, "0123456789abcdef")
+                    ($0.fromAgent, $0.inSubagent) = (agent, true)
+                }
+            }
+            hook(app, tab, leaf, .prompt)
+            hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "p"; $0.title = "Parent" }
+            hook(app, tab, leaf, .subagentRun) { $0.agentId = "P" }
+            hook(app, tab, leaf, .tool) { $0.tool = "Agent"; $0.toolUseId = "p"; $0.agentId = "P"; $0.backgrounded = true }
+            hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "c"; $0.title = "Child"; $0.fromAgent = "P"; $0.inSubagent = true }
+            hook(app, tab, leaf, .subagentRun) { $0.agentId = "C" }
+            hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "m"; $0.title = "Main's" }
+            hook(app, tab, leaf, .subagentRun) { $0.agentId = "M" }
+            ask("C")
+            ask("M")
+            if kind == .prompt { hook(app, tab, leaf, .prompt) { $0.agentPid = 7; $0.tabAgent = true } }  // Hangar's own hook comes too
+            hook(app, tab, leaf, kind) { if kind == .stop { $0.backgroundTasks = [BackgroundTask(id: "P", kind: .subagent)] } }
+            #expect(app.subagentRows(of: task).map(\.item.title) == ["Parent", "Child"], "\(kind)")
+            #expect(app.statuses.status(leaf).requests.map(\.owner) == ["C"], "\(kind)")
+            hook(app, tab, leaf, .stop) { $0.backgroundTasks = [] }
+            #expect(app.subagentRows(of: task).isEmpty && app.statuses.status(leaf).requests.isEmpty, "\(kind)")
+        }
+    }
+
+    /// `/clear` keeps a background subagent and its open request: another one's gets no «Разрешить» meanwhile.
+    @Test func clearKeepsTheBackgroundsRequest() throws {
+        let ends: [(String, (AppState, UUID, UUID) -> Void)] = [
+            ("SubagentStop", { app, tab, leaf in self.hook(app, tab, leaf, .subagentStop) { $0.session = "sess-2"; $0.agentId = "bg" } }),
+            ("Stop", { app, tab, leaf in self.hook(app, tab, leaf, .stop) { $0.session = "sess-2"; $0.backgroundTasks = [] } }),
+            ("its tool", { app, tab, leaf in
+                self.hook(app, tab, leaf, .tool) {
+                    ($0.session, $0.tool, $0.fingerprint, $0.fromAgent, $0.inSubagent) = ("sess-2", "Bash", "0123456789abcdef", "bg", true)
+                }
+            }),
+            ("transcript", { app, _, leaf in app.subagentInterrupted(leaf: leaf, agentId: "bg") }),
+        ]
+        for source in ["clear", "resume"] {
+            for (name, end) in ends {
+                let (app, _, tab, leaf) = try makeApp()
+                defer { try? FileManager.default.removeItem(at: dir) }
+                func ask(_ agent: String?, _ session: String) {
+                    hook(app, tab, leaf, .permissionRequest) {
+                        ($0.session, $0.tool, $0.command) = (session, "Bash", agent ?? "main")
+                        $0.fingerprint = agent == "bg" ? "0123456789abcdef" : "fedcba9876543210"
+                        ($0.fromAgent, $0.inSubagent) = (agent, agent == nil ? nil : true)
+                    }
+                }
+                hook(app, tab, leaf, .prompt)
+                hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "t"; $0.title = "Bg" }
+                hook(app, tab, leaf, .tool) { $0.tool = "Agent"; $0.toolUseId = "t"; $0.agentId = "bg"; $0.backgrounded = true }
+                ask(nil, "sess-1")
+                ask("bg", "sess-1")
+                hook(app, tab, leaf, .sessionStart) { $0.session = "sess-2"; $0.source = source }
+                let s = app.statuses.status(leaf)
+                #expect(s.requests.map(\.owner) == ["bg"] && s.state == .waiting && !s.canAllow(s.attention?.requestKey), "\(source)")
+                ask("other", "sess-2")
+                #expect(!app.statuses.status(leaf).canAllow(app.statuses.status(leaf).attention?.requestKey))
+                hook(app, tab, leaf, .subagentStop) { $0.session = "sess-2"; $0.agentId = "other" }
+                end(app, tab, leaf)
+                #expect(app.statuses.status(leaf).requests.isEmpty && app.state(ofLeaf: leaf) != .waiting, "\(source) \(name)")
+            }
+        }
+    }
+
+    /// Without a list nobody knows what still runs: no count rather than an old one.
+    @Test func backgroundCountsAreNeverStale() throws {
+        let (app, task, tab, leaf) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        func listed() {
+            hook(app, tab, leaf, .prompt)
+            hook(app, tab, leaf, .stop) { $0.backgroundTasks = [BackgroundTask(id: "sh", kind: .command)] }
+            #expect(app.backgroundWork(of: task) == BackgroundWork(commands: 1))
+        }
+        for kind in [HookKind.stop, .stopFailure, .interrupt] {
+            listed()
+            hook(app, tab, leaf, .prompt)
+            hook(app, tab, leaf, kind)
+            #expect(app.backgroundWork(of: task) == BackgroundWork(), "\(kind)")
+        }
+        listed()
     }
 
     @Test func elapsedIsInMinutes() {

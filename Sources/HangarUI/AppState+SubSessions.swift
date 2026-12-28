@@ -91,12 +91,12 @@ extension AppState {
     }
 
     /// A hook of `leaf` was applied: a sub-session's agent leaf updates its watch.
-    func subSessionHook(leaf: UUID, kind: HookKind, background: Int?, message: String?) {
+    func subSessionHook(leaf: UUID, kind: HookKind, background: Int?, message: String?, interrupted: Bool) {
         guard let taskId = location(ofLeaf: leaf)?.task, let task = state.tasks.first(where: { $0.id == taskId }) else { return }
         if task.parentTaskId != nil, agentLeaf(of: task)?.id == leaf {
             var w = watch(of: task)
             w.hook(state: state(ofLeaf: leaf), background: background, message: message,
-                   isStop: kind == .stop || kind == .codexNotify, now: clock())
+                   isStop: kind == .stop || kind == .codexNotify, interrupted: interrupted, now: clock())
             subWatches[task.id] = w
             evaluateSubSessions()
         }

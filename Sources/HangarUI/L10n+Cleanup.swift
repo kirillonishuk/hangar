@@ -27,7 +27,13 @@ extension L10n {
     static func cleanupNow(_ n: Int) -> String { n == 0 ? s(.cleanupNowNone) : upTo(n, .cleanupNowOne, .cleanupNowUpToOne, .cleanupNowUpTo) }
     static func cleanupMove(_ size: String?) -> String { size.map { f(.cleanupMoveSize, $0) } ?? s(.cleanupMove) }
     static func cleanupOld(_ n: Int) -> String { f(.cleanupOld, Int32(clamping: n)) }
-    static func cleanupTomorrow(_ n: Int) -> String { upTo(n, .cleanupTomorrowOne, .cleanupTomorrowUpToOne, .cleanupTomorrowUpTo) }
+    static func cleanupInAMinute(_ n: Int) -> String { upTo(n, .cleanupMinuteOne, .cleanupMinuteUpToOne, .cleanupMinuteUpTo) }
+    /// A date, not «завтра»: the row may stay for days and is not redrawn by a timer.
+    static func cleanupAfter(_ n: Int, _ date: Date) -> String {
+        let when = date.formatted(Date.FormatStyle(locale: Locale(identifier: resolve(language).rawValue)).day().month(.abbreviated).hour().minute())
+        let key: Key = n == 1 ? .cleanupAfterOne : resolve(language) == .ru && pluralForm(n) == .one ? .cleanupAfterUpToOne : .cleanupAfterUpTo
+        return f(key, Int32(clamping: n), when)
+    }
     static func cleanupDone(_ r: CleanupReport) -> String {
         r.gone.isEmpty ? f(.cleanupNotDone, Int32(clamping: r.stayed.count)) : count(r.gone.count, .cleanupDoneOne, .cleanupDoneFew, .cleanupDoneMany)
     }

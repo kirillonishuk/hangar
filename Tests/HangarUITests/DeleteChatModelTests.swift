@@ -120,7 +120,8 @@ import TestSupport
     @Test func lateAnswerAfterCancel() async throws {
         let w = try World()
         var release: CheckedContinuation<Void, Never>?
-        w.app.askClaudeAgents = { await withCheckedContinuation { release = $0 }; return [] }
+        var asked = 0
+        w.app.askClaudeAgents = { asked += 1; await withCheckedContinuation { release = $0 }; return [] }
         let (m, ends) = open(w)
         m.start()
         #expect(m.isChecking && !m.canDelete && m.progress == L10n.checkingConversations)
@@ -132,7 +133,8 @@ import TestSupport
         try await Task.sleep(for: .milliseconds(50))
         #expect(ends.list == [.cancelled] && !m.canDelete && w.task != nil)
         m.start()
-        #expect(ends.list == [.cancelled])
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(ends.list == [.cancelled] && asked == 1)  // a closed sheet asks nothing more
     }
 
     @Test func checkAgain() async throws {

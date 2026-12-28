@@ -207,14 +207,19 @@ extension AppState {
         removingChats.insert(id)
         defer { removingChats.remove(id) }
         guard withConversations else { return await remove(task, items: [], ids: [], automatic: true) }
+        let now = await checkAutomatically(task, agents: agents), own = now.filter { $0.conversation.origin == .here }
+        guard own.allSatisfy({ $0.stays == nil }) else { return .postponed(now) }
+        return await remove(task, items: own.flatMap(\.items), ids: Set(own.map(\.conversation.id)), automatic: true)
+    }
+
+    /// `checkConversations` by the stricter rules of a removal nobody asked for.
+    func checkAutomatically(_ task: HangarTask, agents: ClaudeAgentsAnswer) async -> [ConversationState] {
         var now = await checkConversations(of: task, agents: agents)
         for i in now.indices where now[i].conversation.origin == .here && now[i].stays == nil {
             guard let newest = now[i].items.map(\.newest).max() else { continue }
             if task.archivedAt.map({ newest > $0.addingTimeInterval(Self.usedSinceMargin) }) ?? true { now[i].stays = .usedSince }
         }
-        let own = now.filter { $0.conversation.origin == .here }
-        guard own.allSatisfy({ $0.stays == nil }) else { return .postponed(now) }
-        return await remove(task, items: own.flatMap(\.items), ids: Set(own.map(\.conversation.id)), automatic: true)
+        return now
     }
 
     /// Also what the choice of chats to announce goes by.

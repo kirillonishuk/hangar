@@ -58,12 +58,7 @@ import Testing
             w.s.recordConversation(taskId: other, ChatConversation(agent: .claude, id: "A", origin: .resumed))
         }
         expect(.copy) { $0.edit { $0.mode = .worktree(path: "/x", branch: "x", base: "main") } }
-        expect(.copyWaits) { w in
-            w.edit { $0.mode = .worktree(path: "/x", branch: "x", base: "main") }
-            w.gone = [w.chat]
-            w.s.pendingRemovals = [PendingRemoval(id: UUID(), projectId: w.project, taskIds: [w.chat], name: "x", host: nil, path: "/x", realPath: "/x",
-                                                  mainFolder: "/p", deadline: start, fingerprint: "f", lockAgreed: false)]
-        }
+        expect(.copyWaits) { $0.blocked = [$0.chat: .copyWaits] }
         expect(.busy) { $0.blocked = [$0.chat: .busy] }
         expect(.server) { w in
             let p = w.s.addRemoteProject(name: "r", host: "dev", path: "/r")
@@ -115,7 +110,7 @@ import Testing
 
     @Test func whatCouldNotGoRestsAWeek() {
         var w = World()
-        w.c.finish(couldNotGo: [w.chat], report: CleanupReport(), now: start)
+        w.c.rest(w.chat, now: start)
         #expect(w.chats(start.addingTimeInterval(6 * Self.day)).stay[w.chat] == .resting)
         #expect(w.chats(start.addingTimeInterval(7 * Self.day)).go == [w.chat])
         #expect(w.chats(start.addingTimeInterval(-Self.hour)).go == [w.chat])  // the clock went back: no endless rest
@@ -243,10 +238,32 @@ import Testing
         #expect(c.announced == nil && !c.isDue(.twoWeeks, now: later))
     }
 
-    @Test func survivesASave() throws {
+    /// The report grows as the work goes and stays until it is closed; a chat is in it once.
+    @Test func reportGathers() throws {
         var c = announced()
-        c.finish(couldNotGo: [a], report: { var r = CleanupReport(); r.stayed = [.init(name: "x", why: .copy)]; return r }(), now: start)
+        c.stayed(.init(chat: a, name: "x", why: .copy))
+        c.stayed(.init(chat: a, name: "x", why: .shared))
+        c.stayed(.init(chat: b, name: "y", why: .copy))
+        c.went(b, .init(name: "y", branch: "b", conversationsLeft: 1))
+        #expect(c.report?.stayed.map(\.why) == [.shared] && c.report?.gone.map(\.name) == ["y"])
+        c.finish()
         #expect(try JSONDecoder().decode(CleanupState.self, from: JSONEncoder().encode(c)) == c)
-        #expect(c.announced == nil && c.report?.stayed.count == 1)
+        #expect(c.announced == nil && c.report?.gone.count == 1)
+        c.closeReport()
+        #expect(c.report == nil)
+    }
+
+    @Test func dayOfTheAnnouncement() {
+        let c = announced(), seen = start.addingTimeInterval(Self.hour)
+        #expect(c.deadline(now: start) == seen.addingTimeInterval(Self.day) && announced(seen: false).deadline(now: start) == start.addingTimeInterval(Self.day))
+        #expect(!c.isOver(.twoWeeks, now: seen.addingTimeInterval(Self.day - 1)) && c.isOver(.twoWeeks, now: seen.addingTimeInterval(Self.day)))
+        #expect(!c.isOver(.month, now: seen.addingTimeInterval(Self.day)) && !c.isOver(.twoWeeks, now: seen.addingTimeInterval(7.1 * Self.day)))
+        #expect(!announced(seen: false).isOver(.twoWeeks, now: start.addingTimeInterval(3 * Self.day)))
+    }
+
+    @Test func families() {
+        var w = World()
+        let child = w.add("child", parent: w.chat), other = w.add("other")
+        #expect(cleanupFamilies(w.chats().go, in: w.s) == [[child, w.chat], [other]])
     }
 }

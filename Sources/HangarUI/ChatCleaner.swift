@@ -13,10 +13,20 @@ import Workspace
     @ObservationIgnored private let save: @MainActor (CleanupState) -> Void
     private(set) var stored: CleanupState { didSet { if stored != oldValue { save(stored) } } }
     private(set) var running = false
+    /// The day of the announcement seen at this moment is over: its row says so and stays a minute more, in case the user
+    /// has only just come back. Once an announcement, and not kept: after a relaunch the minute is given anew.
+    private var lastCall: Date?
+    private var lastCallHidden = false
+    @ObservationIgnored private var minute: Task<Void, Never>?
+    @ObservationIgnored private let lastCallTime: Duration
+    /// Their sheet is open: nothing begins under it.
+    @ObservationIgnored private var showing = false
+    /// As git last said; before that, what was announced had no copy.
+    private var copiesGone: Set<UUID>?
 
     init(app: AppState, stored: CleanupState, period: @escaping @MainActor () -> CleanupPeriod?,
-         setPeriod: @escaping @MainActor (CleanupPeriod?) throws -> Void, save: @escaping @MainActor (CleanupState) -> Void) {
-        (self.app, self.stored, readPeriod, writePeriod, self.save) = (app, stored, period, setPeriod, save)
+         setPeriod: @escaping @MainActor (CleanupPeriod?) throws -> Void, lastCallTime: Duration = .seconds(60), save: @escaping @MainActor (CleanupState) -> Void) {
+        (self.app, self.stored, readPeriod, writePeriod, self.lastCallTime, self.save) = (app, stored, period, setPeriod, lastCallTime, save)
     }
 
     // MARK: The setting
@@ -58,33 +68,79 @@ import Workspace
 
     // MARK: The rows
 
-    /// Shown until closed; chats opened, pinned or deleted since are not counted.
-    var announcement: CleanupAnnouncement? {
-        guard !running, var a = stored.announcement(period), !a.closed else { return nil }
-        a.chats = a.chats.filter { id in app.state.tasks.contains { $0.id == id && $0.archived && !$0.pinned } }
+    /// What of the announced still fits, whatever happened to the others since.
+    private var stillAnnounced: CleanupAnnouncement? {
+        guard var a = stored.announcement(period) else { return nil }
+        let go = Set(chats(a.terms.period, copiesGone: copiesGone ?? Set(a.chats)).go)
+        a.chats = a.chats.filter(go.contains)
         return a.chats.isEmpty ? nil : a
     }
+    /// The announcement's row: until it is closed, and once more for the last minute.
+    var announcement: CleanupAnnouncement? {
+        guard !running, app.conversationRemovalAllowed, let a = stillAnnounced, isLastCall ? !lastCallHidden : !a.closed else { return nil }
+        return a
+    }
+    /// «Через минуту», not a date.
+    var isLastCall: Bool { lastCall != nil && lastCall == stored.announcement(period)?.seen }
+    var deadline: Date { stored.deadline(now: app.clock()) }
     func names(_ ids: [UUID]) -> [String] { ids.compactMap { id in app.state.tasks.first { $0.id == id }?.name } }
 
     /// The row is on the screen; only in the active window does it count as seen.
-    func announcementShown(active: Bool) { if active, announcement != nil { stored.sawAnnouncement(now: app.clock()) } }
-    func closeAnnouncement() { stored.closeAnnouncement(now: app.clock()) }
+    func announcementShown(active: Bool) {
+        guard active, announcement != nil else { return }
+        stored.sawAnnouncement(now: app.clock())
+        if isLastCall, minute == nil, !showing { startMinute() }
+    }
+    func closeAnnouncement() {
+        if isLastCall { lastCallHidden = true } else { stored.closeAnnouncement(now: app.clock()) }
+    }
     func keepAnnounced() { stored.keepAnnounced(now: app.clock()) }
-    func closeReport() { stored.report = nil }
+    func closeReport() { stored.closeReport() }
 
-    // MARK: The work
+    /// The sheet with the names: the minute waits for it and begins anew after it.
+    func listShown(_ on: Bool) {
+        showing = on
+        minute?.cancel()
+        minute = nil
+        if !on, isLastCall { startMinute() }
+    }
 
-    @discardableResult func wake() -> Task<Void, Never>? {
-        guard !running, app.conversationRemovalAllowed, let terms, stored.isDue(period, now: app.clock()) else { return nil }
-        running = true
-        return Task {
-            await look(terms)
-            running = false
+    private func startMinute() {
+        // The clock that stands still while the Mac sleeps: the minute is one of a Mac in use.
+        minute = Task { [weak self, lastCallTime] in
+            guard (try? await Task.sleep(for: lastCallTime, clock: .suspending)) != nil, let self, !Task.isCancelled else { return }
+            minute = nil
+            if isLastCall { await run() }
         }
     }
 
+    // MARK: The work
+
+    /// Nothing is deleted here: an announcement is made, or the one whose day is over comes back for its last minute.
+    @discardableResult func wake() -> Task<Void, Never>? {
+        guard !running, !showing, app.conversationRemovalAllowed, terms != nil else { return nil }
+        let due = stored.isDue(period, now: app.clock())
+        guard due || stored.announcement(period) != nil else { return nil }
+        return Task {
+            copiesGone = await app.copiesGone()  // for the row's number too
+            guard due, !running, !showing, !isLastCall || stillAnnounced == nil else { return }
+            if stored.isOver(period, now: app.clock()), stillAnnounced != nil {
+                (lastCall, lastCallHidden) = (stored.announced?.seen, false)
+            } else {
+                await run()
+            }
+        }
+    }
+
+    private func run() async {
+        guard !running, app.conversationRemovalAllowed, let terms else { return }
+        running = true
+        await look(terms)
+        (running, lastCall) = (false, nil)
+    }
+
     /// Which chats fit at this moment; `copiesGone` was asked of git before.
-    func chats(_ period: CleanupPeriod, copiesGone: Set<UUID>) -> (go: [UUID], stay: [UUID: CleanupStay]) {
+    func chats(_ period: CleanupPeriod, copiesGone: Set<UUID>, cleanup: CleanupState? = nil) -> (go: [UUID], stay: [UUID: CleanupStay]) {
         var blocked: [UUID: CleanupStay] = [:]
         for t in app.state.tasks where t.archived {
             switch app.automaticSkip(t) {
@@ -94,44 +150,78 @@ import Workspace
             case .subChats, nil: break  // they go first, or the family stays
             }
         }
-        return cleanupChats(in: app.state, period: period, cleanup: stored, copiesGone: copiesGone, blocked: blocked, now: app.clock())
+        return cleanupChats(in: app.state, period: period, cleanup: cleanup ?? stored, copiesGone: copiesGone, blocked: blocked, now: app.clock())
     }
 
     private func look(_ terms: CleanupTerms) async {
         let copiesGone = await app.copiesGone()
+        self.copiesGone = copiesGone
         guard self.terms == terms else { return }
-        let announced = stored.announced?.chats ?? [], now = chats(terms.period, copiesGone: copiesGone)
+        let announced = stored.announced?.chats ?? [], fit = chats(terms.period, copiesGone: copiesGone)
         stored.forget(besides: Set(app.state.tasks.map(\.id)))
-        guard let due = stored.look(fitting: now.go, terms: terms, now: app.clock()) else { return }
+        guard let due = stored.look(fitting: fit.go, terms: terms, now: app.clock()) else { return }
         // Asked once for all of them.
         let agents = ClaudeAgentsAnswer(list: terms.withConversations && !due.isEmpty ? await app.askClaudeAgents() : [])
-        var report = CleanupReport(), tried: [UUID] = []
-        /// What the user did to a chat meanwhile is no news.
-        func stayed(_ id: UUID, _ why: CleanupStay?) {
-            guard let why, ![.open, .pinned, .kept, .early].contains(why), let name = names([id]).first else { return }
-            report.stayed.append(.init(name: name, why: why))
-        }
-        for id in due {
+        for family in cleanupFamilies(fit.go, in: app.state) where family.contains(where: due.contains) {
             // «Оставить», other terms or «никогда» while it works: the rest stays.
-            guard self.terms == terms, stored.announced?.chats.contains(id) == true else { break }
-            let now = chats(terms.period, copiesGone: copiesGone)
-            guard now.go.contains(id), let task = app.state.tasks.first(where: { $0.id == id }) else { stayed(id, now.stay[id]); continue }
-            let left = task.conversations.filter { !(terms.withConversations && $0.origin == .here) }.count
-            switch await app.removeChatAutomatically(id, withConversations: terms.withConversations, agents: agents) {
-            case .removed: report.gone.append(.init(name: task.name, branch: task.branch, conversationsLeft: left))
-            case .notClosed: break
-            case .skipped(let why):
-                stayed(id, why == .copyWaits ? .copyWaits : why == .busy ? .busy : why == .subChats ? .family : .pinned)
-            case .postponed(let list), .changed(let list):
-                tried.append(id)
-                stayed(id, Self.reason(list))
-            case .failed(_, let left, let folder):
-                tried.append(id)
-                report.stayed.append(.init(name: task.name, why: .failed, folder: left.isEmpty ? nil : folder))
+            guard goesOn(terms) else { return }
+            // One that fits only since today was never announced: they wait for it.
+            if family.allSatisfy(due.contains) { await remove(family, terms, copiesGone, agents) }
+        }
+        guard goesOn(terms) else { return }
+        for id in announced where !due.contains(id) { stayed(id, fit.stay[id]) }
+        stored.finish()
+    }
+
+    private func goesOn(_ terms: CleanupTerms) -> Bool { self.terms == terms && stored.announced != nil }
+
+    /// All of them or none: whose conversation has to stay is found out before the first one goes.
+    private func remove(_ family: [UUID], _ terms: CleanupTerms, _ copiesGone: Set<UUID>, _ agents: ClaudeAgentsAnswer) async {
+        func task(_ id: UUID) -> HangarTask? { app.state.tasks.first { $0.id == id } }
+        if terms.withConversations {
+            var why: [UUID: CleanupStay] = [:]
+            for id in family {
+                guard let task = task(id) else { continue }
+                let list = await app.checkAutomatically(task, agents: agents)
+                if list.contains(where: { $0.conversation.origin == .here && $0.stays != nil }) { why[id] = Self.reason(list) }
+            }
+            guard why.isEmpty else {
+                for id in family { couldNotGo(id, why[id] ?? .family) }
+                return
             }
         }
-        if self.terms == terms { for id in announced where !due.contains(id) { stayed(id, now.stay[id]) } }
-        stored.finish(couldNotGo: tried, report: report, now: app.clock())
+        for (n, id) in family.enumerated() {
+            guard goesOn(terms) else { return }
+            let now = chats(terms.period, copiesGone: copiesGone)
+            guard now.go.contains(id), let task = task(id) else {
+                for id in family[n...] { stayed(id, now.stay[id]) }
+                return
+            }
+            let left = task.conversations.filter { !(terms.withConversations && $0.origin == .here) }.count
+            switch await app.removeChatAutomatically(id, withConversations: terms.withConversations, agents: agents) {
+            case .removed:
+                stored.went(id, .init(name: task.name, branch: task.branch, conversationsLeft: left))
+                continue
+            case .notClosed: break
+            case .skipped(let why): stayed(id, why == .copyWaits ? .copyWaits : why == .busy ? .busy : why == .subChats ? .family : .pinned)
+            case .postponed(let list), .changed(let list): couldNotGo(id, Self.reason(list))
+            case .failed(_, let left, let folder): couldNotGo(id, .failed, folder: left.isEmpty ? nil : folder)
+            }
+            for id in family[(n + 1)...] { couldNotGo(id, .family) }
+            return
+        }
+    }
+
+    private func couldNotGo(_ id: UUID, _ why: CleanupStay, folder: String? = nil) {
+        guard let name = names([id]).first else { return }
+        stored.rest(id, now: app.clock())
+        stored.stayed(.init(chat: id, name: name, why: why, folder: folder))
+    }
+
+    /// What the user did to a chat meanwhile is no news.
+    private func stayed(_ id: UUID, _ why: CleanupStay?) {
+        guard let why, ![.open, .pinned, .kept, .early].contains(why), let name = names([id]).first else { return }
+        stored.stayed(.init(chat: id, name: name, why: why))
     }
 
     private static func reason(_ list: [ConversationState]) -> CleanupStay {
@@ -154,7 +244,7 @@ import Workspace
         var trial = stored
         trial.agree(terms, now: app.clock())
         let gone = await app.copiesGone()
-        let go = cleanupChats(in: app.state, period: terms.period, cleanup: trial, copiesGone: gone, now: app.clock()).go
+        let go = chats(terms.period, copiesGone: gone, cleanup: trial).go
         let tasks = go.compactMap { id in app.state.tasks.first { $0.id == id } }
         var bytes: Int64 = 0
         for t in tasks {

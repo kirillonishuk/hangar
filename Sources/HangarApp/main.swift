@@ -161,10 +161,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         switch wc.currentQuitDecision(forced: quitForced) {
         case .terminateNow: return .terminateNow
         case .cancelCreating:
+            wc.comeForwardToAsk()
             wc.notifyCreatingTask()
             return .terminateCancel
         // A repeated ⌘Q while the sheet is up must not open a second one nor reply twice.
-        case .alreadyAsking: return .terminateCancel
+        case .alreadyAsking:
+            wc.comeForwardToAsk()
+            return .terminateCancel
         case .ask(let risks):
             wc.confirmQuit(risks) { NSApp.reply(toApplicationShouldTerminate: $0) }
             return .terminateLater

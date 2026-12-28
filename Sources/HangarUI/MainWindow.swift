@@ -1308,6 +1308,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         quitQuestion.isOpen = true
         // Quit from Settings («Обновить до …» there): the question would hide behind that window.
         if NSApp.isActive, !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
+        comeForwardToAsk()
         topSheet(of: window).beginHangarSheet({ end in  // on the window it would queue unseen behind an open sheet
             ConfirmSheet(message: text.message, info: text.info, button: L10n.quit,
                          onConfirm: { _ in end(.OK) }, onCancel: { end(.cancel) })
@@ -1321,6 +1322,17 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             }
             then(true)
         })
+    }
+
+    /// Asked to quit from the Dock or a script while another app is in front: an unseen question looks like an app that won't
+    /// quit. macOS may refuse to bring it forward, then its Dock icon bounces until it is.
+    public func comeForwardToAsk() {
+        guard !NSApp.isActive else { return }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["HANGAR_DEBUG_NO_ACTIVATE"] != nil { return }  // a verification run beside the user's work
+        #endif
+        bringUp()
+        NSApp.requestUserAttention(.criticalRequest)
     }
 
     /// A worktree is being made, from «Новый чат» or for the CLI/MCP.

@@ -8,6 +8,8 @@ struct LspLaunch: Equatable, Sendable {
     var args: [String]
     var cwd: String
     var path: String?
+    /// What the server has to end by itself before SIGTERM; tests give a slow fake more.
+    var stopGrace: Duration = .seconds(3)
 }
 
 /// One JSON-RPC message from a language server (`TsFramer` frames them: the same `Content-Length` header). Untrusted:
@@ -156,7 +158,7 @@ func lspFrame(_ object: [String: Any]) -> Data? {
         self.input = nil
         failPending()
         guard let p = process, p.isRunning else { return }
-        stopLater(p)
+        stopLater(p, grace: launch.stopGrace)
     }
 
     private func write(_ data: Data?) {
@@ -217,7 +219,7 @@ func lspFrame(_ object: [String: Any]) -> Data? {
 }
 
 /// The process is held strongly until it is gone: SIGTERM after `grace`, SIGKILL 2 s later (`terminateProcess`).
-func stopLater(_ p: Process, grace: Duration = .seconds(3)) {
+func stopLater(_ p: Process, grace: Duration) {
     let pid = p.processIdentifier
     Task.detached { [p = UncheckedProcess(p)] in
         try? await Task.sleep(for: grace)

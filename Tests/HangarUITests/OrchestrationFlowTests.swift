@@ -3,6 +3,7 @@ import ControlServer
 import Foundation
 import Integration
 import Testing
+import TestSupport
 @testable import HangarUI
 import Workspace
 
@@ -116,21 +117,23 @@ import Workspace
         let box = Box()
         app.terminals = TerminalAccess(start: { _ in }, state: { _ in box.state }, send: { _, _, _ in }, read: { _ in nil })
         hook(app, .prompt, tab: tab, leaf: leaf, message: "go")
-        let start = ContinuousClock.now
+        /// The waiter is parked; the signal must wake it itself, in the same turn (its own timeout is minutes away).
+        func parked() async -> Bool { await waitUntil { app.tabWaiters.count == 1 } }
         let exited = Task { await app.waitForTab((tab, leaf), for: .idle, timeout: .seconds(600)) }
-        try await Task.sleep(for: .milliseconds(30))
+        try #require(await parked())
         box.state = .exited
         app.signal(.exited(code: 0), leaf: leaf)
+        #expect(app.tabWaiters.isEmpty)
         #expect(await exited.value.status == "exited")
         box.state = .running
         app.signal(.relaunched, leaf: leaf)
         hook(app, .prompt, tab: tab, leaf: leaf, message: "again")
         let closed = Task { await app.waitForTab((tab, leaf), for: .idle, timeout: .seconds(600)) }
-        try await Task.sleep(for: .milliseconds(30))
+        try #require(await parked())
         app.perform { $0.closeTab(taskId: task, tabId: tab) }
+        #expect(app.tabWaiters.isEmpty)
         #expect(await closed.value.status == "closed")
-        // Before the deadline = woken by the signal; not a tight bound: under parallel load the main actor stalls for seconds.
-        #expect(ContinuousClock.now - start < .seconds(120) && app.tabWaiters.isEmpty)
+        #expect(app.tabWaiters.isEmpty)
     }
 
     @Test func tabWaitStates() {

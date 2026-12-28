@@ -227,8 +227,9 @@
 "limitUntil" = "limit · until %@";
 "statusIdle" = "idle";
 "rowWithStatus" = "%@, %@";
-"notificationsTitle" = "Notifications";
-"limitNotificationsTitle" = "Limit notifications";
+"notificationsTitle" = "Show notifications";
+"limitNotificationsTitle" = "Subscription limit";
+"limitNotificationsHelp" = "Almost used up or used up. An early warning for Claude needs “%@” turned on in “%@”";
 "toggleOn" = "On";
 "toggleOff" = "Off";
 "agentPermission" = "%@ asks for permission";
@@ -252,10 +253,11 @@
 "soundDefault" = "Default";
 "allowFromNotificationTitle" = "Allow from notification";
 "allowFromNotificationHelp" = "The notification's Allow button answers yes in the agent's terminal: the tool runs without you seeing the dialog. Turn on only if you trust the agent";
-"notifyWhenActiveTitle" = "When Hangar is frontmost";
-"notifyWhenActiveHelp" = "Notify even when Hangar is frontmost (if the chat is not on screen)";
+"notifyWhenActiveTitle" = "Also while you work in Hangar";
+"notifyWhenActiveHelp" = "A notification comes if its chat is not on screen. Off: only while Hangar is in the background";
 "sshTerminalBellTitle" = "SSH terminal bell";
-"sshTerminalBellHelp" = "A plain SSH terminal's bell (BEL, OSC 9/777) as a question notification";
+"sshTerminalBellHelp" = "A plain SSH terminal's bell (BEL, OSC 9/777) counts as a question: in the Inbox and as a notification";
+"sshTerminalBellHelpQuiet" = "A plain SSH terminal's bell (BEL, OSC 9/777) counts as a question in the Inbox. Notifications are off";
 "notificationPermissionTitle" = "macOS permission";
 "notificationsAllowedInSystem" = "Allowed";
 "notificationsNotAsked" = "Not asked yet";
@@ -312,7 +314,8 @@
 "commandCopied" = "Command copied";
 "mcpHint" = "Run it in a terminal — Hangar does not edit agent configs itself. Add --read-only after mcp to allow only listing chats and reading tabs. This limits only MCP: an agent with shell access can still run the hangar CLI";
 "dockBadgeTitle" = "Dock badge";
-"dockBadgeHelp" = "The number of tabs that need you (permission, question, error) on the Dock icon; the icon bounces once on a new request while Hangar is in the background";
+"dockBadgeHelp" = "The number of tabs that need you (permission, question, error). The icon bounces once on a new request while Hangar is in the background";
+"dockBadgeHelpQuiet" = "The number of tabs that need you (permission, question, error). Notifications are off, so the icon doesn't bounce";
 "settingsInvalidJSON" = "settings.json: JSON error on line %ld — fix the file manually";
 "settingsUnsupported" = "settings.json: unexpected structure — fix the file manually";
 "fileChanged" = "The file changed — review the changes again";
@@ -396,6 +399,7 @@
 "terminalFindDown" = "Match below";
 "terminalFindClose" = "Close search";
 "keepAwakeTitle" = "Keep awake while agents work";
+"keepAwakeHint" = "While agents work. The screen may still turn off: for that, use “%@” at the top of the window";
 "keepAwakeOffHelp" = "The screen turns off and locks as usual.\nClick to keep it on";
 "keepAwakeActiveHelp" = "The Mac stays awake, agents working: %ld. The screen may turn off.\nClick to keep it on";
 "keepAwakeGraceHelp" = "The Mac stays awake for up to 2 more min. The screen may turn off.\nClick to keep it on";
@@ -1016,7 +1020,8 @@
 "intPartLimits" = "limits";
 "intPartStatusline" = "status line";
 "intNothingOn" = "nothing on";
-"intAgentOffHelp" = "Off: this agent's Hangar entries are removed on the Mac and servers. MCP has its own switch.";
+"intAgentOffHelp" = "Turns off everything of Hangar's for this agent except the MCP server and the skill: they have their own switches";
+"intCodexLater" = "Codex isn't on this Mac. Install it and open Settings again: its card will appear here.";
 "intMCPNote" = "MCP comes with the app on this Mac — through the agent's CLI, only its own “hangar” entry.";
 "intSkillTitle" = "Hangar skill";
 "intSkillSub" = "teaches the agent to split work into sub-chats and collect their results";

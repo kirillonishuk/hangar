@@ -161,6 +161,23 @@ private final class FakeAgents: @unchecked Sendable {
         #expect(app.integrations.mcp[.claude] == .failed("boom"))
     }
 
+    /// Settings leave Codex out only when it was looked for, isn't there and nothing of it is on (HD-195); installed later, it is back.
+    @Test func codexIsOfferedWhenFoundOrSetUp() async throws {
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = try makeApp(found: [.claude])
+        #expect(app.offersCodex)  // not looked up yet
+        await app.syncMCP(.codex)
+        #expect(!app.offersCodex)
+        for text in ["codex_integration = true", "codex_skill = true", "default_agent = \"codex\"", "[agents]\ncodex = \"/x/codex\""] {
+            let app = try makeApp(text + "\n", found: [.claude])
+            await app.syncMCP(.codex)
+            #expect(app.offersCodex, "\(text)")
+        }
+        app.findAgentCLI = { _ in "/fake/codex" }
+        await app.syncMCP(.codex)
+        #expect(app.offersCodex)
+    }
+
     /// The first claude tab waits for one sheet; «Не сейчас» writes only the decision; the tab then starts.
     @Test func firstRunAsksOnceAndNotNowWritesNothing() async throws {
         defer { try? FileManager.default.removeItem(at: dir) }

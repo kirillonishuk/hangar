@@ -66,7 +66,7 @@ import TestSupport
     /// The folder stayed, the row says why, the chat can be restored into it.
     private func expectKept(_ x: Setup, _ reason: String? = nil) async {
         #expect(await !x.app.wipeNow())
-        #expect(exists(x.wt + "/a.txt") && x.record?.keptReason != nil)
+        #expect(exists(x.wt + "/a.txt") && x.record?.isKept == true)
         if let reason { #expect(x.record?.keptReason == reason && x.app.worktreeRemovals.visible.first?.failure == reason) }
     }
 
@@ -503,7 +503,6 @@ import TestSupport
         await next.app.sweepTombstones(host: nil)
         #expect(await waitUntil { next.app.worktreeRemovals.visible.first?.path == r.movedAside || !exists(r.movedAside) })
         #expect(try String(contentsOfFile: r.movedAside + "/.env", encoding: .utf8) == "SECRET=2")
-        next.app.perform { $0.pendingRemovals[0].keptReason = nil }  // as «Повторить» of an older row would
         #expect(await !next.app.runRemoval(r.id))
         #expect(next.record?.keptAside == true && exists(r.movedAside + "/.env"))
         #expect(await next.app.restoreFromArchive(x.id) == .restoredLeaving(folder: r.movedAside, orphan: nil))
@@ -558,29 +557,29 @@ import TestSupport
         let x = try await make(); defer { x.t.cleanup() }
         let r = try movedAside(x)
         defer { try? chmod(0o755, x.t.worktrees) }
-        x.app.keep(r.id, "stuck", retry: true, aside: true)
+        x.app.keepFailed(r.id, CancellationError(), aside: true)
         try chmod(0o555, x.t.worktrees)
         guard case .failed = await x.app.restoreFromArchive(x.id) else { Issue.record("restored"); return }
         #expect(await !x.app.runRemoval(r.id))
         let row = try #require(x.app.worktreeRemovals.visible.first)
-        #expect(!row.canRetry && row.failure == L10n.keptRestoreFailed && row.path == r.movedAside && x.record?.isRefused == true)
+        #expect(!row.canRetry && row.failure == L10n.keptRestoreFailed && row.path == r.movedAside && x.record?.keptReason != nil)
         try chmod(0o755, x.t.worktrees)
         try x.app.saveState()
         let next = try relaunch(x)
         next.app.resumeRemovals(host: nil)
         #expect(await waitUntil { exists(x.wt + "/.env") && next.app.worktreeRemovals.visible.first?.path == r.realPath })
-        #expect(!exists(r.movedAside) && next.record?.isRefused == true)
+        #expect(!exists(r.movedAside) && next.record?.keptReason != nil)
     }
 
     /// «Повторить» pressed while the chat is being brought back: it must not take the request away.
     @Test func retryDuringARestoreDoesNothing() async throws {
         let x = try await make(); defer { x.t.cleanup() }
         let r = try #require(x.record)
-        x.app.keep(r.id, "stuck", retry: true)
+        x.app.keepFailed(r.id, CancellationError())
         let release = x.app.claimRemovals(of: [x.id])
         x.app.worktreeRemovals.retry(r.id)
         release()
-        #expect(x.record?.isRefused == true && x.app.worktreeRemovals.visible.map(\.canRetry) == [false])
+        #expect(x.record?.keptReason != nil && x.app.worktreeRemovals.visible.map(\.canRetry) == [false])
         #expect(await !x.app.wipeNow() && exists(x.wt + "/.env"))
     }
 
@@ -597,7 +596,65 @@ import TestSupport
         let next = try relaunch(x)
         next.app.resumeRemovals(host: nil)
         #expect(await waitUntil { next.record?.stage != .removing })
-        #expect(exists(x.wt + "/.env") && next.record?.isRefused == true && next.app.worktreeRemovals.visible.map(\.path) == [r.realPath])
+        #expect(exists(x.wt + "/.env") && next.record?.keptReason != nil && next.app.worktreeRemovals.visible.map(\.path) == [r.realPath])
+    }
+
+    /// A row with «Повторить» is on screen when the chat is deleted without its copy, or the project removed: it says so at
+    /// once, and a click that was on its way wipes nothing.
+    @Test(arguments: ["chat", "project"]) func retryAfterTheFolderWasDeclined(what: String) async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let r = try movedAside(x)
+        x.app.keepFailed(r.id, CancellationError(), aside: true)
+        #expect(x.app.worktreeRemovals.visible.map(\.canRetry) == [true])
+        if what == "chat" {
+            await deleteTaskPermanently(x.id, alsoWorktree: false, ctx: context(x), git: x.git)
+        } else {
+            Action.removeProject.perform(.project(r.projectId), context(x))
+        }
+        #expect(x.app.worktreeRemovals.visible.map(\.canRetry) == [false])
+        x.app.worktreeRemovals.retry(r.id)
+        #expect(await waitUntil { x.app.runningRemovals.isEmpty })
+        #expect(await !x.app.runRemoval(r.id))
+        #expect(exists(x.wt + "/.env") && x.record?.id == r.id)
+    }
+
+    /// The project of a server is removed, so nothing connects it again: the row about a folder left there still shows.
+    @Test func rowOfAServerNobodyConnects() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let r = try movedAside(x)
+        x.app.perform { s in
+            s.pendingRemovals[0].host = "srv"
+            s.removeProject(id: r.projectId)
+        }
+        try x.app.saveState()
+        let next = try relaunch(x)
+        await next.app.sweepTombstones(host: nil)
+        #expect(next.app.worktreeRemovals.visible.map(\.id) == [r.id] && next.app.worktreeRemovals.visible.first?.local == false)
+    }
+
+    /// The branch is held by git's record of a folder deleted by hand, alone or with all the copies: the chat comes back. Away
+    /// from the project such a place may be a disk that is not connected: refused, and the message names the folder.
+    @Test(arguments: ["elsewhere", "all copies", "maybe a disk"]) func branchHeldByADeletedFolder(what: String) async throws {
+        let x = try await make(archive: false); defer { x.t.cleanup() }
+        let fm = FileManager.default, copies = what == "maybe a disk" ? x.t.worktrees : x.t.repo + ".worktrees", home = copies + "/x"
+        try fm.createDirectory(atPath: copies, withIntermediateDirectories: true)
+        if home != x.wt { _ = try await x.t.git("worktree", "move", x.wt, home, in: x.t.repo) }
+        x.app.perform { s in
+            s.tasks[0].mode = .worktree(path: home, branch: "x", base: "main")
+            s.archiveTask(id: x.id)
+        }
+        if what == "elsewhere" {
+            _ = try await x.t.git("worktree", "move", home, copies + "/moved", in: x.t.repo)
+            try fm.removeItem(atPath: copies + "/moved")
+        } else {
+            try fm.removeItem(atPath: copies)
+        }
+        let outcome = await x.app.restoreFromArchive(x.id)
+        guard what == "maybe a disk" else {
+            #expect(outcome == .restored && exists(home + "/.gitignore"))
+            return
+        }
+        #expect(x.archived && outcome == .failed(L10n.restoreFolderLost("x", realPath(x.t.root) + String(home.dropFirst(x.t.root.count)))))
     }
 
     /// Another chat's copy made again: git forgets the old record of that one only, not of a folder that is aside.
@@ -703,7 +760,7 @@ import TestSupport
         let x = try await make(); defer { x.t.cleanup() }
         let r = try #require(x.record)
         try FileManager.default.moveItem(atPath: r.realPath, toPath: r.movedAside)
-        x.app.keep(r.id, "stuck", retry: true, aside: true)
+        x.app.keepFailed(r.id, CancellationError(), aside: true)
         try write("mine", r.movedAside + "/mine.txt")
         x.app.worktreeRemovals.retry(r.id)
         #expect(await waitUntil { x.record?.keptReason == L10n.keptChangedFile("mine.txt") })

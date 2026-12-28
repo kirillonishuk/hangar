@@ -136,7 +136,7 @@ import Workspace
         case riskHidden, riskSubmodules, riskUnchecked, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
         case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreOtherRepoHere, restoreNoProject, restoreNoProjectInfo, restoreHeldDetached, restoreHeldByRemovalDetached, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
-        case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptForgotten, keptDeclined, restoredLeaving, restoredLeavingInfo, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
+        case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptForgotten, restoreFolderLost, keptDeclined, restoredLeaving, restoredLeavingInfo, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
         case agentInCopy, agentInCopyDetached, adoptCopy, adoptCopyHelp, adoptCopyDetached, hideAgentBar, worktreesNotIgnoredNotice, excludeWillAdd, hideFromGitButtonLong
         case diffBinary, diffImageBefore, diffImageAfter, diffTooLarge, diffModeChange, diffRenamedFrom, diffNotChanged, diffNotAFile, diffTabHelp, diffNoChanges, diffChangeCounter, diffPrevChange, diffNextChange
         case terminalFindPlaceholder, terminalFindCounter, terminalFindNone, terminalFindUp, terminalFindDown, terminalFindClose
@@ -873,6 +873,7 @@ import Workspace
     static func copyKept(_ name: String, _ why: String) -> String { f(.copyKept, name, why) }
     static var keptNotACopy: String { s(.keptNotACopy) }
     static var keptNoMark: String { s(.keptNoMark) }
+    static func restoreFolderLost(_ branch: String, _ path: String) -> String { f(.restoreFolderLost, branch, path) }
     static var keptDeclined: String { s(.keptDeclined) }
     static func keptForgotten(_ folder: String) -> String { f(.keptForgotten, folder) }
     static var keptChanged: String { s(.keptChanged) }

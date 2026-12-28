@@ -25,10 +25,11 @@ public struct PendingRemoval: Codable, Identifiable, Equatable, Sendable {
     /// It was locked by someone and the user agreed to remove it all the same.
     public var lockAgreed: Bool
     public var stage = Stage.waiting
-    /// Why it was not wiped; the folder then stays until the user decides.
-    public var keptReason: String?
-    /// A kept one may go through on another try (the disk or git failed, the folder did not change).
-    public var canRetry = false
+    /// Kept for good, and why: a chat asked for it back, something changed in it, the user declined deleting it. Never cleared,
+    /// so nothing leads from here back to wiping: the record ends with a completed restore or «×».
+    public private(set) var keptReason: String?
+    /// The last attempt failed (the disk or git) and the folder did not change: «Повторить» clears it and tries again.
+    public var failure: String?
     /// The kept folder is at `movedAside`: it could not be moved back, or git forgot it there.
     public var keptAside: Bool?
 
@@ -59,8 +60,10 @@ public struct PendingRemoval: Codable, Identifiable, Equatable, Sendable {
     public var isAside: Bool { stage == .removing || keptAside == true }
     /// `keptReason` when the chat was deleted without its copy, or the project removed (the UI words it).
     public static let declined = "declined"
-    /// Kept for good: a chat asked for it back, or something changed in it. Only the user decides now.
-    public var isRefused: Bool { keptReason != nil && !canRetry }
+    /// Nothing goes on by itself: refused or failed.
+    public var isKept: Bool { keptReason != nil || failure != nil }
+
+    public mutating func refuse(_ reason: String) { keptReason = reason }
 
     /// What is left of the wait; never longer than `limit`, also when the clock was set back meanwhile.
     public func remaining(at now: Date, limit: TimeInterval) -> TimeInterval { min(max(deadline.timeIntervalSince(now), 0), limit) }
@@ -83,9 +86,8 @@ extension WorkspaceState {
     /// where it is (one already given up is deleted all the same).
     mutating func declineRemovals(_ which: (PendingRemoval) -> Bool) {
         pendingRemovals.removeAll { which($0) && !$0.isAside }
-        for i in pendingRemovals.indices where which(pendingRemovals[i]) && !pendingRemovals[i].isRefused {
-            pendingRemovals[i].keptReason = PendingRemoval.declined
-            pendingRemovals[i].canRetry = false
+        for i in pendingRemovals.indices where which(pendingRemovals[i]) && pendingRemovals[i].keptReason == nil {
+            pendingRemovals[i].refuse(PendingRemoval.declined)
         }
     }
 }

@@ -133,8 +133,8 @@ func repairedWorktree(_ path: String, git: Git, runner: Runner) async throws -> 
 /// Restore's folder step (decision HD-057): a valid worktree stays; one with `.git` (even a dangling link) gets
 /// `git worktree repair` and is otherwise left untouched (`.failed`). A folder without `.git` is touched only when its
 /// name is the branch's worktree name: empty, it goes; with files, it is renamed to `<path>.hangar-orphan-<time>`
-/// (`.restoredKeeping`). Never deletes user files.
-func reviveWorktree(_ path: String, branch: String, git: Git, runner: Runner) async throws -> RestoreOutcome {
+/// (`.restoredKeeping`). Never deletes user files. `keeping`: removals whose git records stay (HD-178).
+func reviveWorktree(_ path: String, branch: String, keeping: [UUID] = [], git: Git, runner: Runner) async throws -> RestoreOutcome {
     if try await repairedWorktree(path, git: git, runner: runner) { return .restored }
     guard try await git.hasBranch(branch) else { return .branchMissing(branch) }
     var orphan: String?
@@ -153,9 +153,10 @@ func reviveWorktree(_ path: String, branch: String, git: Git, runner: Runner) as
         default: return .failed("\(path) has no .git and could not be moved aside, left in place")
         }
     }
-    // A folder deleted by hand leaves a registration that blocks `worktree add`. Only this path's: `worktree prune` would
-    // take those of copies moved aside too (HD-178).
-    try await git.forgetWorktree(path: path, unlock: false)
+    if let lost = try await git.forgetDeleted(path: path, branch: branch, keeping: keeping) {
+        let moved = if let orphan { await "\n\n" + L10n.orphanKept + " " + orphan } else { "" }
+        return .failed(await L10n.restoreFolderLost(branch, lost) + moved)
+    }
     try await git.addWorktree(path: path, existingBranch: branch)
     return orphan.map { .restoredKeeping($0) } ?? .restored
 }

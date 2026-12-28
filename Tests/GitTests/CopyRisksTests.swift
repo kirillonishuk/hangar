@@ -43,6 +43,30 @@ import Testing
         #expect(fm.fileExists(atPath: tomb + "/.env") && !fm.fileExists(atPath: aside))
     }
 
+    /// Git's record of a missing folder that holds the branch: forgotten only when the folder is deleted for sure.
+    @Test(arguments: ["deleted", "locked", "empty parent", "no parent", "pending", "aside", "there", "another branch"])
+    func forgetsOnlyWhatIsDeleted(what: String) async throws {
+        let (t, g, wt) = try make(); defer { t.cleanup() }
+        // As on another disk: not next to the project.
+        let disk = t.root + "/disk", away = disk + "/away", id = UUID(), fm = FileManager.default
+        try mkdir(disk)
+        try write("", disk + "/other")
+        try t.git("worktree", "move", wt, away, in: t.repo)
+        if ["pending", "aside"].contains(what) { try await g.markPending(id, path: away) }
+        if what == "locked" { try t.git("worktree", "lock", away, in: t.repo) }
+        if what == "aside" { try fm.moveItem(atPath: away, toPath: away + ".\(id.uuidString.lowercased()).hangar-kept-aside") }
+        if !["there", "aside"].contains(what) { try fm.removeItem(atPath: away) }
+        if what == "empty parent" { try fm.removeItem(atPath: disk + "/other") }
+        if what == "no parent" { try fm.removeItem(atPath: disk) }
+        let lost = try await g.forgetDeleted(path: wt, branch: what == "another branch" ? "main2" : "x", keeping: what == "pending" ? [id] : [])
+        let listed = try t.git("worktree", "list", "--porcelain", in: t.repo).contains("/away\n")
+        #expect(listed == (what != "deleted"))
+        #expect((lost?.hasSuffix("/away") ?? false) == ["locked", "empty parent", "no parent"].contains(what))
+        guard let lost else { return }
+        try t.git("worktree", "remove", "-f", "-f", lost, in: t.repo)  // what the message advises
+        #expect(try await g.forgetDeleted(path: wt, branch: "x") == nil)
+    }
+
     @Test func lockAndLooseCommitAlsoWhenTheFolderIsGone() async throws {
         let (t, g, wt) = try make(); defer { t.cleanup() }
         try t.git("checkout", "-q", "--detach", in: wt)

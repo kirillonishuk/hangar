@@ -260,6 +260,7 @@ extension MainWindowController {
         case "sessionsProject": if let n = Int(arg), app.state.projects.indices.contains(n) { app.showSessionsView(projectId: app.state.projects[n].id) }
         case "archive": if let n = Int(arg), debugChats.indices.contains(n) { app.archive(taskId: debugChats[n].id) }
         case "deleteChat": debugDeleteChat(arg)
+        case "cleanup": debugCleanup(arg)
         case "retryRemoval":  // as «Повторить» on the first failed worktree removal row (HD-132)
             app.worktreeRemovals.items.first { $0.failure != nil }.map { app.worktreeRemovals.retry($0.id) }
         case "closeSubagent": app.closeSubagentPanel()

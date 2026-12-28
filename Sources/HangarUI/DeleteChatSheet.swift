@@ -26,7 +26,7 @@ struct DeleteChatSheet: View {
     @ViewBuilder private var question: some View {
         SheetHeader(title: L10n.deleteTaskConfirm(model.name))
         VStack(alignment: .leading, spacing: Theme.sheetFieldGap) {
-            if model.changed { line(L10n.deleteChanged, Theme.ui.text0) }
+            if model.changed { SheetLine(L10n.deleteChanged, Theme.ui.text0) }
             VStack(alignment: .leading, spacing: Theme.Space.s2) {
                 if !model.own.isEmpty { Checkbox(model.ownLabel, isOn: $model.ownTicked) }
                 if !model.others.isEmpty {
@@ -38,7 +38,7 @@ struct DeleteChatSheet: View {
             }
             .disabled(!model.canDelete)
             if !model.notes.isEmpty {
-                VStack(alignment: .leading, spacing: Theme.sheetLineGap) { ForEach(model.notes, id: \.self) { line($0) } }
+                VStack(alignment: .leading, spacing: Theme.sheetLineGap) { ForEach(model.notes, id: \.self) { SheetLine($0) } }
             }
             if !model.stays.isEmpty { stays }
             if more { explanation }
@@ -65,18 +65,12 @@ struct DeleteChatSheet: View {
     private var explanation: some View {
         ZStack(alignment: .topLeading) {
             if !model.own.isEmpty || !model.others.isEmpty {
-                VStack(alignment: .leading, spacing: Theme.sheetLineGap) { ForEach([L10n.deleteFreesSpace, L10n.deleteCloseOthers], id: \.self) { line($0) } }
+                VStack(alignment: .leading, spacing: Theme.sheetLineGap) { ForEach([L10n.deleteFreesSpace, L10n.deleteCloseOthers], id: \.self) { SheetLine($0) } }
                     .hidden()
             }
-            VStack(alignment: .leading, spacing: Theme.sheetLineGap) { ForEach(model.explanation, id: \.self) { line($0) } }
+            VStack(alignment: .leading, spacing: Theme.sheetLineGap) { ForEach(model.explanation, id: \.self) { SheetLine($0) } }
         }
         .help(L10n.deleteMemoryStays)
-    }
-
-    private func line(_ text: String, _ color: Color = Theme.ui.text2) -> some View {
-        Text(verbatim: text).font(Theme.Typography.secondary.font()).foregroundStyle(color)
-            .lineLimit(nil)
-            .fixedSize(horizontal: false, vertical: true)
     }
 
     private func names(_ list: [String]) -> some View {
@@ -92,8 +86,7 @@ struct DeleteChatSheet: View {
     // MARK: «Останется»
 
     private var stays: some View {
-        let rows = model.stays, folds = rows.count > Theme.deleteStaysShown + 1
-        return VStack(alignment: .leading, spacing: Theme.sheetLineGap) {
+        VStack(alignment: .leading, spacing: Theme.sheetLineGap) {
             HStack(spacing: Theme.sheetButtonGap) {
                 Text(verbatim: L10n.deleteStays).font(Theme.Typography.secondary.font(.semibold)).foregroundStyle(Theme.ui.text1)
                 Spacer(minLength: 0)
@@ -103,30 +96,7 @@ struct DeleteChatSheet: View {
                 }
             }
             .frame(height: Theme.Height.controlSmall)
-            if model.unfolded, rows.count > Theme.deleteStaysUnfolded {
-                ScrollView { list(rows) }.frame(height: Theme.deleteStaysHeight)
-            } else {
-                list(folds && !model.unfolded ? Array(rows.prefix(Theme.deleteStaysShown)) : rows)
-            }
-            if folds, !model.unfolded {
-                Button(L10n.moreCount(rows.count - Theme.deleteStaysShown)) { model.unfolded = true }
-                    .buttonStyle(.hangar(.plain, .small))
-                    .padding(.leading, -Theme.Space.s2)  // its text in line with the rows
-            }
-        }
-    }
-
-    private func list(_ rows: [DeleteChatModel.Row]) -> some View {
-        VStack(alignment: .leading, spacing: Theme.sheetLineGap) {
-            ForEach(rows) { row in
-                HStack(spacing: Theme.Space.s3) {
-                    Text(verbatim: row.title).foregroundStyle(Theme.ui.text1).truncationMode(.tail)
-                    Spacer(minLength: 0)
-                    Text(verbatim: row.reason).foregroundStyle(Theme.ui.text3).truncationMode(.middle).layoutPriority(1)
-                }
-                .font(Theme.Typography.secondary.font())
-                .help(row.title + "\n" + row.detail)
-            }
+            FoldingRows(rows: model.stays, unfolded: $model.unfolded)
         }
     }
 

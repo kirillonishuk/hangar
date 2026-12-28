@@ -217,6 +217,9 @@ extension AppState {
         return await remove(task, items: own.flatMap(\.items), ids: Set(own.map(\.conversation.id)), automatic: true)
     }
 
+    /// Also what the choice of chats to announce goes by.
+    func automaticSkip(_ task: HangarTask) -> ChatSkip? { skip(task, automatic: true) }
+
     private func skip(_ task: HangarTask, automatic: Bool) -> ChatSkip? {
         if waitingCopy(of: task) != nil { return .copyWaits }
         guard automatic else { return nil }

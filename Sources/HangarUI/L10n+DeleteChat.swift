@@ -19,7 +19,7 @@ extension L10n {
     static var deleteConversationsStay: String { s(.deleteConversationsStay) }
     static var deleteMemoryStays: String { s(.deleteMemoryStays) }
     static var deletePartial: String { s(.deletePartial) }
-    static func deleteSubChats(_ n: Int) -> String { f(.deleteSubChats, Int32(clamping: n)) }
+    static func deleteSubChats(_ n: Int) -> String { count(n, .deleteSubChatsOne, .deleteSubChatsFew, .deleteSubChatsMany) }
     static func deleteSharedCopy(_ chat: String) -> String { f(.deleteSharedCopy, chat) }
     static var deleteStays: String { s(.deleteStays) }
     static var deleteChanged: String { s(.deleteChanged) }

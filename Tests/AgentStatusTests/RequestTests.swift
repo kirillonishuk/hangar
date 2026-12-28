@@ -289,12 +289,12 @@ private func board(_ signals: [AgentSignal], _ leaf: UUID, agent: SessionAgent? 
     }
 
     /// An approved long command shows «ждёт» until it ends, yet the agent works: the Mac must not sleep.
-    @Test func workingCountReadsTheTurn() {
+    @Test func workingReadsTheTurn() {
         let leaf = UUID()
         let b = board([hook(.prompt), hook(.permissionRequest, call("make"))], leaf)
-        #expect(b.status(leaf).state == .waiting && b.workingCount == 1)
+        #expect(b.status(leaf).state == .waiting && b.working == [leaf])
         let ended = board([hook(.prompt), hook(.permissionRequest, call("make", owner: "a1")), hook(.stop)], leaf)
-        #expect(ended.status(leaf).state == .waiting && ended.workingCount == 0)
+        #expect(ended.status(leaf).state == .waiting && ended.working.isEmpty)
     }
 }
 

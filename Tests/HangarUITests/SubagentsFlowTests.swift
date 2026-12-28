@@ -486,6 +486,106 @@ import Workspace
         listed()
     }
 
+    /// The line under the chat (HD-190): «работают» while the agent works, «в фоне» once it answered; commands of a running turn are history.
+    @Test func backgroundLine() throws {
+        defer { L10n.language = .system }
+        L10n.language = .ru
+        let (app, task, tab, leaf) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(app.backgroundLine(of: task) == nil)
+        background(app, tab, leaf, ["a0", "a1"])
+        #expect(app.backgroundLine(of: task) == "2 субагента работают")
+        hook(app, tab, leaf, .stop) {
+            $0.backgroundTasks = ["a0", "a1"].map { BackgroundTask(id: $0, kind: .subagent) }
+                + [BackgroundTask(id: "sh", kind: .command), BackgroundTask(id: "wf", kind: .other)]
+            $0.scheduled = 1
+        }
+        #expect(app.state(of: task) == .done && app.backgroundLine(of: task) == "в фоне: 2 субагента, 1 команда, 1 процесс, 1 по расписанию")
+        #expect(app.backgroundLines(of: task) == 1)
+        app.toggleSubagents(task.id)
+        #expect(app.backgroundLines(of: task) == 3)
+        L10n.language = .en
+        #expect(app.backgroundLine(of: task) == "in background: 2 subagents, 1 command, 1 process, 1 scheduled")
+        L10n.language = .ru
+        hook(app, tab, leaf, .prompt)
+        #expect(app.backgroundLine(of: task) == "2 субагента работают")
+        hook(app, tab, leaf, .stop) { $0.backgroundTasks = [BackgroundTask(id: "sh", kind: .command)] }
+        #expect(app.subagentRows(of: task).isEmpty && app.backgroundLine(of: task) == "в фоне: 1 команда" && app.backgroundLines(of: task) == 1)
+        hook(app, tab, leaf, .prompt)
+        #expect(app.backgroundLine(of: task) == nil)
+        hook(app, tab, leaf, .stop)
+        #expect(app.backgroundLine(of: task) == nil)
+    }
+
+    /// «Убрать из списка» ends what the subagent asked; the main agent's own request stays, without a blind «Разрешить»:
+    /// the removed subagent may still run with its dialog on screen.
+    @Test func removingASubagentSettlesItsRequest() throws {
+        let (app, task, tab, leaf) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        background(app, tab, leaf, ["a0", "a1"])
+        func ask(_ agent: String?) {
+            hook(app, tab, leaf, .permissionRequest) {
+                ($0.tool, $0.command, $0.fromAgent, $0.inSubagent) = ("Bash", agent ?? "main", agent, agent == nil ? nil : true)
+            }
+        }
+        hook(app, tab, leaf, .stop) { $0.backgroundTasks = ["a0", "a1"].map { BackgroundTask(id: $0, kind: .subagent) } }
+        ask("a0")
+        var told: [Attention?] = []
+        app.onAttention = { told.append($1) }
+        #expect(app.state(ofLeaf: leaf) == .waiting)
+        app.hideSubagents(app.subagentRows(of: task).filter { $0.item.agentId == "a1" })
+        #expect(app.state(ofLeaf: leaf) == .waiting)  // another's removal answers nothing
+        app.hideSubagents(app.subagentRows(of: task))
+        #expect(app.state(ofLeaf: leaf) == .done && told.last??.reason == .done && app.backgroundLine(of: task) == nil)
+        hook(app, tab, leaf, .prompt)
+        ask(nil)
+        #expect(app.state(ofLeaf: leaf) == .waiting && !app.statuses.status(leaf).canAllow(app.statuses.status(leaf).attention?.requestKey))
+    }
+
+    /// The Mac stays awake for a background subagent, not for a command (a dev server never ends) nor for a removed row.
+    @Test func backgroundSubagentsHoldSleepAndCommandsDoNot() throws {
+        let (app, task, tab, leaf) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        background(app, tab, leaf, ["a0"])
+        #expect(app.workingLeafCount == 1)
+        let command = BackgroundTask(id: "sh", kind: .command)
+        hook(app, tab, leaf, .stop) { $0.backgroundTasks = [BackgroundTask(id: "a0", kind: .subagent), command] }
+        #expect(app.workingLeafCount == 1 && app.keepAwake.working == 1)
+        app.hideSubagents(app.subagentRows(of: task))
+        #expect(app.workingLeafCount == 0 && app.keepAwake.working == 0)
+        hook(app, tab, leaf, .subagentRun) { $0.agentId = "a0" }
+        #expect(app.keepAwake.working == 1)
+        hook(app, tab, leaf, .subagentStop) { $0.agentId = "a0" }
+        #expect(app.keepAwake.working == 0 && app.quitWork == QuitWork(commands: 1))
+    }
+
+    @Test func quitNamesWhatStops() throws {
+        defer { L10n.language = .system }
+        L10n.language = .ru
+        let (app, _, tab, leaf) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        #expect(quitConfirmation(app.quitWork) == nil)
+        background(app, tab, leaf, ["a0", "a1"])
+        #expect(quitConfirmation(app.quitWork)?.message == "Работают агенты: 1, субагенты: 2. Выйти?")
+        hook(app, tab, leaf, .stop) {
+            $0.backgroundTasks = [BackgroundTask(id: "a0", kind: .subagent), BackgroundTask(id: "s1", kind: .command), BackgroundTask(id: "w", kind: .other)]
+            $0.scheduled = 1
+        }
+        #expect(app.quitWork == QuitWork(subagents: 1, commands: 1, others: 1) && app.quitWork.count == 3)
+        #expect(quitConfirmation(app.quitWork)?.message == "Работают субагенты: 1, фоновые команды: 1, фоновые процессы: 1. Выйти?")
+        L10n.language = .en
+        #expect(quitConfirmation(app.quitWork)?.message == "Subagents: 1, background commands: 1, background processes: 1 still running. Quit?")
+    }
+
+    /// Its prompt, then `agents` in the background.
+    private func background(_ app: AppState, _ tab: UUID, _ leaf: UUID, _ agents: [String]) {
+        hook(app, tab, leaf, .prompt)
+        for a in agents {
+            hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "t-\(a)"; $0.title = "Job \(a)" }
+            hook(app, tab, leaf, .tool) { $0.tool = "Agent"; $0.toolUseId = "t-\(a)"; $0.agentId = a; $0.backgrounded = true }
+        }
+    }
+
     @Test func elapsedIsInMinutes() {
         defer { L10n.language = .system }
         L10n.language = .ru

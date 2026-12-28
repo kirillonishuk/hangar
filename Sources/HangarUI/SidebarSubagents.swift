@@ -2,9 +2,10 @@ import AgentStatus
 import SwiftUI
 import Workspace
 
-/// A chat's running Claude subagents under its row (spec agent-subagents §4, HD-149): one folded line «2 субагента работают»
-/// with a disclosure triangle in the dot column, unfolded — one row per running subagent (icon, task, elapsed). Finished ones
-/// leave at once; nothing in the rail, nothing while none runs. Times are recomputed on redraw (minutes), no timer.
+/// What runs under a chat's row (spec agent-subagents §4, HD-149, HD-190): one folded line — «2 субагента работают» while the
+/// agent works, «в фоне: 2 субагента, 1 команда» once it answered. A disclosure triangle in the dot column unfolds the
+/// subagents, one row each (icon, task, elapsed); commands alone have nothing to unfold. Finished ones leave at once; nothing
+/// in the rail, nothing while none runs. Times are recomputed on redraw (minutes), no timer.
 struct SidebarSubagents: View {
     let app: AppState
     let task: HangarTask
@@ -15,24 +16,22 @@ struct SidebarSubagents: View {
     let open: (UUID, String) -> Void
 
     var body: some View {
-        let rows = collapsed ? [] : app.subagentRows(of: task)
-        if !rows.isEmpty {
-            let expanded = app.subagentsExpanded.contains(task.id)
-            let help = expanded ? L10n.subagentsHide : L10n.subagentsShow
-            HoverRow(action: { app.toggleSubagents(task.id) }) { _ in
+        if !collapsed, let line = app.backgroundLine(of: task) {
+            let rows = app.subagentRows(of: task)
+            let expanded = !rows.isEmpty && app.subagentsExpanded.contains(task.id)
+            let help = rows.isEmpty ? L10n.backgroundHelp : expanded ? L10n.subagentsHide : L10n.subagentsShow
+            HoverRow(action: rows.isEmpty ? nil : { app.toggleSubagents(task.id) }) { _ in
                 GutterRow(collapsed: false, textX: textX, indent: indent + Theme.subChatIndent, trailing: Theme.sessionRowTrailing) {
-                    IconView(icon: expanded ? .chevronDown : .chevronRight, size: Theme.Icon.inline, tint: Theme.ui.text3)
+                    if !rows.isEmpty { IconView(icon: expanded ? .chevronDown : .chevronRight, size: Theme.Icon.inline, tint: Theme.ui.text3) }
                 } expanded: {
-                    Text(verbatim: L10n.subagentsCounter(rows.count))
+                    Text(verbatim: line)
                         .font(Theme.Typography.secondary.font())
                         .foregroundStyle(Theme.ui.text2)
                         .lineLimit(1)
                 } rail: { EmptyView() }
             }
-            .help(help)
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isButton)
-            .accessibilityValue(help)
+            .help("\(line)\n\(help)")  // a narrow sidebar cuts the line
+            .popoverContextMenu { subagentsMenu(app: app, rows: app.subagentRows(of: task), open: open) }
             if expanded {
                 let now = Date()
                 ForEach(rows, id: \.item.id) { row in item(row.item, leaf: row.leaf, now: now) }
@@ -61,8 +60,17 @@ struct SidebarSubagents: View {
             } rail: { EmptyView() }
         }
         .help(label)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(.isButton)
+        .popoverContextMenu {
+            [.item(PopoverMenuItem(title: L10n.subagentProgress) { open(leaf, s.id) }), .separator,
+             .item(PopoverMenuItem(title: L10n.subagentRemove, help: L10n.subagentRemoveHelp) { app.hideSubagents([(leaf, s)]) })]
+        }
     }
+}
+
+/// The folded line's menu: each running subagent opens its progress; «Убрать все». Commands alone have no menu.
+@MainActor func subagentsMenu(app: AppState, rows: [(leaf: UUID, item: Subagent)], open: @escaping (UUID, String) -> Void) -> [PopoverMenuEntry] {
+    guard !rows.isEmpty else { return [] }
+    return rows.map { row in
+        .item(PopoverMenuItem(title: row.item.title, help: L10n.subagentProgress) { open(row.leaf, row.item.id) })
+    } + [.separator, .item(PopoverMenuItem(title: L10n.subagentRemoveAll, help: L10n.subagentRemoveHelp) { app.hideSubagents(rows) })]
 }

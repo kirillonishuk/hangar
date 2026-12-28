@@ -272,7 +272,11 @@
 "notifySegmentUrgent" = "Срочные";
 "notifySegmentOff" = "Выкл.";
 "mutedSessionHelp" = "Без уведомлений";
-"agentsWorking" = "Работают агенты: %ld. Выйти?";
+"quitWork" = "Работают %@. Выйти?";
+"quitAgents" = "агенты: %ld";
+"quitSubagents" = "субагенты: %ld";
+"quitCommands" = "фоновые команды: %ld";
+"quitProcesses" = "фоновые процессы: %ld";
 "agentsWorkingInfo" = "Их процессы будут завершены.";
 
 "limitSession" = "5 часов";
@@ -557,6 +561,19 @@
 "subagentsWorkingOne" = "%d субагент работает";
 "subagentsWorkingFew" = "%d субагента работают";
 "subagentsWorkingMany" = "%d субагентов работают";
+"backgroundLine" = "в фоне: %@";
+"backgroundHelp" = "Агент ответил, а это работает дальше";
+"backgroundCommandOne" = "%d команда";
+"backgroundCommandFew" = "%d команды";
+"backgroundCommandMany" = "%d команд";
+"backgroundProcessOne" = "%d процесс";
+"backgroundProcessFew" = "%d процесса";
+"backgroundProcessMany" = "%d процессов";
+"backgroundScheduled" = "%ld по расписанию";
+"subagentProgress" = "Показать ход работы";
+"subagentRemove" = "Убрать из списка";
+"subagentRemoveAll" = "Убрать все";
+"subagentRemoveHelp" = "Субагент не остановится: Hangar только перестанет его показывать";
 "tabCountOne" = "%d вкладка";
 "tabCountFew" = "%d вкладки";
 "tabCountMany" = "%d вкладок";

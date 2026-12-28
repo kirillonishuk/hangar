@@ -460,13 +460,13 @@ import Workspace
 
     @Test func quitConfirmationText() {
         defer { L10n.language = .system }
-        #expect(quitConfirmation(working: 0) == nil)
+        #expect(quitConfirmation(QuitWork(agents: 0)) == nil)
         L10n.language = .ru
-        #expect(quitConfirmation(working: 2)?.message == "Работают агенты: 2. Выйти?")
-        #expect(quitConfirmation(working: 2)?.info == "Их процессы будут завершены.")
+        #expect(quitConfirmation(QuitWork(agents: 2))?.message == "Работают агенты: 2. Выйти?")
+        #expect(quitConfirmation(QuitWork(agents: 2))?.info == "Их процессы будут завершены.")
         L10n.language = .en
-        #expect(quitConfirmation(working: 2)?.message == "Agents working: 2. Quit?")
-        #expect(quitConfirmation(working: 2)?.info == "Their processes will be terminated.")
+        #expect(quitConfirmation(QuitWork(agents: 2))?.message == "Agents: 2 still running. Quit?")
+        #expect(quitConfirmation(QuitWork(agents: 2))?.info == "Their processes will be terminated.")
     }
 
     @Test func quitDecisionOrder() {
@@ -555,8 +555,8 @@ import Workspace
         // An approved long command still shows «ждёт»: the Mac stays awake, ⌘Q asks (HD-181).
         event(app, tab: 0, .permissionRequest)
         #expect(app.state(ofLeaf: leaf(app, 0).id) == .waiting && app.keepAwake.held && log.delays.isEmpty)
-        #expect(app.workingLeafCount == 1 && app.quitWorkingCount == 1)
-        #expect(quitDecision(creating: false, working: app.quitWorkingCount, confirmed: false, asking: false, forced: false) == .ask(1))
+        #expect(app.workingLeafCount == 1 && app.quitWork.count == 1)
+        #expect(quitDecision(creating: false, working: app.quitWork.count, confirmed: false, asking: false, forced: false) == .ask(1))
         event(app, tab: 0, .stop)
         #expect(log.delays == [.seconds(120)] && log.released.isEmpty)
         try app.setConfig("keep_awake", flag: false) { $0.keepAwake = false }

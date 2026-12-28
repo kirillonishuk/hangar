@@ -26,6 +26,8 @@ public enum AgentSignal: Equatable, Sendable {
     case exited(code: Int32)
     case relaunched
     case focused
+    /// «Убрать из списка»: whatever that subagent asked is settled for the user; it may still run.
+    case subagentHidden(agentId: String)
 }
 
 public struct LeafStatus: Equatable, Sendable {
@@ -63,6 +65,8 @@ public struct LeafStatus: Equatable, Sendable {
     public internal(set) var background = BackgroundWork()
     /// The last turn ended without a list: `background` is history, not to be shown; a command in it may still run.
     public internal(set) var backgroundStale = false
+    /// Subagents taken off the list with an open request: while one lives, its dialog may still be the one on screen.
+    var hiddenAsking: Set<String> = []
     var alone: Bool { livingAgents.isEmpty && activeSubagents == 0 }
     /// Whose dialog a Notification alone is about: nil — the main agent's, `unknownSubagent` — cannot be told.
     var asker: String? {
@@ -85,6 +89,7 @@ public struct LeafStatus: Equatable, Sendable {
     /// A new process: whatever ran behind the old one is gone.
     mutating func forgetBackground() {
         (startedAgents, backgroundAgents, livingAgents, background, backgroundStale) = ([], [], [], BackgroundWork(), false)
+        hiddenAsking = []
     }
 
     mutating func notePrompt(_ id: String?) {
@@ -95,6 +100,8 @@ public struct LeafStatus: Equatable, Sendable {
 
     mutating func open(_ r: OpenRequest) {
         for i in requests.indices { requests[i].sure = false }
+        var r = r
+        if !hiddenAsking.isDisjoint(with: livingAgents) { r.sure = false }
         requests = (requests + [r]).suffix(16)
     }
 
@@ -273,6 +280,11 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
         s.forgetBackground()
         (s.shellSession, s.shellPid, s.shellRival) = (nil, nil, nil)
     case .relaunched: s = LeafStatus()
+    case let .subagentHidden(id):
+        guard s.requests.contains(where: { $0.owner == id }) else { return status }
+        s.requests.removeAll { $0.owner == id }
+        for i in s.requests.indices { s.requests[i].sure = false }
+        s.hiddenAsking.insert(id)
     }
     if s.turn != .done { s.unseen = false }
     return s
@@ -511,6 +523,6 @@ public struct StatusBoard: Equatable, Sendable {
         leaves = leaves.filter { live.contains($0.key) }
     }
 
-    /// Turns going on, also behind an open request: Mac stays awake for an approved long command (and for an unanswered dialog).
-    public var workingCount: Int { leaves.values.filter(\.inTurn).count }
+    /// Leaves whose turn goes on, also behind an open request: Mac stays awake for an approved long command (and for an unanswered dialog).
+    public var working: Set<UUID> { Set(leaves.filter(\.value.inTurn).keys) }
 }

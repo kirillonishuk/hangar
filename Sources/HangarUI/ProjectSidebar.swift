@@ -57,7 +57,7 @@ struct ProjectSidebar: View {
         // A parent moves with its sub-chats: one slot per top-level row, as tall as the rows under it.
         var ids: [UUID] = [], heights: [CGFloat] = []
         for row in app.projectRows(project.id).rest {
-            let h = Theme.Height.rowSidebar * CGFloat(1 + subagentLines(row.task))
+            let h = Theme.Height.rowSidebar * CGFloat(1 + (collapsed ? 0 : app.backgroundLines(of: row.task)))
             if row.depth == 0 { ids.append(row.task.id); heights.append(h) } else if !heights.isEmpty { heights[heights.count - 1] += h }
         }
         guard let from = ids.firstIndex(of: drag.chat) else { return nil }
@@ -72,12 +72,6 @@ struct ProjectSidebar: View {
         let slot = dropSlot
         drag = nil
         if let slot { app.moveTask(chat, toGroupIndex: slot.index) }
-    }
-
-    /// Lines the subagents take under a chat: the folded line, plus each row while unfolded.
-    private func subagentLines(_ task: HangarTask) -> Int {
-        let n = collapsed ? 0 : app.subagentRows(of: task).count
-        return n == 0 ? 0 : 1 + (app.subagentsExpanded.contains(task.id) ? n : 0)
     }
 }
 

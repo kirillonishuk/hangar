@@ -174,7 +174,9 @@ extension AppState {
         state != .idle || tab.root.leaves.contains { $0.kind == .claude || $0.kind == .codex }
     }
 
-    var workingLeafCount: Int { statuses.workingCount }
+    /// Agents that keep the Mac awake: in a turn, or answered with listed subagents still running (HD-190). Background commands
+    /// do not: a dev server never ends.
+    var workingLeafCount: Int { statuses.working.union(subagents.filter { !$0.value.shown.isEmpty }.keys).count }
 
     private func apply(_ signal: AgentSignal, leaf: Leaf) {
         var board = statuses
@@ -316,8 +318,14 @@ extension AppState {
 }
 
 /// Alert texts for quitting while agents work; nil when none do.
-@MainActor func quitConfirmation(working: Int) -> (message: String, info: String)? {
-    working > 0 ? (L10n.agentsWorking(working), L10n.agentsWorkingInfo) : nil
+@MainActor func quitConfirmation(_ work: QuitWork) -> (message: String, info: String)? {
+    work.count > 0 ? (L10n.quitWork(work), L10n.agentsWorkingInfo) : nil
+}
+
+/// What quitting stops, by kind (HD-190).
+struct QuitWork: Equatable {
+    var agents = 0, subagents = 0, commands = 0, others = 0
+    var count: Int { agents + subagents + commands + others }
 }
 
 public enum QuitDecision: Equatable, Sendable {

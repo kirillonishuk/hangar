@@ -272,7 +272,11 @@
 "notifySegmentUrgent" = "Urgent";
 "notifySegmentOff" = "Off";
 "mutedSessionHelp" = "Notifications muted";
-"agentsWorking" = "Agents working: %ld. Quit?";
+"quitWork" = "%@ still running. Quit?";
+"quitAgents" = "agents: %ld";
+"quitSubagents" = "subagents: %ld";
+"quitCommands" = "background commands: %ld";
+"quitProcesses" = "background processes: %ld";
 "agentsWorkingInfo" = "Their processes will be terminated.";
 
 "limitSession" = "5-hour";
@@ -557,6 +561,19 @@
 "subagentsWorkingOne" = "%d subagent running";
 "subagentsWorkingFew" = "%d subagents running";
 "subagentsWorkingMany" = "%d subagents running";
+"backgroundLine" = "in background: %@";
+"backgroundHelp" = "The agent has answered; this keeps running";
+"backgroundCommandOne" = "%d command";
+"backgroundCommandFew" = "%d commands";
+"backgroundCommandMany" = "%d commands";
+"backgroundProcessOne" = "%d process";
+"backgroundProcessFew" = "%d processes";
+"backgroundProcessMany" = "%d processes";
+"backgroundScheduled" = "%ld scheduled";
+"subagentProgress" = "Show Progress";
+"subagentRemove" = "Remove from List";
+"subagentRemoveAll" = "Remove All";
+"subagentRemoveHelp" = "The subagent keeps running: Hangar only stops showing it";
 "tabCountOne" = "%d tab";
 "tabCountFew" = "%d tabs";
 "tabCountMany" = "%d tabs";

@@ -119,7 +119,7 @@ import Workspace
         case branchNamePrompt, branchFromCurrent, branchSwitching, branchCreating, branchesLoading, branchSwitchHint
         case branchDirtyRepo, branchSwitched, branchCreated
         case updatedAgo, justNow, minutesAgo, hoursAgo, daysAgo
-        case agentsWorking, agentsWorkingInfo
+        case quitWork, quitAgents, quitSubagents, quitCommands, quitProcesses, agentsWorkingInfo
         case keepAwakeTitle
         case keepAwakeOffHelp, keepAwakeActiveHelp, keepAwakeGraceHelp, keepAwakeScreenHelp, keepScreenOn, cmdKeepScreenOn
         case limitSession, limitSessionShort, limitWeekShort, limitNoData, limitWeekAll, limitWeek, limitWeekModel, resetIn, durationMin, durationHourMin, durationDayHour, durationUnderMin, durationHour
@@ -175,6 +175,9 @@ import Workspace
         case updateOtherInstance, updateUntrusted, updateBadSignature
         case agentCountOne, agentCountFew, agentCountMany, subagentCountOne, subagentCountFew, subagentCountMany
         case subagentsWorkingOne, subagentsWorkingFew, subagentsWorkingMany
+        case backgroundLine, backgroundHelp, backgroundCommandOne, backgroundCommandFew, backgroundCommandMany
+        case backgroundProcessOne, backgroundProcessFew, backgroundProcessMany, backgroundScheduled
+        case subagentProgress, subagentRemove, subagentRemoveAll, subagentRemoveHelp
         case tabCountOne, tabCountFew, tabCountMany, noAgents, rowWaiting, sessionsViewHelp
         case segmentGit, showGit, gitBranch, gitBranches, gitLocal, gitRemote, gitFetchHelp, gitSearch, gitAllBranches, gitAuthor, gitAllAuthors
         case gitFindAuthor, gitDate, gitAnyDate, gitToday, gitWeek, gitMonth, gitPath, gitPathPlaceholder, gitAnyPath, gitCommit
@@ -623,7 +626,13 @@ import Workspace
     static var noticeReply: String { s(.noticeReply) }
     static var noticeSend: String { s(.noticeSend) }
     static var noticeOpenLimits: String { s(.noticeOpenLimits) }
-    static func agentsWorking(_ n: Int) -> String { f(.agentsWorking, n) }
+    /// «Работают агенты: 1, субагенты: 2, фоновые команды: 1. Выйти?»
+    static func quitWork(_ w: QuitWork) -> String {
+        let parts = [(w.agents, Key.quitAgents), (w.subagents, .quitSubagents), (w.commands, .quitCommands), (w.others, .quitProcesses)]
+            .filter { $0.0 > 0 }.map { f($0.1, $0.0) }.joined(separator: ", ")
+        let text = f(.quitWork, parts)
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
 
     // Keep awake
     static var keepAwakeTitle: String { s(.keepAwakeTitle) }
@@ -1315,6 +1324,20 @@ extension L10n {
     static func subagentsCounter(_ running: Int) -> String {
         count(running, .subagentsWorkingOne, .subagentsWorkingFew, .subagentsWorkingMany)
     }
+    /// «в фоне: 2 субагента, 1 команда, 1 по расписанию» under a chat whose agent answered (HD-190).
+    static func backgroundLine(subagents: Int, _ w: BackgroundWork) -> String {
+        var parts: [String] = []
+        if subagents > 0 { parts.append(subagentCount(subagents)) }
+        if w.commands > 0 { parts.append(count(w.commands, .backgroundCommandOne, .backgroundCommandFew, .backgroundCommandMany)) }
+        if w.others > 0 { parts.append(count(w.others, .backgroundProcessOne, .backgroundProcessFew, .backgroundProcessMany)) }
+        if w.scheduled > 0 { parts.append(f(.backgroundScheduled, w.scheduled)) }
+        return f(.backgroundLine, parts.joined(separator: ", "))
+    }
+    static var backgroundHelp: String { s(.backgroundHelp) }
+    static var subagentProgress: String { s(.subagentProgress) }
+    static var subagentRemove: String { s(.subagentRemove) }
+    static var subagentRemoveAll: String { s(.subagentRemoveAll) }
+    static var subagentRemoveHelp: String { s(.subagentRemoveHelp) }
     static var subagentsShow: String { s(.subagentsShow) }
     static var subagentsHide: String { s(.subagentsHide) }
     static func subagentState(_ state: Subagent.State) -> String {

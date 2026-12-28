@@ -196,14 +196,19 @@ extension AppState {
         return id
     }
 
-    /// Leaves in a turn (also behind an open request, HD-181) ⌘Q asks about: a remote one in tmux keeps running on the
-    /// server after quit.
-    var quitWorkingCount: Int {
-        statuses.leaves.filter { id, status in
-            guard status.inTurn else { return false }
-            guard let host = remoteLeafHost(id) else { return true }
-            return remote.hosts[host]?.report?.tmux != true
-        }.count
+    /// What ⌘Q asks about: agents in a turn (also behind an open request, HD-181), listed subagents, what the last answers left
+    /// in the background. Not on a server with tmux: there all of it runs on after quit.
+    var quitWork: QuitWork {
+        var w = QuitWork()
+        for id in Set(statuses.leaves.keys).union(subagents.keys) {
+            if let host = remoteLeafHost(id), remote.hosts[host]?.report?.tmux == true { continue }
+            let background = backgroundWork(ofLeaf: id)
+            w.agents += statuses.status(id).inTurn ? 1 : 0
+            w.subagents += subagents[id]?.shown.count ?? 0
+            w.commands += background.commands
+            w.others += background.others
+        }
+        return w
     }
 
     func hasWorking(host: String) -> Bool {

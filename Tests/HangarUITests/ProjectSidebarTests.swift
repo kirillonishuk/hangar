@@ -1,5 +1,6 @@
 import AgentStatus
 import AppKit
+import ControlServer
 import Foundation
 import Testing
 @testable import HangarUI
@@ -152,5 +153,64 @@ import Workspace
         #expect(Action.rename.isEnabled(for: .project(p), app: app))
         app.perform { $0.hideTab(p) }
         #expect(!Action.rename.isEnabled(for: .project(p), app: app))
+    }
+
+    // MARK: Who waits elsewhere
+
+    /// Four failed before it, the last to stop, and still first: a waiting chat is never behind «Ещё N»; then the longest first.
+    @Test func whoWaitsComesFirstThenTheLimitThenFailures() {
+        var p = UUID(), chats: [UUID] = []
+        let app = make { s in
+            p = s.addProject(name: "p", path: "/p")
+            chats = (0..<7).map { s.addTask(projectId: p, name: "c\($0)") }
+            for (i, id) in chats.enumerated() { _ = s.addTab(taskId: id, kind: i == 4 ? .claude : .codex) }
+            _ = s.addFreeChat(name: "f", kind: .claude, autoNamed: false)
+        }
+        defer { cleanup() }
+        var now = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        app.clock = { now }
+        func stop(_ i: Int, _ kind: HookKind, type: String? = nil, error: String? = nil) {
+            let tab = app.state.tasks.first { $0.id == chats[i] }!.tabs[0]
+            app.handle(.event(EventMessage(tab: tab.id, leaf: tab.root.leaves[0].id, kind: kind, notificationType: type, message: "m", error: error)))
+            now += 60
+        }
+        for i in 0..<4 { stop(i, .stopFailure, error: "boom") }
+        stop(4, .stopFailure, error: "rate_limit")
+        stop(6, .notification, type: "permission_prompt")
+        stop(5, .notification, type: "permission_prompt")
+        let order = app.waitingElsewhere().map(\.id)
+        #expect(order == [chats[6], chats[5], chats[4]] + chats[0..<4])
+    }
+
+    /// With the account at its limit a chat whose agent did nothing is not called for by a shell that ended with a code.
+    @Test func aFailedShellBesideAnIdleAgentCallsNobody() {
+        var a = UUID(), b = UUID()
+        let app = make { s in
+            let p = s.addProject(name: "p", path: "/p")
+            a = s.addTask(projectId: p, name: "a")
+            b = s.addTask(projectId: p, name: "b")
+            for id in [a, b] { _ = s.addTab(taskId: id, kind: .claude) }
+            _ = s.addTab(taskId: a, kind: .shell)
+        }
+        defer { cleanup() }
+        let tabs = { (id: UUID) in app.state.tasks.first { $0.id == id }!.tabs }
+        app.handle(.event(EventMessage(tab: tabs(b)[0].id, leaf: tabs(b)[0].root.leaves[0].id, kind: .stopFailure, error: "rate_limit")))
+        app.exited(leafId: tabs(a)[1].root.leaves[0].id, code: 1)
+        #expect(app.displayState(of: app.state.tasks.first { $0.id == a }!) == .limit)
+        #expect(app.attentionGroups().flatMap(\.tasks).map(\.id) == [b])
+    }
+
+    // MARK: Double click
+
+    /// A pinned chat's click on «Чаты» replaces the list; the second press lands on another chat's row, which must not react.
+    @Test func theSecondClickNeverReachesARowThatCameUnderThePointer() throws {
+        #expect(rowClick(count: 1, gotFirst: false, owns: true) == .single)
+        #expect(rowClick(count: 2, gotFirst: true, owns: true) == .double)
+        #expect(rowClick(count: 2, gotFirst: false, owns: true) == nil && rowClick(count: 3, gotFirst: false, owns: true) == nil)
+        // Lists that stay in place take any second click, also when the first one redrew the row.
+        #expect(rowClick(count: 2, gotFirst: false, owns: false) == .double)
+        // shortcut: the sidebar's switch is looked up in its source; SwiftUI gives a test no click with a count.
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/HangarUI/SidebarView.swift")
+        #expect(try String(contentsOf: source, encoding: .utf8).contains(".environment(\\.rowOwnsDoubleClick, true)"))
     }
 }

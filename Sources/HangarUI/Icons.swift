@@ -587,6 +587,15 @@ struct HoverButtonStyle: ButtonStyle {
     }
 }
 
+enum RowClick { case single, double }
+
+/// What a press on a row means by the system's click count; nil — nothing: where rows own their double-clicks, the second
+/// press belongs to the row that got the first, not to the one that came under the pointer since.
+func rowClick(count: Int, gotFirst: Bool, owns: Bool) -> RowClick? {
+    guard count >= 2 else { return .single }
+    return owns && !gotFirst ? nil : .double
+}
+
 /// Row container with hover (lighter, 120 ms) and pressed (darker) backgrounds — only when it has an action;
 /// hands `hover` to the content so rows can reveal `+`/pin on hover. Tap fires on mouse up inside.
 struct HoverRow<Content: View>: View {
@@ -649,10 +658,9 @@ struct HoverRow<Content: View>: View {
                         dragging = false
                         onDragEnd?(value.translation.height)
                     } else if abs(value.translation.width) < Theme.dragThreshold, abs(value.translation.height) < Theme.dragThreshold {
-                        let double = (NSApp.currentEvent?.clickCount ?? 1) >= 2
-                        if double, ownsDoubleClick, !clicked { return }
+                        guard let click = rowClick(count: NSApp.currentEvent?.clickCount ?? 1, gotFirst: clicked, owns: ownsDoubleClick) else { return }
                         clicked = true
-                        if let doubleAction, double { doubleAction() } else { action?() }
+                        if let doubleAction, click == .double { doubleAction() } else { action?() }
                     }
                 })
     }

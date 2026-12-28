@@ -104,7 +104,7 @@
 "terminalLinkMissing" = "File not found: %@";
 "allWaiting" = "Everyone Waiting";
 "allWaitingClose" = "Back to the tab";
-"waitingElsewhere" = "Waiting in Other Projects";
+"waitingElsewhere" = "Waiting in Other Tabs";
 "waitingMore" = "%ld more";
 "nobodyWaiting" = "Nobody is waiting";
 "openIn" = "Open in %@";

@@ -132,7 +132,9 @@ import Workspace
         let p = app.state.projects[0].id
         let exclude = t.repo + "/.git/info/exclude"
         let before = try? String(contentsOfFile: exclude, encoding: .utf8)
-        app.checkWorktrees(projectId: p)
+        // As the project's settings do when its tab was not opened since launch.
+        #expect(app.worktreeLists[p] == nil && app.unignoredCopies[p] == nil)
+        app.loadWorktrees(projectId: p)
         await app.worktreeChecksIdle()
         for _ in 0..<200 where app.unignoredCopies[p] == nil { try await Task.sleep(for: .milliseconds(10)) }
         #expect(app.unignoredCopies[p] == [".claude/worktrees/aut"])

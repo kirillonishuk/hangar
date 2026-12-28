@@ -901,7 +901,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             files = []
         }
         let model = PaletteModel(tasks: tasks, files: files, commands: (task.map { app.actions(of: $0).map { PaletteItem(action: $0.name, title: L10n.actionPalette($0.name)) } } ?? [])
-                                     + paletteCommands.map { PaletteItem(command: $0, title: L10n.command($0)) },
+                                     + paletteCommands.map { PaletteItem(command: $0, title: L10n.command($0)) } + paletteProjectCommands(app),
                                  query: commands ? ">" : "", loadFiles: load,
                                  pathBlock: task == nil ? .noSession : project?.host != nil || app.isHostShellTask(task!.id) ? .remote : nil)
         paletteRoot = root
@@ -946,6 +946,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         case .path: break
         case .command(let sc): perform(sc)
         case .action(let name): if let task = app.selectedTask { app.runAction(name, taskId: task.id) }
+        case .project(let id, let action): action.perform(.project(id), ctx)
         }
     }
 
@@ -1512,6 +1513,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     private func showProjectSettings(_ project: Project, known: NewTaskModel.Probe?) {
         guard let window, window.attachedSheet == nil else { return }
         let id = project.id
+        app.loadWorktrees(projectId: id)  // its tab may not have been opened since launch
         let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: Theme.sheetWidth, height: Theme.sheetPlaceholderHeight),
                              styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
         sheet.backgroundColor = Theme.bg2
@@ -1534,7 +1536,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         }, onActions: { [weak self] actions, hidden in self?.app.perform { $0.setActions(projectId: id, actions, hidden: hidden) } },
         loadRepo: { [weak self] in await self?.app.loadRepoActions(folder: project.path, project: project) ?? RepoActions() },
         discover: { [weak self] in await self?.app.discoverActions(folder: project.path, project: project) ?? [] },
-        notIgnored: app.unignoredCopies[id] ?? [], onHideFromGit: { [weak self] in await self?.app.hideCopiesFromGit(id) },
+        notIgnored: { [weak self] in self?.app.unignoredCopies[id] ?? [] }, onHideFromGit: { [weak self] in await self?.app.hideCopiesFromGit(id) },
         onCancel: close)
         let host = NSHostingController(rootView: view)
         host.sizingOptions = [.preferredContentSize]

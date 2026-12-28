@@ -1,6 +1,7 @@
 import AgentStatus
 import AppKit
 import ControlServer
+import Exec
 import Foundation
 import Testing
 @testable import HangarUI
@@ -192,6 +193,17 @@ import Workspace
         #expect(app.state.selectedTab == .chats && app.selectedTask.map(app.state.isFreeChatTask) == true)
     }
 
+    /// Settings and removal of the project in front are in the palette's commands, found by its name too.
+    @Test func thePaletteReachesTheProject() throws {
+        let (app, shown, _, _, _) = try makeApp()
+        defer { cleanup() }
+        let items = paletteProjectCommands(app)
+        #expect(items.map(\.target) == [.project(shown, .projectSettings), .project(shown, .removeProject)])
+        #expect(items.allSatisfy { $0.kind == .command && $0.subtitle == "shown" } && Set(items.map(\.id)).count == 2)
+        app.selectTab(.chats)
+        #expect(paletteProjectCommands(app).isEmpty)
+    }
+
     @Test func aServersProblemMarksItsTab() {
         var info = HostInfo()
         for state in [HostState.disconnected, .connecting, .reconnecting(attempt: 2)] { info.state = state; #expect(!info.hasProblem) }
@@ -200,6 +212,9 @@ import Workspace
         info.state = .connected
         info.report = nil
         #expect(!info.hasProblem)
+        // Connected, but no statuses arrive: something to check.
+        info.report = parseServerReport("HANGAR home /home/u\nHANGAR end\n")
+        #expect(info.hasProblem)
     }
 
     /// History covers the window: a click on any tab, the selected one too, leaves it.

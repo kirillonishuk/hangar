@@ -357,6 +357,7 @@ struct PaletteView: View {
         case .path: FileIconView(name: item.title)
         case .command(let sc): IconView(icon: paletteIcon(sc))
         case .action: IconView(icon: .play)
+        case .project(_, let action): IconView(icon: action.icon)
         }
     }
 
@@ -381,7 +382,7 @@ struct PaletteView: View {
             }
             .foregroundStyle(on ? Theme.ui.onAccent : Theme.ui.text3)
         case .command(let sc): ShortcutHint(text: sc.label)
-        case .action, .file, .path: EmptyView()
+        case .action, .project, .file, .path: EmptyView()
         }
     }
 }

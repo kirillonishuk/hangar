@@ -23,7 +23,7 @@ struct AttentionGroup: Equatable, Identifiable {
     }
 }
 
-/// «Ждут в других проектах» (HD-185): everyone of `groups` whose row is not on the selected tab. «Чаты» list the pinned
+/// «Ждут в других вкладках» (HD-185): everyone of `groups` whose row is not on the selected tab. «Чаты» list the pinned
 /// chats of every project themselves.
 func waitingElsewhere(_ groups: [AttentionGroup], selected: WindowTab) -> [HangarTask] {
     groups.filter { $0.tab != selected }.flatMap { group in
@@ -38,17 +38,16 @@ extension AppState {
     /// its limit every chat's row says «на лимите», and a list of all of them would hide who stopped.
     func callingState(of task: HangarTask) -> AgentState {
         let leaves = task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 }
-        return leaves.contains { needsAction(state(ofLeaf: $0.id)) } ? displayState(of: task) : .idle
+        return leaves.contains { needsAction(chatState(state(ofLeaf: $0.id), leaf: $0)) } ? displayState(of: task) : .idle
     }
 
-
-    /// Who waits first, then who failed, then who stopped on the limit; in each the longest first, so «Ещё N» never hides it.
+    /// Who waits first, then who stopped on the limit, then who failed; in each the longest wait first: «Ещё N» hides a
+    /// waiting chat only behind other waiting ones.
     func waitingElsewhere() -> [HangarTask] {
         let tasks = HangarUI.waitingElsewhere(attentionGroups(), selected: state.selectedTab)
-        let since = Dictionary(attentionItems.filter { $0.attention.reason != .done }.map { ($0.taskId, $0.attention.since) }, uniquingKeysWith: min)
         func key(_ i: Int) -> (Int, Date, Int) {
-            let urgency = [AgentState.waiting, .failed, .limit].firstIndex(of: displayState(of: tasks[i])) ?? 0
-            return (urgency, since[tasks[i].id] ?? .distantFuture, i)
+            let urgency = [AgentState.waiting, .limit, .failed].firstIndex(of: callingState(of: tasks[i])) ?? 0
+            return (urgency, longestWait(of: tasks[i])?.attention.since ?? .distantFuture, i)
         }
         return tasks.indices.map(key).sorted(by: <).map { tasks[$0.2] }
     }

@@ -54,7 +54,7 @@ struct ChatRow: View {
                         Text(verbatim: name).lineLimit(1).truncationMode(.tail)
                             .foregroundStyle(selected ? Theme.ui.onAccent : asleep ? Theme.ui.text2 : Theme.ui.text1)
                         if let place {
-                            Text(verbatim: place).lineLimit(1).truncationMode(.tail)
+                            Text(verbatim: place).lineLimit(1).truncationMode(.middle)
                                 .font(Theme.Typography.secondary.font())
                                 .foregroundStyle(selected ? Theme.ui.onAccent : Theme.ui.text3)
                                 .frame(minWidth: Theme.rowPlaceMin, alignment: .leading)
@@ -73,7 +73,8 @@ struct ChatRow: View {
             }
             .font(Theme.Typography.body.font())
             .foregroundStyle(selected ? Theme.ui.onAccent : Theme.ui.text1)
-            .opacity(offline ? Theme.Opacity.inactive : 1)
+            // Dimmed text on the selection is unreadable; the row at the bottom says why nothing runs.
+            .opacity(offline && !selected ? Theme.Opacity.inactive : 1)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(app.rowAccessibility(name, task: task, state: dot, now: now))

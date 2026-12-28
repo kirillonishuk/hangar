@@ -28,7 +28,7 @@ public struct HostInfo: Equatable {
         return !r.missingRequired.isEmpty || r.remoteOutdated(current: hangarRemoteVersion) || r.socketClient == nil || !forwarding
     }
 
-    /// The dot on the server's row and on the «Серверы» tab: `needsAttention`, or the connection was given up.
+    /// The dot on the server's row and on the «Серверы» tab, the row at the bottom of its projects: `needsAttention`, or the connection was given up.
     public var hasProblem: Bool {
         if case .unreachable = state { return true }
         return needsAttention

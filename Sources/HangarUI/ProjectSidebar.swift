@@ -43,7 +43,7 @@ struct ProjectSidebar: View {
         }
         // Its worktree list (nested copies for settings and search, HD-134): asked once when first shown, then with its chats' checks.
         Color.clear.frame(height: 0).onAppear {
-            if app.isAvailable(project), app.worktreeLists[project.id] == nil { app.checkWorktrees(projectId: project.id) }
+            app.loadWorktrees(projectId: project.id)
         }
     }
 
@@ -81,7 +81,8 @@ struct ProjectSidebar: View {
     }
 }
 
-/// Why nothing can be started in the selected project: its folder is gone or its server is not connected. Above the limits,
+/// Why nothing can be started in the selected project: its folder is gone or its server is not connected; or the connected
+/// server has a problem of its own (no statuses arrive, something is missing there). Above the limits,
 /// so the chats don't move when it comes and goes; a click opens what can be done about it.
 struct ProjectProblemRow: View {
     let ctx: ActionContext
@@ -90,8 +91,9 @@ struct ProjectProblemRow: View {
 
     var body: some View {
         let app = ctx.app
-        if !app.isAvailable(project) {
-            let info = project.host.map { app.remote.hosts[$0] } ?? nil
+        let info = project.host.map { app.remote.hosts[$0] } ?? nil
+        if project.host == nil ? !app.isAvailable(project) : info?.hasProblem == true {
+            let check = info?.needsAttention == true
             HoverRow(action: { popUp() }) { _ in
                 GutterRow(collapsed: collapsed, textX: Theme.chatTextX, indent: collapsed ? 0 : Theme.chatIndent, trailing: Theme.sessionRowTrailing) {
                     // Without words the icon alone says nothing: the server row's corner dot says that something is wrong.
@@ -102,12 +104,13 @@ struct ProjectProblemRow: View {
                         Text(verbatim: project.host ?? L10n.folderMissing).lineLimit(1).truncationMode(.middle).foregroundStyle(Theme.ui.text2)
                         Spacer(minLength: 0)
                         if project.host != nil {
-                            Text(hostStatusLabel(info)).font(Theme.Typography.caption.font()).foregroundStyle(Theme.ui.text3).lineLimit(1).fixedSize()
+                            Text(check ? L10n.checkServer : hostStatusLabel(info)).font(Theme.Typography.caption.font())
+                                .foregroundStyle(check ? Theme.ui.waiting : Theme.ui.text3).lineLimit(1).fixedSize()
                         }
                     }
                 } rail: { EmptyView() }
             }
-            .help(project.host.map { "\($0) · \(hostFailure($0, info).text)" } ?? L10n.folderMissing(project.path))
+            .help(project.host.map { $0 + " · " + (check ? L10n.checkServer : hostFailure($0, info).text) } ?? L10n.folderMissing(project.path))
             .padding(.vertical, Theme.Space.s1)
             .overlay(alignment: .top) { Rectangle().fill(Theme.ui.line).frame(height: 1) }
         }

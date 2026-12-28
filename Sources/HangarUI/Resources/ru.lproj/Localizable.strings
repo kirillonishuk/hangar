@@ -104,7 +104,7 @@
 "terminalLinkMissing" = "Файл не найден: %@";
 "allWaiting" = "Все, кто ждёт";
 "allWaitingClose" = "Вернуться к вкладке";
-"waitingElsewhere" = "Ждут в других проектах";
+"waitingElsewhere" = "Ждут в других вкладках";
 "waitingMore" = "Ещё %ld";
 "nobodyWaiting" = "Никто не ждёт";
 "openIn" = "Открыть в %@";

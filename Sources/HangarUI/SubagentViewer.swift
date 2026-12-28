@@ -15,6 +15,8 @@ import SwiftUI
     @ObservationIgnored private weak var app: AppState?
     @ObservationIgnored private var reader = TranscriptReader()
     @ObservationIgnored private(set) var watcher: FileWatcher?
+    /// The agent id whose transcript was not found: all project folders are searched, so not again on every event.
+    @ObservationIgnored private var missed: String?
     /// On screen (`AppState.syncSubagentPanel`): only then is the transcript read and watched.
     @ObservationIgnored private(set) var visible = false
 
@@ -47,8 +49,8 @@ import SwiftUI
 
     /// Opens (or re-resolves after the row got its agent id): reads what is there and watches the file.
     func start() {
-        guard watcher == nil, let app, let agentId = item?.agentId,
-              let target = app.subagentTranscriptURL(leaf: leaf, agentId: agentId) else { return }
+        guard watcher == nil, let app, let agentId = item?.agentId, agentId != missed else { return }
+        guard let target = app.subagentTranscriptURL(leaf: leaf, agentId: agentId) else { missed = agentId; return }
         url = target
         load()
         // The folder, not the file: an atomic replace keeps being seen. Only this file's events reach `load`.
@@ -66,12 +68,15 @@ import SwiftUI
     func setVisible(_ on: Bool) {
         guard on != visible else { return }
         visible = on
+        missed = nil
         if on { start() } else { stop() }
     }
 
     /// The row got its agent id or finished: look for the transcript again, or read the rest — only while on screen.
-    func itemChanged() {
+    /// `own`: by this subagent's own event.
+    func itemChanged(own: Bool = false) {
         guard visible else { return }
+        if own { missed = nil }
         if watcher == nil { start() } else { load() }
     }
 
@@ -82,7 +87,7 @@ import SwiftUI
         entries += new
         // Already read for the view: an interrupted subagent sends no SubagentStop, its transcript says so.
         if let last = new.last, last.kind == .prompt, last.text.hasPrefix("[Request interrupted by user"), let agentId = item?.agentId {
-            app?.updateSubagents(leaf, .interrupted(agentId: agentId))
+            app?.subagentInterrupted(leaf: leaf, agentId: agentId)
         }
         if entries.count > Self.maxEntries { entries.removeSubrange(1..<(entries.count - Self.maxEntries + 1)) }
     }

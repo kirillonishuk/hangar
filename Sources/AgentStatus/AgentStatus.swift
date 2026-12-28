@@ -306,9 +306,14 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
     switch kind {
     case .sessionStart:
         guard source != "compact" else { return }
-        s.requests = []
+        // `/clear` leaves background subagents running: their dialogs may be next on screen, so nothing is allowed blindly.
+        var kept = s.requests.filter { r in
+            r.owner.map { detail.aliveRows.contains($0) || $0 == unknownSubagent && !detail.aliveRows.isEmpty } == true
+        }
+        for i in kept.indices { kept[i].sure = false }
         if source == "startup" { s.forgetBackground() }
         ends(.idle, nil)
+        s.requests = kept
     case .prompt:
         guard !sub else { return }  // a prompt to a subagent
         s.requests.removeAll { $0.owner == nil || $0.source == .prompt }

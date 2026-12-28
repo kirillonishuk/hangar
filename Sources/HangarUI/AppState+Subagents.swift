@@ -10,13 +10,21 @@ extension AppState {
     /// `before`: the status it found; `interrupted`: it ended the turn (Esc).
     func subagentHook(leaf: UUID, _ e: EventMessage, before: LeafStatus, interrupted: Bool) {
         if let event = subagentEvent(e, before: before, interrupted: interrupted) { updateSubagents(leaf, event) }
-        // Its transcript may be written after SubagentStart: any later event of the leaf looks again while the view waits for it.
-        if let panel = subagentPanel, panel.leaf == leaf, panel.url == nil { panel.itemChanged() }
+        // Its transcript may be written after SubagentStart: the shown subagent's own next event looks again.
+        if let panel = subagentPanel, panel.leaf == leaf, panel.url == nil, let id = panel.item?.agentId, e.fromAgent == id || e.agentId == id {
+            panel.itemChanged(own: true)
+        }
     }
 
-    /// Which subagents an end or a start of the turn leaves running and which it ends: their requests follow the rows (HD-181).
+    /// Its transcript says it was interrupted: no SubagentStop will come, so its request ends here too.
+    func subagentInterrupted(leaf: UUID, agentId: String) {
+        updateSubagents(leaf, .interrupted(agentId: agentId))
+        signal(.hook(.subagentStop, session: nil, notificationType: nil, detail: HookDetail(agentId: agentId)), leaf: leaf)
+    }
+
+    /// Which subagents an end or a start of the turn, or `/clear`, leaves running and which it ends: their requests follow the rows (HD-181).
     func subagentFates(leaf: UUID, _ e: EventMessage, before: LeafStatus) -> (alive: Set<String>, ended: Set<String>) {
-        guard [.prompt, .stop, .stopFailure, .interrupt].contains(e.kind), var list = subagents[leaf],
+        guard [.prompt, .stop, .stopFailure, .interrupt, .sessionStart].contains(e.kind), var list = subagents[leaf],
               let event = subagentEvent(e, before: before, interrupted: true) else { return ([], []) }
         let was = list.runningAgents
         list.apply(event, now: clock())

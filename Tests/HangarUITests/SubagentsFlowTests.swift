@@ -387,7 +387,10 @@ import Workspace
         let subs = app.claudeConfigDir.appendingPathComponent("projects/-elsewhere/sess-1/subagents")
         try FileManager.default.createDirectory(at: subs, withIntermediateDirectories: true)
         try (#"{"type":"user","message":{"role":"user","content":"Go"}}"# + "\n").write(to: subs.appendingPathComponent("agent-a1.jsonl"), atomically: true, encoding: .utf8)
-        // Written after its start: the subagent's next event finds it.
+        // Written after its start: the subagent's own next event finds it; others don't search all folders again.
+        hook(app, leaf, leaf, .tool) { $0.tool = "Read" }
+        hook(app, leaf, leaf, .subagentStart) { $0.toolUseId = "t2"; $0.title = "Other" }
+        #expect(model.url == nil)
         hook(app, leaf, leaf, .tool) { $0.tool = "Read"; $0.inSubagent = true; $0.fromAgent = "a1" }
         #expect(model.prompt == "Go" && model.note == nil)
         hook(app, leaf, leaf, .sessionStart) { $0.session = "sess-2"; $0.source = "clear" }
@@ -422,6 +425,46 @@ import Workspace
             #expect(app.statuses.status(leaf).requests.map(\.owner) == ["C"], "\(kind)")
             hook(app, tab, leaf, .stop) { $0.backgroundTasks = [] }
             #expect(app.subagentRows(of: task).isEmpty && app.statuses.status(leaf).requests.isEmpty, "\(kind)")
+        }
+    }
+
+    /// `/clear` keeps a background subagent and its open request: another one's gets no «Разрешить» meanwhile.
+    @Test func clearKeepsTheBackgroundsRequest() throws {
+        let ends: [(String, (AppState, UUID, UUID) -> Void)] = [
+            ("SubagentStop", { app, tab, leaf in self.hook(app, tab, leaf, .subagentStop) { $0.session = "sess-2"; $0.agentId = "bg" } }),
+            ("Stop", { app, tab, leaf in self.hook(app, tab, leaf, .stop) { $0.session = "sess-2"; $0.backgroundTasks = [] } }),
+            ("its tool", { app, tab, leaf in
+                self.hook(app, tab, leaf, .tool) {
+                    ($0.session, $0.tool, $0.fingerprint, $0.fromAgent, $0.inSubagent) = ("sess-2", "Bash", "0123456789abcdef", "bg", true)
+                }
+            }),
+            ("transcript", { app, _, leaf in app.subagentInterrupted(leaf: leaf, agentId: "bg") }),
+        ]
+        for source in ["clear", "resume"] {
+            for (name, end) in ends {
+                let (app, _, tab, leaf) = try makeApp()
+                defer { try? FileManager.default.removeItem(at: dir) }
+                func ask(_ agent: String?, _ session: String) {
+                    hook(app, tab, leaf, .permissionRequest) {
+                        ($0.session, $0.tool, $0.command) = (session, "Bash", agent ?? "main")
+                        $0.fingerprint = agent == "bg" ? "0123456789abcdef" : "fedcba9876543210"
+                        ($0.fromAgent, $0.inSubagent) = (agent, agent == nil ? nil : true)
+                    }
+                }
+                hook(app, tab, leaf, .prompt)
+                hook(app, tab, leaf, .subagentStart) { $0.toolUseId = "t"; $0.title = "Bg" }
+                hook(app, tab, leaf, .tool) { $0.tool = "Agent"; $0.toolUseId = "t"; $0.agentId = "bg"; $0.backgrounded = true }
+                ask(nil, "sess-1")
+                ask("bg", "sess-1")
+                hook(app, tab, leaf, .sessionStart) { $0.session = "sess-2"; $0.source = source }
+                let s = app.statuses.status(leaf)
+                #expect(s.requests.map(\.owner) == ["bg"] && s.state == .waiting && !s.canAllow(s.attention?.requestKey), "\(source)")
+                ask("other", "sess-2")
+                #expect(!app.statuses.status(leaf).canAllow(app.statuses.status(leaf).attention?.requestKey))
+                hook(app, tab, leaf, .subagentStop) { $0.session = "sess-2"; $0.agentId = "other" }
+                end(app, tab, leaf)
+                #expect(app.statuses.status(leaf).requests.isEmpty && app.state(ofLeaf: leaf) != .waiting, "\(source) \(name)")
+            }
         }
     }
 

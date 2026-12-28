@@ -249,16 +249,27 @@ struct ConfirmSheet: View {
     var onCancel: (() -> Void)?
     @State private var checked = false
 
+    private var infoText: some View {
+        Text(verbatim: info)
+            .foregroundStyle(Theme.ui.text2)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)  // an error in it can be copied
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SheetHeader(title: message)
             if !info.isEmpty {
-                Text(verbatim: info)
-                    .foregroundStyle(Theme.ui.text2)
-                    .lineLimit(nil)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)  // an error in it can be copied
-                    .padding(.top, Theme.sheetNameTop)
+                // Several chats with several risks each (HD-178): the buttons stay on a small screen.
+                ViewThatFits(in: .vertical) {
+                    infoText
+                    ScrollView { infoText }
+                }
+                .frame(maxHeight: Theme.sheetInfoMaxHeight)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, Theme.sheetNameTop)
             }
             if let checkbox {
                 Checkbox(checkbox, isOn: $checked)

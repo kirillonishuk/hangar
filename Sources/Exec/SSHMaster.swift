@@ -104,8 +104,8 @@ public final class SSHMaster: @unchecked Sendable {
     }
 }
 
-/// Runs `op`, cancelling it after `seconds` (cancel kills its ssh); a cancelled `op` is expected to return false.
-private func withTimeout(_ seconds: Double, _ op: @escaping @Sendable () async -> Bool) async -> Bool {
+/// Runs `op`, cancelling it after `seconds` (cancel kills its ssh); a cancelled `op` is expected to return false or nil.
+public func withTimeout<T: Sendable>(_ seconds: Double, _ op: @escaping @Sendable () async -> T) async -> T {
     let run = Task { await op() }
     let timer = Task {
         try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))

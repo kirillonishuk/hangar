@@ -150,6 +150,47 @@ import Workspace
         #expect(h.app.state(ofLeaf: codex) == .idle)
     }
 
+    /// A list that hangs holds the tabs back for a while only; the agent it did not name is found by its own hook.
+    @Test func aHangingListDoesNotHoldTheTabs() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let dev = h.leaf("dev")
+        try await tmux(h, sessions: [dev.leaf])
+        try "".write(toFile: h.root + "/hang-list", atomically: true, encoding: .utf8)
+        h.app.survivorsTimeout = 0.5
+        var started = false
+        h.app.onHostConnected = { _ in started = true }
+        #expect(await h.remote.connect("dev") == .connected)
+        #expect(await waitUntil { started })
+        #expect(h.app.state(ofLeaf: dev.leaf) == .idle)
+    }
+
+    /// Hangar relaunched, and a hook comes before the list (or there is none): not the start of a process, so it lived on
+    /// unseen and a dialog may have been missed.
+    @Test func aHookOfASurvivorAllowsNothingBlindly() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let dev = h.leaf("dev")
+        func remote(_ kind: HookKind, _ fill: (inout EventMessage) -> Void = { _ in }) {
+            var m = EventMessage(tab: dev.tab, leaf: dev.leaf, kind: kind, session: "s")
+            fill(&m)
+            h.app.handleRemote(host: "dev", .event(m))
+        }
+        func allowed() -> Bool {
+            let s = h.app.statuses.status(dev.leaf)
+            return s.canAllow(s.attention?.requestKey)
+        }
+        remote(.permissionRequest) { $0.tool = "Bash"; $0.command = "make" }
+        #expect(h.app.state(ofLeaf: dev.leaf) == .waiting && !allowed())
+        remote(.stop) { $0.backgroundTasks = [] }
+        remote(.prompt)
+        remote(.permissionRequest) { $0.tool = "Bash"; $0.command = "make" }
+        #expect(allowed())
+        // A new process is seen from its start.
+        h.app.signal(.relaunched, leaf: dev.leaf)
+        remote(.sessionStart) { $0.source = "startup" }
+        remote(.permissionRequest) { $0.tool = "Bash"; $0.command = "make" }
+        #expect(allowed())
+    }
+
     private func restored(_ h: Harness, _ kind: LeafKind, in l: (tab: UUID, leaf: UUID)) throws -> UUID {
         let t = task(h, l)
         var tab = UUID()
@@ -168,7 +209,7 @@ import Workspace
         h.app.setHostDecision("dev", connect: true)
         let tmux = h.bin + "/tmux", list = h.root + "/sessions"
         try sessions.map(remoteSessionName).joined(separator: "\n").write(toFile: list, atomically: true, encoding: .utf8)
-        try writeScript("#!/bin/sh\nb=${0%/*}\n[ \"$3\" = list-sessions ] && cat \"${b%/*}/sessions\" || echo 'tmux 3.4'\n", to: tmux)
+        try writeScript("#!/bin/sh\nb=${0%/*}\n[ \"$3\" = list-sessions ] && [ -f \"${b%/*}/hang-list\" ] && { echo $$ > \"${b%/*}/tool.pid\"; exec sleep 300; }\n[ \"$3\" = list-sessions ] && cat \"${b%/*}/sessions\" || echo 'tmux 3.4'\n", to: tmux)
         try await RemoteHostsTests.run(tmux, ["-V"])
         return list
     }
@@ -204,8 +245,9 @@ import Workspace
         #expect(allowed(nil) && allowed("a3"))
     }
 
-    /// No socket forwarded or no client for it there: no hook can come, so nothing would end «неизвестно».
-    @Test func aServerThatCannotTellIsNeverUnknown() async throws {
+    /// No socket forwarded or no client for it there: no hook can come, so nothing would end «неизвестно». What is unknown already
+    /// stays: idle would be a guess, and closing would then stop the agent without a question.
+    @Test func aServerThatCannotTellAddsNoUnknown() async throws {
         let h = try await Harness(); defer { h.cleanup() }
         let dev = h.leaf("dev")
         try h.flag("noforward")
@@ -218,10 +260,31 @@ import Workspace
         #expect(await h.remote.connect("dev") == .connected)
         h.remote.disconnect("dev")
         #expect(h.app.state(ofLeaf: dev.leaf) == .unknown)
-        // Back, but refused this time: what is unknown would stay so.
+        #expect(await h.remote.connect("dev") == .connected)
+        hook(h, dev, .permissionRequest) { $0.tool = "Bash"; $0.command = "make" }
+        h.remote.disconnect("dev")
+        // Back, but refused this time; then given up on.
         try h.flag("noforward")
         #expect(await h.remote.connect("dev") == .connected)
-        #expect(h.app.state(ofLeaf: dev.leaf) == .idle)
+        for step in ["connected", "given up"] {
+            if step == "given up" { h.app.remote.onUnreachable?("dev") }
+            #expect(h.app.state(ofLeaf: dev.leaf) == .unknown, "\(step)")
+            #expect(h.app.attentionItems.contains { $0.leafId == dev.leaf && $0.uncertain }, "\(step)")
+        }
+        // Archiving and closing ask first.
+        var risks = ArchiveRisks()
+        h.app.noteTabs(of: [task(h, dev)], in: &risks)
+        #expect(risks.agents[dev.leaf] != nil)
+        var asked: [String] = []
+        var ctx = ActionContext(app: h.app)
+        ctx.confirm = { title, _, _, _ in asked.append(title) }
+        Action.closeTab.perform(.tab(task: task(h, dev).id, tab: dev.tab), ctx)
+        #expect(asked == [L10n.paneAgentWorking] && h.app.statuses.leaves[dev.leaf] != nil)
+        // tabs_wait goes on: it is neither at its prompt nor waiting for all we know.
+        let wait = await h.app.waitForTab(dev, for: .any, timeout: .milliseconds(50))
+        #expect(wait.status == "still-running")
+        hook(h, dev, .stop)
+        #expect(h.app.state(ofLeaf: dev.leaf) == .done)
         var info = try #require(h.remote.hosts["dev"])
         info.forwarding = true
         #expect(info.canHear)

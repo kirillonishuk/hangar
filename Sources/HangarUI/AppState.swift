@@ -429,6 +429,8 @@ enum ProjectEndRow: Hashable {
     @ObservationIgnored var onIntegrationError: ((String) -> Void)?
     /// Connect upgrades an older `hangar-remote` and the Claude hooks on the server (HD-096); DEBUG: only with a fake ssh.
     @ObservationIgnored public var autoUpgradeRemote = true
+    /// How long the tabs of a host wait for the list of its surviving sessions (HD-191), seconds.
+    @ObservationIgnored var survivorsTimeout = 10.0
     /// ssh binary for remote hosts; DEBUG runs may point it at a fake (`HANGAR_SSH`, main.swift) before first use.
     @ObservationIgnored public var sshPath = "/usr/bin/ssh"
     /// The user's ssh config (read-only): its `Host` names fill the remote-project drop-down; DEBUG: `HANGAR_SSH_CONFIG`.

@@ -70,6 +70,12 @@ public enum Shortcut: Equatable, CaseIterable {
         }
     }
 
+    /// A held key acts once: its repeats must not open, close or split dozens of tabs.
+    var firesOnce: Bool {
+        let once: [Shortcut] = [.newTask, .newTaskSheet, .newFreeChat, .addProject, .closeTab, .newTab, .splitRight, .splitDown, .toggleDrawer, .limits, .revealInFinder, .copyPath, .quickOpen, .commandPalette, .nextAttention, .shortcuts]
+        return once.contains(self)
+    }
+
     /// «⌥⌘I»: modifiers in the macOS menu order ⌃⌥⇧⌘, then the key.
     var label: String {
         let (mods, _, symbol) = key

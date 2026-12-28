@@ -74,6 +74,13 @@ import Workspace
         #expect(app.state.selectedProjectId == new && app.selectedTask == nil)
         _ = await app.respond(2, .projectsAdd(path: try folder("cli")))
         #expect(app.state.projects.count == 4 && app.state.selectedProjectId == new)
+        // With a chat open: the same tab, the same chat, for a known folder and for a new one.
+        let chat = try #require(app.state.tasks.first { $0.projectId == shown }).id
+        app.select(taskId: chat)
+        for (i, path) in [link, try folder("cli2")].enumerated() {
+            _ = await app.respond(3 + i, .projectsAdd(path: path))
+            #expect(app.selectedTask?.id == chat && app.state.selectedProjectId == shown)
+        }
     }
 
     @Test func knownServerFolderIsNotAddedTwice() throws {

@@ -191,6 +191,21 @@ import Workspace
         #expect(allowed())
     }
 
+    /// `/clear` and a compaction are told as a SessionStart too, by the process that lived on.
+    @Test(arguments: ["compact", "clear"]) func aNewConversationOfASurvivorIsNoStart(source: String) async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let dev = h.leaf("dev")
+        func remote(_ kind: HookKind, _ fill: (inout EventMessage) -> Void) {
+            var m = EventMessage(tab: dev.tab, leaf: dev.leaf, kind: kind, session: "s")
+            fill(&m)
+            h.app.handleRemote(host: "dev", .event(m))
+        }
+        remote(.sessionStart) { $0.source = source }
+        remote(.permissionRequest) { ($0.tool, $0.command, $0.fromAgent, $0.inSubagent) = ("Bash", "make", "a1", true) }
+        let s = h.app.statuses.status(dev.leaf)
+        #expect(s.state == .waiting && !s.canAllow(s.attention?.requestKey))
+    }
+
     private func restored(_ h: Harness, _ kind: LeafKind, in l: (tab: UUID, leaf: UUID)) throws -> UUID {
         let t = task(h, l)
         var tab = UUID()

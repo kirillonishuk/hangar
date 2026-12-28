@@ -29,7 +29,7 @@ extension AppState {
     /// As Settings: the agent dirs from the login shell, unless DEBUG pinned the files (`findAgentDirs` nil).
     func doctorAgentPaths() async -> (claude: URL, codex: URL) {
         guard let find = findAgentDirs else { return (claudeSettingsURL, codexConfigURL) }
-        let dirs = await find()
+        guard let dirs = await find() else { return (claudeSettingsURL, codexConfigURL) }
         return integrationPaths(home: FileManager.default.homeDirectoryForCurrentUser, claudeConfigDir: dirs.claude, codexHome: dirs.codex)
     }
 

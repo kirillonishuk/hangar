@@ -406,7 +406,8 @@ enum ProjectEndRow: Hashable {
     @ObservationIgnored public var claudeSettingsURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/settings.json")
     @ObservationIgnored public var codexConfigURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/config.toml")
     /// `CLAUDE_CONFIG_DIR` / `CODEX_HOME` from the login shell (they move the files above); nil keeps the URLs as set.
-    @ObservationIgnored public lazy var findAgentDirs: (() async -> (claude: String?, codex: String?))? = { [userShell] in
+    /// An answer of nil: the shell said nothing, so nobody knows where the files are.
+    @ObservationIgnored public lazy var findAgentDirs: (() async -> (claude: String?, codex: String?)?)? = { [userShell] in
         await resolveAgentDirs(runner: .local, shell: userShell)
     }
     /// Integrations by function (HD-111): marks, MCP, the questions waiting.
@@ -420,6 +421,8 @@ enum ProjectEndRow: Hashable {
     /// Claude's `.claude.json` (MCP); nil = from `CLAUDE_CONFIG_DIR` or home. DEBUG runs pin it (main.swift).
     @ObservationIgnored public var claudeJSONURL: URL?
     @ObservationIgnored var integrationPathsCache: (claude: URL, codex: URL, claudeJSON: URL)?
+    /// The login shell gave no answer: the paths above are a guess.
+    @ObservationIgnored var agentDirsSilent = false
     /// The agent's executable on this Mac (login shell, `agentExecutable`); injectable for tests.
     @ObservationIgnored lazy var findAgentCLI: (MCPAgent) async -> String? = { [weak self, userShell] agent in
         let command = await MainActor.run { self?.config.agentCommands[agent == .claude ? .claude : .codex] } ?? agent.rawValue
@@ -748,22 +751,40 @@ enum ProjectEndRow: Hashable {
         // On this Mac the transcript decides (on a server, the launch command does): resumed only where claude finds it.
         if leaf.kind == .claude, mode.restoring, remoteLeafHost(leaf.id) == nil, let id = validSessionId(leaf.agentSessionId),
            UUID(uuidString: id) != nil {
-            if movingConversations.contains(id) { throw LaunchError.conversationsUnreadable }
-            switch transcriptChoice(id: id, cwd: leaf.cwd, configDir: claudeConfigDir) {
-            case .resume: break
-            case .unreadable: throw LaunchError.conversationsUnreadable
-            case .start:
+            if movingConversations.contains(id) { throw LaunchError.conversationMoving }
+            let listed = listedConversation(id, of: leaf.id)
+            // Under the same id: nothing is known to have been said. Whose the id is, only the launch that chose it knows.
+            func startSame() {
                 mode.restoring = false
-                if let lost = lostConversation(id, of: leaf.id) {
-                    mode.lost = lost
-                    newId = true
-                } else {
-                    conversationStarts[leaf.id] = (id, claudeFolderKnown ? .here : nil)  // nothing was said: started under the same id
-                }
-            case .foreign:
+                if conversationStarts[leaf.id]?.id != id { conversationStarts[leaf.id] = (id, nil) }
+            }
+            func startNew() {
                 mode.restoring = false
-                mode.unlinked = true
                 newId = true
+            }
+            let choice = transcriptChoice(id: id, cwd: leaf.cwd, configDir: claudeConfigDir)
+            if choice != .resume, !claudeFolderKnown {
+                // It may be in a folder Hangar doesn't know: claude looks there itself, and the tab keeps its id.
+                if listed == nil, choice != .foreign { startSame() }
+                if integrationPathsCache != nil { Task { await learnClaudeFolder() } }
+            } else {
+                switch choice {
+                case .resume: break
+                case .unreadable(let folder, let own) where listed != nil:
+                    if own, context != .retryOrNew { throw LaunchError.conversationsUnreadable(folder) }
+                    mode.lost = .unreadable(folder)
+                    startNew()
+                case .start, .unreadable:
+                    if let listed {
+                        mode.lost = listed.origin == nil ? .unknown : .spoken
+                        startNew()
+                    } else {
+                        startSame()
+                    }
+                case .foreign:
+                    mode.unlinked = true
+                    startNew()
+                }
             }
         }
         // A new claude conversation is born under an id stored right away: the tab knows its chat before any hook.

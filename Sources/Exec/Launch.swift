@@ -18,8 +18,10 @@ public enum LaunchError: Error, Equatable {
     case preparing
     /// A project action's tab that was not asked to run (restored, or stopped for good, HD-133): ↩ runs it.
     case actionNotStarted
-    /// Claude's conversations could not be read: nobody can say whether the tab's one is there (HD-192); ↩ tries again.
-    case conversationsUnreadable
+    /// The folder the tab's conversation should be in could not be read (HD-192): ↩ tries again, then starts a new one.
+    case conversationsUnreadable(String)
+    /// The conversation is on its way to the Trash with another chat, or back; ↩ tries again.
+    case conversationMoving
 }
 
 /// Command a terminal tab is started with. Ghostty runs it via /usr/bin/login (exit code always 0),
@@ -124,8 +126,9 @@ public func tabAgentSettings(hookCLI: String) -> String {
 
 /// Where a claude conversation stands on this Mac (HD-119): `resume` — its transcript was recorded in `cwd`; `start` — none
 /// (nothing was said, or claude deleted it), start it under its id; `foreign` — recorded in another folder, so claude would
-/// never find it from here; `unreadable` — not found, but a folder could not be read.
-public enum TranscriptChoice: Equatable, Sendable { case resume, start, foreign, unreadable }
+/// never find it from here; `unreadable` — not found, but this folder could not be read. `own`: claude would resume it from
+/// there (`projects` itself or the cwd's folder); another one could only make it `foreign`.
+public enum TranscriptChoice: Equatable, Sendable { case resume, start, foreign, unreadable(String, own: Bool) }
 
 /// The transcript is `<configDir>/projects/*/<id>.jsonl` — first the folder claude names after `cwd` (a copy made for a
 /// moved worktree, HD-122, wins over the original elsewhere), then any; its folder is the first `cwd` among its first lines
@@ -133,19 +136,23 @@ public enum TranscriptChoice: Equatable, Sendable { case resume, start, foreign,
 public func transcriptChoice(id: String, cwd: String, configDir: URL) -> TranscriptChoice {
     let projects = configDir.appendingPathComponent("projects")
     let own = [cwd, URL(fileURLWithPath: cwd).resolvingSymlinksInPath().path].compactMap(claudeProjectFolder)
-    var unreadable = false
-    func there(_ path: String) -> Bool {
+    var unreadable: [URL] = []
+    func there(_ path: String, in folder: URL) -> Bool {
         var st = stat()
         if stat(path, &st) == 0 { return true }
-        if errno != ENOENT, errno != ENOTDIR { unreadable = true }
+        if errno != ENOENT, errno != ENOTDIR { unreadable.append(folder) }
         return false
     }
     var names: [String] = []
-    if there(projects.path) {
-        do { names = try FileManager.default.contentsOfDirectory(atPath: projects.path) } catch { unreadable = true }
+    if there(projects.path, in: projects) {
+        do { names = try FileManager.default.contentsOfDirectory(atPath: projects.path) } catch { unreadable.append(projects) }
     }
     guard let file = (own + names).lazy.map({ projects.appendingPathComponent($0).appendingPathComponent(id + ".jsonl") })
-        .first(where: { there($0.path) }) else { return unreadable ? .unreadable : .start }
+        .first(where: { there($0.path, in: $0.deletingLastPathComponent()) }) else {
+        // A long path's folder name is not known: then any may be its own.
+        let mine = unreadable.first { $0 == projects || own.isEmpty || own.contains($0.lastPathComponent) }
+        return (mine ?? unreadable.first).map { .unreadable($0.path, own: mine != nil) } ?? .start
+    }
     guard let handle = try? FileHandle(forReadingFrom: file) else { return .resume }
     defer { try? handle.close() }
     func real(_ p: String) -> String { URL(fileURLWithPath: p).resolvingSymlinksInPath().standardizedFileURL.path }
@@ -209,13 +216,19 @@ public struct LaunchMode: Equatable, Sendable {
 }
 
 /// `spoken`: something was said in it; `unknown`: a chat from before HD-192, where maybe nothing was.
-public enum LostConversation: Equatable, Sendable { case spoken, unknown }
+public enum LostConversation: Equatable, Sendable {
+    case spoken, unknown
+    /// It may be in this folder, which can't be read.
+    case unreadable(String)
+}
 
 public enum LaunchContext: Equatable, Sendable {
     /// New task or tab; the prompt goes only into this first launch.
     case created(prompt: String?)
     /// From state.json at startup, an unarchived task or an opened conversation: resumes by the leaf's id.
     case restored
+    /// ↩ after `conversationsUnreadable`: resumes if the folder can be read by now, else a new conversation starts.
+    case retryOrNew
     /// ↩ or wake retry; `exitCode` nil = the surface never started (nothing ran).
     case relaunch(previous: LaunchMode, exitCode: Int32?)
     /// A remote tab whose session outlived its client (connection lost, detach): the session is attached again;
@@ -228,7 +241,7 @@ public enum LaunchContext: Equatable, Sendable {
 public func launchMode(for leaf: Leaf, _ context: LaunchContext) -> LaunchMode {
     switch context {
     case .created(let prompt): return LaunchMode(restoring: false, initialPrompt: prompt)
-    case .restored: return LaunchMode(restoring: true, initialPrompt: nil)
+    case .restored, .retryOrNew: return LaunchMode(restoring: true, initialPrompt: nil)
     case .relaunch(let previous, nil): return previous
     case .reattach(let previous):
         return LaunchMode(restoring: leaf.kind == .claude || leaf.kind == .codex || previous.restoring, initialPrompt: nil)

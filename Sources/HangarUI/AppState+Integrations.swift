@@ -184,8 +184,8 @@ extension AppState {
         if let cached = integrationPathsCache { return cached }
         var claudeDir: String?
         let paths: (claude: URL, codex: URL)
-        if let find = findAgentDirs {
-            let dirs = await find()
+        let dirs = await findAgentDirs?()
+        if let dirs {
             claudeDir = dirs.claude
             paths = integrationPaths(home: FileManager.default.homeDirectoryForCurrentUser, claudeConfigDir: dirs.claude, codexHome: dirs.codex)
         } else {
@@ -194,6 +194,7 @@ extension AppState {
         let json = claudeJSONURL ?? claudeJSONPath(home: FileManager.default.homeDirectoryForCurrentUser, claudeConfigDir: claudeDir)
         let result = (paths.claude, paths.codex, json)
         integrationPathsCache = result
+        agentDirsSilent = findAgentDirs != nil && dirs == nil
         return result
     }
 

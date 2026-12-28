@@ -246,7 +246,7 @@ import TestSupport
         guard case .changed = await w.remove([w.own]) else { Issue.record("removed"); return }
         chmod(folder, 0o700)
         w.expectUntouched(before, files, "unreadable")
-        try await expectStays(.folderUnknown, "CLAUDE_CONFIG_DIR not known") { $0.app.findAgentDirs = { (nil, nil) } }
+        try await expectStays(.folderUnknown, "CLAUDE_CONFIG_DIR not known") { $0.app.findAgentDirs = { nil } }
     }
 
     @Test func row7NotFound() async throws {
@@ -429,7 +429,7 @@ import TestSupport
         var leaf = UUID()
         w.app.perform { leaf = $0.addResumeTab(taskId: $0.tasks[0].id, kind: .claude, cwd: "/tmp", sessionId: w.own)! }
         let tab = try #require(w.app.location(ofLeaf: leaf)?.tab)
-        #expect(throws: LaunchError.conversationsUnreadable) { try w.app.spec(for: w.app.leaf(id: leaf)!, tabId: tab, context: .restored) }
+        #expect(throws: LaunchError.conversationMoving) { try w.app.spec(for: w.app.leaf(id: leaf)!, tabId: tab, context: .restored) }
     }
 
     // MARK: Crashes

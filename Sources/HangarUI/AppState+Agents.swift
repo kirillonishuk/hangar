@@ -39,8 +39,10 @@ extension AppState {
             let legacyHost = remoteLeafHost(leaf.id).map { (remote.hosts[$0]?.report?.remoteVersion ?? 0) < firstPidRemoteVersion } ?? false
             let own = e.kind == .codexNotify || fromTabAgent(status, kind: e.kind, session: e.session, source: e.source, detail: detail)
                 || legacyHost && legacyTakesId(status, kind: e.kind, session: e.session, source: e.source, agentPid: e.agentPid)
-            if leaf.kind == agent, own, let id = validSessionId(e.session) {
-                if leaf.agentSessionId != id { perform { $0.setAgentSessionId(leafId: leaf.id, id) } }
+            // Under `CLAUDE_CODE_SHELL_PREFIX` the tab's own prompt has a pid of its own: its mark and a known id tell it (HD-192).
+            let marked = e.kind == .prompt && e.tabAgent == true && [leaf.agentSessionId, conversationStarts[leaf.id]?.id].contains(e.session)
+            if leaf.kind == agent, own || marked, let id = validSessionId(e.session) {
+                if own, leaf.agentSessionId != id { perform { $0.setAgentSessionId(leafId: leaf.id, id) } }
                 noteConversation(id, before: leaf, kind: e.kind, source: e.source)
             }
             // Where the tab's agent works now (HD-134): its own hooks, or the installed ones of its conversation (Stop).

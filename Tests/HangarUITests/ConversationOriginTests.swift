@@ -2,6 +2,7 @@ import AgentStatus
 import ControlServer
 import Exec
 import Foundation
+import TestSupport
 import Testing
 @testable import HangarUI
 import Workspace
@@ -30,9 +31,9 @@ import Workspace
 
     private func leaf(_ app: AppState) -> Leaf { app.state.tasks[0].tabs[0].root.leaves[0] }
 
-    private func hook(_ app: AppState, _ kind: HookKind, _ session: String, source: String? = nil, pid: Int32 = 7) {
+    private func hook(_ app: AppState, _ kind: HookKind, _ session: String, source: String? = nil, pid: Int32 = 7, tabAgent: Bool = true) {
         app.handle(.event(EventMessage(tab: app.state.tasks[0].tabs[0].id, leaf: leaf(app).id, kind: kind, session: session,
-                                       source: source, agentPid: pid, tabAgent: true)))
+                                       source: source, agentPid: pid, tabAgent: tabAgent)))
     }
 
     private func launch(_ app: AppState, _ context: LaunchContext) throws -> LaunchMode {
@@ -167,9 +168,10 @@ import Workspace
         let folder = projects + "/-tmp"
         defer { try? FileManager.default.removeItem(at: root) }
         let app = makeApp(Leaf(kind: .claude, cwd: "/tmp", agentSessionId: id))
+        app.perform { $0.recordConversation(taskId: $0.tasks[0].id, ChatConversation(agent: .claude, id: id, origin: .here)) }
         for path in [projects, folder] {
             try #require(chmod(path, 0) == 0)
-            #expect(throws: LaunchError.conversationsUnreadable) { try launch(app, .restored) }
+            #expect(throws: LaunchError.conversationsUnreadable(path)) { try launch(app, .restored) }
             chmod(path, 0o700)
             #expect(leaf(app).agentSessionId == id)
         }
@@ -193,8 +195,100 @@ import Workspace
         defer { try? FileManager.default.removeItem(at: root) }
         let id = uuid()
         let app = makeApp(Leaf(kind: .claude, cwd: "/tmp", agentSessionId: id))
-        app.findAgentDirs = { (nil, nil) }
+        app.findAgentDirs = { nil }  // never asked yet
         app.perform { $0.recordConversation(taskId: $0.tasks[0].id, ChatConversation(agent: .claude, id: id, origin: .here)) }
         #expect(try launch(app, .restored).lost == nil && leaf(app).agentSessionId == id)
+    }
+
+    /// The user is never locked out: still unreadable after ↩, a new conversation starts and says why; the old one stays listed.
+    @Test func unreadableFolderHasAWayOn() throws {
+        let id = uuid(), folder = root.appendingPathComponent("claude/projects/-tmp").path
+        try write(id)
+        defer { chmod(folder, 0o700); try? FileManager.default.removeItem(at: root) }
+        let app = makeApp(Leaf(kind: .claude, cwd: "/tmp", agentSessionId: id))
+        app.perform { $0.recordConversation(taskId: $0.tasks[0].id, ChatConversation(agent: .claude, id: id, origin: .here)) }
+        #expect(try launch(app, .retryOrNew).restoring)
+        chmod(folder, 0)
+        let mode = try launch(app, .retryOrNew)
+        #expect(mode.lost == .unreadable(folder) && !mode.restoring && leaf(app).agentSessionId != id)
+        #expect(list(app) == [id + ":here"])
+    }
+
+    /// Somebody else's closed folder in `projects` stops no tab: the conversation would not be opened from there anyway.
+    @Test func foreignUnreadableFolderStopsNothing() throws {
+        let folder = root.appendingPathComponent("claude/projects/-elsewhere").path
+        try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        chmod(folder, 0)
+        defer { chmod(folder, 0o700); try? FileManager.default.removeItem(at: root) }
+        // Nothing known to be said in it: silently, under its id.
+        let id = uuid(), quiet = makeApp(Leaf(kind: .claude, cwd: "/tmp", agentSessionId: id))
+        #expect(try launch(quiet, .restored).lost == nil && leaf(quiet).agentSessionId == id)
+        let spoken = makeApp(Leaf(kind: .claude, cwd: "/tmp", agentSessionId: id))
+        spoken.perform { $0.recordConversation(taskId: $0.tasks[0].id, ChatConversation(agent: .claude, id: id, origin: .here)) }
+        #expect(try launch(spoken, .restored).lost == .unreadable(folder) && leaf(spoken).agentSessionId != id)
+        // Its own folder closed, but nothing was said: no reason to wait either.
+        let own = root.appendingPathComponent("claude/projects/-tmp").path
+        try FileManager.default.createDirectory(atPath: own, withIntermediateDirectories: true)
+        chmod(own, 0)
+        defer { chmod(own, 0o700) }
+        #expect(try launch(makeApp(Leaf(kind: .claude, cwd: "/tmp", agentSessionId: uuid())), .restored).lost == nil)
+    }
+
+    /// The login shell did not answer: `~/.claude` is a guess, so nothing found there proves anything. Asked again, it answers.
+    @Test func silentShellReplacesNoConversation() async throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        for recorded in [nil, "/elsewhere"] {
+            let id = uuid()
+            if let recorded { try write(id, cwd: recorded) }
+            let app = makeApp(Leaf(kind: .claude, cwd: "/tmp", agentSessionId: id))
+            app.perform { $0.recordConversation(taskId: $0.tasks[0].id, ChatConversation(agent: .claude, id: id, origin: .here)) }
+            app.findAgentDirs = { nil }
+            _ = await app.integrationFiles()
+            #expect(!app.claudeFolderKnown)
+            let mode = try launch(app, .restored)
+            #expect(mode.restoring && mode.lost == nil && !mode.unlinked && leaf(app).agentSessionId == id)
+            let real = root.appendingPathComponent("real").path
+            app.findAgentDirs = { (real, nil) }
+            _ = try launch(app, .restored)
+            #expect(await waitUntil { app.claudeFolderKnown })
+            #expect(app.claudeConfigDir.path == real)
+            #expect(try launch(app, .restored).lost == .spoken)
+        }
+    }
+
+    /// `CLAUDE_CODE_SHELL_PREFIX`: every hook runs under its own pid. The tab's marked prompt still counts, a foreign one never.
+    @Test func everyHookWithItsOwnPid() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = makeApp()
+        _ = try launch(app, .created(prompt: nil))
+        let own = try #require(leaf(app).agentSessionId)
+        hook(app, .sessionStart, own, source: "startup", pid: 11)
+        hook(app, .prompt, "stranger", pid: 12)
+        hook(app, .prompt, own, pid: 13, tabAgent: false)
+        #expect(list(app).isEmpty)
+        hook(app, .prompt, own, pid: 14)
+        #expect(list(app) == [own + ":here"])
+        hook(app, .sessionStart, "foreign", source: "resume", pid: 15)
+        hook(app, .prompt, "foreign", pid: 16)
+        hook(app, .sessionStart, "next", source: "compact", pid: 17)
+        hook(app, .prompt, "next", pid: 18)
+        #expect(list(app) == [own + ":here", "foreign:resumed", "next:resumed"])
+    }
+
+    /// Hangar chose the id in this run: born here, also when the agent is started again before anything was said. An id it only
+    /// found in the state may be a foreign conversation of another `CLAUDE_CONFIG_DIR`.
+    @Test func onlyAnIdChosenByHangarIsBornHere() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = makeApp()
+        let mode = try launch(app, .created(prompt: nil)), id = try #require(leaf(app).agentSessionId)
+        _ = try launch(app, .relaunch(previous: mode, exitCode: 0))
+        #expect(leaf(app).agentSessionId == id)
+        hook(app, .prompt, id)
+        #expect(list(app) == [id + ":here"])
+        let found = uuid(), other = makeApp(Leaf(kind: .claude, cwd: "/tmp", agentSessionId: found))
+        _ = try launch(other, .restored)
+        hook(other, .sessionStart, found, source: "startup")
+        hook(other, .prompt, found)
+        #expect(list(other) == [found + ":?"])
     }
 }

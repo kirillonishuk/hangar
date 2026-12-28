@@ -35,14 +35,19 @@ extension AppState {
         }
     }
 
-    /// The tab's conversation has no record on disk: whether something is known to have been said in it; nil — nothing was,
-    /// or Claude's folder is not known yet, so nobody can tell.
-    func lostConversation(_ id: String, of leafId: UUID) -> LostConversation? {
-        guard claudeFolderKnown, let task = location(ofLeaf: leafId)?.task,
-              let entry = state.tasks.first(where: { $0.id == task })?.conversation(.claude, id) else { return nil }
-        return entry.origin == nil ? .unknown : .spoken
+    /// The tab's conversation as its chat's list has it; nil — nothing is known to have been said in it here.
+    func listedConversation(_ id: String, of leafId: UUID) -> ChatConversation? {
+        guard let task = location(ofLeaf: leafId)?.task else { return nil }
+        return state.tasks.first { $0.id == task }?.conversation(.claude, id)
     }
 
-    /// `CLAUDE_CONFIG_DIR` was asked for, so `claudeConfigDir` is where the conversations really are.
-    var claudeFolderKnown: Bool { integrationPathsCache != nil || findAgentDirs == nil }
+    /// `CLAUDE_CONFIG_DIR` was asked for and answered, so `claudeConfigDir` is where the conversations really are.
+    var claudeFolderKnown: Bool { findAgentDirs == nil || integrationPathsCache != nil && !agentDirsSilent }
+
+    /// Asks the login shell again when it has not answered yet.
+    func learnClaudeFolder() async {
+        guard !claudeFolderKnown else { return }
+        integrationPathsCache = nil
+        _ = await integrationFiles()
+    }
 }

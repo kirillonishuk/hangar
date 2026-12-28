@@ -120,8 +120,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    /// A newer Hangar wrote state.json while this one runs: the same alert as at launch, then a normal quit (it still asks
-    /// about working agents and unsaved files; cancelled there, the next change brings the alert back).
+    /// A newer Hangar wrote state.json while this one runs: the same alert as at launch, then a quit with the usual
+    /// questions (`quitAfterStateAlert`); cancelled there, the next change brings the alert back.
     private func stateBecameNewer(_ url: URL) {
         if quitting {
             // The last save, at quit: say it once, unless nobody would answer.
@@ -131,9 +131,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !newerAlertUp, let window = windowController?.window else { return }
         newerAlertUp = true
         newerTold = true
-        stateNewerAlert(url).beginSheetModal(for: window) { [weak self] _ in
+        stateNewerAlert(url).beginSheetModal(for: window) { [weak self] response in
             self?.newerAlertUp = false
-            NSApp.terminate(nil)
+            guard response != .abort else { return }  // ended by a forced quit, already on its way
+            quitAfterSheet { self?.windowController?.quitAfterStateAlert() }
         }
     }
     private var newerAlertUp = false

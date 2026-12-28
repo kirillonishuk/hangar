@@ -150,7 +150,7 @@ import Workspace
         case pageTitle, pageBack, pageReload, pageOpenInBrowser, pagePreviewHelp, pageUnreachable, pageWaiting, pageExternal, pageDownload, pageCrashed
         case editorLargeReadOnly, editorTooLarge, editorBinary, editorMediaUnplayable, editorDocumentUnshowable, editorOpenInApp, editorSpecialFile, editorMissing, editorReadFailed, editorSaveFailed
         case editorConflict, editorGone, editorReload, editorKeepMine, editorUnsavedTitle, editorUnsavedInfo, editorDontSave
-        case diffInline, diffSideBySide, editorMinimap, editorUnsavedQuit
+        case diffInline, diffSideBySide, editorMinimap, editorUnsavedQuit, sheetOpenQuit, sheetOpenQuitInfo
         case diffWrap, diffNewFile, diffDeletedFile, diffOneSide, diffInlineNarrow, diffNarrow
         case revertFile, revertTitle, revertInfoCounts, revertInfoEdits, revertInfoNew, revertInfoDeleted, revertInfoRenamed, revertButton, revertDone, revertUndo, revertRemote, revertUnsavedTitle, revertUnsavedInfo, revertFailed, revertUndoFailed, revertNotAFile, revertNothing, revertDiffHelp, revertUndoChanged, revertSnapshotKept, revertChangedMeanwhile
         case explorerNewFile, explorerNewFolder, explorerCollapseAll, explorerTerminal, explorerDuplicate, explorerDelete, explorerItemsOne
@@ -976,6 +976,8 @@ import Workspace
          "copy": s(.editorMenuCopy), "paste": s(.editorMenuPaste), "renameRefused": s(.editorRenameRefused),
          "sendLines": s(.editorMenuSendLines)]
     }
+    static var sheetOpenQuit: String { s(.sheetOpenQuit) }
+    static var sheetOpenQuitInfo: String { s(.sheetOpenQuitInfo) }
     static func editorUnsavedQuit(_ n: Int) -> String { f(.editorUnsavedQuit, Int32(clamping: n)) }
     static var editorDependencyReadOnly: String { s(.editorDependencyReadOnly) }
     static var editorRenameOtherFiles: String { s(.editorRenameOtherFiles) }

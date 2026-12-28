@@ -24,8 +24,10 @@ struct ForcedQuitTests {
         sheetsSettle()
         #expect(window.attachedSheet === sheet)
         #expect(sheet.attachedSheet === inner)
+        #expect(topSheet(of: window) === inner)  // where the quit question goes: seen over an open sheet
         dismissModalsForForcedQuit(windows: [window])
         #expect(window.attachedSheet == nil)
+        #expect(topSheet(of: window) === window)
         #expect(sheet.attachedSheet == nil)
         sheetsSettle()
         #expect(responses == [.abort, .abort])

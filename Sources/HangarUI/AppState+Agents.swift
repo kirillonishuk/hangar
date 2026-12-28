@@ -315,9 +315,10 @@ extension AppState {
     }
 }
 
-/// Alert texts for quitting while agents work; nil when none do.
-@MainActor func quitConfirmation(working: Int) -> (message: String, info: String)? {
-    working > 0 ? (L10n.agentsWorking(working), L10n.agentsWorkingInfo) : nil
+/// Alert texts for quitting while agents work or programs run in terminals (HD-194); nil when nothing does.
+@MainActor func quitConfirmation(working: Int, programs: [String] = []) -> (message: String, info: String)? {
+    if working > 0 { return (L10n.agentsWorking(working), L10n.agentsWorkingInfo + (programs.isEmpty ? "" : "\n\n" + L10n.riskProgram(riskNames(programs)))) }
+    return programs.isEmpty ? nil : (L10n.programsQuit(riskNames(programs)), L10n.programsQuitInfo)
 }
 
 public enum QuitDecision: Equatable, Sendable {

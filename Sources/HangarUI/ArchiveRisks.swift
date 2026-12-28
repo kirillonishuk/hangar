@@ -51,7 +51,7 @@ struct WorktreeCheck: Equatable {
 }
 
 /// Up to 5 names, then how many more.
-@MainActor private func riskNames(_ names: [String]) -> String {
+@MainActor func riskNames(_ names: [String]) -> String {
     names.prefix(5).joined(separator: ", ") + (names.count > 5 ? " " + L10n.riskMore(names.count - 5) : "")
 }
 
@@ -61,6 +61,8 @@ struct ArchiveRisks: Equatable {
     var copies: [String: WorktreeCheck] = [:]
     /// Tabs whose agent is mid-task, with the chat's name.
     var agents: [UUID: String] = [:]
+    /// Terminals with a program running, with its name (HD-194).
+    var programs: [UUID: String] = [:]
     /// Files with text not saved in an editor or a diff: lost at once, undo has nothing to bring back.
     var unsaved: Set<String> = []
 
@@ -75,6 +77,7 @@ struct ArchiveRisks: Equatable {
 
     func isCovered(by accepted: ArchiveRisks?) -> Bool {
         copies.allSatisfy { $0.value.isCovered(by: accepted?.copies[$0.key]) } && Set(agents.keys).isSubset(of: Set((accepted?.agents ?? [:]).keys))
+            && Set(programs.keys).isSubset(of: Set((accepted?.programs ?? [:]).keys))
             && unsaved.isSubset(of: accepted?.unsaved ?? [])
     }
 
@@ -82,6 +85,7 @@ struct ArchiveRisks: Equatable {
         let names = unsaved.map { ($0 as NSString).lastPathComponent }.sorted()
         return ((names.isEmpty ? [] : ["unsaved text in \(names.joined(separator: ", "))"])
             + (agents.isEmpty ? [] : ["a working agent (\(Set(agents.values).sorted().joined(separator: ", ")))"])
+            + (programs.isEmpty ? [] : ["a running program (\(Set(programs.values).sorted().joined(separator: ", ")))"])
             + copies.sorted { $0.key < $1.key }.flatMap { path, check in
                 check.summary.map { copies.count > 1 ? "\($0) in \(path)" : $0 }
             }).joined(separator: "; ")
@@ -110,6 +114,7 @@ extension AppState {
             }
             if let path = diffUnsavedPath?(chat.id) { risks.unsaved.insert(path) }
         }
+        risks.programs = runningPrograms(among: chats.flatMap(\.allLeaves).filter { $0.id != caller })
     }
 
     /// The question's text: what undo can't bring back first. `task`: the chat being archived; other copies are named.
@@ -117,6 +122,7 @@ extension AppState {
         var parts: [String] = []
         if !risks.unsaved.isEmpty { parts.append(L10n.riskUnsaved(riskNames(risks.unsaved.map { ($0 as NSString).lastPathComponent }.sorted()))) }
         if !risks.agents.isEmpty { parts.append(L10n.riskAgent(riskNames(Set(risks.agents.values).sorted()))) }
+        if !risks.programs.isEmpty { parts.append(L10n.riskProgram(riskNames(Set(risks.programs.values).sorted()))) }
         func owner(_ path: String) -> HangarTask? {
             state.tasks.first { t in if case .worktree(path, _, _) = t.mode { t.id == task.id } else { false } }
                 ?? state.tasks.first { t in if case .worktree(path, _, _) = t.mode { !t.archived } else { false } }

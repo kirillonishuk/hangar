@@ -190,8 +190,26 @@ import TestSupport
             #expect(!risky.isClean && !risky.isCovered(by: nil) && risky.isCovered(by: risky) && WorktreeCheck().isCovered(by: risky))
         }
         let agent = UUID(), tabs = ArchiveRisks(agents: [agent: "x"], unsaved: ["/a.txt"])
+        let programs = ArchiveRisks(programs: [agent: "vim"])
+        #expect(!programs.isCovered(by: nil) && programs.isCovered(by: programs) && !programs.beyondForce && programs.forced == programs)
         #expect(!tabs.isCovered(by: nil) && tabs.isCovered(by: tabs))
         #expect(!tabs.isCovered(by: ArchiveRisks(agents: [agent: "x"])) && !tabs.isCovered(by: ArchiveRisks(unsaved: ["/a.txt"])))
+    }
+
+    /// A program in a tab or in the bottom terminal: one question that names it (HD-194); the caller's own terminal is not asked about.
+    @Test func runningProgramAsks() async throws {
+        let (t, app, _, main, _, calls, ctx) = try await make()
+        defer { t.cleanup() }
+        app.perform { $0.toggleDrawer(taskId: main) }
+        let drawer = try #require(app.state.tasks.first { $0.id == main }?.drawer.leaf?.id)
+        app.probePrograms = { [drawer: ForegroundProgram(name: "npm run dev", pids: [7])] }
+        guard case .atRisk(let risks) = await app.archiveRemovingWorktree(main, force: false) else { Issue.record("not asked"); return }
+        #expect(risks.summary == "a running program (npm run dev)")
+        await archiveTask(main, ctx: ctx)
+        #expect(await waitUntil { archived(app, main) && app.archivingTasks.isEmpty })
+        #expect(calls.infos == [L10n.riskProgram("npm run dev")])
+        app.restore(taskId: main)
+        #expect(await app.archiveRemovingWorktree(main, force: false, caller: drawer) == .archived(worktreeRemoved: false))
     }
 
     /// Double ⌘⇧W (or CLI with the UI): the second archive during the first one's check refuses, the folder goes once.

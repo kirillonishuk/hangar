@@ -457,6 +457,12 @@
 "archiveChanged" = "The chat or its sub-chats changed during the check. Try again.";
 "riskUnsaved" = "Unsaved text is lost at once, Undo won't bring it back: %@";
 "riskAgent" = "An agent is still working and will stop: %@";
+"riskProgram" = "Will stop in the terminal: %@";
+"programRunning" = "Still running: %@";
+"tabProgramInfo" = "Close the tab and stop it?";
+"paneProgramInfo" = "Close the pane and stop it?";
+"programsQuit" = "Still running: %@. Quit?";
+"programsQuitInfo" = "Everything running in terminals will stop.";
 "riskGoesLater" = "In 2 minutes the copy loses:";
 "riskGoesLaterIn" = "In 2 minutes the copy of the chat “%@” loses:";
 "riskGoesNow" = "Deleted at once, with no way back:";

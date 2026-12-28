@@ -459,6 +459,8 @@ enum ProjectEndRow: Hashable {
     @ObservationIgnored var heldHooks: [UUID: HeldHooks] = [:]
     @ObservationIgnored var processAlive: (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }
     @ObservationIgnored var probeDetached: (Int32) -> Int? = detachedChildren(of:)
+    /// What runs in the terminals of this Mac, looked up only when one is about to be closed (HD-194); tests replace it.
+    @ObservationIgnored var probePrograms: () -> [UUID: ForegroundProgram] = { foregroundPrograms() }
     /// How long `tabs send --wait` waits for the turn to start; tests shorten it.
     @ObservationIgnored var sendWaitTimeout: Duration = .seconds(ControlMethod.sendWaitSeconds)
     /// A host's state changed (leaf bars of AppKit views; set by `TerminalArea`).

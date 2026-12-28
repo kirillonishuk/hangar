@@ -464,6 +464,9 @@ import Workspace
         L10n.language = .ru
         #expect(quitConfirmation(working: 2)?.message == "Работают агенты: 2. Выйти?")
         #expect(quitConfirmation(working: 2)?.info == "Их процессы будут завершены.")
+        #expect(quitConfirmation(working: 0, programs: ["npm run dev", "vim"])?.message == "Ещё работает: npm run dev, vim. Выйти?")
+        #expect(quitConfirmation(working: 2, programs: ["vim"])?.message == "Работают агенты: 2. Выйти?")
+        #expect(quitConfirmation(working: 2, programs: ["vim"])?.info == "Их процессы будут завершены.\n\nВ терминале остановится: vim")
         L10n.language = .en
         #expect(quitConfirmation(working: 2)?.message == "Agents working: 2. Quit?")
         #expect(quitConfirmation(working: 2)?.info == "Their processes will be terminated.")

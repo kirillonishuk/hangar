@@ -1318,10 +1318,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     /// `then` is always called exactly once.
     public func confirmQuit(then: @escaping @MainActor (Bool) -> Void) {
         let unsaved = (app.unsavedEditorFiles().count + (app.diffUnsaved?() ?? 0))
+        let programs = app.runningPrograms(of: app.state.tasks)
         // An open sheet («Новый чат», settings) may hold typed text; `terminate` itself never gets here past one.
         let sheetOpen = NSApp.windows.contains { $0.attachedSheet != nil }
-        let text = unsaved > 0 ? (L10n.editorUnsavedQuit(unsaved), L10n.editorUnsavedInfo)
-            : quitConfirmation(working: app.quitWorkingCount) ?? (sheetOpen ? (L10n.sheetOpenQuit, L10n.sheetOpenQuitInfo) : nil)
+        let text = unsaved > 0 ? (L10n.editorUnsavedQuit(unsaved), L10n.editorUnsavedInfo + app.programsStop(programs))
+            : quitConfirmation(working: app.quitWorkingCount, programs: programs) ?? (sheetOpen ? (L10n.sheetOpenQuit, L10n.sheetOpenQuitInfo) : nil)
         guard let window, let text else { then(true); return }
         guard !quitAlertShown else { then(false); return }
         quitAlertShown = true
@@ -1348,7 +1349,9 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
 
     /// For `applicationShouldTerminate`.
     public func currentQuitDecision(forced: Bool = false) -> QuitDecision {
-        quitDecision(creating: creatingCopy, working: app.quitWorkingCount + (app.unsavedEditorFiles().count + (app.diffUnsaved?() ?? 0)),
+        // Looked up only when nothing else asks already: a forced quit and a confirmed one never do.
+        let programs = forced || quitConfirmed ? 0 : app.runningPrograms(of: app.state.tasks).count
+        return quitDecision(creating: creatingCopy, working: app.quitWorkingCount + programs + (app.unsavedEditorFiles().count + (app.diffUnsaved?() ?? 0)),
                      confirmed: quitConfirmed,
                      asking: quitAlertShown, forced: forced)
     }

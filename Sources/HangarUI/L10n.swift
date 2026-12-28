@@ -135,6 +135,7 @@ import Workspace
         case removeProjectCopies, archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
         case riskHidden, riskSubmodules, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
         case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreOtherRepoHere, restoreNoProject, restoreNoProjectInfo, restoreHeldDetached, restoreHeldByRemovalDetached, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
+        case riskProgram, programRunning, tabProgramInfo, paneProgramInfo, programsQuit, programsQuitInfo
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
         case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
         case agentInCopy, agentInCopyDetached, adoptCopy, adoptCopyHelp, adoptCopyDetached, hideAgentBar, worktreesNotIgnoredNotice, excludeWillAdd, hideFromGitButtonLong
@@ -831,6 +832,12 @@ import Workspace
     static var archiveChanged: String { s(.archiveChanged) }
     static func riskUnsaved(_ files: String) -> String { f(.riskUnsaved, files) }
     static func riskAgent(_ chats: String) -> String { f(.riskAgent, chats) }
+    static func riskProgram(_ names: String) -> String { f(.riskProgram, names) }
+    static func programRunning(_ names: String) -> String { f(.programRunning, names) }
+    static var tabProgramInfo: String { s(.tabProgramInfo) }
+    static var paneProgramInfo: String { s(.paneProgramInfo) }
+    static func programsQuit(_ names: String) -> String { f(.programsQuit, names) }
+    static var programsQuitInfo: String { s(.programsQuitInfo) }
     static var riskGoesLater: String { s(.riskGoesLater) }
     static func riskGoesLaterIn(_ chat: String) -> String { f(.riskGoesLaterIn, chat) }
     static var riskGoesNow: String { s(.riskGoesNow) }

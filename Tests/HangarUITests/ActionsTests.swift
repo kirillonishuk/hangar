@@ -1,5 +1,6 @@
 import AppKit
 import ControlServer
+import Exec
 import Foundation
 import Testing
 @testable import HangarUI
@@ -417,6 +418,45 @@ import Workspace
         Action.closePane.perform(.leaf(task: a, tab: t, leaf: right), ctx)
         #expect(asked == 0)
         #expect(tab(app, a, t)?.root.leaves.map(\.id) == [left])
+    }
+
+    /// HD-194: a program in a shell is named and asked about; a prompt closes at once (above).
+    @Test func closingARunningProgramAsks() throws {
+        let (app, a, t, left, right) = try splitApp()
+        defer { cleanup() }
+        app.probePrograms = { [right: ForegroundProgram(name: "npm run dev", pids: [7])] }
+        var asked: [(String, String, String)] = []
+        var pending: (() -> Void)?
+        var ctx = ActionContext(app: app)
+        ctx.confirm = { m, i, b, then in asked.append((m, i, b)); pending = then }
+        Action.closeTab.perform(.tab(task: a, tab: t), ctx)
+        #expect(asked.last.map { $0 == (L10n.programRunning("npm run dev"), L10n.tabProgramInfo, L10n.closeTab) } == true)
+        Action.closePane.perform(.leaf(task: a, tab: t, leaf: right), ctx)
+        #expect(asked.last.map { $0 == (L10n.programRunning("npm run dev"), L10n.paneProgramInfo, L10n.closePane) } == true)
+        #expect(asked.count == 2 && tab(app, a, t)?.root.leaves.count == 2)
+        let confirm = try #require(pending)
+        confirm()
+        #expect(tab(app, a, t)?.root.leaves.map(\.id) == [left])
+    }
+
+    /// An agent has its own question: idle it closes without one, working it is asked about once and the program is named there.
+    @Test func agentsAreNotPrograms() throws {
+        let (app, a, t, left, right) = try splitApp(.claude)
+        defer { cleanup() }
+        app.probePrograms = { [left: ForegroundProgram(name: "claude", pids: [5]), right: ForegroundProgram(name: "claude", pids: [7])] }
+        #expect(app.runningPrograms(of: app.state.tasks) == ["claude"])  // no hooks: nobody else asks about it
+        var start = EventMessage(tab: t, leaf: right, kind: .sessionStart, session: "s")
+        start.claudePid = 7
+        app.handle(.event(start))
+        #expect(app.runningPrograms(of: app.state.tasks).isEmpty)
+        app.probePrograms = { [right: ForegroundProgram(name: "vim", pids: [8])] }
+        app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
+        var asked: [(String, String)] = []
+        var ctx = ActionContext(app: app)
+        ctx.confirm = { m, i, _, _ in asked.append((m, i)) }
+        Action.closeTab.perform(.tab(task: a, tab: t), ctx)
+        #expect(asked.count == 1 && asked.first?.0 == L10n.paneAgentWorking)
+        #expect(asked.first?.1 == L10n.tabAgentWorkingInfo + "\n\n" + L10n.riskProgram("vim"))
     }
 
     /// Ruling R1: closing a whole tab with a working agent asks too.

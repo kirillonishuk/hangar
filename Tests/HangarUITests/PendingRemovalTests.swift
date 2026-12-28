@@ -346,6 +346,18 @@ import TestSupport
         #expect(try await head(Git.savedBranch(for: sha), x.t.repo) == sha)
     }
 
+    /// Row 16: the branch that must hold such a commit can't be made: the folder stays.
+    @Test func unsavedLooseCommitKeepsTheFolder() async throws {
+        let x = try await make(archive: false); defer { x.t.cleanup() }
+        _ = try await x.t.git("checkout", "-q", "--detach", in: x.wt)
+        _ = try await x.t.git("commit", "-q", "--allow-empty", "-m", "loose", in: x.wt)
+        let sha = try await x.t.git("rev-parse", "HEAD", in: x.wt).trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = try await x.t.git("branch", Git.savedBranch(for: sha) + "/taken", "main", in: x.t.repo)
+        await archive(x)
+        await expectKept(x)
+        #expect(try await registered(x))
+    }
+
     /// Row 24: two Macs archive one folder of a server: only the one whose id is in the mark wipes it.
     @Test func onlyTheMarksOwnerWipes() async throws {
         let x = try await make(); defer { x.t.cleanup() }

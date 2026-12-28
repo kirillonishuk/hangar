@@ -48,8 +48,6 @@ struct SidebarView: View {
             // The rail highlights a square around the tile, the expanded sidebar the whole row.
             let inset = collapsed ? (Theme.sidebarRailWidth - Theme.railHighlight) / 2 : Theme.rowInset
             VStack(spacing: 0) {
-                // The toolbar's sidebar head (traffic lights, the toggle) is drawn over this.
-                Color.clear.frame(height: Theme.Height.barToolbar)
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 0) {
                         chatsSection

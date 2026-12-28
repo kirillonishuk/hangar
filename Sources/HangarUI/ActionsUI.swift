@@ -27,8 +27,8 @@ import Workspace
     return entries
 }
 
-/// The toolbar's run button (design system §3.1, HD-133), right of the branch button and only while the chat's project has
-/// actions: «▶ <last action>» runs it (⌘R), the chevron opens the list. A `control.regular` box with a `line2` border
+/// The run button in the chat's tab bar (design system §3.4, HD-133), right of the branch button and only while the chat's project has
+/// actions: «▶ <last action>» runs it (⌘R), the chevron opens the list. A `control.small` box with a `line2` border
 /// split by a `line2` divider; each half has its own hover.
 struct RunActionButton: View {
     let app: AppState
@@ -50,7 +50,7 @@ struct RunActionButton: View {
         HStack(spacing: 0) {
             Button { app.runAction(action.name, taskId: task.id) } label: {
                 HStack(spacing: Theme.Space.iconGap) {
-                    IconView(icon: .play, size: Theme.Icon.row)
+                    IconView(icon: .play, size: Theme.Icon.inline)
                     Text(verbatim: action.name)
                         .font(Theme.Typography.secondary.font())
                         .foregroundStyle(Theme.ui.text1)
@@ -83,7 +83,7 @@ struct RunActionButton: View {
             .help(L10n.actionsMenuHelp)
             .accessibilityLabel(L10n.actionsMenuHelp)
         }
-        .frame(height: Theme.Height.controlRegular)
+        .frame(height: Theme.Height.controlSmall)
         .clipShape(shape)
         .overlay(shape.strokeBorder(Theme.ui.line2, lineWidth: 1))
         .pointingHand()
@@ -95,6 +95,6 @@ struct RunActionButton: View {
 }
 
 #if DEBUG
-/// Debug channel `runMenu`: as a click on the toolbar run button's chevron.
+/// Debug channel `runMenu`: as a click on the run button's chevron.
 @MainActor var debugRunMenuOpen: (() -> Void)?
 #endif

@@ -47,7 +47,7 @@ public enum Theme {
     public static let tabGap: CGFloat = Space.s1
     /// Inline rename field in a tab.
     public static let tabRenameWidth: CGFloat = 140
-    /// The toolbar run button's action name (design system §3.1, HD-133): longer names are cut at the end.
+    /// The run button's action name (design system §3.4, HD-133): longer names are cut at the end.
     public static let runActionNameMax: CGFloat = 160
     /// «Название» of a project action in Project Settings (design system §3.18, HD-133).
     public static let actionNameWidth: CGFloat = 140

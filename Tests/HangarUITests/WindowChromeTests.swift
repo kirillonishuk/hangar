@@ -1,10 +1,12 @@
 import AgentStatus
+import AppKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import HangarUI
 import Workspace
 
-/// The window toolbar (design system §3.1): the chat's title over its project, where its parts go; the editor header's language.
+/// The window bar (design system §3.1): the chat's title, where its parts go; the editor header's language.
 @MainActor @Suite struct WindowChromeTests {
     private func state() -> (WorkspaceState, project: UUID, task: UUID) {
         var s = WorkspaceState()
@@ -16,41 +18,43 @@ import Workspace
 
     // MARK: Title
 
-    @Test func titleIsTheChatOverItsProject() {
-        let (s, _, _) = state()
-        #expect(windowTitle(s) == WindowTitle(title: "redesign-v1", subtitle: "acme-web"))
-    }
-
-    @Test func noSelectionHasNoTitle() {
+    @Test func titleIsTheChatHistoryOrHost() {
+        defer { L10n.language = .system }
+        L10n.language = .en
         var (s, _, _) = state()
+        #expect(windowTitle(s) == "redesign-v1")
+        #expect(windowTitle(s, history: true) == L10n.sessionsTitle)
+        s.select(taskId: s.openHostShell(host: "devbox").task)
+        #expect(windowTitle(s) == "devbox · terminal")
         s.select(taskId: nil)
         #expect(windowTitle(s) == nil)
     }
 
-    /// A remote chat's project is «devbox · api» (what the status bar's machine said).
-    @Test func remoteChatSubtitleHasTheServer() {
-        var s = WorkspaceState()
-        let p = s.addRemoteProject(name: "api", host: "devbox", path: "/srv/api")
-        s.select(taskId: s.addTask(projectId: p, name: "deploy"))
-        #expect(windowTitle(s) == WindowTitle(title: "deploy", subtitle: "devbox · api"))
-    }
-
-    @Test func hostTerminalTitleIsTheHost() {
-        defer { L10n.language = .system }
-        L10n.language = .en
-        var s = WorkspaceState()
-        s.select(taskId: s.openHostShell(host: "devbox").task)
-        #expect(windowTitle(s) == WindowTitle(title: "devbox · terminal"))
-    }
-
     // MARK: Layout
 
-    /// Expanded: the toggle 16 inside the sidebar's edge, the title 16 after the column's; collapsed to the rail,
-    /// both move clear of the traffic lights; full screen (no lights): the toggle stays in the rail.
-    @Test func toolbarPartsClearTheSidebarAndTheLights() {
-        #expect(toolbarLayout(contentX: 257, lightsMaxX: 79) == (toggleX: 213, titleX: 273))
-        #expect(toolbarLayout(contentX: 45, lightsMaxX: 79) == (toggleX: 91, titleX: 135))
-        #expect(toolbarLayout(contentX: 45, lightsMaxX: nil) == (toggleX: 8, titleX: 61))
+    /// The bar's content starts 12 after the traffic lights, 8 from the edge in full screen, and sits on their centre line.
+    @Test func barStartsAfterTheLights() {
+        let m = TitleBarMetrics()
+        #expect(m.leading == 8 && m.offsetY == 0)
+        m.lightsMaxX = 79
+        m.lightsCenterY = 18
+        #expect(m.leading == 91 && m.offsetY == 0)
+        m.lightsCenterY = 16
+        #expect(m.offsetY == -2)
+    }
+
+    /// The bar on top, everything else under it: nothing of the split lies beneath the bar.
+    @Test func barIsAboveTheSplit() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-chrome-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let app = AppState(state: WorkspaceState(), store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("config.toml"))
+        let split = NSSplitViewController()
+        split.addSplitViewItem(NSSplitViewItem(viewController: NSHostingController(rootView: EmptyView())))
+        let root = WindowRootController(app: app, split: split)
+        root.view.frame = NSRect(x: 0, y: 0, width: 640, height: 500)
+        root.view.layoutSubtreeIfNeeded()
+        #expect(root.titleBar.frame == NSRect(x: 0, y: 464, width: 640, height: 36))
+        #expect(split.view.frame == NSRect(x: 0, y: 0, width: 640, height: 464))
     }
 
     @Test func fileCountPlurals() {

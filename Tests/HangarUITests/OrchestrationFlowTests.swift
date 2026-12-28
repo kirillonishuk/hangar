@@ -47,15 +47,6 @@ import Workspace
         if case .failure(let e) = none.body { #expect(e.code == .badParams) } else { Issue.record("noted nobody") }
     }
 
-    @Test func noteFollowsTheProjectInTheToolbar() throws {
-        let (app, task, _, _) = try makeApp()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        app.select(taskId: task)
-        #expect(windowTitle(app.state)?.subtitle == "app")
-        app.perform { $0.setNote(taskId: task, "Раунд 2") }
-        #expect(windowTitle(app.state)?.subtitle == "app · Раунд 2")
-    }
-
     @Test func tabWaitEndsOnTheStatusItAsksFor() async throws {
         let (app, _, tab, leaf) = try makeApp()
         defer { try? FileManager.default.removeItem(at: dir) }

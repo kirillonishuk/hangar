@@ -57,7 +57,7 @@ extension Theme {
 
     /// §2.4: `control.*`, `row.*`, `bar.*`, `card.row`.
     public enum Height {
-        /// Buttons and fields in sheets and settings, toolbar buttons, the toolbar branch button.
+        /// Buttons and fields in sheets and settings, the window bar's buttons.
         public static let controlRegular: CGFloat = 28
         /// Buttons in rows, toasts and headers; segments, chips, pane header buttons.
         public static let controlSmall: CGFloat = 22

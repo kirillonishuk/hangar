@@ -21,7 +21,7 @@ import Testing
             let mini = try #require(window.standardWindowButton(.miniaturizeButton))
             let r = close.convert(close.bounds, to: nil), m = mini.convert(mini.bounds, to: nil)
             #expect(r.minX == Theme.Space.s5 - 1)
-            #expect(window.frame.height - r.midY == Theme.Height.barToolbar / 2)
+            #expect(window.frame.height - r.midY == Theme.Height.barTabs / 2)
             #expect(m.midY == r.midY && m.minX > r.maxX)
         }
     }

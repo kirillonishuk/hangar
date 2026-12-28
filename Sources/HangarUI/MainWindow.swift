@@ -8,7 +8,7 @@ import Workspace
 /// Empty background that drags the window (titlebar zone is covered by our content).
 struct WindowDragArea: NSViewRepresentable {
     var toolTip: String?
-    /// A double-click's own meaning (the toolbar title renames); false — the system's.
+    /// A double-click's own meaning (the bar's title renames); false — the system's.
     var onDoubleClick: (() -> Bool)?
 
     final class DragView: NSView {
@@ -66,10 +66,10 @@ final class TaskColumnController: NSViewController {
     override func loadView() {
         let v = NSView()
         tabBar.sizingOptions = []
-        tabBar.safeAreaRegions = []  // laid out by hand under the toolbar, like the toolbar itself
+        tabBar.safeAreaRegions = []  // laid out by hand, like the window bar
         toast.sizingOptions = [.intrinsicContentSize]
         sessions.sizingOptions = []
-        sessions.safeAreaRegions = []  // starts right under the toolbar, inside the titlebar's safe area on macOS 26
+        sessions.safeAreaRegions = []  // starts right under the window bar, whatever titlebar inset the window reports
         toast.safeAreaRegions = []
         sessions.isHidden = true
         worktreeNotice.sizingOptions = []
@@ -79,7 +79,7 @@ final class TaskColumnController: NSViewController {
             v.addSubview(sub)
         }
         NSLayoutConstraint.activate([
-            tabBar.topAnchor.constraint(equalTo: v.topAnchor, constant: Theme.Height.barToolbar),
+            tabBar.topAnchor.constraint(equalTo: v.topAnchor),
             tabBar.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: v.trailingAnchor),
             tabBar.heightAnchor.constraint(equalToConstant: Theme.Height.barTabs),
@@ -90,7 +90,7 @@ final class TaskColumnController: NSViewController {
             terminalArea.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             terminalArea.trailingAnchor.constraint(equalTo: v.trailingAnchor),
             terminalArea.bottomAnchor.constraint(equalTo: v.bottomAnchor),
-            sessions.topAnchor.constraint(equalTo: v.topAnchor, constant: Theme.Height.barToolbar),
+            sessions.topAnchor.constraint(equalTo: v.topAnchor),
             sessions.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             sessions.trailingAnchor.constraint(equalTo: v.trailingAnchor),
             sessions.bottomAnchor.constraint(equalTo: v.bottomAnchor),
@@ -119,8 +119,7 @@ final class TaskColumnController: NSViewController {
     }
 }
 
-/// Window content (design system §3.1): the three columns full height, the toolbar over their top 52 (the sidebar's
-/// head with the traffic lights left of the chat column).
+/// Window content (design system §3.1): the window bar 36 with the traffic lights, the three columns under it.
 final class WindowRootController: NSViewController {
     private let split: NSSplitViewController
     let titleBar: NSHostingView<WindowTitleBar>
@@ -144,47 +143,30 @@ final class WindowRootController: NSViewController {
         let v = NSView()
         addChild(split)
         titleBar.sizingOptions = []
-        // The bar is placed by hand (52 from the top, centred on the lights): a titlebar safe area the window reports
-        // differently on another Mac (screen, toolbar, macOS version) must not move it.
+        // The bar is placed by hand (36 from the top, centred on the lights): a titlebar safe area the window reports
+        // differently on another Mac (screen, macOS version) must not move it.
         titleBar.safeAreaRegions = []
         for sub in [split.view, titleBar] as [NSView] {
             sub.translatesAutoresizingMaskIntoConstraints = false
             v.addSubview(sub)
         }
         NSLayoutConstraint.activate([
-            split.view.topAnchor.constraint(equalTo: v.topAnchor),
+            split.view.topAnchor.constraint(equalTo: titleBar.bottomAnchor),
             split.view.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             split.view.trailingAnchor.constraint(equalTo: v.trailingAnchor),
             split.view.bottomAnchor.constraint(equalTo: v.bottomAnchor),
             titleBar.topAnchor.constraint(equalTo: v.topAnchor),
             titleBar.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             titleBar.trailingAnchor.constraint(equalTo: v.trailingAnchor),
-            titleBar.heightAnchor.constraint(equalToConstant: Theme.Height.barToolbar),
+            titleBar.heightAnchor.constraint(equalToConstant: Theme.Height.barTabs),
         ])
         view = v
-        // The toolbar's content follows the chat column's edge, also while the sidebar is dragged or animates.
-        if split.splitViewItems.count > 1 {
-            let column = split.splitViewItems[1].viewController.view
-            column.postsFrameChangedNotifications = true
-            observers.append(NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: column,
-                                                                    queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.updateContentX() }
-            })
-        }
-    }
-
-    private func updateContentX() {
-        guard split.splitViewItems.count > 1 else { return }
-        let column = split.splitViewItems[1].viewController.view
-        let x = column.convert(column.bounds, to: view).minX
-        if metrics.contentX != x { metrics.contentX = x }
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
         TrafficLights.place(in: view.window)
         metrics.update(from: view.window)
-        updateContentX()
     }
 
     override func viewDidAppear() {
@@ -204,12 +186,11 @@ final class WindowRootController: NSViewController {
         }
         TrafficLights.place(in: view.window)
         metrics.update(from: view.window)
-        updateContentX()
     }
 }
 
-/// Traffic lights at x 20, centre y 26 in the 52 head (§3.1) without a toolbar, which on macOS 26 would give the window
-/// the larger corner radius (HD-123): the titlebar container grows to 52, the buttons keep their size and system spacing.
+/// Traffic lights at x 20, centre y 18 in the 36 window bar (§3.1) without a toolbar, which on macOS 26 would give the window
+/// the larger corner radius (HD-123): the titlebar container grows to 36, the buttons keep their size and system spacing.
 /// shortcut: re-placed only on content layout, resize and full screen; setting the window's title, subtitle,
 /// representedURL or a native tab bar resets the lights, so re-place if any of these is added.
 @MainActor enum TrafficLights {
@@ -218,7 +199,7 @@ final class WindowRootController: NSViewController {
               let close = window.standardWindowButton(.closeButton), let mini = window.standardWindowButton(.miniaturizeButton),
               let zoom = window.standardWindowButton(.zoomButton), let bar = close.superview,
               let container = bar.superview else { return }
-        let height = Theme.Height.barToolbar
+        let height = Theme.Height.barTabs
         let top = window.frame.height - height
         if container.frame.height != height || container.frame.minY != top {
             container.frame = NSRect(x: container.frame.minX, y: top, width: container.frame.width, height: height)
@@ -311,7 +292,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
 
         let sidebarHost = NSHostingController(rootView: AnyView(EmptyView()))
         sidebarHost.sizingOptions = []
-        sidebarHost.safeAreaRegions = []  // full height under the toolbar, whatever titlebar inset the window reports
+        sidebarHost.safeAreaRegions = []  // from the window bar down, whatever titlebar inset the window reports
         // Plain item: a `sidebar` item on macOS 26 floats over the content (Liquid Glass), not a full-height column.
         sidebarItem = NSSplitViewItem(viewController: sidebarHost)
         sidebarItem.canCollapse = false

@@ -117,9 +117,10 @@ enum TabStrip {
     }
 }
 
-/// The selected task's tabs, the overflow chevron and `+` (Claude / Codex / Editor / Shell). Row below the titlebar.
+/// The selected task's tabs, the overflow chevron and `+` (Claude / Codex / Editor / Shell). Row below the window bar.
 /// Tabs drag sideways to reorder (as sidebar rows: `dropIndex`, a 2 pt `accent` insertion line); the order is saved.
 /// Too many tabs for the bar: it scrolls (decision HD-069); the chevron and `+` stay put at the right.
+/// Right of them the chat's branch and its run button (HD-184): the strip keeps room for a tab, then the branch is cut.
 struct TabBarView: View {
     let app: AppState
     var ctx: ActionContext
@@ -143,6 +144,30 @@ struct TabBarView: View {
     }
 
     var body: some View {
+        HStack(spacing: Theme.Space.s1) {
+            tabs.frame(minWidth: Theme.tabStripMin)
+            if let task = app.selectedTask {
+                if !app.isOutsideProjects(task), let branch = app.shownBranch(of: task) {
+                    BranchButton(app: app, task: task, branch: branch).layoutPriority(1)
+                }
+                if let action = app.primaryAction(of: task) {
+                    RunActionButton(app: app, task: task, action: action).fixedSize(horizontal: true, vertical: false).layoutPriority(2)
+                }
+            }
+        }
+        .padding(.trailing, app.selectedTask == nil ? 0 : Theme.tabTitleTrailing)
+        .frame(height: Theme.Height.barTabs)
+        .background(WindowDragArea())
+        // No chat: no strip (§3.19) — the bar takes the empty state's colour and loses its line.
+        .background(app.selectedTask == nil ? Theme.ui.bg0 : Theme.ui.bg1)
+        .overlay(alignment: .bottom) { if app.selectedTask != nil { Rectangle().fill(Theme.ui.line).frame(height: 1) } }
+        .ignoresSafeArea()
+        .onChange(of: activeKey) { reveal() }
+        // `.hangar/actions.json` of the selected chat's folder: the run button shows its actions too (HD-133).
+        .task(id: app.state.selectedTaskId) { if let task = app.selectedTask { await app.loadRepoActions(task) } }
+    }
+
+    private var tabs: some View {
         GeometryReader { geo in
             let width = Swift.max(geo.size.width - Theme.tabTitleLeading - Theme.tabTitleTrailing, 0)
             HStack(spacing: Theme.tabGap) {
@@ -157,13 +182,6 @@ struct TabBarView: View {
             }
             .onChange(of: geo.frame(in: .global).minX + Theme.tabTitleLeading, initial: true) { stripMinX = $1 }
         }
-        .frame(height: Theme.Height.barTabs)
-        .background(WindowDragArea())
-        // No chat: no strip (§3.19) — the bar takes the empty state's colour and loses its line.
-        .background(app.selectedTask == nil ? Theme.ui.bg0 : Theme.ui.bg1)
-        .overlay(alignment: .bottom) { if app.selectedTask != nil { Rectangle().fill(Theme.ui.line).frame(height: 1) } }
-        .ignoresSafeArea()
-        .onChange(of: activeKey) { reveal() }
     }
 
     // MARK: Layout

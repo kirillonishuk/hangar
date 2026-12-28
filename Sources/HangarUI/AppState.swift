@@ -62,6 +62,9 @@ enum EmptyProjectRow: Hashable {
     /// What is on screen: the saved flags, «Только чат» and the adaptive window together.
     var inspectorShown: Bool { state.inspectorVisible && !state.chatOnly && !autoHidesInspector }
     var sidebarRail: Bool { state.sidebarCollapsed || state.chatOnly || autoRailsSidebar }
+    /// ⌃⌘P and ⌘O: the menus of the window bar's «⌄» and «+» (set by `ProjectTabsView`).
+    @ObservationIgnored var showProjectsMenu: (() -> Void)?
+    @ObservationIgnored var showAddProjectMenu: (() -> Void)?
     /// Row or tab currently edited inline (F2 / double-click).
     var renaming: ActionTarget?
     /// Agent state per leaf (hooks + terminal fallbacks); in memory only.
@@ -211,6 +214,7 @@ enum EmptyProjectRow: Hashable {
     var debugHover: ActionTarget?
     /// Debug hook: a tab drag fed to the tab strip as its gesture would (tab, x translation, pointer; nil pointer = end).
     /// An inactive window drops synthetic clicks, so `mouse` can't start one.
+    @ObservationIgnored var debugProjectDrag: ((UUID, CGFloat?) -> Void)?
     @ObservationIgnored var debugTabDrag: ((UUID, CGFloat, CGPoint?) -> Void)?
     #endif
     /// The inspector's Git tab (fed by `InspectorWatch` like the inspector).

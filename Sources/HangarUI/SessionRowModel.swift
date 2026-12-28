@@ -69,6 +69,24 @@ func foldedProjectBadge(_ states: [AgentState]) -> FoldedProjectBadge? {
     return nil
 }
 
+/// A project tab's status: the most urgent state among its chats.
+struct ProjectBadge: Equatable {
+    var state: AgentState
+    /// Only for done: every finished chat was looked at.
+    var seen = false
+}
+
+/// waiting > limit > error > done unseen > working > done seen; nil when no chat is in any of them.
+func projectBadge(_ chats: [(state: AgentState, seen: Bool)]) -> ProjectBadge? {
+    for state in [AgentState.waiting, .limit, .failed] where chats.contains(where: { $0.state == state }) { return ProjectBadge(state: state) }
+    if chats.contains(where: { $0.state == .done && !$0.seen }) { return ProjectBadge(state: .done) }
+    if chats.contains(where: { $0.state == .working }) { return ProjectBadge(state: .working) }
+    return chats.contains { $0.state == .done } ? ProjectBadge(state: .done, seen: true) : nil
+}
+
+/// Nothing goes on in the chat until the user does something.
+func needsAction(_ state: AgentState) -> Bool { [.waiting, .failed, .limit].contains(state) }
+
 extension AppState {
     /// The row's status line from the task's agent leaves (tabs and the TERMINAL drawer). Waiting: how long, who and
     /// what it asks — «ждёт 4 мин · codex · Would you like to run…» (HD-135).

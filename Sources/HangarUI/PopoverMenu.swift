@@ -26,6 +26,11 @@ struct PopoverMenuItem {
     var dot: AgentState?
     /// Its done was seen (HD-135): the dot is hollow.
     var dotSeen = false
+    /// A project's status in the icon slot instead of `icon`; idle leaves the slot empty.
+    var status: ProjectBadge?
+    /// A small glyph after the title (a server's project).
+    var mark: Icon?
+    var noteTone = PopoverMenuNote.Tone.plain
     /// A file's own icon instead of `icon` (a path pick).
     var file: (name: String, isDir: Bool)?
     var help: String?
@@ -73,6 +78,7 @@ enum PopoverMenuEntry: Equatable {
             x.title == y.title && x.icon == y.icon && x.shortcut == y.shortcut && x.destructive == y.destructive
                 && x.enabled == y.enabled && x.checked == y.checked && x.note == y.note && x.mono == y.mono && x.monoSpan == y.monoSpan && x.dot == y.dot && x.dotSeen == y.dotSeen
                 && x.file?.name == y.file?.name && x.file?.isDir == y.file?.isDir && x.help == y.help && x.keepsOpen == y.keepsOpen
+                && x.status == y.status && x.mark == y.mark && x.noteTone == y.noteTone
         default: false
         }
     }
@@ -155,6 +161,8 @@ struct PopoverMenuContent {
     var note: (() -> PopoverMenuNote?)?
     /// The menu closed (a pick, Esc, a click elsewhere, `close()`).
     var onClose: (() -> Void)?
+    /// Opened under a button near the window's right edge: the menu stays inside the window.
+    var insideWindow = false
     /// Forces the separate check column on or off (nil: from the entries, `PopoverMenuLayout`).
     var checkColumn: Bool?
 
@@ -205,7 +213,7 @@ struct PopoverMenuLayout: Equatable {
     var height: CGFloat = 0
 
     init(_ entries: [PopoverMenuEntry]) {
-        let icons = entries.contains { $0.item.map { $0.icon != nil || $0.file != nil } == true }
+        let icons = entries.contains { $0.item.map { $0.icon != nil || $0.file != nil || $0.status != nil } == true }
         let checks = entries.contains { $0.item?.checked == true }
         checkColumn = checks && icons
         iconColumn = icons || checks
@@ -243,7 +251,8 @@ struct PopoverMenuLayout: Equatable {
         let event = NSApp.currentEvent.flatMap { [.leftMouseDown, .leftMouseUp].contains($0.type) ? $0.eventNumber : nil }
         guard reopenGuard.allowsOpen(anchor: ObjectIdentifier(view), event: event) else { return }
         let frame = window.convertToScreen(view.convert(view.bounds, to: nil))
-        present(content, topLeft: NSPoint(x: frame.minX, y: frame.minY - Theme.menuAnchorGap), flipAbove: frame.maxY + Theme.menuAnchorGap)
+        present(content, topLeft: NSPoint(x: frame.minX, y: frame.minY - Theme.menuAnchorGap), flipAbove: frame.maxY + Theme.menuAnchorGap,
+                maxX: content.insideWindow ? window.frame.maxX - Theme.Space.s2 : .infinity)
         panelAnchor = view
     }
 
@@ -263,19 +272,30 @@ struct PopoverMenuLayout: Equatable {
     /// Closes it only if this content's panel is still the one shown (an async action finished).
     static func close(ifShowing p: PopoverMenuPanel?) { if let p, panel === p { close() } }
 
-    private static func present(_ content: PopoverMenuContent, topLeft: NSPoint, flipAbove: CGFloat) {
+    private static func present(_ content: PopoverMenuContent, topLeft: NSPoint, flipAbove: CGFloat, maxX: CGFloat = .infinity) {
         close()
         guard content.search != nil || content.entries("").contains(where: { $0.item != nil }) else { return }
         let p = PopoverMenuPanel(content: content)
         let size = p.contentView?.fittingSize ?? .zero
         let screen = (NSScreen.screens.first { $0.frame.contains(topLeft) } ?? NSScreen.main)?.visibleFrame ?? .infinite
         var origin = NSPoint(x: topLeft.x, y: topLeft.y - size.height)
-        if origin.x + size.width > screen.maxX { origin.x = screen.maxX - size.width }
+        let right = min(screen.maxX, maxX)
+        if origin.x + size.width > right { origin.x = right - size.width }
         origin.x = max(origin.x, screen.minX)
         if origin.y < screen.minY { origin.y = min(flipAbove, screen.maxY - size.height) }
         p.setFrame(NSRect(origin: origin, size: size), display: false)
         panel = p
+        #if DEBUG
+        // A verification run's menu never takes the keyboard: the owner may be typing in another app.
+        if debugPinned {
+            p.hidesOnDeactivate = false
+            p.orderFrontRegardless()
+        } else {
+            p.makeKeyAndOrderFront(nil)
+        }
+        #else
         p.makeKeyAndOrderFront(nil)
+        #endif
         p.invalidateShadow()
     }
 
@@ -508,6 +528,8 @@ struct PopoverMenuView: View {
                 slot {
                     if item.checked && !layout.checkColumn {
                         IconView(icon: .check, size: Theme.Icon.row, tint: icon)
+                    } else if let status = item.status {
+                        StatusDot(state: status.state, seen: status.seen)
                     } else if let file = item.file {
                         FileIconView(name: file.name, isDir: file.isDir).frame(width: Theme.Icon.row, height: Theme.Icon.row)
                     } else if let glyph = item.icon {
@@ -523,6 +545,7 @@ struct PopoverMenuView: View {
                 .lineLimit(1).truncationMode(.middle)
                 .foregroundStyle(text)
                 .layoutPriority(item.noteYields ? 1 : 0)  // a long branch name keeps its room; its note goes first
+            if let mark = item.mark { IconView(icon: mark, size: Theme.Icon.inline, tint: side) }
             if let note = item.note, item.shortcut == nil, item.noteYields {
                 // Whole or not at all: a sliver of «3 мин назад» next to a long name reads as noise. The only flexible
                 // part after the name, so it gets all the room left (a spacer beside it would take half).
@@ -536,7 +559,8 @@ struct PopoverMenuView: View {
                 if let key = item.shortcut {
                     Text(verbatim: key).font(Theme.Typography.secondary.font()).foregroundStyle(side).fixedSize()
                 } else if let note = item.note {
-                    Text(verbatim: note).font(Theme.Typography.caption.font()).foregroundStyle(side).lineLimit(1)
+                    let tone = on ? side : item.noteTone == .waiting ? Theme.ui.waiting : item.noteTone == .failed ? Theme.ui.failedText : side
+                    Text(verbatim: note).font(Theme.Typography.caption.font()).foregroundStyle(tone).lineLimit(1)
                 }
             }
         }

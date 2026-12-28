@@ -48,7 +48,7 @@ enum ActionTarget: Equatable {
 enum Action: CaseIterable {
     case newTask, rename, togglePin, projectSettings, revealInFinder, copyPath, openInEditor
     case archive, restore, deletePermanently, removeProject, splitRight, splitDown, closeTab, toggleDrawer, reconnect
-    case toggleMute, projectNotifications, projectSessions, removeFreeChat, newSubSession, markUnread
+    case toggleMute, projectNotifications, projectSessions, removeFreeChat, newSubSession, markUnread, closeProjectTab
     // After `closeTab`: ⌘W looks its action up by shortcut and must find the tab's (MainWindow routes it to panes).
     case detachPane, closePane
 
@@ -70,8 +70,9 @@ enum Action: CaseIterable {
             }
             if app.state.tasks.first(where: { $0.id == id })?.archived == true { return [.restore, .deletePermanently] }
             return reconnect + unread + [.newSubSession, .rename, .togglePin, .toggleMute, .revealInFinder, .copyPath] + editor + [.archive]
-        case .project:
-            return reconnect + [.newTask, .projectSessions, .rename, .projectSettings, .projectNotifications, .revealInFinder, .copyPath] + editor + [.removeProject]
+        case .project(let id):
+            let close: [Action] = app.project(id)?.tabHidden == false ? [.closeProjectTab] : []
+            return reconnect + [.newTask, .projectSessions, .rename, .projectSettings, .projectNotifications, .revealInFinder, .copyPath] + editor + close + [.removeProject]
         case .tab:
             return (app.renameable(target) ? [.rename] : []) + [.splitRight, .splitDown, .closeTab]
         case .leaf:
@@ -80,7 +81,7 @@ enum Action: CaseIterable {
     }
 
     /// A divider goes before these (unless first in the menu).
-    var startsGroup: Bool { [.revealInFinder, .archive, .deletePermanently, .removeProject, .removeFreeChat, .splitRight, .closeTab, .detachPane, .closePane].contains(self) }
+    var startsGroup: Bool { [.revealInFinder, .archive, .deletePermanently, .closeProjectTab, .removeProject, .removeFreeChat, .splitRight, .closeTab, .detachPane, .closePane].contains(self) }
 
     var shortcut: Shortcut? {
         switch self {
@@ -125,7 +126,7 @@ enum Action: CaseIterable {
         case .removeProject, .removeFreeChat: .remove
         case .splitRight: .splitRight
         case .splitDown: .splitDown
-        case .closeTab, .closePane: .close
+        case .closeTab, .closePane, .closeProjectTab: .close
         case .detachPane: .popOut
         case .toggleDrawer: .shell
         case .reconnect: .reconnect
@@ -154,6 +155,7 @@ enum Action: CaseIterable {
         case .splitRight: L10n.splitRight
         case .splitDown: L10n.splitDown
         case .closeTab: L10n.closeTab
+        case .closeProjectTab: L10n.closeProjectTab
         case .closePane: L10n.closePane
         case .detachPane: L10n.detachPane
         case .toggleDrawer: L10n.drawerToggle
@@ -178,8 +180,13 @@ enum Action: CaseIterable {
             return true
         }
         return switch self {
-        // Sidebar rows can't host a text field in rail mode.
-        case .rename: if case .tab = target { app.renameable(target) } else { !app.sidebarRail }
+        // Sidebar rows can't host a text field in rail mode; a project's field is on its tab.
+        case .rename:
+            switch target {
+            case .tab: app.renameable(target)
+            case .project(let id): app.project(id)?.tabHidden == false || !app.sidebarRail
+            default: !app.sidebarRail
+            }
         case .newTask: app.isAvailable(target)
         case .newSubSession: if case .task(let id) = target { app.state.tasks.contains { $0.id == id && !$0.archived } } else { false }
         // Finder and the external editor see only this Mac's disk.
@@ -240,6 +247,7 @@ enum Action: CaseIterable {
                     await deleteTaskPermanently(id, alsoWorktree: alsoWorktree, ctx: ctx, git: app.git(for: project), runner: app.runner(for: project))
                 }
             }
+        case (.closeProjectTab, .project(let id)): app.perform { $0.hideTab(id) }
         case (.removeProject, .project(let id)):
             guard let project = app.project(id) else { return }
             // Copies waiting to be wiped are not Hangar's business any more (HD-178): they stay, and nothing else names them later.

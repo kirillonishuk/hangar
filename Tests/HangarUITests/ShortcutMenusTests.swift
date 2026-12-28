@@ -77,9 +77,10 @@ import Testing
         let keys = Set(all.map(\.keys))
         for sc in Shortcut.allCases {
             if case .tab = sc { continue }
+            if case .projectTab = sc { continue }
             #expect(keys.contains(sc.label), "\(sc)")
         }
-        #expect(keys.contains("⌘1…9"))
+        #expect(keys.contains("⌘1…9") && keys.contains("⌃⌘1…9"))
         #expect(!all.contains { $0.title == L10n.command(.nextWorking) })  // no key, not in the cheatsheet
         #expect(cheatsheet(query: "⌘/").flatMap(\.rows).map(\.title) == [L10n.command(.shortcuts)])
         let byTitle = cheatsheet(query: L10n.command(.newTab).uppercased())

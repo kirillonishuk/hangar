@@ -452,7 +452,7 @@ struct SidebarView: View {
         let exists = app.isAvailable(project)
         let target = ActionTarget.project(project.id)
         let handlers = dragHandlers(target)
-        let renaming = app.renaming == target
+        let renaming = app.renaming == target && project.tabHidden  // else the field is on its tab
         let folded = project.collapsed ? app.foldedBadge(of: project.id) : nil
         return HoverRow(action: {
                             clicked(target)

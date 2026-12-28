@@ -102,10 +102,12 @@ enum TabStrip {
     }
 
     /// The least scroll that shows the tab whole, a margin away from the edge.
-    static func reveal(index: Int, widths: [CGFloat], offset: CGFloat, viewport: CGFloat) -> CGFloat {
+    static func reveal(index: Int, widths: [CGFloat], offset: CGFloat, viewport: CGFloat, margin: CGFloat = Theme.tabRevealMargin) -> CGFloat {
         let all = content(widths)
         guard widths.indices.contains(index) else { return clamp(offset, viewport: viewport, content: all) }
-        let start = widths.prefix(index).reduce(0) { $0 + $1 + Theme.tabGap }, end = start + widths[index], m = Theme.tabRevealMargin
+        let start = widths.prefix(index).reduce(0) { $0 + $1 + Theme.tabGap }, end = start + widths[index]
+        // A bar hardly wider than the tab: the tab whole comes before its margins.
+        let m = Swift.max(0, Swift.min(margin, (viewport - widths[index]) / 2))
         let target = start - m < offset ? start - m : end + m > offset + viewport ? end + m - viewport : offset
         return clamp(target, viewport: viewport, content: all)
     }
@@ -404,7 +406,7 @@ struct TabBarView: View {
 
 /// Wheel and trackpad over the tab strip scroll it sideways. A local monitor: scroll events go to the hit view,
 /// and SwiftUI content isn't one; installed only while the bar is in a window, no polling.
-private struct WheelCatcher: NSViewRepresentable {
+struct WheelCatcher: NSViewRepresentable {
     let enabled: Bool
     let onScroll: (CGFloat) -> Void
 

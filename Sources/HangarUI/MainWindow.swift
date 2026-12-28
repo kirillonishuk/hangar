@@ -7,17 +7,11 @@ import Workspace
 
 /// Empty background that drags the window (titlebar zone is covered by our content).
 struct WindowDragArea: NSViewRepresentable {
-    var toolTip: String?
-    /// A double-click's own meaning (the bar's title renames); false — the system's.
-    var onDoubleClick: (() -> Bool)?
-
     final class DragView: NSView {
-        var onDoubleClick: (() -> Bool)?
         override var mouseDownCanMoveWindow: Bool { true }
         override func mouseDown(with event: NSEvent) {
             guard let window else { return }
             guard event.clickCount == 2 else { window.performDrag(with: event); return }
-            if onDoubleClick?() == true { return }
             // fullSizeContentView hides the real titlebar, so honour the system double-click setting here.
             switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
             case "Minimize": window.miniaturize(nil)
@@ -27,10 +21,7 @@ struct WindowDragArea: NSViewRepresentable {
         }
     }
     func makeNSView(context: Context) -> DragView { DragView() }
-    func updateNSView(_ view: DragView, context: Context) {
-        view.toolTip = toolTip
-        view.onDoubleClick = onDoubleClick
-    }
+    func updateNSView(_ view: DragView, context: Context) {}
 }
 
 /// Tab bar row and terminal area of the selected session.
@@ -131,7 +122,7 @@ final class WindowRootController: NSViewController {
         self.split = split
         let metrics = TitleBarMetrics()
         self.metrics = metrics
-        titleBar = NSHostingView(rootView: WindowTitleBar(app: app, metrics: metrics, inboxAction: { _, _, _ in }, toggleSidebar: {}))
+        titleBar = NSHostingView(rootView: WindowTitleBar(app: app, ctx: ActionContext(app: app), metrics: metrics, inboxAction: { _, _, _ in }, toggleSidebar: {}))
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -324,7 +315,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         column.tabBar.rootView = TabBarView(app: app, ctx: ctx)
         column.terminalArea.actionContext = ctx
         paneDrag = PaneDragController(app: app, area: column.terminalArea, tabBar: column.tabBar)
-        root.titleBar.rootView = WindowTitleBar(app: app, metrics: root.metrics,
+        root.titleBar.rootView = WindowTitleBar(app: app, ctx: ctx, metrics: root.metrics,
                                                 inboxAction: { [weak self] in self?.inboxAction(leaf: $0, requestKey: $1, $2) },
                                                 toggleSidebar: { [weak self] in self?.toggleSidebar() },
                                                 openSettings: { [weak self] category in
@@ -703,7 +694,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         if let sc = shortcut(keyCode: event.keyCode, modifiers: event.modifierFlags) {
             if sc == .rename { return dispatch(sc, fromMenu: false) }
             // Held keys must not open/close/split dozens of tabs; the repeat is swallowed, not sent to the terminal.
-            let once: [Shortcut] = [.newTask, .newTaskSheet, .newFreeChat, .addProject, .closeTab, .newTab, .splitRight, .splitDown, .toggleDrawer, .limits, .revealInFinder, .copyPath, .quickOpen, .commandPalette, .nextAttention, .shortcuts]
+            let once: [Shortcut] = [.newTask, .newTaskSheet, .newFreeChat, .addProject, .closeTab, .newTab, .splitRight, .splitDown, .toggleDrawer, .limits, .revealInFinder, .copyPath, .quickOpen, .commandPalette, .nextAttention, .shortcuts, .allProjects]
             app.hangarShortcutConsumed()
             if event.isARepeat && once.contains(sc) { return true }
             return dispatch(sc, fromMenu: false)
@@ -834,7 +825,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         case .toggleInspector: app.toggleInspector()
         case .chatOnly: app.toggleChatOnly()
         case .toggleSidebar: toggleSidebar()
-        case .addProject: chooseProjectKind()
+        case .addProject: if window?.attachedSheet == nil { app.showAddProjectMenu?() }
+        case .projectTab(let n): app.selectProject(number: n)
+        case .commonTab: app.selectProject(nil)
+        case .prevProject: app.cycleProject(-1)
+        case .nextProject: app.cycleProject(1)
+        case .allProjects: if window?.attachedSheet == nil { app.showProjectsMenu?() }
         // shortcut: ⌘, is also the app menu's key (discoverable there, and it serves other windows); the menu alone misses it
         // while a terminal has focus (Ghostty's default super+comma binding takes the key first). Drop this if that binding goes.
         case .settings: showSettings(nil)

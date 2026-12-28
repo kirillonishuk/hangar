@@ -11,6 +11,8 @@ public enum Shortcut: Equatable, CaseIterable {
     case runAction
     /// «Только чат»: sidebar on its rail and inspector hidden together (HD-162).
     case chatOnly
+    /// Project tabs (HD-184): 1…8 and the last, «Общее», neighbours, the list of all.
+    case projectTab(Int), commonTab, prevProject, nextProject, allProjects
     /// Palette only, no key (design system §6: what the status bar's «N работает» did); not in `allCases`, the key table.
     case nextWorking
 
@@ -20,6 +22,7 @@ public enum Shortcut: Equatable, CaseIterable {
             + [.prevTab, .nextTab] + [SplitDirection.left, .right, .up, .down].map { .focusSplit($0) }
             + [.inspectorFiles, .inspectorChanges, .inspectorGit, .revealInFinder, .copyPath, .quickOpen, .commandPalette]
             + [.attentionFilter, .sessions, .findInFiles, .nextAttention, .runAction, .shortcuts, .chatOnly]
+            + (1...9).map { .projectTab($0) } + [.commonTab, .prevProject, .nextProject, .allProjects]
     }
 
     /// The physical key (ANSI keyCode, so any layout works), its modifiers and the symbol shown in labels.
@@ -66,6 +69,12 @@ public enum Shortcut: Equatable, CaseIterable {
         case .nextAttention: ([.command, .option], 0, "A")  // the next leaf in the inbox's order
         case .runAction: (.command, 15, "R")  // as Xcode's Run; free in Ghostty
         case .shortcuts: (.command, 44, "/")  // as in VS Code / Slack; Monaco keeps ⌘/ (toggle comment) while it has the keyboard
+        // ⌃⌘ is free in Ghostty and Monaco; the system has only ⌃⌘F, ⌃⌘Q, ⌃⌘Space and ⌃⌘D of it.
+        case .projectTab(let n): ([.command, .control], digitKeyCodes.indices.contains(n - 1) ? digitKeyCodes[n - 1] : .max, "\(n)")
+        case .commonTab: ([.command, .control], 29, "0")
+        case .prevProject: ([.command, .control], 33, "[")
+        case .nextProject: ([.command, .control], 30, "]")
+        case .allProjects: ([.command, .control], 35, "P")
         case .nextWorking: ([], .max, "")
         }
     }

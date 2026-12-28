@@ -209,6 +209,8 @@ import Workspace
         case existingBranchesHelp, existingBranch, existingLocalBranch, existingBranchTracksHelp
         case actionNotRunning, actionRunHint, actionFinished, actionStopped, actionRun, actionsMenuHelp, actionStop, actionsEdit, actionRunningNote, actionPalette, cmdRunAction, actionConfirmTitle, actionConfirmInfo, actionConfirmButton, sectionActions, actionName, actionCommand, actionRestart, actionRestartHelp, actionRemove, actionAdd, actionFromRepo, actionFromRepoHelp, actionsHint, actionIncomplete, actionDuplicate, actionNotStarted, actionFolderMissing, actionFolder, actionFolderPlaceholder, actionFolderHelp, actionFolderInvalid, actionMoveUp, actionMoveDown, actionEditOwn, actionHide, actionShow, actionHiddenNote, actionBlank, actionSearch, actionDiscovering, actionNoSuggestions, actionRootGroup, actionRowMenu
         case menuChat, menuTab, menuView, menuWindow, menuHelp, menuMinimize, menuZoom, menuFullScreen, menuBringAllToFront, menuGoToTab, menuTabNumber, menuFocusPane, paneLeft, paneRight, paneAbove, paneBelow, cmdShortcuts, shortcutsSearch, shortcutsNothing, shortcutsTabs, shortcutsDone
+        case commonTab, commonTabHelp, closeProjectTab, closeProjectTabHelp, allProjects, projectsUnseen, findProject
+        case projectsUrgent, projectsRest, projectsClosed, projectIsOpen, cmdPrevProject, cmdNextProject, menuGoToProject, menuProjectNumber, shortcutsProjects
     }
 
 
@@ -1209,7 +1211,11 @@ import Workspace
         case .sessions: sessionsTitle
         case .findInFiles: s(.cmdFindInFiles)
         case .shortcuts: s(.cmdShortcuts)
-        case .tab(let n): "\(n)"
+        case .commonTab: s(.commonTab)
+        case .prevProject: s(.cmdPrevProject)
+        case .nextProject: s(.cmdNextProject)
+        case .allProjects: allProjects
+        case .tab(let n), .projectTab(let n): "\(n)"
         case .focusSplit: ""
         }
     }
@@ -1242,6 +1248,7 @@ extension L10n {
     static func shortcutSubmenu(_ section: [Shortcut]) -> String? {
         switch section.first {
         case .tab: s(.menuGoToTab)
+        case .projectTab: s(.menuGoToProject)
         case .focusSplit: s(.menuFocusPane)
         default: nil
         }
@@ -1251,6 +1258,7 @@ extension L10n {
     static func shortcutMenuTitle(_ sc: Shortcut, inCheatsheet: Bool = false) -> String {
         switch sc {
         case .tab(let n): return f(.menuTabNumber, Int32(n))
+        case .projectTab(let n): return f(.menuProjectNumber, Int32(n))
         case .focusSplit(let d):
             let side = switch d {
             case .left: s(.paneLeft)
@@ -1262,6 +1270,21 @@ extension L10n {
         default: return command(sc)
         }
     }
+}
+
+/// Project tabs of the window bar (HD-184).
+extension L10n {
+    static var commonTabHelp: String { s(.commonTabHelp) }
+    static var closeProjectTab: String { s(.closeProjectTab) }
+    static var closeProjectTabHelp: String { s(.closeProjectTabHelp) }
+    static var allProjects: String { s(.allProjects) }
+    static func projectsUnseen(_ n: Int) -> String { f(.projectsUnseen, Int32(clamping: n)) }
+    static var findProject: String { s(.findProject) }
+    static var projectsUrgent: String { s(.projectsUrgent) }
+    static var projectsRest: String { s(.projectsRest) }
+    static var projectsClosed: String { s(.projectsClosed) }
+    static var projectIsOpen: String { s(.projectIsOpen) }
+    static var shortcutsProjects: String { s(.shortcutsProjects) }
 }
 
 /// Chats without a project.

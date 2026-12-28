@@ -4,14 +4,6 @@ import Observation
 import SwiftUI
 import Workspace
 
-/// The selected chat's name for the window bar; nil when none is selected. History shown over it: «История» (HD-160),
-/// a host's terminal — «devbox · терминал».
-@MainActor func windowTitle(_ s: WorkspaceState, history: Bool = false) -> String? {
-    if history { return L10n.sessionsTitle }
-    guard let id = s.selectedTaskId, let task = s.tasks.first(where: { $0.id == id && !$0.archived }) else { return nil }
-    return s.hostShell(ofTask: id).map { L10n.hostTerminal($0.host) } ?? task.name
-}
-
 /// The traffic lights, read from the real buttons: the bar's content starts after them, on their centre line.
 @MainActor @Observable final class TitleBarMetrics {
     /// Centre of the traffic lights, down from the top of the window, and their right edge; nil while they are hidden
@@ -43,10 +35,11 @@ func titlebarOffset(lightsCenterY: CGFloat?, barHeight: CGFloat) -> CGFloat {
 }
 
 /// The window bar (design system §3.1): 36 across the whole window, over the sidebar too — the traffic lights, the sidebar
-/// toggle, the chat's name; on the right «Обновить до X» and «не спать» while they apply, the bell and the inspector
+/// toggle, the project tabs; on the right «Обновить до X» and «не спать» while they apply, the bell and the inspector
 /// toggle. Empty space drags the window; double-click follows the system setting.
 struct WindowTitleBar: View {
     let app: AppState
+    let ctx: ActionContext
     let metrics: TitleBarMetrics
     let inboxAction: InboxAction
     let toggleSidebar: () -> Void
@@ -58,8 +51,7 @@ struct WindowTitleBar: View {
             IconButton(icon: .sidebarLeft, size: .regular,
                        help: L10n.help(app.sidebarRail ? L10n.expandSidebarHelp : L10n.collapseSidebarHelp, .toggleSidebar),
                        action: toggleSidebar)
-            title
-            Spacer(minLength: 0)
+            ProjectTabsView(app: app, ctx: ctx)
             trailing
         }
         .padding(.leading, metrics.leading)
@@ -69,32 +61,6 @@ struct WindowTitleBar: View {
         .background(WindowDragArea())
         .background { Theme.ui.bg1.overlay(alignment: .bottom) { Rectangle().fill(Theme.ui.line).frame(height: 1) } }
         .ignoresSafeArea()
-    }
-
-    @ViewBuilder private var title: some View {
-        let history = app.sessionsViewVisible
-        if let t = windowTitle(app.state, history: history) {
-            Text(verbatim: t)
-                .font(Theme.Typography.body.font(.semibold))
-                .foregroundStyle(Theme.ui.text0)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .allowsHitTesting(false)
-                // The text lets clicks through to a drag area of its own: it still drags the window, shows the full name
-                // and renames on a double-click, as F2 (HD-160).
-                .background(titleDragArea(t, history: history))
-        }
-    }
-
-    private func titleDragArea(_ title: String, history: Bool) -> WindowDragArea {
-        history ? WindowDragArea() : WindowDragArea(toolTip: title, onDoubleClick: { renameSelected() })
-    }
-
-    /// Double-click on the title: rename the chat like F2; false — nothing to rename (the window zooms as elsewhere).
-    private func renameSelected() -> Bool {
-        guard let task = app.selectedTask, Action.rename.isEnabled(for: .task(task.id), app: app) else { return false }
-        Action.rename.perform(.task(task.id), ActionContext(app: app))
-        return true
     }
 
     private func keepAwakeMenu() {

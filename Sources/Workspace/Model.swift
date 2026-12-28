@@ -960,11 +960,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
 
     /// Removes the project and all its tasks from the state; the folder on disk is not touched.
     public mutating func removeProject(id: UUID) {
-        // «Общее», not a neighbour: a new chat must not quietly go to another project.
-        if selectedProjectId == id {
-            selectedProjectId = nil
-            selectedTaskId = nil
-        }
+        if selectedProjectId == id { hideTab(id) }  // the neighbour tab comes to the front, as after «×» (HD-184)
         tasks.removeAll { $0.projectId == id }
         pendingRemovals.removeAll { $0.projectId == id && $0.stage == .waiting }
         projects.removeAll { $0.id == id }

@@ -58,11 +58,11 @@ import Workspace
         app.perform { $0.selectProject(nil) }
         let free = try #require(app.newChat())
         #expect(app.state.isFreeChatTask(app.state.tasks.first { $0.id == free }!) && app.freshChats.isEmpty)
-        // «+» of a project from there, then the project is gone: «Общее» again, never a neighbour.
+        // «+» of a project from there, then its tab and the only other one are gone: «Общее» again.
         app.perform { _ = $0.addProject(name: "other", path: t.root) }
         app.newChat(in: p)
         #expect(app.state.selectedProjectId == p)
-        app.perform { $0.removeProject(id: p) }
+        for id in app.state.projects.map(\.id) { app.perform { $0.removeProject(id: id) } }
         app.newChat()
         #expect(app.selectedTask.map(app.state.isFreeChatTask) == true)
     }

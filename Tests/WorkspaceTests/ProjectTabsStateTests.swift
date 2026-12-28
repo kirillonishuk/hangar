@@ -91,13 +91,16 @@ import Testing
         #expect(w.s.selectedProjectId == w.a)  // nothing to the right: the left one
     }
 
-    @Test func removingTheSelectedProjectGoesToCommon() {
+    @Test func removingTheSelectedProjectGoesToTheNeighbour() {
         var w = World()
+        w.s.select(taskId: w.b1)
         w.s.select(taskId: w.a1)
-        w.s.removeProject(id: w.b)
+        w.s.removeProject(id: w.c)
         #expect(w.s.selectedTaskId == w.a1)
         w.s.removeProject(id: w.a)
-        #expect(w.s.selectedProjectId == nil && w.s.selectedTaskId == nil)
+        #expect(w.s.selectedProjectId == w.b && w.s.selectedTaskId == w.b1)
+        w.s.removeProject(id: w.b)
+        #expect(w.s.projects.isEmpty && w.s.selectedProjectId == nil)
     }
 
     @Test func subChatChangesNeitherChatNorTab() {

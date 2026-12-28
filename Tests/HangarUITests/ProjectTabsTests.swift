@@ -1,7 +1,10 @@
+import AgentStatus
+import AppKit
 import ControlServer
 import Foundation
 import Testing
 @testable import HangarUI
+import SwiftUI
 import Workspace
 
 /// The tab rule through the app: every way to a chat brings its project's tab back; CLI/MCP never change the selection.
@@ -85,5 +88,161 @@ import Workspace
         #expect(app.project(id)?.tabHidden == false && app.state.selectedProjectId == shown)
         #expect(app.addRemoteProject(host: "dev", path: "/srv/app", select: true) == id && app.state.selectedProjectId == id)
         #expect(app.addRemoteProject(host: "other", path: "/srv/app") != id)
+    }
+
+    // MARK: What a tab shows
+
+    @Test func theMostUrgentChatIsTheTabsStatus() {
+        let order: [(AgentState, Bool)] = [(.waiting, false), (.limit, false), (.failed, false), (.done, false), (.working, false), (.done, true)]
+        for i in order.indices {
+            // Whatever follows it in the order, in any place of the list.
+            let rest = Array(order[i...]).map { (state: $0.0, seen: $0.1) } + [(state: AgentState.idle, seen: false)]
+            #expect(projectBadge(rest.reversed()) == ProjectBadge(state: order[i].0, seen: order[i].1), "\(i)")
+        }
+        #expect(projectBadge([]) == nil && projectBadge([(.idle, true)]) == nil)
+        #expect(AgentState.allCases.filter(needsAction) == [.waiting, .failed, .limit])
+    }
+
+    /// A chat that waits in a closed tab counts on «⌄» also when every other tab fits, and leads the menu.
+    @Test func closedTabThatWaitsIsCountedAndListed() throws {
+        L10n.language = .ru
+        defer { L10n.language = .system }
+        let (app, shown, hidden, _, leaf) = try makeApp()
+        defer { cleanup() }
+        let tab = app.state.tasks[0].tabs[0].id
+        #expect(app.unseenProjects(visible: [shown]) == nil)
+        #expect(app.projectMenu("").compactMap(\.item?.title) == ["shown", "hidden"])
+        app.handle(.event(EventMessage(tab: tab, leaf: leaf, kind: .stopFailure, error: "boom")))
+        #expect(app.tabBadge(hidden)?.state == .failed && app.tabBadge(shown) == nil)
+        let failed = app.unseenProjects(visible: [shown])
+        #expect(failed?.count == 1 && failed?.state == .failed)
+        app.handle(.event(EventMessage(tab: tab, leaf: leaf, kind: .notification, notificationType: "permission_prompt", message: "p")))
+        let waiting = app.unseenProjects(visible: [shown])
+        #expect(waiting?.count == 1 && waiting?.state == .waiting)
+        let menu = app.projectMenu("")
+        #expect(menu.first == .header(L10n.projectsUrgent) && menu[1].item?.title == "hidden" && menu[1].item?.note == "ждёт")
+        #expect(menu[2] == .header(L10n.projectsRest) && menu[3].item?.note == "открыт")
+        #expect(app.projectMenu("HID").compactMap(\.item?.title) == ["hidden"])
+        #expect(app.projectMenu("zzz") == [.header(L10n.shortcutsNothing)])
+        // A pick brings the tab back and shows no other chat's agent.
+        menu[1].item?.action()
+        #expect(app.state.selectedProjectId == hidden && app.unseenProjects(visible: [shown, hidden]) == nil)
+    }
+
+    @Test func keysWalkTheShownTabs() throws {
+        let (app, shown, hidden, _, _) = try makeApp()
+        defer { cleanup() }
+        let third = app.addProject(path: try folder("third"))
+        app.selectProject(number: 2)
+        #expect(app.state.selectedProjectId == third)  // the closed one has no number
+        app.selectProject(number: 3)
+        #expect(app.state.selectedProjectId == third)
+        app.selectProject(number: 1)
+        #expect(app.state.selectedProjectId == shown)
+        app.selectProject(number: 9)
+        #expect(app.state.selectedProjectId == third)
+        var seen: [UUID?] = []
+        for _ in 0..<4 { app.cycleProject(1); seen.append(app.state.selectedProjectId) }
+        #expect(seen == [nil, shown, third, nil])
+        app.cycleProject(-1)
+        #expect(app.state.selectedProjectId == third && app.project(hidden)?.tabHidden == true)
+    }
+
+    /// History covers the window: a click on any tab, the selected one too, leaves it.
+    @Test func aTabLeavesHistory() throws {
+        let (app, shown, _, _, _) = try makeApp()
+        defer { cleanup() }
+        let chat = app.state.selectedTaskId
+        for tab in [shown, nil] as [UUID?] {
+            app.showSessionsView()
+            #expect(app.sessionsViewVisible)
+            app.selectProject(tab)
+            #expect(!app.sessionsViewVisible)
+        }
+        app.selectProject(shown)
+        #expect(app.state.selectedTaskId == chat)
+    }
+
+    /// «×» only hides; the project's name is edited on its tab, in the rail too, and in the sidebar while the tab is closed.
+    @Test func closeAndRenameFromTheMenu() throws {
+        let (app, shown, hidden, _, _) = try makeApp()
+        defer { cleanup() }
+        let ctx = ActionContext(app: app)
+        #expect(Action.list(for: .project(shown), app: app).contains(.closeProjectTab) && !Action.list(for: .project(hidden), app: app).contains(.closeProjectTab))
+        #expect(addProjectMenu(ctx).compactMap(\.item?.title).last == "hidden")
+        app.autoRailsSidebar = true
+        #expect(Action.rename.isEnabled(for: .project(shown), app: app) && !Action.rename.isEnabled(for: .project(hidden), app: app))
+        Action.closeProjectTab.perform(.project(shown), ctx)
+        #expect(app.project(shown)?.tabHidden == true && app.state.selectedProjectId == nil && app.state.tasks(in: shown).count == 1)
+    }
+
+    // MARK: Geometry
+
+    /// 1, 8 and 30 projects at 1280 and 640: the selected tab is always whole, a full bar scrolls, one long name fits.
+    @Test func theSelectedTabIsAlwaysWhole() {
+        for bar in [107, 225, 393, 900] as [CGFloat] {
+            let room = ProjectStrip.room(width: bar)
+            #expect(room >= 0 && room <= bar)
+            for count in [1, 8, 30] {
+                let widths = ProjectStrip.widths(natural: (0..<count).map { 90 + CGFloat($0 * 37 % 160) }, room: room)
+                let content = TabStrip.content(widths), port = min(content, room)
+                #expect(widths.allSatisfy { $0 <= Theme.ProjectTabs.maxWidth })
+                guard room >= Theme.ProjectTabs.commonWidth else { continue }
+                var offset: CGFloat = 0
+                for i in widths.indices.reversed() {
+                    offset = TabStrip.reveal(index: i, widths: widths, offset: offset, viewport: port, margin: 0)
+                    #expect(TabStrip.whole(widths: widths, offset: offset, viewport: port)[i], "bar \(bar), \(count) tabs, \(i)")
+                }
+            }
+        }
+        // The empty place for dragging the window is there unless one tab needs it.
+        let fixed = Theme.ProjectTabs.commonWidth + Theme.ProjectTabs.moreWidth + Theme.Height.controlRegular + 3 * Theme.tabGap
+        #expect(ProjectStrip.room(width: fixed + 300) == 300 - Theme.ProjectTabs.dragGap)
+        #expect(ProjectStrip.room(width: fixed + 120) == Theme.ProjectTabs.minWidth)
+    }
+
+    /// Slots count the shown tabs, the list also has closed ones: the tab lands right before the shown one it was dropped at.
+    @Test func aDropLandsBetweenTheShownNeighbours() throws {
+        let ids = (0..<5).map { _ in UUID() }  // 1 and 3 are closed
+        let shown = [ids[0], ids[2], ids[4]]
+        for (moved, slot, want) in [(0, 1, [1, 2, 3, 0, 4]), (0, 2, [1, 2, 3, 4, 0]), (4, 0, [4, 0, 1, 2, 3]), (4, 1, [0, 1, 4, 2, 3]), (2, 2, [0, 1, 3, 4, 2])] {
+            var all = ids.filter { $0 != ids[moved] }
+            all.insert(ids[moved], at: ProjectStrip.modelIndex(of: ids[moved], slot: slot, shown: shown, all: ids))
+            #expect(all == want.map { ids[$0] }, "\(moved) → \(slot)")
+        }
+        let (app, a, b, _, _) = try makeApp()
+        defer { cleanup() }
+        let c = app.addProject(path: try folder("c"))
+        app.moveProjectTab(a, to: 1)
+        #expect(app.state.projects.map(\.id) == [b, c, a])
+    }
+
+    // MARK: The bar in the window
+
+    /// The bar lies in the titlebar: a press on a tab goes to the tab, only the empty places move the window (`DragView`).
+    @Test func onlyEmptyPlacesMoveTheWindow() async throws {
+        let (app, _, _, _, _) = try makeApp()
+        defer { cleanup() }
+        _ = app.addRemoteProject(host: "dev", path: "/srv/app")
+        let split = NSSplitViewController()
+        split.addSplitViewItem(NSSplitViewItem(viewController: NSHostingController(rootView: EmptyView())))
+        let root = WindowRootController(app: app, split: split)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 400), styleMask: [.titled, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        window.contentViewController = root
+        window.setContentSize(NSSize(width: 900, height: 400))
+        root.view.layoutSubtreeIfNeeded()
+        try await Task.sleep(for: .milliseconds(100))
+        root.view.layoutSubtreeIfNeeded()
+        let bar = root.titleBar, y = bar.frame.midY
+        let moves = { (x: CGFloat) in bar.hitTest(NSPoint(x: x, y: y)) is WindowDragArea.DragView }
+        let toggle = root.metrics.leading, common = toggle + Theme.Height.controlRegular + Theme.Space.s2
+        let first = common + Theme.ProjectTabs.commonWidth + Theme.tabGap
+        for x in [toggle + 14, common + 4, common + 28, first + 4, first + 40, first + 70, 830, 880] { #expect(!moves(x), "\(x)") }
+        for x in [toggle - 6, 600, 700, 800, 896] { #expect(moves(x), "\(x)") }
+        window.contentViewController = nil
+        window.close()
     }
 }

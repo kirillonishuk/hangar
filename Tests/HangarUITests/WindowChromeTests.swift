@@ -6,7 +6,7 @@ import Testing
 @testable import HangarUI
 import Workspace
 
-/// The window bar (design system §3.1): the chat's title, where its parts go; the editor header's language.
+/// The window bar (design system §3.1): where its parts go; the editor header's language.
 @MainActor @Suite struct WindowChromeTests {
     private func state() -> (WorkspaceState, project: UUID, task: UUID) {
         var s = WorkspaceState()
@@ -14,20 +14,6 @@ import Workspace
         let t = s.addTask(projectId: p, name: "redesign-v1", mode: .worktree(path: "/f/.wt/r", branch: "feat/redesign-v1", base: "main"))
         s.select(taskId: t)
         return (s, p, t)
-    }
-
-    // MARK: Title
-
-    @Test func titleIsTheChatHistoryOrHost() {
-        defer { L10n.language = .system }
-        L10n.language = .en
-        var (s, _, _) = state()
-        #expect(windowTitle(s) == "redesign-v1")
-        #expect(windowTitle(s, history: true) == L10n.sessionsTitle)
-        s.select(taskId: s.openHostShell(host: "devbox").task)
-        #expect(windowTitle(s) == "devbox · terminal")
-        s.select(taskId: nil)
-        #expect(windowTitle(s) == nil)
     }
 
     // MARK: Layout

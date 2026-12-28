@@ -131,7 +131,6 @@ import Workspace
         }
         defer { try? FileManager.default.removeItem(at: dir) }
         let task = app.newFreeChat()
-        #expect(windowTitle(app.state) == L10n.chatNumbered(1))
         #expect(app.placeName(of: try #require(app.state.tasks.first { $0.id == task })) == L10n.noProject)
         #expect(Action.list(for: .task(task), app: app) == [.newSubSession, .rename, .togglePin, .toggleMute, .removeFreeChat])
         // CLI and MCP never see chats without a project; a project's chat still resolves.

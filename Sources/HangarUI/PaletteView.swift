@@ -398,8 +398,10 @@ func paletteIcon(_ sc: Shortcut) -> Icon {
     case .rename: .rename
     case .prevTask: .chevronUp
     case .nextTask: .chevronDown
-    case .prevTab: .chevronLeft
-    case .nextTab, .tab, .focusSplit, .quickOpen, .commandPalette, .attentionFilter: .chevronRight
+    case .prevTab, .prevProject: .chevronLeft
+    case .commonTab: .common
+    case .allProjects, .projectTab: .project
+    case .nextTab, .nextProject, .tab, .focusSplit, .quickOpen, .commandPalette, .attentionFilter: .chevronRight
     case .toggleSidebar, .chatOnly: .sidebarLeft
     case .toggleInspector: .sidebarRight
     case .inspectorChanges: .diff

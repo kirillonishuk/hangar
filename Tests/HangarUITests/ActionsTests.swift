@@ -49,7 +49,7 @@ import Workspace
         #expect(Action.list(for: .task(a), app: app)
             == [.newSubSession, .rename, .togglePin, .toggleMute, .revealInFinder, .copyPath, .openInEditor, .archive])
         #expect(Action.list(for: .project(p), app: app)
-            == [.newTask, .projectSessions, .rename, .projectSettings, .projectNotifications, .revealInFinder, .copyPath, .openInEditor, .removeProject])
+            == [.newTask, .projectSessions, .rename, .projectSettings, .projectNotifications, .revealInFinder, .copyPath, .openInEditor, .closeProjectTab, .removeProject])
         let tab = UUID()
         #expect(Action.list(for: .tab(task: a, tab: tab), app: app) == [.rename, .splitRight, .splitDown, .closeTab])
         #expect(Action.openInEditor.title(for: .task(a), app: app) == L10n.openIn("Zed"))
@@ -145,6 +145,9 @@ import Workspace
         #expect(app.renaming == nil)
         #expect(app.state.tasks[0].name == "fixed")
         app.perform { $0.sidebarCollapsed = true }
+        #expect(!Action.rename.isEnabled(for: .task(a), app: app))
+        #expect(Action.rename.isEnabled(for: .project(p), app: app))  // the field is on its tab (HD-184)
+        app.perform { $0.hideTab(p) }
         #expect(!Action.rename.isEnabled(for: .project(p), app: app))
     }
 

@@ -13,10 +13,10 @@ extension Theme {
         public static let moreWidth: CGFloat = 56
         /// The box of «×» on hover.
         public static let closeBox: CGFloat = 16
-        /// The status icon sits this far out of the folder's corner: with its halo it ends before the name.
-        public static let statusOffset: CGFloat = 3
-        /// Further out on «Чаты» and «Серверы»: their icon is all that names the tab.
-        public static let iconStatusOffset: CGFloat = 6
+        /// The status icon sits this far out of the icon's corner: the icon stays recognisable under a waiting halo.
+        public static let statusOffset = CGSize(width: 6, height: 3)
+        /// Folder to name: the status icon with its halo ends before the name.
+        public static let nameGap: CGFloat = Space.s3
         /// Empty bar left after «+» to drag the window by.
         public static let dragGap: CGFloat = 40
         public static let insertionLine: CGFloat = 2

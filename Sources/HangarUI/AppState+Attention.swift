@@ -14,10 +14,15 @@ extension AppState {
                 guard let a = status.attention, a.reason != .done || status.unseen else { continue }
                 let agent = leaf.kind == .claude || leaf.kind == .codex ? leaf.kind.rawValue : title(of: leaf)
                 items.append(AttentionItem(leafId: leaf.id, taskId: task.id, projectId: task.projectId,
-                                           host: remoteLeafHost(leaf.id) ?? hostShellHost(ofLeaf: leaf.id), agent: agent, attention: a))
+                                           host: remoteLeafHost(leaf.id) ?? hostShellHost(ofLeaf: leaf.id), agent: agent, attention: a, uncertain: status.attentionUncertain))
             }
         }
         return sortedAttention(items)
+    }
+
+    /// On an entry whose agent is out of sight (HD-191): «нет связи, могло измениться».
+    func inboxLostMark(_ item: AttentionItem) -> String {
+        item.host.map { remote.hosts[$0]?.state == .connected } == true ? L10n.inboxWasLost : L10n.inboxNoConnection
     }
 
     /// «Убрать»: only a done record goes; the tab keeps its done dot.

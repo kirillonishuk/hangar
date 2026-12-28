@@ -113,6 +113,7 @@ extension AppState {
             updateSubagents(leaf.id, .reset)
             // The new process starts in the tab's folder; a server's agent may live on in tmux where it was.
             if remoteLeafHost(leaf.id) == nil { agentCwds[leaf.id] = nil }
+        case .lost: if statuses.status(leaf.id).lost != nil { updateSubagents(leaf.id, .lost) }
         default: break
         }
     }
@@ -138,6 +139,7 @@ extension AppState {
     /// one that stopped on a limit which has since reset is idle again.
     func displayState(ofLeaf id: UUID, kind: LeafKind) -> AgentState {
         let st = state(ofLeaf: id)
+        if st == .unknown { return st }
         let agent: UsageAgent? = kind == .claude ? .claude : kind == .codex ? .codex : nil
         if let agent, usage.level(agent, now: usageClock) == .full { return .limit }
         return st == .limit ? .idle : st
@@ -156,8 +158,19 @@ extension AppState {
 
     /// The state as a tooltip: «лимит · до 20:20» for a reached limit, else the state word.
     func statusText(_ state: AgentState, leaves: [Leaf]) -> String {
+        if state == .unknown { return unknownText(leaves) }
         guard state == .limit, let clock = limitClock(of: leaves) else { return L10n.statusLabel(state) }
         return L10n.limitUntil(clock)
+    }
+
+    /// «неизвестно: нет связи», below «Последнее: ждал разрешения, 14:02» (after a relaunch nothing earlier is known).
+    func unknownText(_ leaves: [Leaf]) -> String {
+        guard let leaf = leaves.first(where: { state(ofLeaf: $0.id) == .unknown }) else { return L10n.statusLabel(.unknown) }
+        let s = statuses.status(leaf.id)
+        guard let lost = s.lost, lost.reason == .connection else { return L10n.unknownRelaunched }
+        let connected = remoteLeafHost(leaf.id).map { remote.hosts[$0]?.state == .connected } ?? true
+        return (connected ? L10n.unknownWasLost : L10n.unknownNoConnection) + "\n"
+            + L10n.unknownLast(s.lastKnown, permission: s.attention?.reason == .permission, at: resetClock(lost.at, now: clock(), calendar: .current))
     }
 
     func displayState(of tab: Tab) -> AgentState {
@@ -174,7 +187,12 @@ extension AppState {
         state != .idle || tab.root.leaves.contains { $0.kind == .claude || $0.kind == .codex }
     }
 
-    var workingLeafCount: Int { statuses.workingCount }
+    /// Agents that keep the Mac awake: in a turn, or answered with listed subagents still running (HD-190). Background commands
+    /// and schedules do not: a dev server never ends. Nor do subagents of a turn that a limit or an error ended: they may have
+    /// died of the same, and nothing would tell.
+    var workingLeafCount: Int {
+        statuses.working.union(subagents.filter { !$0.value.shown.isEmpty && ![.limit, .failed].contains(statuses.status($0.key).turn) }.keys).count
+    }
 
     private func apply(_ signal: AgentSignal, leaf: Leaf) {
         var board = statuses
@@ -316,8 +334,14 @@ extension AppState {
 }
 
 /// Alert texts for quitting while agents work; nil when none do.
-@MainActor func quitConfirmation(working: Int) -> (message: String, info: String)? {
-    working > 0 ? (L10n.agentsWorking(working), L10n.agentsWorkingInfo) : nil
+@MainActor func quitConfirmation(_ work: QuitWork) -> (message: String, info: String)? {
+    work.count > 0 ? (L10n.quitWork(work), L10n.agentsWorkingInfo) : nil
+}
+
+/// What quitting stops, by kind (HD-190).
+struct QuitWork: Equatable {
+    var agents = 0, subagents = 0, commands = 0, others = 0, scheduled = 0
+    var count: Int { agents + subagents + commands + others + scheduled }
 }
 
 public enum QuitDecision: Equatable, Sendable {

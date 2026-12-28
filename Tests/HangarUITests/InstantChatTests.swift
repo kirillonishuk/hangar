@@ -204,6 +204,19 @@ import Workspace
         #expect(app.selectedNotice == .folderBusy(app.selectedTask!, copy: false) && app.freshChats[id] == false)
     }
 
+    /// An agent out of sight may still work there (HD-191).
+    @Test func anUnknownAgentKeepsTheFolderBusy() async throws {
+        let t = try await TempRepo.offMain { try TempRepo() }
+        defer { t.cleanup() }
+        let (app, _, old, _) = make(t)
+        hook(app, old, .prompt, message: "work")
+        let leaf = try #require(app.state.tasks.first { $0.id == old }?.tabs.first?.root.leaves.first?.id)
+        app.signal(.lost(.connection), leaf: leaf)
+        #expect(app.state(ofLeaf: leaf) == .unknown)
+        _ = try #require(app.newChat())
+        #expect(await waitUntil { app.selectedNotice == .folderBusy(app.selectedTask!, copy: true) })
+    }
+
     /// One row, the most important: the moved copy, then the agent in another copy, then the busy folder.
     @Test func noticesInOrder() async throws {
         let t = try await TempRepo.offMain { try TempRepo() }

@@ -39,7 +39,7 @@ func pluralForm(_ n: Int) -> PluralForm {
         self.init(head: head, tail: subagents > 0 ? L10n.subagentCount(subagents) : L10n.agentCount(agents), tone: tone)
     }
 
-    var text: String { "\(head) · \(tail)" }
+    var text: String { tail.isEmpty ? head : "\(head) · \(tail)" }
 }
 
 /// After this many minutes a waiting row's word carries the time: «ждёт 12 м» (HD-135).
@@ -76,11 +76,12 @@ struct ProjectBadge: Equatable {
     var seen = false
 }
 
-/// waiting > limit > error > done unseen > working > done seen; nil when no chat is in any of them.
+/// waiting > limit > error > done unseen > working > unknown > done seen; nil when no chat is in any of them.
 func projectBadge(_ chats: [(state: AgentState, seen: Bool)]) -> ProjectBadge? {
     for state in [AgentState.waiting, .limit, .failed] where chats.contains(where: { $0.state == state }) { return ProjectBadge(state: state) }
     if chats.contains(where: { $0.state == .done && !$0.seen }) { return ProjectBadge(state: .done) }
     if chats.contains(where: { $0.state == .working }) { return ProjectBadge(state: .working) }
+    if chats.contains(where: { $0.state == .unknown }) { return ProjectBadge(state: .unknown) }
     return chats.contains { $0.state == .done } ? ProjectBadge(state: .done, seen: true) : nil
 }
 
@@ -100,6 +101,7 @@ extension AppState {
             return SessionStatus(head: L10n.waitingFor(waitingTime(since: wait.attention.since, now: now)),
                                  tail: body.isEmpty ? wait.agent : "\(wait.agent) · \(body)", tone: .waiting)
         }
+        if state == .unknown { return SessionStatus(head: unknownText(leaves), tail: "", tone: .normal) }
         if state == .failed, let code = attentionItems.first(where: { $0.taskId == task.id && $0.attention.exitCode != nil })?.attention.exitCode {
             return SessionStatus(head: L10n.rowStatus(.failed), tail: L10n.agentExited(code), tone: .failed)  // a crash (HD-160)
         }
@@ -109,7 +111,7 @@ extension AppState {
 
     /// The task's request that has waited longest (a permission or a question); nil — none.
     func longestWait(of task: HangarTask) -> AttentionItem? {
-        attentionItems.filter { $0.taskId == task.id && [.permission, .question].contains($0.attention.reason) }
+        attentionItems.filter { $0.taskId == task.id && !$0.uncertain && [.permission, .question].contains($0.attention.reason) }
             .min { $0.attention.since < $1.attention.since }
     }
 

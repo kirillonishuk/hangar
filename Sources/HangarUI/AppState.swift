@@ -79,7 +79,9 @@ enum ProjectEndRow: Hashable {
         }
     }
     /// Claude subagents per agent leaf, from hooks only (spec agent-subagents); in memory only.
-    var subagents: [UUID: SubagentList] = [:]
+    var subagents: [UUID: SubagentList] = [:] {
+        didSet { updateKeepAwake() }
+    }
     /// Chats whose subagent list is unfolded (folded by default, not persisted).
     var subagentsExpanded: Set<UUID> = []
     /// The inspector's «Субагент» view (spec agent-subagents §5); nil — the inspector shows its segment.

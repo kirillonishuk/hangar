@@ -53,7 +53,7 @@ public func subSessionStatus(_ w: SubSessionWatch, state: AgentState, detached: 
     switch state {
     case .waiting: return .needsInput
     case .failed, .limit: return .error
-    case .working: return .running
+    case .working, .unknown: return .running  // out of sight: wait on
     case .done, .idle: break
     }
     if w.interrupted { return .needsInput }

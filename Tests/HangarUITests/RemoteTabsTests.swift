@@ -139,13 +139,13 @@ import TestSupport
         let dev = h.leaf("dev"), local = h.leaf("local")
         h.app.handle(.event(EventMessage(tab: dev.tab, leaf: dev.leaf, kind: .prompt)))
         #expect(h.app.workingLeafCount == 1)
-        #expect(h.app.quitWorkingCount == 0)
+        #expect(h.app.quitWork.count == 0)
         // Behind an open request it still works: the connection is kept (HD-181).
         h.app.handle(.event(EventMessage(tab: dev.tab, leaf: dev.leaf, kind: .permissionRequest, tool: "Bash", command: "make")))
         #expect(h.app.state(ofLeaf: dev.leaf) == .waiting && h.app.hasWorking(host: "dev") && h.app.workingLeafCount == 1)
         h.app.handle(.event(EventMessage(tab: local.tab, leaf: local.leaf, kind: .prompt)))
-        #expect(h.app.quitWorkingCount == 1)
-        #expect(quitDecision(creating: false, working: h.app.quitWorkingCount, confirmed: false, asking: false, forced: false) == .ask(1))
+        #expect(h.app.quitWork.count == 1)
+        #expect(quitDecision(creating: false, working: h.app.quitWork.count, confirmed: false, asking: false, forced: false) == .ask(1))
     }
 
     @Test func killsWaitForTheHost() async throws {

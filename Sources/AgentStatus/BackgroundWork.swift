@@ -43,6 +43,8 @@ public struct BackgroundWork: Equatable, Sendable {
         self.init(commands: tasks.filter { $0.kind == .command }.count, others: tasks.filter { $0.kind == .other }.count, scheduled: scheduled)
     }
 
+    public var isEmpty: Bool { self == BackgroundWork() }
+
     public static func + (a: Self, b: Self) -> Self {
         Self(commands: a.commands + b.commands, others: a.others + b.others, scheduled: a.scheduled + b.scheduled)
     }

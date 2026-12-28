@@ -6,7 +6,7 @@ import Foundation
 func tabWaitOver(_ state: AgentState, for f: TabWaitFor) -> Bool {
     switch state {
     case .failed, .limit: true
-    case .working: false
+    case .working, .unknown: false  // out of sight: wait on
     case .waiting: f != .idle
     case .done, .idle: f != .waiting
     }

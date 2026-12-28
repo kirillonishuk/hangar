@@ -101,7 +101,7 @@ import Workspace
     // MARK: What a tab shows
 
     @Test func theMostUrgentChatIsTheTabsStatus() {
-        let order: [(AgentState, Bool)] = [(.waiting, false), (.limit, false), (.failed, false), (.done, false), (.working, false), (.done, true)]
+        let order: [(AgentState, Bool)] = [(.waiting, false), (.limit, false), (.failed, false), (.done, false), (.working, false), (.unknown, false), (.done, true)]
         for i in order.indices {
             // Whatever follows it in the order, in any place of the list.
             let rest = Array(order[i...]).map { (state: $0.0, seen: $0.1) } + [(state: AgentState.idle, seen: false)]

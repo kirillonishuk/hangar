@@ -105,7 +105,7 @@ extension AppState {
     func noteTabs(of chats: [HangarTask], in risks: inout ArchiveRisks, caller: UUID? = nil) {
         for chat in chats {
             for leaf in chat.tabs.flatMap(\.root.leaves) {
-                if leaf.id != caller, [.working, .waiting].contains(state(ofLeaf: leaf.id)) { risks.agents[leaf.id] = chat.name }  // waiting: mid-task (R5)
+                if leaf.id != caller, [.working, .waiting, .unknown].contains(state(ofLeaf: leaf.id)) { risks.agents[leaf.id] = chat.name }  // waiting: mid-task (R5)
                 if leaf.kind == .editor { risks.unsaved.formUnion(editorUnsaved?(leaf.id) ?? []) }
             }
             if let path = diffUnsavedPath?(chat.id) { risks.unsaved.insert(path) }

@@ -155,6 +155,21 @@ import Workspace
         #expect(notice(for: try item(g, g.tab0.root.leaves[0].id), app: g.app).sound == "Glass")
     }
 
+    /// Asked before the connection was lost: whatever is on screen now, nothing is typed into it (HD-191).
+    @Test func anUncertainRequestOnlyOpens() throws {
+        let f = make(config { $0.allowFromNotification = true })
+        let codex = f.tab1.root.leaves[0].id, claude = f.tab0.root.leaves[0].id
+        f.app.signal(.desktopNotification(text: "Run tests?"), leaf: codex)
+        permission(f)
+        let q = try item(f, codex).attention.requestKey, p = try item(f, claude).attention.requestKey
+        #expect(f.app.notificationAction(leaf: codex, requestKey: q, .reply("yes")) == .send(text: "yes", keys: [.enter]))
+        for leaf in [codex, claude] { f.app.signal(.lost(.connection), leaf: leaf) }
+        #expect(f.app.notificationAction(leaf: codex, requestKey: q, .reply("yes")) == .reveal)
+        #expect(f.app.notificationAction(leaf: claude, requestKey: p, .allow) == .reveal)
+        #expect(notice(for: try item(f, codex), app: f.app).category == .open)
+        #expect(notice(for: try item(f, claude), app: f.app).category == .permission)
+    }
+
     @Test func staleRequestKeyOnlyOpens() throws {
         let f = make(config { $0.allowFromNotification = true })
         permission(f)

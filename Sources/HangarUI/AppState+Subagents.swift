@@ -111,21 +111,44 @@ extension AppState {
     /// The chat's running subagents (all its agent tabs, the bottom terminal too), oldest first: a finished one leaves the
     /// sidebar at once (HD-149); the list keeps it for its open view.
     func subagentRows(of task: HangarTask) -> [(leaf: UUID, item: Subagent)] {
-        let leaves = task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 }
-        return leaves.flatMap { leaf in (subagents[leaf.id]?.shown ?? []).map { (leaf.id, $0) } }
+        agentLeaves(of: task).flatMap { leaf in (subagents[leaf.id]?.shown ?? []).map { (leaf.id, $0) } }
             .sorted { $0.item.started < $1.item.started }
     }
 
-    /// «Убрать из списка» / «Убрать все»: for a row no hook will ever end. The subagent itself is not stopped.
+    /// «Убрать из списка» / «Убрать все»: for a row no hook will ever end. The subagent itself is not stopped; what it asked is settled.
     func hideSubagents(_ rows: [(leaf: UUID, item: Subagent)]) {
-        for row in rows { updateSubagents(row.leaf, .hidden(id: row.item.id)) }
+        for row in rows {
+            updateSubagents(row.leaf, .hidden(id: row.item.id))
+            if let agentId = row.item.agentId { signal(.subagentHidden(agentId: agentId), leaf: row.leaf) }
+        }
     }
 
-    /// What runs on behind the chat's answer besides its subagents; an agent whose last turn told nothing adds nothing.
-    func backgroundWork(of task: HangarTask) -> BackgroundWork {
-        (task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 }).map { statuses.status($0.id) }
-            .filter { !$0.backgroundStale }.map(\.background).reduce(BackgroundWork(), +)
+    /// What runs on behind the leaf's answer besides its subagents. Nothing while the next turn goes on (the list is the last
+    /// one's, and what it named may be over) or when the last turn told nothing: no number rather than an old one.
+    func backgroundWork(ofLeaf id: UUID) -> BackgroundWork {
+        let s = statuses.status(id)
+        return s.turnOn || s.backgroundStale ? BackgroundWork() : s.background
     }
+
+    func backgroundWork(of task: HangarTask) -> BackgroundWork {
+        agentLeaves(of: task).map { backgroundWork(ofLeaf: $0.id) }.reduce(BackgroundWork(), +)
+    }
+
+    /// The line under the chat (HD-190): «2 субагента работают» while an agent of it works, else «в фоне: 2 субагента, 1 команда».
+    func backgroundLine(of task: HangarTask) -> String? {
+        let subagents = subagentRows(of: task).count, work = backgroundWork(of: task)
+        guard subagents > 0 || !work.isEmpty else { return nil }
+        if work.isEmpty, agentLeaves(of: task).contains(where: { statuses.status($0.id).inTurn }) { return L10n.subagentsCounter(subagents) }
+        return L10n.backgroundLine(subagents: subagents, work)
+    }
+
+    /// How many lines stand under the chat: that one, plus each subagent while unfolded.
+    func backgroundLines(of task: HangarTask) -> Int {
+        guard backgroundLine(of: task) != nil else { return 0 }
+        return 1 + (subagentsExpanded.contains(task.id) ? subagentRows(of: task).count : 0)
+    }
+
+    private func agentLeaves(of task: HangarTask) -> [Leaf] { task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 } }
 
     func subagent(leaf: UUID, id: String) -> Subagent? { subagents[leaf]?.items.first { $0.id == id } }
 

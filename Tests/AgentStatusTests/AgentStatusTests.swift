@@ -237,13 +237,13 @@ private func fold(_ s: LeafStatus, _ signal: AgentSignal) -> LeafStatus { AgentS
         let prompt = AgentSignal.hook(.prompt, session: nil, notificationType: nil)
         #expect(board.apply(prompt, leaf: a, agent: .claude) == Transition(leaf: a, from: .idle, to: .working))
         #expect(board.apply(prompt, leaf: a, agent: .claude) == nil)
-        #expect(board.workingCount == 1)
+        #expect(board.working.count == 1)
         // No-op signals leave the board untouched (no write for observers).
         let before = board
         #expect(board.apply(.focused, leaf: UUID(), agent: nil) == nil)
         #expect(board == before)
         _ = board.apply(.hook(.stop, session: nil, notificationType: nil), leaf: a, agent: .claude)
-        #expect(board.workingCount == 0)
+        #expect(board.working.isEmpty)
         board.retain([])
         #expect(board.leaves.isEmpty)
         #expect(board.status(a).state == .idle)

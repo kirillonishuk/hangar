@@ -288,7 +288,7 @@ enum Action: CaseIterable {
         if !unsaved.isEmpty {
             let names = unsaved.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
             ctx.confirm(L10n.editorUnsavedTitle(names), L10n.editorUnsavedInfo, L10n.editorDontSave, close)
-        } else if leaves.contains(where: { [.working, .waiting].contains(app.state(ofLeaf: $0.id)) }) {  // waiting: mid-task (R5)
+        } else if leaves.contains(where: { [.working, .waiting, .unknown].contains(app.state(ofLeaf: $0.id)) }) {  // waiting: mid-task (R5)
             ctx.confirm(L10n.paneAgentWorking, agentInfo, button, close)
         } else {
             close()

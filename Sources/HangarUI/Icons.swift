@@ -13,7 +13,7 @@ enum Icon: CaseIterable {
     case search
     case appearance, bell, bellSlash, plug
     case lock, question, alert, check
-    case spinner, questionMark, exclamation, hourglass
+    case spinner, questionMark, exclamation, hourglass, unknown
     case popOut
     case filter
     case play, stop
@@ -159,6 +159,11 @@ enum Icon: CaseIterable {
         case .hourglass:
             [.line(p(3.75, 2.25), p(12.25, 2.25)), .line(p(3.75, 13.75), p(12.25, 13.75)),
              .shape(p(5, 2.25), p(11, 2.25), p(8, 8)), .shape(p(8, 8), p(11, 13.75), p(5, 13.75))]
+        case .unknown:  // a dashed ring (HD-191): eight dashes
+            (0..<8).map { i in
+                let a = Double(i) * .pi / 4, b = a + .pi / 7
+                return .arc(from: p(8 + 6 * cos(a), 8 + 6 * sin(a)), to: p(8 + 6 * cos(b), 8 + 6 * sin(b)), r: 6, large: false, sweep: true)
+            }
         case .web:  // a localhost page's tab (HD-176): a globe
             [.circle(p(8, 8), 6.25), .line(p(1.75, 8), p(14.25, 8)),
              .curve(p(8, 1.75), p(4.5, 5), p(4.5, 11), p(8, 14.25)), .curve(p(8, 1.75), p(11.5, 5), p(11.5, 11), p(8, 14.25))]
@@ -356,7 +361,7 @@ struct IconView: View {
 }
 
 /// Which icon shows an agent state (HD-144): working — a spinner that turns, done — a check (dimmed once seen),
-/// waiting — «?», failed — «!», limit — an hourglass, idle — nothing. Shapes, not colour alone, so «Differentiate
+/// waiting — «?», failed — «!», limit — an hourglass, unknown — a dashed ring, idle — nothing. Shapes, not colour alone, so «Differentiate
 /// without colour» needs nothing extra.
 enum StatusMark {
     static func icon(_ state: AgentState) -> Icon? {
@@ -366,6 +371,7 @@ enum StatusMark {
         case .waiting: .questionMark
         case .failed: .exclamation
         case .limit: .hourglass
+        case .unknown: .unknown
         case .idle: nil
         }
     }

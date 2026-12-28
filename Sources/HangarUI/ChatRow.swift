@@ -105,6 +105,8 @@ struct ChatRow: View {
             // «ждёт» (with its time after 5 minutes), «ошибка», «на лимите».
             word(state == .waiting ? rowWaitingWord(since: app.longestWait(of: task)?.attention.since, now: now) : L10n.rowStatus(state),
                  color: color(state), selected: selected)
+        } else if state == .unknown, !(nests && app.foldedSubChats(of: task)?.state != nil) {
+            word(L10n.rowStatus(state), color: Theme.ui.text3, selected: selected)
         } else if nests, let folded = app.foldedSubChats(of: task) {
             word(folded.text, color: folded.state.map(color) ?? Theme.ui.text3, selected: selected)
         } else if free, let used = app.state.freeChat(ofTask: task.id)?.lastUsedAt {

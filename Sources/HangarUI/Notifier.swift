@@ -77,7 +77,8 @@ extension AppState {
     /// A notification button: typing happens only for the leaf's current request in a running terminal; else Open.
     func notificationAction(leaf: UUID?, requestKey: UUID?, _ action: NoticeAction) -> NoticeResult {
         func current(_ reason: AttentionReason) -> Bool {
-            guard let leaf, let requestKey, let a = statuses.status(leaf).attention else { return false }
+            guard let leaf, let requestKey, let a = statuses.status(leaf).attention,
+                  !statuses.status(leaf).attentionUncertain else { return false }  // out of sight since: maybe another dialog (HD-191)
             return a.reason == reason && a.requestKey == requestKey && terminals?.state(leaf) == .running
         }
         switch action {
@@ -127,7 +128,7 @@ extension AppState {
     let body = details ?? what ?? exited ?? a.text.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
     let category: NoticeCategory = switch a.reason {
     case .permission: app.config.allowFromNotification && app.statuses.status(item.leafId).canAllow(a.requestKey) ? .permissionAllow : .permission
-    case .question: app.acceptsReply(leaf: item.leafId) ? .questionReply : .open
+    case .question: app.acceptsReply(leaf: item.leafId) && !item.uncertain ? .questionReply : .open
     case .done, .failed: .open
     case .limit: .limit
     }

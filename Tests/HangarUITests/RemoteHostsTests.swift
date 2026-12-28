@@ -213,21 +213,21 @@ import TestSupport
         #expect(await waitUntil { h.app.usage.view(.claude, now: Date()) != nil })
     }
 
-    @Test func lossKeepsStatusesThenReconnects() async throws {
+    @Test func lossMakesStatusesUnknownThenReconnects() async throws {
         let h = try await Harness(); defer { h.cleanup() }
         #expect(await h.remote.connect("dev") == .connected)
         let dev = h.leaf("dev")
         h.app.handle(.event(EventMessage(tab: dev.tab, leaf: dev.leaf, kind: .prompt)))
         h.killMaster()
         #expect(await waitUntil { h.lost == ["dev"] })
-        #expect(h.app.state(ofLeaf: dev.leaf) == .working)
+        #expect(h.app.state(ofLeaf: dev.leaf) == .unknown)  // HD-191
         #expect(h.state() == .reconnecting(attempt: 1))
         #expect(h.scheduled.map(\.delay) == [.seconds(2)])
         guard h.scheduled.count == 1 else { return }
         h.scheduled[0].body()
         #expect(await waitUntil { h.state() == .connected })
         #expect(h.connected == ["dev", "dev"])
-        #expect(h.app.state(ofLeaf: dev.leaf) == .working)
+        #expect(h.app.state(ofLeaf: dev.leaf) == .unknown)
     }
 
     @Test func noBackoffWhileInactiveIdle() async throws {
@@ -261,7 +261,7 @@ import TestSupport
         #expect(await waitUntil { if case .unreachable = h.state() { true } else { false } })
         #expect(h.scheduled.map(\.delay) == [2, 4, 8, 16, 32, 60, 60, 60, 60, 60].map { Duration.seconds($0) })
         #expect(h.masterCalls() == 11)
-        #expect(h.app.state(ofLeaf: dev.leaf) == .idle)
+        #expect(h.app.state(ofLeaf: dev.leaf) == .unknown)  // it lives on in tmux
     }
 
     @Test func authFailureNoRetry() async throws {

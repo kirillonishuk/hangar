@@ -159,12 +159,14 @@ import Workspace
         #expect(app.selectedNotice != nil)
     }
 
-    /// The chat's own agent at work is not «another chat»; a hook of a nested agent is not the chat's first prompt.
+    /// The chat's own agent at work is not «another chat»; a hook not from the tab's own agent is not the chat's first prompt.
     @Test func ownAgentIsNotAnotherChat() async throws {
         let t = try await TempRepo.offMain { try TempRepo() }
         defer { t.cleanup() }
         let (app, _, old, _) = make(t)
         let id = try #require(app.newChat())
+        hook(app, id, .prompt, message: "x")  // no pid: not known to be the tab's own agent
+        #expect(app.freshChats[id] != nil)
         hook(app, id, .prompt, message: "hello", pid: 7)  // who it is …
         hook(app, id, .prompt, message: "hello")  // … and the installed hook, which moves the state
         #expect(app.state(ofLeaf: app.selectedTask!.tabs[0].root.leaves[0].id) == .working)
@@ -172,9 +174,6 @@ import Workspace
         #expect(app.selectedNotice == nil)
         hook(app, old, .prompt, message: "work")
         #expect(app.selectedNotice != nil)
-        let leaf = app.selectedTask!.tabs[0].root.leaves[0], tab = app.selectedTask!.tabs[0].id
-        app.handle(.event(EventMessage(tab: tab, leaf: leaf.id, kind: .prompt, session: "nested", message: "x")))
-        #expect(app.freshChats[id] != nil && app.selectedNotice != nil)
     }
 
     /// A copy needs a repository with a commit: elsewhere the row has no button.

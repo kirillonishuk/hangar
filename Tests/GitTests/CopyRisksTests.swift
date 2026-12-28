@@ -44,11 +44,11 @@ import Testing
     }
 
     /// Git's record of a missing folder that holds the branch: forgotten only when the folder is deleted for sure.
-    @Test(arguments: ["deleted", "locked", "empty parent", "no parent", "pending", "aside", "there", "another branch"])
+    @Test(arguments: ["deleted", "locked", "empty parent", "no parent", "neighbour", "set folder", "set folder gone", "set folder on a disk", "pending", "aside", "there", "another branch"])
     func forgetsOnlyWhatIsDeleted(what: String) async throws {
         let (t, g, wt) = try make(); defer { t.cleanup() }
         // As on another disk: not next to the project.
-        let disk = t.root + "/disk", away = disk + "/away", id = UUID(), fm = FileManager.default
+        let disk = what == "neighbour" ? t.repo + "-old" : t.root + "/disk", away = disk + "/away", id = UUID(), fm = FileManager.default
         try mkdir(disk)
         try write("", disk + "/other")
         try t.git("worktree", "move", wt, away, in: t.repo)
@@ -56,12 +56,15 @@ import Testing
         if what == "locked" { try t.git("worktree", "lock", away, in: t.repo) }
         if what == "aside" { try fm.moveItem(atPath: away, toPath: away + ".\(id.uuidString.lowercased()).hangar-kept-aside") }
         if !["there", "aside"].contains(what) { try fm.removeItem(atPath: away) }
-        if what == "empty parent" { try fm.removeItem(atPath: disk + "/other") }
-        if what == "no parent" { try fm.removeItem(atPath: disk) }
-        let lost = try await g.forgetDeleted(path: wt, branch: what == "another branch" ? "main2" : "x", keeping: what == "pending" ? [id] : [])
+        if ["empty parent", "neighbour", "set folder"].contains(what) { try fm.removeItem(atPath: disk + "/other") }
+        if ["no parent", "set folder gone"].contains(what) { try fm.removeItem(atPath: disk) }
+        // A volume that is not mounted: its folder is not in /Volumes.
+        let volume = "/Volumes/hangar-\(id.uuidString)"
+        if what == "set folder on a disk" { try write(volume + "/away/.git\n", t.repo + "/.git/worktrees/x/gitdir") }
+        let lost = try await g.forgetDeleted(path: wt, branch: what == "another branch" ? "main2" : "x", copies: what == "set folder on a disk" ? volume : what.hasPrefix("set folder") ? disk : nil, keeping: what == "pending" ? [id] : [])
         let listed = try t.git("worktree", "list", "--porcelain", in: t.repo).contains("/away\n")
-        #expect(listed == (what != "deleted"))
-        #expect((lost?.hasSuffix("/away") ?? false) == ["locked", "empty parent", "no parent"].contains(what))
+        #expect(listed == (!["deleted", "set folder", "set folder gone"].contains(what)))
+        #expect((lost?.hasSuffix("/away") ?? false) == ["locked", "empty parent", "no parent", "neighbour", "set folder on a disk"].contains(what))
         guard let lost else { return }
         try t.git("worktree", "remove", "-f", "-f", lost, in: t.repo)  // what the message advises
         #expect(try await g.forgetDeleted(path: wt, branch: "x") == nil)

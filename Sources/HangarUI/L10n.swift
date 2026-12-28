@@ -954,7 +954,7 @@ import Workspace
     static func copyKept(_ name: String, _ why: String) -> String { f(.copyKept, name, why) }
     static var keptNotACopy: String { s(.keptNotACopy) }
     static var keptNoMark: String { s(.keptNoMark) }
-    static func restoreFolderLost(_ branch: String, _ path: String) -> String { f(.restoreFolderLost, branch, path) }
+    static func restoreFolderLost(_ branch: String, _ path: String) -> String { f(.restoreFolderLost, branch, path, shellQuote(path)) }
     static var keptDeclined: String { s(.keptDeclined) }
     static func keptForgotten(_ folder: String) -> String { f(.keptForgotten, folder) }
     static var keptChanged: String { s(.keptChanged) }

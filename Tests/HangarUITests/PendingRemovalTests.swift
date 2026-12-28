@@ -687,13 +687,14 @@ import TestSupport
 
     /// The branch is held by git's record of a folder deleted by hand, alone or with all the copies: the chat comes back. Away
     /// from the project such a place may be a disk that is not connected: refused, and the message names the folder.
-    @Test(arguments: ["elsewhere", "all copies", "maybe a disk"]) func branchHeldByADeletedFolder(what: String) async throws {
+    @Test(arguments: ["elsewhere", "all copies", "all copies in a folder set for them", "maybe a disk"]) func branchHeldByADeletedFolder(what: String) async throws {
         let x = try await make(archive: false); defer { x.t.cleanup() }
-        let fm = FileManager.default, copies = what == "maybe a disk" ? x.t.worktrees : x.t.repo + ".worktrees", home = copies + "/x"
+        let fm = FileManager.default, copies = ["elsewhere", "all copies"].contains(what) ? x.t.repo + ".worktrees" : x.t.worktrees, home = copies + "/x"
         try fm.createDirectory(atPath: copies, withIntermediateDirectories: true)
         if home != x.wt { _ = try await x.t.git("worktree", "move", x.wt, home, in: x.t.repo) }
         x.app.perform { s in
             s.tasks[0].mode = .worktree(path: home, branch: "x", base: "main")
+            if what.hasSuffix("set for them") { s.projects[0].worktreeRoot = copies }
             s.archiveTask(id: x.id)
         }
         if what == "elsewhere" {
@@ -708,6 +709,12 @@ import TestSupport
             return
         }
         #expect(x.archived && outcome == .failed(L10n.restoreFolderLost("x", realPath(x.t.root) + String(home.dropFirst(x.t.root.count)))))
+    }
+
+    /// The command in the message runs as it is, whatever is in the path.
+    @Test func adviceQuotesThePath() {
+        let path = #"/a "b" $(touch c) `d` it's"#
+        #expect(L10n.restoreFolderLost("x", path).hasSuffix("git worktree remove -f -f " + shellQuote(path)))
     }
 
     /// Another chat's copy made again: git forgets the old record of that one only, not of a folder that is aside.

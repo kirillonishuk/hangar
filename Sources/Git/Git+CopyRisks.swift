@@ -251,8 +251,8 @@ extension Git {
     /// Before `worktree add` at `path` for `branch`: git's records that would block it though their folder is deleted go — this
     /// path's own, and any that holds the branch. Nothing else goes (`worktree prune` takes every missing folder's), and never one
     /// of a removal (`keeping`), of a copy moved aside, or when the folder may only be out of reach: locked, or on a disk that is
-    /// not mounted (its place then is not there, or an empty folder). Returns the path of such a one.
-    public func forgetDeleted(path: String, branch: String, keeping: [UUID] = []) async throws -> String? {
+    /// not mounted (its place then is not there, or an empty folder; `copies`, the folder set for copies, may be so). Returns the path of such a one.
+    public func forgetDeleted(path: String, branch: String, copies: String? = nil, keeping: [UUID] = []) async throws -> String? {
         let out = try await sh(#"""
         real() (
           p=$1; rest=
@@ -266,11 +266,13 @@ extension Git {
           while [ ! -d "$p" ]; do [ ! -L "$p" ] || exit 1; direct=; p=$(dirname "$p"); done
           [ -r "$p" ] && p=$(cd "$p" && pwd -P) || exit 1
           case "$p" in /media/*/*) ;; /Volumes|/mnt|/media|/media/*|/run/media|/run/media/*) exit 1 ;; esac
-          # Next to the project or in it: reachable for sure.
-          case "$p" in "$near"|"$main"*) exit 0 ;; esac
+          # In the project or its folder for copies, or next to the project: reachable for sure.
+          case "$p" in "$near"|"$main"|"$main"/*|"$main.worktrees"|"$main.worktrees"/*) exit 0 ;; esac
+          case "$(real "$1")" in "$copies"/*) exit 0 ;; esac
           [ -n "$direct" ] && [ -n "$(ls -A "$p")" ]
         )
-        main=$(cd "$2" && pwd -P) && near=$(dirname "$main") && want=$(real "$1") || exit 1
+        main=$(cd "$2" && pwd -P) && near=$(dirname "$main") && want=$(real "$1") && copies=$(real "${5:-$2}") || exit 1
+        [ -n "$copies" ] || copies=$main  # set to /
         common=$(cd "$main" && d=$(git rev-parse --git-common-dir) && cd "$d" && pwd -P) && cd "$main" || exit 1
         for a in "$common"/worktrees/*; do
           [ -f "$a/gitdir" ] || continue
@@ -289,7 +291,7 @@ extension Git {
           if [ -e "$a/locked" ] || ! gone "$g"; then printf '%s' "$g"; exit 0; fi
           git worktree remove "$g" || exit 1
         done
-        """#, path, branch, keeping.map(\.uuidString).joined(separator: " "))
+        """#, path, branch, keeping.map(\.uuidString).joined(separator: " "), copies ?? "")
         return out.isEmpty ? nil : out
     }
 

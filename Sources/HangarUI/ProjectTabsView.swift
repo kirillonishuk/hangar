@@ -12,6 +12,8 @@ struct ProjectTabsView: View {
     /// Scroll offset of the tabs (clamped on use); the dragged tab with its translation and the offset at drag start.
     @State private var scroll: CGFloat = 0
     @State private var drag: (project: UUID, dx: CGFloat, from: CGFloat)?
+    /// Esc ended the drag: the rest of the same press moves nothing.
+    @State private var dragStopped = false
     @State private var room: CGFloat = 0
     @State private var moreAnchor = MenuAnchor()
     @State private var addAnchor = MenuAnchor()
@@ -96,7 +98,7 @@ struct ProjectTabsView: View {
                                selected: project.id == app.state.selectedProjectId, width: w[i], lifted: dragging,
                                onDrag: { dx, x, minX in dragged(project.id, dx: dx, x: x, viewport: port, content: content, minX: minX) },
                                onDragEnd: { endDrag(project.id, shown: shown) },
-                               onDragCancel: { if drag?.project == project.id { drag = nil } })
+                               onDragCancel: { if drag?.project == project.id { finishDrag() } else { dragStopped = false } })
                     .offset(x: dragging ? dx : 0)
                     .opacity(seen[i] || dragging ? 1 : 0)
                     .allowsHitTesting(seen[i] || dragging)
@@ -137,22 +139,33 @@ struct ProjectTabsView: View {
 
     /// Near an edge each move scrolls the bar a step, as the terminal's tabs do.
     private func dragged(_ id: UUID, dx: CGFloat, x: CGFloat?, viewport: CGFloat, content: CGFloat, minX: CGFloat) {
+        guard !dragStopped else { return }
         let offset = TabStrip.clamp(scroll, viewport: viewport, content: content)
         drag = (id, dx, drag?.from ?? offset)
+        app.cancelProjectDrag = {
+            finishDrag()
+            dragStopped = true
+        }
         guard let x, content > viewport else { return }
         let step = x < minX + Theme.tabDragScrollEdge ? -Theme.tabDragScrollStep : x > minX + viewport - Theme.tabDragScrollEdge ? Theme.tabDragScrollStep : 0
         if step != 0 { scroll = TabStrip.clamp(offset + step, viewport: viewport, content: content) }
     }
 
+    private func finishDrag() {
+        drag = nil
+        dragStopped = false
+        app.cancelProjectDrag = nil
+    }
+
     private func endDrag(_ id: UUID, shown: [Project]) {
-        guard let d = drag, d.project == id, let from = shown.firstIndex(where: { $0.id == id }) else { drag = nil; return }
+        guard let d = drag, d.project == id, let from = shown.firstIndex(where: { $0.id == id }) else { return finishDrag() }
         let w = widths(shown, room: room)
         let offset = TabStrip.clamp(scroll, viewport: viewport(w, room: room), content: TabStrip.content(w))
         let slot = dropSlot(widths: w, from: from, dx: d.dx + offset - d.from)
         var t = Transaction()
         t.disablesAnimations = true
         withTransaction(t) {
-            drag = nil
+            finishDrag()
             if let slot { app.moveProjectTab(id, to: slot) }
         }
     }

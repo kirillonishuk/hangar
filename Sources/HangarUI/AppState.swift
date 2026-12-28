@@ -62,6 +62,8 @@ enum EmptyProjectRow: Hashable {
     /// What is on screen: the saved flags, «Только чат» and the adaptive window together.
     var inspectorShown: Bool { state.inspectorVisible && !state.chatOnly && !autoHidesInspector }
     var sidebarRail: Bool { state.sidebarCollapsed || state.chatOnly || autoRailsSidebar }
+    /// Set while a project tab is dragged: Esc puts it back.
+    @ObservationIgnored var cancelProjectDrag: (() -> Void)?
     /// ⌃⌘P and ⌘O: the menus of the window bar's «⌄» and «+» (set by `ProjectTabsView`).
     @ObservationIgnored var showProjectsMenu: (() -> Void)?
     @ObservationIgnored var showAddProjectMenu: (() -> Void)?

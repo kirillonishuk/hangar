@@ -596,6 +596,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     func handleKeyDown(_ event: NSEvent) -> Bool {
         // Esc mid-drag cancels the drop, before anything else could take it (sheet, palette, «Сессии», terminal).
         if event.keyCode == 53, paneDrag?.cancel() == true { return true }
+        if event.keyCode == 53, let cancel = app.cancelProjectDrag {
+            cancel()
+            return true
+        }
         // ⌘⇧L also closes the limits popover while it has the keyboard.
         if app.limitsPopoverShown, !event.isARepeat, shortcut(keyCode: event.keyCode, modifiers: event.modifierFlags) == .limits {
             app.toggleLimitsPopover()

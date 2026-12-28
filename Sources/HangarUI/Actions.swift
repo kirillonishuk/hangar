@@ -295,7 +295,8 @@ enum Action: CaseIterable {
         } else if programs.contains(unknownProgram) {
             ctx.confirm(L10n.programUnknown, L10n.programUnknownInfo, button, close)
         } else if !programs.isEmpty {
-            ctx.confirm(L10n.programRunning(riskNames(programs)), programInfo, button, close)
+            let question = programsQuestion(programs, title: L10n.programRunning, info: programInfo)
+            ctx.confirm(question.message, question.info, button, close)
         } else {
             close()
         }

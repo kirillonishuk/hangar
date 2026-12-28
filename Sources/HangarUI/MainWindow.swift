@@ -1304,17 +1304,15 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         case .cancelCreating: notifyCreatingTask(); return false
         case .alreadyAsking: return false
         case .ask(let risks):
-            // Closing the last window quits: ask once (confirmQuit sets quitConfirmed), then close without a second question.
+            // Closing the main window quits, also with the settings window open: that one alone would keep the app running.
             confirmQuit(risks) { [weak self] ok in
-                if ok { self?.window?.close() }
+                if ok { self?.quitPastSheets() }
             }
             return false
         }
     }
 
-    /// Set after the user confirmed quitting with working agents, so close -> terminate doesn't ask again.
-    private var quitConfirmed = false
-    private var quitAlertShown = false
+    private lazy var quitQuestion = QuitQuestion(app: app)
     private weak var creatingNotice: NSWindow?
 
     /// Sheet (not modal) on the main window; `then(true)` = quit confirmed. Never stacks a second alert:
@@ -1325,23 +1323,21 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         let sheetOpen = NSApp.windows.contains { $0.attachedSheet != nil }
         let text = risks.question ?? (sheetOpen ? (L10n.sheetOpenQuit, L10n.sheetOpenQuitInfo) : nil)
         guard let window, let text else { then(true); return }
-        guard !quitAlertShown else { then(false); return }
-        quitAlertShown = true
+        guard !quitQuestion.isOpen else { then(false); return }
+        quitQuestion.isOpen = true
         // Quit from Settings («Обновить до …» there): the question would hide behind that window.
         if NSApp.isActive, !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
         topSheet(of: window).beginHangarSheet({ end in  // on the window it would queue unseen behind an open sheet
             ConfirmSheet(message: text.message, info: text.info, button: L10n.quit,
                          onConfirm: { _ in end(.OK) }, onCancel: { end(.cancel) })
         }, done: { [weak self] response in
-            self?.quitAlertShown = false
-            self?.quitConfirmed = false  // cancelled now: an earlier yes is off too
+            self?.quitQuestion.isOpen = false
             guard response == .OK, let self else { then(false); return }
             guard !self.creatingCopy else {
                 then(false)
                 quitAfterSheet { self.notifyCreatingTask() }
                 return
             }
-            self.quitConfirmed = true
             then(true)
         })
     }
@@ -1351,36 +1347,33 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
 
     /// For `applicationShouldTerminate`.
     public func currentQuitDecision(forced: Bool = false) -> QuitDecision {
-        app.quitDecision(creating: creatingCopy, confirmed: quitConfirmed, asking: quitAlertShown, forced: forced)
+        quitQuestion.decision(creating: creatingCopy, forced: forced)
     }
 
     /// «Выйти» in the «state.json is newer» alert (HD-179), once that alert is gone: a normal quit, but past the other open
     /// sheets, which would hold `terminate`.
     public func quitAfterStateAlert() {
-        // Its own question, whatever was confirmed before: a confirmed quit that never came must not end this one silently.
-        let decision = app.quitDecision(creating: creatingCopy, confirmed: false, asking: quitAlertShown, forced: false)
-        switch decision {
-        case .cancelCreating: notifyCreatingTask()
-        case .alreadyAsking: break  // the question was open under the alert: its answer decides
-        case .ask, .terminateNow:
-            var risks = QuitRisks()
-            if case .ask(let found) = decision { risks = found }
+        quitQuestion.afterStateAlert(creating: creatingCopy, refuse: notifyCreatingTask) { risks in
             confirmQuit(risks) { [weak self] ok in
-                guard ok else { return }
-                quitAfterSheet {
-                    // Again: one may have begun since the answer, and the sheets must not go for a quit that is refused.
-                    if self?.creatingCopy == true { self?.notifyCreatingTask(); return }
-                    dismissModalsForForcedQuit()
-                    NSApp.terminate(nil)
-                }
+                if ok { self?.quitPastSheets() }
             }
         }
     }
 
+    /// After «Выйти», once its sheet is gone.
+    private func quitPastSheets() {
+        quitAfterSheet { [weak self] in
+            guard let self else { return }
+            // Again: one may have begun since the answer, and the sheets must not go for a quit that is refused.
+            if creatingCopy { notifyCreatingTask(); return }
+            dismissModalsForForcedQuit()
+            quitQuestion.quit { NSApp.terminate(nil) }
+        }
+    }
+
     /// Non-modal feedback for a refused close/quit: a sheet on the new-task sheet (or whatever is open, or the window);
-    /// it goes when the creation ends. The quit is off, so its confirmation is too: the next one asks again.
+    /// it goes when the creation ends.
     public func notifyCreatingTask() {
-        quitConfirmed = false
         guard let window, creatingNotice?.sheetParent == nil else { return }
         creatingNotice = topSheet(of: window).beginHangarSheet { end in ConfirmSheet(message: L10n.creatingWorktreeWait, onConfirm: { _ in end(.OK) }) }
         closeCreatingNoticeWhenDone()

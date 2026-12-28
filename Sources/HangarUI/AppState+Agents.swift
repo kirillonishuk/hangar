@@ -337,7 +337,7 @@ extension AppState {
 @MainActor func quitConfirmation(_ work: QuitWork, programs: [String] = []) -> (message: String, info: String)? {
     if work.count > 0 { return (L10n.quitWork(work), L10n.agentsWorkingInfo + (programs.isEmpty ? "" : "\n\n" + programsLine(programs))) }
     if programs.contains(unknownProgram) { return (L10n.programUnknown, L10n.programUnknownInfo) }
-    return programs.isEmpty ? nil : (L10n.programsQuit(riskNames(programs)), L10n.programsQuitInfo)
+    return programs.isEmpty ? nil : programsQuestion(programs, title: L10n.programsQuit, info: L10n.programsQuitInfo)
 }
 
 /// What quitting stops, by kind (HD-190).

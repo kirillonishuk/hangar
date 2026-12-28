@@ -51,8 +51,8 @@ struct WorktreeCheck: Equatable {
 }
 
 /// Up to 5 names, then how many more.
-@MainActor func riskNames(_ names: [String]) -> String {
-    names.prefix(5).joined(separator: ", ") + (names.count > 5 ? " " + L10n.riskMore(names.count - 5) : "")
+@MainActor func riskNames(_ names: [String], limit: Int = 5) -> String {
+    names.prefix(limit).joined(separator: ", ") + (names.count > limit ? " " + L10n.riskMore(names.count - limit) : "")
 }
 
 /// Everything one archive would lose or stop, its sub-chats included (HD-178).

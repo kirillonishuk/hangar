@@ -517,12 +517,63 @@ import Workspace
         #expect(asked == [L10n.paneAgentWorking] && app.leaf(id: left) != nil)
     }
 
-    /// shortcut: looked up in the source, a test opens no window: «Выйти» in the «state.json is newer» alert always looks anew.
-    @Test func theStateAlertsQuitLooksAnew() throws {
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/HangarUI/MainWindow.swift")
-        let source = try String(contentsOf: file, encoding: .utf8)
-        let start = try #require(source.range(of: "func quitAfterStateAlert()"))
-        #expect(source[start.upperBound...].prefix(400).contains("confirmed: false"))
+    /// «Выйти» in the «state.json is newer» alert hands on what is at risk, and asks (for an open sheet) with nothing at risk too.
+    @Test func theStateAlertsQuitAsksAboutTheRisks() throws {
+        let (app, _, t, left, _) = try splitApp(.claude)
+        defer { cleanup() }
+        app.probePrograms = { [:] }
+        let question = QuitQuestion(app: app)
+        var asked: [QuitRisks] = [], refused = 0
+        let alertQuit = { (creating: Bool) in question.afterStateAlert(creating: creating, refuse: { refused += 1 }, ask: { asked.append($0) }) }
+        alertQuit(false)
+        #expect(asked == [QuitRisks()])
+        app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
+        app.diffUnsaved = { 1 }
+        alertQuit(false)
+        #expect(asked.last == QuitRisks(unsaved: 1, work: QuitWork(agents: 1)) && asked.count == 2)
+        alertQuit(true)
+        #expect(refused == 1 && asked.count == 2)
+        question.isOpen = true
+        alertQuit(false)
+        #expect(refused == 1 && asked.count == 2)
+    }
+
+    /// A yes is for one quit: one that did not happen (another window stayed, a sheet held it) leaves the next to ask again.
+    @Test func aYesHoldsForOneQuit() throws {
+        let (app, _, t, left, _) = try splitApp(.claude)
+        defer { cleanup() }
+        app.probePrograms = { [:] }
+        app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
+        let question = QuitQuestion(app: app), ask = QuitDecision.ask(QuitRisks(work: QuitWork(agents: 1)))
+        #expect(question.decision(creating: false) == ask)
+        var during: QuitDecision?
+        question.quit { during = question.decision(creating: false) }
+        #expect(during == .terminateNow && question.decision(creating: false) == ask)
+    }
+
+    /// The title is cut after `sheetTitleMaxLines`: many long names must not push the question itself out. All of them are below.
+    @Test(arguments: [Language.ru, .en]) func manyProgramsKeepTheTitleShort(_ language: Language) throws {
+        defer { L10n.language = .system }
+        L10n.language = language
+        let (app, a, t, _, _) = try splitApp()
+        defer { cleanup() }
+        let names = (1...5).map { "node\($0) packages/web-app/scripts/dev-serve" }
+        let more = names[0] + ", " + names[1] + " " + L10n.riskMore(3)
+        var asked = [try #require(quitConfirmation(QuitWork(), programs: names))]
+        #expect(asked[0] == (L10n.programsQuit(more), L10n.programsQuitInfo + "\n\n" + L10n.riskProgram(names.joined(separator: ", "))))
+        let leaves = try #require(tab(app, a, t)).root.leaves
+        app.probePrograms = { [leaves[0].id: ForegroundProgram(name: names[0], pids: [7]), leaves[1].id: ForegroundProgram(name: names[1], pids: [8])] }
+        var ctx = ActionContext(app: app)
+        ctx.confirm = { m, i, _, _ in asked.append((message: m, info: i)) }
+        Action.closeTab.perform(.tab(task: a, tab: t), ctx)
+        #expect(asked.last.map { $0 == (L10n.programRunning(names[0] + ", " + names[1]), L10n.tabProgramInfo) } == true)
+        asked.append((message: L10n.programRunning(more), info: ""))
+        let font = Theme.Typography.title.nsFont(.semibold), width = Theme.sheetWidth - 2 * Theme.sheetPaddingH
+        for question in asked {
+            let height = (question.message as NSString).boundingRect(with: NSSize(width: width, height: .infinity),
+                                                                     options: .usesLineFragmentOrigin, attributes: [.font: font]).height
+            #expect(height <= ceil(font.ascender - font.descender + font.leading) * CGFloat(Theme.sheetTitleMaxLines) + 1)
+        }
     }
 
     /// The process table can't be read: ask, once, rather than stop something silently.

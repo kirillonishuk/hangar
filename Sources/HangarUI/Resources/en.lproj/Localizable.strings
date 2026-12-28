@@ -43,6 +43,7 @@
 "exitedWithCode" = "Exited (code %d)";
 "relaunchHint" = "Enter to restart";
 "hostNotConnected" = "Not connected to %@ · connecting…";
+"hostRefused" = "Not connected to %@: %@";
 "hostOffline" = "Not connected to %@";
 "remoteNoGit" = "Remote folder without git — no file tree";
 "sessionDetached" = "Connection lost. Enter to reconnect";

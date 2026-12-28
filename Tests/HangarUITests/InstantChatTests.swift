@@ -79,6 +79,7 @@ import Workspace
     }
 
     /// Never dialled, connecting or given up: no chat, the reason, and a connect in the background; ⌘N again is the retry.
+    /// A refusal is named as soon as it is known, at once on the next ⌘N.
     @Test func serverWithoutConnectionMakesNothingAndConnects() async throws {
         let h = try await RemoteHostsTests.Harness()
         defer { h.cleanup() }
@@ -87,12 +88,14 @@ import Workspace
         h.app.showToast = { said.append($0) }
         try h.flag("fail", "auth")
         #expect(h.remote.hosts["dev"]?.state != .connected && h.app.newChat(in: dev.id) == nil)
-        #expect(await waitUntil { if case .unreachable = h.remote.hosts["dev"]?.state { true } else { false } })
+        #expect(await waitUntil { said.count == 2 })
+        guard case .unreachable(let reason) = h.remote.hosts["dev"]?.state else { Issue.record("not refused"); return }
+        #expect(reason.contains("Permission denied") && said == [L10n.hostNotConnected("dev"), L10n.hostRefused("dev", reason)])
         try FileManager.default.removeItem(atPath: h.fakeDir + "/fail")
         #expect(h.app.newChat(in: dev.id) == nil)
-        #expect(h.app.state.tasks.count == before && said == [L10n.hostNotConnected("dev"), L10n.hostNotConnected("dev")])
+        #expect(h.app.state.tasks.count == before && said.count == 3 && said.last == L10n.hostRefused("dev", reason))
         #expect(await waitUntil { h.remote.hosts["dev"]?.state == .connected })
-        #expect(h.app.newChat(in: dev.id) != nil && said.count == 2)
+        #expect(h.app.newChat(in: dev.id) != nil && said.count == 3)
     }
 
     @Test func menuOpensTheSheet() async throws {
@@ -149,14 +152,22 @@ import Workspace
     @Test func agentInItsOwnCopyLeavesTheFolderFree() async throws {
         let t = try await TempRepo.offMain { try TempRepo() }
         defer { t.cleanup() }
-        let (app, _, old, _) = make(t)
+        let (app, p, old, _) = make(t)
         hook(app, old, .prompt, message: "work")
         app.newChat()
         #expect(app.selectedNotice != nil)
-        app.agentElsewhere[old] = WorktreeEntry(path: t.root + "/copy", branch: "x")
+        let first = app.state.tasks[0].tabs[0].root.leaves[0].id
+        app.worktreeLists[p] = [WorktreeEntry(path: t.repo, branch: "main"), WorktreeEntry(path: t.root + "/copy", branch: "x")]
+        app.agentCwds[first] = t.root + "/copy/src"
         #expect(app.selectedNotice == nil)
-        app.agentElsewhere[old] = nil
-        #expect(app.selectedNotice != nil)
+        // A second agent of that chat, still in the project folder, keeps it busy.
+        var tab: UUID?
+        app.perform { tab = $0.addTab(taskId: old, kind: .claude) }
+        let second = try #require(app.state.tasks[0].tabs.first { $0.id == tab }?.root.leaves[0].id)
+        app.handle(.event(EventMessage(tab: try #require(tab), leaf: second, kind: .prompt, session: "s2", notificationType: nil, message: "more")))
+        #expect(app.state(ofLeaf: second) == .working && app.selectedNotice != nil)
+        app.agentCwds[second] = t.root + "/copy"
+        #expect(app.selectedNotice == nil)
     }
 
     /// The chat's own agent at work is not «another chat»; a hook not from the tab's own agent is not the chat's first prompt.

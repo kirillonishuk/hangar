@@ -43,6 +43,7 @@
 "exitedWithCode" = "Процесс завершён с кодом %d";
 "relaunchHint" = "Enter — перезапустить";
 "hostNotConnected" = "Нет соединения с %@ · подключение…";
+"hostRefused" = "Нет соединения с %@: %@";
 "hostOffline" = "Нет соединения с %@";
 "remoteNoGit" = "Удалённая папка без git — дерево файлов недоступно";
 "sessionDetached" = "Соединение прервано. Enter — переподключиться";

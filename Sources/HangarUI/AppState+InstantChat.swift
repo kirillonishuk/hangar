@@ -23,8 +23,7 @@ extension AppState {
         if let host = project.host {
             // The known state, no wait: a chat made now would open on a dead terminal. ⌘N again is the retry.
             guard remote.hosts[host]?.state == .connected else {
-                showToast?(L10n.hostNotConnected(host))
-                reconnect(host: host)
+                connectForNewChat(host)
                 return nil
             }
         } else if !isAvailable(project) {
@@ -48,6 +47,21 @@ extension AppState {
         return id
     }
 
+    /// Says why there is no chat, at once when the server has already refused and again when this attempt is refused too.
+    private func connectForNewChat(_ host: String) {
+        showToast?(hostRefusal(host) ?? L10n.hostNotConnected(host))
+        Task {
+            await remote.connect(host)
+            if let reason = hostRefusal(host) { showToast?(reason) }
+        }
+    }
+
+    /// «Нет соединения с dev: Host key verification failed.»; nil unless the host was given up on.
+    private func hostRefusal(_ host: String) -> String? {
+        guard let info = remote.hosts[host], case .unreachable(let message) = info.state else { return nil }
+        return L10n.hostRefused(host, info.unsupportedShell.map(L10n.unsupportedShell) ?? message)
+    }
+
     var selectedNotice: ChatNotice? {
         if let problem = selectedWorktreeProblem { return .worktree(problem.task, problem.place) }
         if let elsewhere = selectedAgentElsewhere { return .elsewhere(elsewhere.task, elsewhere.entry) }
@@ -55,12 +69,14 @@ extension AppState {
         return .folderBusy(task, copy: copy)
     }
 
-    /// An agent of another open chat works or waits in this chat's folder; one that moved to its own copy (HD-134) does not.
+    /// An agent of another open chat works or waits in this chat's folder. Asked per pane: one that moved to its own copy
+    /// (HD-134) leaves the folder to the others of its chat.
     private func folderIsBusy(besides task: HangarTask) -> Bool {
         guard let project = project(task.projectId) else { return false }
         return openSessions(at: [project.path], host: project.host).contains { other in
-            other.id != task.id && agentElsewhere[other.id] == nil && other.tabs.flatMap(\.root.leaves).contains {
+            other.id != task.id && other.tabs.flatMap(\.root.leaves).contains {
                 ($0.kind == .claude || $0.kind == .codex) && [.working, .waiting].contains(state(ofLeaf: $0.id))
+                    && agentCopy(ofLeaf: $0.id, in: other) == nil
             }
         }
     }

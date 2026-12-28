@@ -45,14 +45,23 @@ extension AppState {
         updateAgentPlaces(projectId: projectId, list: list, normalize: normalize)
     }
 
+    /// The other copy this pane's agent works in; nil — in the chat's own folder, or not known.
+    func agentCopy(ofLeaf leaf: UUID, in task: HangarTask) -> WorktreeEntry? {
+        guard let project = project(task.projectId), let list = worktreeLists[project.id], let folder = path(of: .task(task.id)) else { return nil }
+        return agentCopy(ofLeaf: leaf, folder: folder, list: list, normalize: pathNormalizer(project))
+    }
+
+    private func agentCopy(ofLeaf leaf: UUID, folder: String, list: [WorktreeEntry], normalize: (String) -> String) -> WorktreeEntry? {
+        agentCwds[leaf].flatMap { otherWorktree(cwd: $0, chatFolder: folder, in: list, normalize: normalize) }
+    }
+
     private func updateAgentPlaces(projectId: UUID, list: [WorktreeEntry], normalize: (String) -> String) {
         var changed = false
         for task in state.tasks where task.projectId == projectId {
             var found: WorktreeEntry?
             if !task.archived, let folder = path(of: .task(task.id)) {
                 let agents = task.tabs.flatMap(\.root.leaves).filter { $0.kind == .claude || $0.kind == .codex }
-                found = agents.compactMap { self.agentCwds[$0.id] }
-                    .compactMap { otherWorktree(cwd: $0, chatFolder: folder, in: list, normalize: normalize) }.first
+                found = agents.compactMap { self.agentCopy(ofLeaf: $0.id, folder: folder, list: list, normalize: normalize) }.first
             }
             if agentElsewhere[task.id] != found {
                 agentElsewhere[task.id] = found

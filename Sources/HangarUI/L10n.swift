@@ -85,7 +85,7 @@ import Workspace
         case folderMissingPath, more, settings, settingsHelp, settingsEllipsis
         case collapseSidebarHelp, expandSidebarHelp, inspectorHelp, diffUnavailable, newTabHelp, closeTabHelp, allTabsHelp
         case taskNamePlaceholder, escCancel, cancel, create, configNotApplied
-        case usingDefaults, launchFailed, terminalCreateFailed, exited, exitedWithCode, relaunchHint, hostNotConnected, hostOffline, remoteNoGit, sessionDetached, conversationNotLinked
+        case usingDefaults, launchFailed, terminalCreateFailed, exited, exitedWithCode, relaunchHint, hostNotConnected, hostRefused, hostOffline, remoteNoGit, sessionDetached, conversationNotLinked
         case emptyNoTask, emptyNoTabs, terminalTab, ghosttyFailed, retry, quit, menuHide
         case menuQuit, menuEdit, undo, redo, cut, copy
         case paste, selectAll, languageTitle, languageSystem, languageRu, languageEn
@@ -408,6 +408,7 @@ import Workspace
     static func waitingFor(_ duration: String) -> String { f(.waitingFor, duration) }
     static func folderMissing(_ path: String) -> String { f(.folderMissingPath, path) }
     static func hostNotConnected(_ host: String) -> String { f(.hostNotConnected, host) }
+    static func hostRefused(_ host: String, _ reason: String) -> String { f(.hostRefused, host, reason) }
     static func hostOffline(_ host: String) -> String { f(.hostOffline, host) }
     static var remoteNoGit: String { s(.remoteNoGit) }
     static var sessionDetached: String { s(.sessionDetached) }

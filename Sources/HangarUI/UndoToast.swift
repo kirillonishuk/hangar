@@ -64,6 +64,11 @@ struct ArchivedChats: Equatable {
         schedule(delay, item)
     }
 
+    /// Only if it is about these chats.
+    func dismiss(_ archived: ArchivedChats) {
+        if chats == archived { dismiss() }
+    }
+
     func dismiss() {
         hide?.cancel()
         hide = nil

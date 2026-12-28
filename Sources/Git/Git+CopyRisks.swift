@@ -49,40 +49,60 @@ private let skipCaches: String = {
     return #"\( "# + names.joined(separator: " -o ") + #" \) -prune"#
 }()
 
-/// Pathspec leaving out new files of the same caches when no `.gitignore` names them (Finder's `.DS_Store`); a new file in
-/// a `dist` git does not ignore may be someone's work.
+/// Files git knows in folders with those names; and pathspec leaving out new files of the same caches when no `.gitignore`
+/// names them (Finder's `.DS_Store`): a new file in a `dist` git does not ignore may be someone's work.
+private let inCaches = reinstallableNames.sorted().map { "':(glob)**/\($0)' ':(glob)**/\($0)/**'" }.joined(separator: " ") + " ':(glob)**/vendor/bundle/**'"
 private let exceptCaches = reinstallableNames.subtracting(["dist"]).sorted().map { "':(exclude,glob)**/\($0)' ':(exclude,glob)**/\($0)/**'" }.joined(separator: " ")
+/// `case` pattern for a path with such a folder in it, slashes around.
+private let cachePaths = (reinstallableNames.sorted().map { "*/'\($0)'/*" } + ["*/vendor/bundle/*"]).joined(separator: "|")
 
 private let markName = "hangar-pending"
-/// Next to the mark: every file of the copy when it was marked, so a deleted or moved one can be told and named.
+/// Next to the mark, in the copy's git dir: `-files` — every file there was when it was marked, so a deleted or moved one can
+/// be told and named; `-roots`, `-known`, `-git` — what git knew at the last look, for the one after the move.
 private let listName = "hangar-pending-files"
 
-/// `links DIR`: its submodules' paths. `roots DIR`: it and every submodule folder in it, submodules' own included.
+/// `links DIR`: its submodules' paths.
 private let submoduleShell = #"""
 links() { list=$(git -c core.quotePath=false -C "$1" ls-files -s) || return 1; printf '%s\n' "$list" | sed -n 's/^160000 [0-9a-f]* [0-9]*\#t//p'; }
-roots() {
-  printf '%s\n' "$1"
-  links "$1" | while IFS= read -r s; do
-    [ -d "$1/$s" ] || continue
-    if [ -e "$1/$s/.git" ]; then roots "$1/$s"; else printf '%s\n' "$1/$s"; fi
-  done
-}
 
 """#
 
-/// `scan [MARK]`: the copy's files (only those changed after MARK), caches left out — except what git tracks or shows as new
-/// in a folder with a cache's name (`pkg/dist/a.js`), and submodules that have such a name. A `!` line: something could not be read.
+/// `plan`: what `find` with the caches cut off would miss in the copy — submodules inside folders with a cache's name, and
+/// files there git tracks or shows as new (`pkg/dist/a.js`).
+/// `look BASE [MARK]`: the files (only those changed after MARK) of the copy that lies at BASE, by that plan and without git,
+/// so it works on a copy moved aside too. A `!` line: something could not be read.
+/// `gitstate`: HEAD, the index, the lock and the unfinished operation, without the folder.
 private let scanShell = submoduleShell + #"""
-scan() {
-  roots "$x" | while IFS= read -r r; do
-    find "$r/." \#(skipCaches) -o ! -type d ${1:+-cnewer "$1"} -print || echo '!'
-    [ -e "$r/.git" ] || continue
-    (cd "$r" && { git ls-files -z --cached; git ls-files -z --others --exclude-standard -- . \#(exceptCaches); } | xargs -0 -n 500 sh -c '
-      r=$1 m=$2; shift 2
-      [ $# -gt 0 ] || exit 0
-      for f; do shift; set -- "$@" "$r/./$f"; done
-      find "$@" -maxdepth 0 ! -type d ${m:+-cnewer "$m"} -print 2>/dev/null; exit 0' sh "$r" "${1:-}") || echo '!'
-  done | sed 's#/\./#/#'
+subs() {
+  links "$x/$1" | while IFS= read -r s; do
+    [ -d "$x/$1$s" ] || continue
+    printf '%s\n' "$1$s"
+    [ ! -e "$x/$1$s/.git" ] || subs "$1$s/"
+  done
+}
+plan() {
+  all=$(subs "")
+  { echo .; printf '%s\n' "$all" | while IFS= read -r p; do case "/$p/" in \#(cachePaths)) printf './%s\n' "$p" ;; esac; done; } > "$dir/\#(markName)-roots" || return 1
+  { echo; [ -z "$all" ] || printf '%s\n' "$all"; } | while IFS= read -r p; do
+    [ -e "$x/$p/.git" ] || continue
+    (cd "$x/$p" && { git ls-files -z --cached -- \#(inCaches); git ls-files -z --others --exclude-standard -- ':(glob)**/dist' ':(glob)**/dist/**' \#(exceptCaches); }) \
+      | xargs -0 sh -c 'p=$1; shift; for f; do printf "./%s%s\0" "$p" "$f"; done' sh "${p:+$p/}"
+  done > "$dir/\#(markName)-known"
+}
+look() {
+  (cd "$1" || { echo '!'; exit; }
+    while IFS= read -r r; do
+      find "$r/." \#(skipCaches) -o ! -type d ${2:+-cnewer "$2"} -print || echo '!'
+    done < "$dir/\#(markName)-roots"
+    xargs -0 sh -c 'm=$1; shift; [ $# -gt 0 ] || exit 0
+      find "$@" -maxdepth 0 ! -type d ${m:+-cnewer "$m"} -print 2>/dev/null; exit 0' sh "${2:-}" < "$dir/\#(markName)-known" || echo '!') | sed 's#/\./#/#'
+}
+gitstate() {
+  { git --git-dir="$dir" rev-parse --verify --quiet HEAD; git --git-dir="$dir" symbolic-ref --quiet HEAD
+    git --git-dir="$dir" --work-tree="$dir" ls-files -s -z || echo "!$$"
+    [ -e "$dir/locked" ] && { echo locked; cat "$dir/locked"; }
+    for f in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG; do [ -e "$dir/$f" ] && echo "$f"; done
+  } | git hash-object --stdin
 }
 
 """#
@@ -180,8 +200,8 @@ extension Git {
     /// Written before the last check: `changedSinceMark` compares against its time and the files there were.
     public func markPending(_ id: UUID, path: String) async throws {
         _ = try await sh(locate + scanShell + #"""
-        [ -n "$dir" ] && printf '%s\n' "$3" > "$dir/\#(markName)" || exit 1
-        [ -d "$x" ] && scan | LC_ALL=C sort -u > "$dir/\#(listName)" && ! grep -qx '!' "$dir/\#(listName)"
+        [ -n "$dir" ] && [ -d "$x" ] && printf '%s\n' "$3" > "$dir/\#(markName)" && plan || exit 1
+        look "$x" | LC_ALL=C sort -u > "$dir/\#(listName)" && ! grep -qx '!' "$dir/\#(listName)"
         """#, path, id.uuidString)
     }
 
@@ -190,9 +210,18 @@ extension Git {
         return UUID(uuidString: out.trimmed)
     }
 
+    /// The mark in the git dir a copy moved aside belongs to; nil — git's record of it is gone, or it was never whole.
+    public func pendingMark(movedTo aside: String) async throws -> UUID? {
+        let out = try await sh(#"""
+        g=$(sed -n 's/^gitdir: //p' "$1/.git" 2>/dev/null); [ -n "$g" ] && cd "$1" && cd "$g" 2>/dev/null || exit 0
+        [ ! -e \#(markName) ] || cat \#(markName)
+        """#, aside)
+        return UUID(uuidString: out.trimmed)
+    }
+
     /// Done when there is none; throws when it is still there.
     public func clearPendingMark(path: String) async throws {
-        _ = try await sh(locate + #"[ -z "$dir" ] || rm -f -- "$dir/\#(markName)" "$dir/\#(listName)""#, path)
+        _ = try await sh(locate + #"[ -z "$dir" ] || rm -f -- "$dir/\#(markName)" "$dir/\#(markName)"-*"#, path)
     }
 
     /// Removes git's record of a copy whose folder is gone from `path`, and only that record (`worktree prune` takes those of
@@ -223,20 +252,23 @@ extension Git {
     }
 
     /// One file of the copy (its submodules and their git dirs included) changed, added, moved or deleted after the mark,
-    /// caches left out (`scanShell`); nil — none. By change time, so an edit with its old date put back shows too. Folders
-    /// don't count: a cache or `.DS_Store` made in one changes it as well.
-    public func changedSinceMark(path: String) async throws -> String? {
-        try await sh(locate + scanShell + #"""
-        [ -n "$dir" ] && [ -d "$x" ] && [ -e "$dir/\#(markName)" ] && [ -e "$dir/\#(listName)" ] || exit 1
-        out=$(scan "$dir/\#(markName)"; [ ! -d "$dir/modules" ] || find "$dir/modules" -cnewer "$dir/\#(markName)" -print || echo '!')
-        printf '%s\n' "$out" | grep -qx '!' && exit 1
-        if [ -z "$out" ]; then
-          now=$(scan | LC_ALL=C sort -u)
-          printf '%s\n' "$now" | grep -qx '!' && exit 1
-          out=$(printf '%s\n' "$now" | LC_ALL=C comm -3 - "$dir/\#(listName)" | tr -d '\t')
+    /// caches left out, as `./path`, or something else for a change in a git dir; nil — none. Times go last and by change time,
+    /// so an edit with its old date put back shows too. Folders don't count: a cache or `.DS_Store` made in one changes it as well.
+    /// `movedTo`: the copy lies there now, looked at with what the look before the move left in the git dir.
+    public func changedSinceMark(path: String, movedTo aside: String? = nil) async throws -> String? {
+        let first = try await sh(locate + scanShell + #"""
+        m=$dir/\#(markName)
+        [ -n "$dir" ] && [ -e "$m" ] && [ -e "$dir/\#(listName)" ] || exit 1
+        if [ -z "$3" ]; then base=$x; plan && gitstate > "$m-git" || exit 1
+        else base=$3; [ "$(gitstate)" = "$(cat "$m-git")" ] || { echo git; exit 0; }
         fi
-        printf '%s\n' "$out" | head -n 1
-        """#, path).trimmed.nilIfEmpty
+        [ -d "$base" ] || exit 1
+        look "$base" | LC_ALL=C sort -u > "$m-now" || exit 1
+        { look "$base" "$m"; [ ! -d "$dir/modules" ] || find "$dir/modules" -cnewer "$m" -print || echo '!'; } > "$m-new"
+        cat "$m-now" "$m-new" | grep -qx '!' && exit 1
+        { cat "$m-new"; LC_ALL=C comm -3 "$m-now" "$dir/\#(listName)" | tr -d '\t'; } | head -n 1
+        """#, path, aside ?? "").trimmed
+        return first.isEmpty ? nil : first
     }
 
     private func sh(_ script: String, _ path: String, _ more: String...) async throws -> String {
@@ -244,8 +276,4 @@ extension Git {
         guard r.status == 0 else { throw GitError(args: ["checking", path], status: r.status, stderr: r.stderr.trimmed) }
         return r.stdout
     }
-}
-
-private extension String {
-    var nilIfEmpty: String? { isEmpty ? nil : self }
 }

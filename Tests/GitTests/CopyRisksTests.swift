@@ -248,7 +248,6 @@ import Testing
             try await Task.sleep(for: .milliseconds(20))
             #expect(try await g.changedSinceMark(path: wt) == nil)
         }
-        let real = try await Runner.local.run(["/bin/pwd", "-P"], wt).stdout.trimmingCharacters(in: .whitespacesAndNewlines)
         try await fresh()
         let before = try await g.copyFingerprint(path: wt)
         for d in ["/src/__pycache__", "/node_modules/x", "/.claude/.cache", "/libs/sub/node_modules"] { try mkdir(wt + d) }
@@ -256,19 +255,19 @@ import Testing
         #expect(try await g.changedSinceMark(path: wt) == nil)
         #expect(try await g.copyFingerprint(path: wt) == before)
         try write("3", wt + "/pkg/dist/a.js")  // the second edit of a changed tracked file
-        #expect(try await g.changedSinceMark(path: wt) == real + "/pkg/dist/a.js")
+        #expect(try await g.changedSinceMark(path: wt) == "./pkg/dist/a.js")
         try await fresh()
         try write("work", wt + "/pkg/dist/new.ts")
-        #expect(try await g.changedSinceMark(path: wt) == real + "/pkg/dist/new.ts")
+        #expect(try await g.changedSinceMark(path: wt) == "./pkg/dist/new.ts")
         try await fresh()
         try FileManager.default.removeItem(atPath: wt + "/src/del")
-        #expect(try await g.changedSinceMark(path: wt) == real + "/src/del")
+        #expect(try await g.changedSinceMark(path: wt) == "./src/del")
         try await fresh()
         try FileManager.default.moveItem(atPath: wt + "/src/old", toPath: wt + "/src/new")
-        #expect(try await g.changedSinceMark(path: wt)?.hasPrefix(real + "/src/") == true)
+        #expect(try await g.changedSinceMark(path: wt)?.hasPrefix("./src/") == true)
         try await fresh()
         try write("S", wt + "/libs/sub/deep/.env")
-        #expect(try await g.changedSinceMark(path: wt) == real + "/libs/sub/deep/.env")
+        #expect(try await g.changedSinceMark(path: wt) == "./libs/sub/deep/.env")
     }
 
     /// The record goes only for the removal that marked it.
@@ -282,4 +281,88 @@ import Testing
         try await g.forgetWorktree(path: wt, mark: id, unlock: true)
         #expect(try await g.pendingMark(path: wt) == nil)
     }
+
+    /// Names a shell or `find` could trip over, in a folder with a cache's name (git lists those) and outside one.
+    @Test func oddNamesAreWatched() async throws {
+        let (t, g, wt) = try make(); defer { t.cleanup() }
+        let names = ["-delete", "a b\"c'", "two\nlines", "$(x)*", "\u{444} \u{439}"]
+        try mkdir(wt + "/-d/dist")
+        for n in names { try write("1", wt + "/-d/dist/" + n); try write("1", wt + "/-d/" + n) }
+        try t.git("add", "-A", "-f", in: wt)
+        try t.git("commit", "-qm", "odd", in: wt)
+        for f in names.flatMap({ ["/-d/dist/" + $0, "/-d/" + $0] }) {
+            try await g.markPending(UUID(), path: wt)
+            try await Task.sleep(for: .milliseconds(20))
+            #expect(try await g.changedSinceMark(path: wt) == nil)
+            let h = try #require(FileHandle(forWritingAtPath: wt + f))
+            try h.write(contentsOf: Data("2".utf8)); try h.close()
+            #expect(try await g.changedSinceMark(path: wt) != nil, "\(f)")
+        }
+    }
+
+    /// The last look, at the copy already moved aside: anything written after the look before the move shows, without git
+    /// repointing its record at the new place.
+    @Test(arguments: ["none", "ignored", "in dist", "commit", "submodule"]) func lookAfterTheMove(kind: String) async throws {
+        let (t, g, wt) = try make(); defer { t.cleanup() }
+        try addSubmodules(t, wt)
+        try mkdir(wt + "/pkg/dist")
+        try write("1", wt + "/pkg/dist/a.js")
+        try write("1", wt + "/.env")
+        try t.git("add", "-f", "pkg/dist/a.js", in: wt)
+        try t.git("commit", "-qm", "built", in: wt)
+        let id = UUID(), aside = t.worktrees + "/aside"
+        try await g.markPending(id, path: wt)
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(try await g.changedSinceMark(path: wt) == nil)
+        switch kind {
+        case "ignored": try write("2", wt + "/.env")
+        case "in dist": try write("2", wt + "/pkg/dist/a.js")
+        case "commit": try t.git("commit", "-q", "--allow-empty", "-m", "late", in: wt)
+        case "submodule": try write("S", wt + "/libs/sub/deep/.env")
+        default: break
+        }
+        #expect(try await g.pendingMark(movedTo: aside) == nil)
+        try FileManager.default.moveItem(atPath: wt, toPath: aside)
+        let expected: String? = ["ignored": "./.env", "in dist": "./pkg/dist/a.js", "commit": "git", "submodule": "./libs/sub/deep/.env"][kind]
+        #expect(try await g.changedSinceMark(path: wt, movedTo: aside) == expected)
+        #expect(try await g.pendingMark(movedTo: aside) == id)
+        #expect(try t.git("worktree", "list", "--porcelain", in: t.repo).contains("/x\n"))
+    }
+
+    /// The look's work grows with the files, not with their square. Processor time of the script and all it starts, not the
+    /// clock: a busy machine does not stretch it. Entries only, no files: what is measured is the handling of the names.
+    @Test func lookGrowsWithTheFiles() async throws {
+        let (t, _, wt) = try make(); defer { t.cleanup() }
+        let spent = Spent()
+        let g = Git(repo: t.repo, runner: Runner(isLocal: true) { args, cwd in
+            var r = try await Runner.local.run(["/usr/bin/time", "-p"] + args, cwd)
+            for line in r.stderr.split(separator: "\n") where line.hasPrefix("user ") || line.hasPrefix("sys ") {
+                spent.add(Double(line.split(separator: " ")[1].replacingOccurrences(of: ",", with: ".")) ?? 0)
+            }
+            r.stderr = ""
+            return r
+        })
+        let blob = try t.git("rev-parse", "HEAD:a.txt", in: wt).trimmingCharacters(in: .whitespacesAndNewlines)
+        func cost(_ n: Int) async throws -> Double {
+            let list = (0..<n).map { "100644 \(blob)\tpkg/dist/some/longer/folder/name/file-\($0).js" }.joined(separator: "\n") + "\n"
+            try write(list, t.root + "/list")
+            try t.git("rm", "-rq", "--cached", "--ignore-unmatch", "pkg", in: wt)
+            try await #require(Runner.local.run(["sh", "-c", "git update-index --add --index-info < \"$1\"", "sh", t.root + "/list"], wt).status == 0)
+            try await g.markPending(UUID(), path: wt)
+            spent.reset()
+            _ = try await g.changedSinceMark(path: wt)
+            return spent.total
+        }
+        // Most of it is starting git and find, the same for both; the loop this replaced took 8 times more, batched, else 64.
+        let small = try await cost(500), big = try await cost(4000)
+        #expect(big < small * 4, "\(small) s → \(big) s for 8 times the files")
+    }
+}
+
+private final class Spent: @unchecked Sendable {
+    private let lock = NSLock()
+    private var sum = 0.0
+    var total: Double { lock.withLock { sum } }
+    func add(_ v: Double) { lock.withLock { sum += v } }
+    func reset() { lock.withLock { sum = 0 } }
 }

@@ -252,9 +252,14 @@ import TestSupport
             if end == "not saved" { try? FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: state) }
         }
         var ctx = ctx0
+        let toast = ArchiveUndo(schedule: { _, _ in })
+        ctx.didArchive = { toast.show($0) }
+        ctx.archiving = { toast.show($0) }
+        ctx.didNotArchive = { toast.dismiss($0) }
         ctx.confirm = { m, i, _, then in calls.confirms.append((m, i)); if calls.confirms.count == 1 { then() } }
         await archiveTask(id, ctx: ctx)
         #expect(await waitUntil { app.archivingTasks.isEmpty && (calls.confirms.count == 2 || !calls.errors.isEmpty || archived(app, id)) })
+        #expect((toast.taskId == id) == (end == "archived"))
         if end == "archived" {
             #expect(archived(app, id) && area.leafViews[leafId] == nil)
             return
@@ -379,16 +384,80 @@ import TestSupport
         #expect(read(x.own + "/child.txt") == "mine" && x.app.state.pendingRemovals.first?.keptReason == L10n.keptRestoreFailed)
     }
 
-    /// While one chat is being brought back, the other's time may come: it waits for its turn.
+    /// While one chat is being brought back, the other's time may come. Asked back, its folder is never wiped by itself again.
     @Test func undoHoldsTheOtherWaits() async throws {
         let x = try await archivedPair()
         defer { x.t.cleanup() }
         let r = try #require(x.app.state.pendingRemovals.first { $0.taskIds == [x.child] })
-        let release = x.app.holdRemovals(of: x.toast.ids)
+        let release = x.app.claimRemovals(of: x.toast.ids)
         #expect(await !x.app.runRemoval(r.id))
-        #expect(exists(x.own + "/child.txt"))
         release()
-        #expect(await x.app.runRemoval(r.id))
+        #expect(await !x.app.runRemoval(r.id))
+        #expect(exists(x.own + "/child.txt") && x.app.worktreeRemovals.visible.contains { $0.id == r.id && $0.failure == L10n.keptRestoreFailed })
+    }
+
+    /// Hangar stops right after the first chat is back: the next launch wipes none of the others.
+    @Test func quitInTheMiddleOfUndo() async throws {
+        let x = try await archivedPair()
+        defer { x.t.cleanup() }
+        var saved: WorkspaceState?
+        x.app.didChange = {
+            guard saved == nil, !self.archived(x.app, x.id), self.archived(x.app, x.child),
+                  case .loaded(let s) = StateStore(directory: URL(fileURLWithPath: x.t.root + "/state")).load() else { return }
+            saved = s
+        }
+        await undoArchive(x.toast, ctx: x.ctx)
+        let next = makeApp(x.t, try #require(saved))
+        let r = try #require(next.state.pendingRemovals.first { $0.taskIds == [x.child] })
+        // As the crash left it: the mark still there.
+        try await Git(repo: x.t.repo).markPending(r.id, path: x.own)
+        next.resumeRemovals(host: nil)
+        #expect(await !next.runRemoval(r.id))
+        #expect(read(x.own + "/child.txt") == "mine")
+        #expect(next.worktreeRemovals.visible.map(\.failure).contains(L10n.keptRestoreFailed))
+    }
+
+    /// git in the copy hangs while `<root>/slow` is there; `<root>/asked` — it was asked, `<root>/waited` — someone let it finish.
+    private func slowGit(_ t: TempRepo) async throws {
+        try writeScript("""
+        #!/bin/sh
+        R=$(cat "$(dirname "$0")/root")
+        [ -e "$R/slow" ] || exit 1
+        : > "$R/asked"; sleep 30; : > "$R/waited"; exit 1
+        """, to: t.root + "/hook")
+        try write(t.root, t.root + "/root")
+        _ = try await t.git("config", "core.fsmonitor", "'" + t.root + "/hook'", in: t.repo)
+    }
+
+    /// «Отменить» does not wait for a long check: the one at the end of the wait, or the archive's own after the answer.
+    @Test(arguments: [false, true]) func undoStopsTheCheck(archiving: Bool) async throws {
+        let (t, app, id, wt, calls, ctx0) = try await make()
+        defer { t.cleanup() }
+        try await slowGit(t)
+        try write("n", wt + "/new.txt")
+        app.select(taskId: id)
+        var ctx = ctx0, toasts: [ArchivedChats] = []
+        ctx.didArchive = { toasts.append($0) }
+        ctx.archiving = { toasts.append($0); if archiving { try? self.write("", t.root + "/slow") } }
+        await archiveTask(id, ctx: ctx)
+        var wipe: Task<Bool, Never>?
+        if !archiving {
+            try #require(await waitUntil { toasts.count == 2 })
+            try write("", t.root + "/slow")
+            let r = try #require(app.state.pendingRemovals.first)
+            wipe = Task { await app.runRemoval(r.id) }
+        }
+        try #require(await waitUntil { exists(t.root + "/asked") })
+        #expect(toasts.first == ArchivedChats(ids: [id], selected: id) && archived(app, id))
+        try FileManager.default.removeItem(atPath: t.root + "/slow")
+        await undoArchive(try #require(toasts.first), ctx: ctx)
+        #expect(!archived(app, id) && app.state.selectedTaskId == id)
+        #expect(await waitUntil { app.archivingTasks.isEmpty && app.returningTasks.isEmpty && app.runningChecks.isEmpty })
+        if let wipe { #expect(await !wipe.value) }
+        #expect(!exists(t.root + "/waited") && calls.errors.isEmpty && calls.confirms.count == 1)
+        #expect(app.state.pendingRemovals.isEmpty && app.worktreeRemovals.items.isEmpty && read(wt + "/new.txt") == "n")
+        #expect(try await Git(repo: t.repo).pendingMark(path: wt) == nil)
+        #expect(toasts.count == (archiving ? 1 : 2))
     }
 
     /// «Восстановить» in «История» is for that chat alone (HD-128).

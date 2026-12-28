@@ -343,8 +343,10 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored var scheduledRemovals: Set<UUID> = []
     @ObservationIgnored var runningRemovals: Set<UUID> = []
     @ObservationIgnored var cancelledRemovals: Set<UUID> = []
-    /// Folders an «Отменить» of several chats is still getting to.
-    @ObservationIgnored var heldRemovals: Set<UUID> = []
+    /// Stops the check of a copy that runs now: by removal id, or by chat while its archive checks the copy.
+    @ObservationIgnored var runningChecks: [UUID: () -> Void] = [:]
+    /// Chats an «Отменить» or «Восстановить» is bringing back: an archive still checking their copies leaves those alone.
+    @ObservationIgnored var returningTasks: Set<UUID> = []
     @ObservationIgnored var afterRemoval: [UUID: @MainActor () async -> Void] = [:]
     /// Runs the block once after the seconds (tests run it by hand).
     @ObservationIgnored var removalTimer: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, run in

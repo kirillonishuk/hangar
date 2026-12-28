@@ -189,7 +189,8 @@ import TestSupport
         #expect(exists(x.wt + "/.env") && !exists(r.movedAside) && x.record == nil)
     }
 
-    /// Row 8: a new folder sits at the path by then: never touched, not even by git.
+    /// Row 8: a new folder sits at the path by then: never touched, not even by git. The moved one was not looked at the last
+    /// time and can't go back: it stays, and its row and «Убрать проект» name where it is.
     @Test func newFolderAtThePathIsNotTouched() async throws {
         let x = try await make(); defer { x.t.cleanup() }
         let r = try #require(x.record)
@@ -198,8 +199,12 @@ import TestSupport
         try FileManager.default.createDirectory(atPath: x.wt, withIntermediateDirectories: true)
         try write("theirs", x.wt + "/.env")
         await x.app.sweepTombstones(host: nil)
-        #expect(await waitUntil { x.record == nil && !exists(r.movedAside) })
-        #expect(exists(x.wt + "/.env"))
+        #expect(await waitUntil { x.app.worktreeRemovals.visible.first?.path == r.movedAside })
+        #expect(try String(contentsOfFile: x.wt + "/.env", encoding: .utf8) == "theirs")
+        #expect(exists(r.movedAside + "/a.txt") && x.record?.keptAside == true)
+        var info = ""
+        Action.removeProject.perform(.project(r.projectId), context(x) { info = $1 })
+        #expect(info.contains(r.movedAside))
     }
 
     /// Rows 9, 17: after the deadline but before the wipe everything comes back; the old timer then finds nothing to do.
@@ -420,6 +425,41 @@ import TestSupport
         try chmod(0o555, dir)
         await expectKept(x)
         #expect(try await registered(x))
+    }
+
+    /// Written after the last look at the folder in its place, before the move: seen once it is aside, and it goes back.
+    @Test(arguments: ["edit", "commit", "chat"]) func changeRightBeforeTheMove(kind: String) async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let project = x.app.state.projects[0].id
+        var done = false
+        x.app.didChange = {
+            guard !done, x.record?.stage == .removing else { return }
+            done = true
+            switch kind {
+            case "edit": if let h = FileHandle(forWritingAtPath: x.wt + "/.env") { try? h.write(contentsOf: Data("SECRET=2".utf8)); try? h.close() }
+            case "commit": _ = try? x.t.git("commit", "-q", "--allow-empty", "-m", "late", in: x.wt) as String
+            default: x.app.perform { _ = $0.addTask(projectId: project, name: "y", mode: .worktree(path: x.wt, branch: "x", base: "main")) }
+            }
+        }
+        #expect(await !x.app.runRemoval(try #require(x.record).id))
+        #expect(done && exists(x.wt + "/a.txt"))
+        #expect(try await registered(x))
+        switch kind {
+        case "edit": #expect(x.record?.keptReason == L10n.keptChangedFile(".env") && x.record?.stage == .waiting)
+        case "commit": #expect(x.record?.keptReason == L10n.keptChanged)
+        default: #expect(x.record == nil)
+        }
+    }
+
+    /// Quit after the move, before the last look: the folder goes back and is checked again, not deleted.
+    @Test func quitBeforeTheLastLook() async throws {
+        let x = try await make(); defer { x.t.cleanup() }
+        let r = try #require(x.record)
+        x.app.perform { $0.pendingRemovals[0].stage = .removing }
+        try FileManager.default.moveItem(atPath: r.realPath, toPath: r.movedAside)
+        try write("SECRET=2", r.movedAside + "/.env")
+        #expect(await !x.app.wipeNow())
+        #expect(x.record?.keptReason == L10n.keptChangedFile(".env") && exists(x.wt + "/.env") && !exists(r.movedAside))
     }
 
     /// «Повторить» for a folder left aside: the user may have worked in it, so it goes back and is checked like any other.

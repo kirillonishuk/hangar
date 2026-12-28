@@ -42,6 +42,10 @@ enum ActionTarget: Equatable {
     var showError: (String, String) -> Void = { _, _ in }
     /// A task was archived from a menu or ⇧⌘W: the undo toast.
     var didArchive: (ArchivedChats) -> Void = { _ in }
+    /// The chats are gone from the list, their copies are still being checked (HD-178): «Отменить» is there already.
+    var archiving: (ArchivedChats) -> Void = { _ in }
+    /// It did not happen after all (HD-178): the toast shown meanwhile goes.
+    var didNotArchive: (ArchivedChats) -> Void = { _ in }
 }
 
 /// Every action on projects, tasks and tabs, defined once: context menus, the `…` menu, shortcuts and the ⇧⌘P palette read it here.
@@ -243,7 +247,7 @@ enum Action: CaseIterable {
         case (.removeProject, .project(let id)):
             guard let project = app.project(id) else { return }
             // Copies waiting to be wiped are not Hangar's business any more (HD-178): they stay, and nothing else names them later.
-            let copies = app.state.pendingRemovals.filter { $0.projectId == id && $0.stage == .waiting }.map(\.realPath)
+            let copies = app.state.pendingRemovals.filter { $0.projectId == id && $0.stage == .waiting }.map(\.folder)
             let info = L10n.removeProjectInfo + (copies.isEmpty ? "" : "\n\n" + L10n.removeProjectCopies + "\n" + copies.joined(separator: "\n"))
             ctx.confirm(L10n.removeProjectConfirm(project.name), info, L10n.remove) {
                 app.revertProjectStatuslines(projectId: id)  // queued before the project's folders are forgotten

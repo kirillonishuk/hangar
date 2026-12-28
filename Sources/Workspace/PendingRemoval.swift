@@ -48,6 +48,8 @@ public struct PendingRemoval: Codable, Identifiable, Equatable, Sendable {
     }
 
     /// Where the folder is moved just before it is deleted: its own name per removal, so no other folder is ever in the way.
+    /// Where a kept folder is.
+    public var folder: String { keptAside == true ? movedAside : realPath }
     public var movedAside: String { realPath + "." + id.uuidString.lowercased() + ".hangar-removing" }
 
     /// What is left of the wait; never longer than `limit`, also when the clock was set back meanwhile.

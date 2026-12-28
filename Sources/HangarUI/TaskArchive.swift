@@ -45,8 +45,10 @@ extension AppState {
     /// are killed and awaited), so nothing writes into the copies while they are checked the second time; at risk or failed
     /// there — all unarchived again, the tabs relaunch lazily as after a restart. `shown`: what the user agreed to; `force`
     /// without it (CLI/MCP) agrees to what the first check finds but unsaved text and a lock. Anything new on either check asks again.
+    /// `stopped`: the chats are gone from the list, their copies are being checked; from here on a restore of one (HD-178) stops that.
     /// A copy another open session still works in (a sub-chat shares its parent's, HD-131) is left alone.
-    func archiveRemovingWorktree(_ id: UUID, force: Bool, shown: ArchiveRisks? = nil, caller: UUID? = nil) async -> ArchiveOutcome {
+    func archiveRemovingWorktree(_ id: UUID, force: Bool, shown: ArchiveRisks? = nil, caller: UUID? = nil,
+                                  stopped: () -> Void = {}) async -> ArchiveOutcome {
         guard let top = state.tasks.first(where: { $0.id == id && !$0.archived }) else { return .failed("session not found") }
         let leaving = state.withSubSessions([top], expandedOnly: false).map(\.task)
         let ids = leaving.map(\.id)
@@ -55,6 +57,7 @@ extension AppState {
         archivingTasks.formUnion(ids)
         defer {
             archivingTasks.subtract(ids)
+            returningTasks.subtract(ids)
             // For sure now: what they had unsaved goes.
             if state.tasks.contains(where: { ids.contains($0.id) && $0.archived }) { perform { _ in } }
         }
@@ -93,6 +96,7 @@ extension AppState {
             if isFreeChatTask(t) { sleepFreeChat(t) } else { archive(taskId: t) }
             kills += lastKills
         }
+        if !copies.isEmpty { stopped() }
         for kill in kills { await kill.value }
         return await leave(copies, chats: ids, accepted: accepted, selected: selected)
     }
@@ -113,6 +117,12 @@ extension AppState {
         return copies
     }
 
+    /// False: restored meanwhile («Сессии» already lists it as closed), or a session opened in the folder: it is theirs again.
+    private func left(_ copy: LeavingCopy) -> Bool {
+        copy.chats.allSatisfy { t in !returningTasks.contains(t) && state.tasks.contains { $0.id == t && $0.archived } }
+            && openSessions(at: [copy.path], host: copy.project.host).isEmpty
+    }
+
     private func takeStatuslinesOut(_ copies: [LeavingCopy]) async {
         for copy in copies { await revertProjectStatuslines(host: copy.project.host, dirs: [StatuslineDir(path: copy.path, name: copy.task.name)]) }
     }
@@ -120,30 +130,43 @@ extension AppState {
     /// The archived chats' copies: marked, checked again, recorded in one save with the archive.
     private func leave(_ copies: [LeavingCopy], chats: [UUID], accepted: ArchiveRisks?, selected: UUID?) async -> ArchiveOutcome {
         // Closed terminals' shells and agents leave the folders before those are checked (only waited for, never killed).
-        for copy in copies where copy.project.host == nil { await waitForProcessesToLeave(copy.path) }
-        await takeStatuslinesOut(copies)  // the hook of an agent that was still running may have put it back
+        for copy in copies where copy.project.host == nil && left(copy) { await waitForProcessesToLeave(copy.path) }
+        await takeStatuslinesOut(copies.filter(left))  // the hook of an agent that was still running may have put it back
         var ready: [(copy: LeavingCopy, removal: PendingRemoval)] = [], missing: [LeavingCopy] = []
         var refused: String?
         func undoMarks() async {
             for r in ready { try? await git(for: r.copy.project).clearPendingMark(path: r.removal.realPath) }
         }
+        // Its line was taken out while it was archived; the chat is open again.
+        defer { for copy in copies where !left(copy) { syncStatuslines(task: copy.task.id) } }
         do {
-            for copy in copies {
+            for copy in copies where left(copy) {
                 let git = git(for: copy.project), runner = runner(for: copy.project)
-                // Before the mark: git may refresh a submodule's index here, which would look like a change afterwards.
-                // The branch restore checks out again is the one git has there now: an agent may have renamed it (HD-134).
-                await followRegisteredBranch(copy.task.id, path: copy.path, git: git, project: copy.project)
-                // «Сессии» shows the closed session's +N −M; afterwards only the branch is left.
-                if case .worktree(_, _, let base) = copy.task.mode, let stat = try? await Git(repo: copy.path, runner: runner).diffStat(base: base) {
-                    perform { s in for t in copy.chats { s.setArchivedChanges(id: t, LineChanges(added: stat.added, deleted: stat.deleted)) } }
+                let prepared: PreparedRemoval
+                do {
+                    prepared = try await stoppable(copy.chats) {
+                        // Before the mark: git may refresh a submodule's index here, which would look like a change afterwards.
+                        // The branch restore checks out again is the one git has there now: an agent may have renamed it (HD-134).
+                        await self.followRegisteredBranch(copy.task.id, path: copy.path, git: git, project: copy.project)
+                        // «Сессии» shows the closed session's +N −M; afterwards only the branch is left.
+                        if case .worktree(_, _, let base) = copy.task.mode, let stat = try? await Git(repo: copy.path, runner: runner).diffStat(base: base) {
+                            self.perform { s in for t in copy.chats { s.setArchivedChanges(id: t, LineChanges(added: stat.added, deleted: stat.deleted)) } }
+                        }
+                        return try await self.prepareRemoval(copy.task, path: copy.path, leaving: copy.chats, accepted: accepted?.copies[copy.path],
+                                                             delay: removalDelay, git: git, runner: runner)
+                    }
+                } catch {
+                    guard !left(copy) else { throw error }
+                    try? await git.clearPendingMark(path: copy.path)  // stopped by an undo: the check could not do it itself
+                    continue
                 }
-                switch try await prepareRemoval(copy.task, path: copy.path, leaving: copy.chats, accepted: accepted?.copies[copy.path],
-                                                delay: removalDelay, git: git, runner: runner) {
+                switch prepared {
                 case .ready(let removal): ready.append((copy, removal))
                 case .missing: missing.append(copy)
                 case .refused(let why):
                     showRefused(copy.task, path: copy.path, local: runner.isLocal, why)
                     refused = why
+                case .atRisk where !left(copy): continue
                 case .atRisk(let check):
                     await undoMarks()
                     unarchiveKept(chats, selected: selected)
@@ -152,10 +175,6 @@ extension AppState {
                     again.copies[copy.path] = check
                     return .atRisk(again)
                 }
-            }
-            // Restored meanwhile («Сессии» already lists it as closed), or a session opened in a folder: it is theirs again.
-            func left(_ copy: LeavingCopy) -> Bool {
-                copy.chats.allSatisfy { t in state.tasks.contains { $0.id == t && $0.archived } } && openSessions(at: [copy.path], host: copy.project.host).isEmpty
             }
             for r in ready where !left(r.copy) { try? await git(for: r.copy.project).clearPendingMark(path: r.removal.realPath) }
             ready.removeAll { !left($0.copy) }
@@ -170,7 +189,7 @@ extension AppState {
         for copy in missing {
             do { try await forgetMissing(copy.path, git: git(for: copy.project)) } catch { refused = error.localizedDescription }
         }
-        guard state.tasks.contains(where: { $0.id == chats[0] && $0.archived }) else { return .undone }
+        guard !returningTasks.contains(chats[0]), state.tasks.contains(where: { $0.id == chats[0] && $0.archived }) else { return .undone }
         if let refused { return .worktreeKept(refused) }
         return .archived(worktreeRemoved: !ready.isEmpty || !missing.isEmpty)
     }
@@ -217,7 +236,7 @@ extension AppState {
     /// The archive didn't go ahead: the tasks are back (one that something else unarchived meanwhile is left as it is).
     /// `selected`: the one of them that was selected.
     private func unarchiveKept(_ ids: [UUID], selected: UUID?) {
-        for id in ids where state.tasks.contains(where: { $0.id == id && $0.archived }) {
+        for id in ids where !returningTasks.contains(id) && state.tasks.contains(where: { $0.id == id && $0.archived }) {
             let leaves = Set(state.tasks.filter { $0.id == id }.flatMap { $0.tabs.flatMap(\.root.leaves).map(\.id) + [$0.drawer.leaf?.id].compactMap { $0 } })
             // A kill that failed waits for the reconnect; these tabs are live again.
             for host in pendingKills.keys { pendingKills[host]?.subtract(leaves) }
@@ -239,20 +258,14 @@ extension AppState {
         } else if case .worktree(let path, var branch, _) = task.mode, let project = project(task.projectId) {
             let git = git(for: project), runner = runner(for: project)
             // Mid removal: the folder is either there or gone, never half (revive then adds it back from the branch).
-            let release = await claimRemoval(host: project.host, path: path, by: task)
+            // Asked back: even if it can't be, the folder is not wiped at its time.
+            let release = claimRemovals(of: [id])
             defer { release() }
-            // Asked back but it can't be: the folder must not be wiped at its time either.
-            func refused(_ outcome: RestoreOutcome) -> RestoreOutcome {
-                if let r = pendingRemoval(host: project.host, path: path), r.stage == .waiting, r.keptReason == nil, ownsRemoval(task, r) {
-                    keep(r.id, L10n.keptRestoreFailed, retry: false)
-                    saveNow()
-                }
-                return outcome
-            }
+            await worktreeRemovals.untilMoved(removalKey(host: project.host, path: path))
             do {
                 // Before the branch follows the folder (HD-180): someone else's folder would rewrite this session's branch.
                 if try await repairedWorktree(path, git: git, runner: runner),
-                   let refusal = try await folderTaken(task, path: path, branch: branch, git: git, project: project) { return refused(refusal) }
+                   let refusal = try await folderTaken(task, path: path, branch: branch, git: git, project: project) { return refusal }
                 // Before the chat opens (HD-178): no removal of its folder is left behind it.
                 let tooLate = try await cancelRemoval(host: project.host, path: path) == .tooLate
                 // A folder still registered (kept by a failed removal) is found by its path, whatever its branch is called now.
@@ -261,13 +274,13 @@ extension AppState {
                 switch outcome {
                 case .restored: if tooLate { outcome = .restoredTooLate(branch: branch) }
                 case .restoredKeeping, .restoredTooLate: break
-                case .branchMissing, .failed, .otherRepository, .projectMissing, .heldBySession, .heldByRemoval: return refused(outcome)
+                case .branchMissing, .failed, .otherRepository, .projectMissing, .heldBySession, .heldByRemoval: return outcome
                 }
                 guard state.tasks.contains(where: { $0.id == id && $0.archived }) else { return outcome }
                 restore(taskId: id)
                 return outcome
             } catch {
-                return refused(.failed(error.localizedDescription))
+                return .failed(error.localizedDescription)
             }
         }
         guard state.tasks.contains(where: { $0.id == id && $0.archived }) else { return .restored }
@@ -283,14 +296,20 @@ extension AppState {
     // Before anything awaits: the same chats `archiveRemovingWorktree` takes.
     let leaving = ctx.app.state.withSubSessions([task], expandedOnly: false).map(\.task.id)
     let selected = leaving.first { $0 == ctx.app.state.selectedTaskId }
-    switch await ctx.app.archiveRemovingWorktree(id, force: shown != nil, shown: shown) {
+    let chats = ArchivedChats(ids: leaving, selected: selected), toast = !ctx.app.isFreeChatTask(id)
+    // «Отменить» is there while the copies are still being checked (a big one takes seconds).
+    let outcome = await ctx.app.archiveRemovingWorktree(id, force: shown != nil, shown: shown, stopped: { if toast { ctx.archiving(chats) } })
+    switch outcome {
     // The removal's own row shows a folder that stays (HD-132).
-    case .archived, .worktreeKept: if !ctx.app.isFreeChatTask(id) { ctx.didArchive(ArchivedChats(ids: leaving, selected: selected)) }
+    case .archived, .worktreeKept: if toast { ctx.didArchive(chats) }
     case .atRisk(let risks):
+        ctx.didNotArchive(chats)
         ctx.confirm(L10n.archiveRiskTitle(task.name), ctx.app.riskText(risks, of: task), L10n.archiveAnyway) {
             Task { await archiveTask(id, ctx: ctx, shown: risks) }
         }
-    case .failed(let details): ctx.showError(L10n.archiveFailed, details)
+    case .failed(let details):
+        ctx.didNotArchive(chats)
+        ctx.showError(L10n.archiveFailed, details)
     case .undone, .inProgress: break
     }
 }
@@ -300,8 +319,8 @@ extension AppState {
 @MainActor func undoArchive(_ chats: ArchivedChats, ctx: ActionContext) async {
     let app = ctx.app, reselect = app.selectedTask == nil
     if chats.ids.count == 1, let id = chats.ids.first { return await restoreArchivedTask(id, ctx: ctx, reselect: reselect) }
-    // All at once: while one chat is brought back (seconds over ssh) the wait of another must not end.
-    let release = app.holdRemovals(of: chats.ids)
+    // All at once and on disk: a quit while one chat is brought back (seconds over ssh) must not cost another its folder.
+    let release = app.claimRemovals(of: chats.ids)
     var problems: [String] = []
     for id in chats.ids {
         guard let name = app.state.tasks.first(where: { $0.id == id })?.name else { continue }

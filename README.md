@@ -162,7 +162,7 @@ Requires an Apple silicon Mac, Xcode 26 with the Metal toolchain (`xcodebuild -d
 ```sh
 git clone https://github.com/kirillonishuk/hangar.git && cd hangar
 scripts/build-ghosttykit.sh   # vendor/GhosttyKit.xcframework at vendor/GHOSTTY_COMMIT
-swift build && swift test
+swift build && scripts/test.sh
 scripts/bundle.sh             # build/Hangar.app (release; ad-hoc signed without the "Hangar Self-Signed" certificate)
 scripts/make-dmg.sh           # build/Hangar.dmg
 ```

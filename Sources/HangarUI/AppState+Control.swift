@@ -81,12 +81,14 @@ extension AppState {
                 return fail(ControlError(code: .failed, message: "branch \"\(branch)\" is gone, the worktree cannot be re-created; "
                                          + "restore it in Hangar to keep the session in the project folder"))
             case let .otherRepository(path, repo):
-                return fail(ControlError(code: .failed, message: "\(path) is a checkout of another repository (\(repo)); move it away and restore again"))
+                return fail(ControlError(code: .failed, message: "\(path) is \(path == repo ? "another repository" : "a checkout of another repository (\(repo))"); move it away and restore again"))
+            case .projectMissing(let path):
+                return fail(ControlError(code: .failed, message: "the project's folder is not at \(path); correct the project's path in Hangar and restore again"))
             case let .heldBySession(name, branch):
-                return fail(ControlError(code: .failed, message: "the open session \"\(name)\" works in this session's folder on branch \"\(branch)\"; "
+                return fail(ControlError(code: .failed, message: "the open session \"\(name)\" works in this session's folder \(branch.map { "on branch \"\($0)\"" } ?? "on a detached HEAD"); "
                                          + "archive that session and restore again"))
             case let .heldByRemoval(name, branch):
-                return fail(ControlError(code: .busy, message: "this session's folder is the worktree of the archived session \"\(name)\" (branch \"\(branch)\") "
+                return fail(ControlError(code: .busy, message: "this session's folder is the worktree of the archived session \"\(name)\" (\(branch.map { "branch \"\($0)\"" } ?? "detached HEAD")) "
                                          + "and is not deleted yet; restore again once it is gone"))
             case .failed(let details): return fail(ControlError(code: .failed, message: details))
             }

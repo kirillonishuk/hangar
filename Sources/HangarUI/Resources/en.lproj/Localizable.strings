@@ -468,6 +468,11 @@
 "restoreFailed" = "Couldn't restore the chat";
 "restoreOtherRepo" = "Another repository is in this chat's folder";
 "restoreOtherRepoInfo" = "%@ holds another repository (%@). Move it away and restore the chat again.";
+"restoreOtherRepoHere" = "%@ holds another repository. Move it away and restore the chat again.";
+"restoreNoProject" = "The project folder was not found";
+"restoreNoProjectInfo" = "It is not at %@. Correct the path in the project settings and restore the chat again.";
+"restoreHeldDetached" = "It is on a commit without a branch now. Archive that chat and restore this one again.";
+"restoreHeldByRemovalDetached" = "That chat is archived, but its copy is not deleted yet: it is on a commit without a branch. Restore this chat once it is gone.";
 "restoreHeld" = "The chat “%@” is using this chat's folder";
 "restoreHeldInfo" = "It is on branch %@ now. Archive that chat and restore this one again.";
 "restoreHeldByRemoval" = "That chat is archived, but its copy is not deleted yet: it is on branch %@. Restore this chat once it is gone.";

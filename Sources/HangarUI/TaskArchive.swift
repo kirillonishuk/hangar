@@ -29,10 +29,12 @@ enum RestoreOutcome: Equatable {
     case restoredKeeping(String)
     /// Nothing changed (HD-180): a checkout of another repository (its main folder) sits at the session's path.
     case otherRepository(path: String, repo: String)
-    /// Nothing changed (HD-180): an unrelated open session works in the folder, on another branch.
-    case heldBySession(name: String, branch: String)
+    /// Nothing changed (HD-180): the project's own folder is gone from its path, so nobody can tell whose the session's is.
+    case projectMissing(path: String)
+    /// Nothing changed (HD-180): an unrelated open session works in the folder, on another branch (nil — detached HEAD).
+    case heldBySession(name: String, branch: String?)
     /// Nothing changed: the folder still belongs to another archived session and waits for its removal (HD-178).
-    case heldByRemoval(name: String, branch: String)
+    case heldByRemoval(name: String, branch: String?)
     /// Restored from the branch: the folder had been removed by then, what was not committed is gone (HD-178).
     case restoredTooLate(branch: String)
 }
@@ -180,7 +182,7 @@ extension AppState {
     /// (HD-131), or nobody's (then the session follows its branch, HD-134).
     private func folderTaken(_ task: HangarTask, path: String, branch: String, git: Git, project: Project) async throws -> RestoreOutcome? {
         if let repo = try await otherRepository(path, mainFolder: git.repo, runner: runner(for: project)) {
-            return .otherRepository(path: path, repo: repo)
+            return try await isDirectory(git.repo, runner: runner(for: project)) ? .otherRepository(path: path, repo: repo) : .projectMissing(path: git.repo)
         }
         let holder = openSessions(at: [path], host: project.host).first { !state.sameFamily(task, $0) }
         let pending = state.pendingRemoval(host: project.host, path: path).flatMap { ownsRemoval(task, $0) ? nil : $0 }
@@ -188,7 +190,7 @@ extension AppState {
         let normalize = pathNormalizer(project), place = normalize(path)
         // Listed without a branch — detached: nobody's branch. Not listed — what the holder was opened on.
         let entry = try await git.worktrees().first { !$0.prunable && worktreeKey(normalize($0.path)) == worktreeKey(place) }
-        let now = entry.map { $0.branch ?? "HEAD" } ?? holder?.branch ?? "HEAD"
+        let now = entry.map(\.branch) ?? holder?.branch
         guard now != branch else { return nil }
         if let holder { return .heldBySession(name: holder.name, branch: now) }
         return pending.map { .heldByRemoval(name: $0.name, branch: now) }
@@ -245,7 +247,7 @@ extension AppState {
                 switch outcome {
                 case .restored: if tooLate { outcome = .restoredTooLate(branch: branch) }
                 case .restoredKeeping, .restoredTooLate: break
-                case .branchMissing, .failed, .otherRepository, .heldBySession, .heldByRemoval: return outcome
+                case .branchMissing, .failed, .otherRepository, .projectMissing, .heldBySession, .heldByRemoval: return outcome
                 }
                 guard state.tasks.contains(where: { $0.id == id && $0.archived }) else { return outcome }
                 restore(taskId: id)
@@ -296,7 +298,8 @@ extension AppState {
         ctx.confirm(L10n.branchGone(branch), L10n.branchGoneInfo, L10n.restoreWithoutWorktree) {
             Task { await restoreArchivedTask(id, ctx: ctx, reselect: reselect, withoutWorktree: true) }
         }
-    case let .otherRepository(path, repo): ctx.showError(L10n.restoreOtherRepo, L10n.restoreOtherRepoInfo(path, repo))
+    case let .otherRepository(path, repo): ctx.showError(L10n.restoreOtherRepo, path == repo ? L10n.restoreOtherRepoHere(path) : L10n.restoreOtherRepoInfo(path, repo))
+    case .projectMissing(let path): ctx.showError(L10n.restoreNoProject, L10n.restoreNoProjectInfo(path))
     case let .heldBySession(name, branch): ctx.showError(L10n.restoreHeld(name), L10n.restoreHeldInfo(branch))
     case let .heldByRemoval(name, branch): ctx.showError(L10n.restoreHeld(name), L10n.restoreHeldByRemoval(branch))
     case .failed(let details): ctx.showError(L10n.restoreFailed, details)

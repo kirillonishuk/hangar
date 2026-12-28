@@ -97,7 +97,7 @@ func linkedWorktree(_ path: String, mainFolder: String, runner: Runner) async th
     return r.status == 0 && r.stdout.hasPrefix("/") ? r.stdout : nil
 }
 
-/// The main folder (or git dir) of the other repository a checkout at `path` belongs to; nil — it is `mainFolder`'s, or
+/// The main folder (or git dir) of the other repository a checkout at `path` belongs to, `path` itself when it is that; nil — it is `mainFolder`'s, or
 /// git can't tell whose it is. A project folder that is gone or no repository owns nothing, so a live copy there is
 /// someone else's (HD-180). 255 means ssh itself failed.
 func otherRepository(_ path: String, mainFolder: String, runner: Runner) async throws -> String? {
@@ -105,6 +105,7 @@ func otherRepository(_ path: String, mainFolder: String, runner: Runner) async t
     common() { cd "$1" 2>/dev/null && d=$(git rev-parse --git-common-dir 2>/dev/null) && cd "$d" && pwd -P; }
     theirs=$(common "$1") || exit 0
     mine=$(common "$2") && [ "$mine" -ef "$theirs" ] && exit 0
+    [ "${theirs%/.git}" -ef "$1" ] && theirs=$1
     printf '%s' "$theirs"
     """#
     let r = try await runner.run(["sh", "-c", script, "sh", path, mainFolder], "/")

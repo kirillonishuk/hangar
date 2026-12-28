@@ -134,7 +134,7 @@ import Workspace
         case openInEditorTab, copyRelativePath, taskArchived, undoArchive, keepAwakeShort
         case removeProjectCopies, archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
         case riskHidden, riskSubmodules, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
-        case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
+        case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreOtherRepoHere, restoreNoProject, restoreNoProjectInfo, restoreHeldDetached, restoreHeldByRemovalDetached, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
         case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
         case agentInCopy, agentInCopyDetached, adoptCopy, adoptCopyHelp, adoptCopyDetached, hideAgentBar, worktreesNotIgnoredNotice, excludeWillAdd, hideFromGitButtonLong
@@ -836,8 +836,11 @@ import Workspace
     static var restoreOtherRepo: String { s(.restoreOtherRepo) }
     static func restoreOtherRepoInfo(_ path: String, _ repo: String) -> String { f(.restoreOtherRepoInfo, path, repo) }
     static func restoreHeld(_ chat: String) -> String { f(.restoreHeld, chat) }
-    static func restoreHeldInfo(_ branch: String) -> String { f(.restoreHeldInfo, branch) }
-    static func restoreHeldByRemoval(_ branch: String) -> String { f(.restoreHeldByRemoval, branch) }
+    static func restoreHeldInfo(_ branch: String?) -> String { branch.map { f(.restoreHeldInfo, $0) } ?? s(.restoreHeldDetached) }
+    static func restoreHeldByRemoval(_ branch: String?) -> String { branch.map { f(.restoreHeldByRemoval, $0) } ?? s(.restoreHeldByRemovalDetached) }
+    static func restoreOtherRepoHere(_ path: String) -> String { f(.restoreOtherRepoHere, path) }
+    static var restoreNoProject: String { s(.restoreNoProject) }
+    static func restoreNoProjectInfo(_ path: String) -> String { f(.restoreNoProjectInfo, path) }
     static var restoredTooLate: String { s(.restoredTooLate) }
     static func restoredTooLateInfo(_ branch: String) -> String { f(.restoredTooLateInfo, branch) }
     static var orphanKept: String { s(.orphanKept) }

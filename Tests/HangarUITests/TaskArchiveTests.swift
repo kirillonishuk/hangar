@@ -583,8 +583,21 @@ import TestSupport
         app.archive(taskId: id)
         let other = try await foreignCopy(t, at: wt)
         try FileManager.default.moveItem(atPath: t.repo, toPath: t.root + "/moved")
-        guard case let .otherRepository(path, repo) = await app.restoreFromArchive(id) else { Issue.record("not refused"); return }
-        #expect(path == wt && realPath(repo) == realPath(other) && archived(app, id))
+        #expect(await app.restoreFromArchive(id) == .projectMissing(path: t.repo))
+        #expect(archived(app, id) && exists(other + "/o.txt"))
+        guard case .failure(let e) = await app.respond(1, .tasksRestore(task: "x")).body else { Issue.record("restored"); return }
+        #expect(e.message.contains("correct the project's path"))
+    }
+
+    /// An ordinary repository at the path is named once.
+    @Test func ordinaryRepositoryAtThePathIsNamedOnce() async throws {
+        let (t, app, id, _, wt, calls, ctx) = try await make()
+        defer { t.cleanup() }
+        app.archive(taskId: id)
+        _ = try await t.git("worktree", "remove", wt, in: t.repo)
+        _ = try await t.git("init", "-q", "-b", "main", wt, in: t.root)
+        await restoreArchivedTask(id, ctx: ctx)
+        #expect(calls.errors.map(\.1) == [L10n.restoreOtherRepoHere(wt)])
     }
 
     /// Two sub-chats sharing a copy stay family once their archived parent is deleted.
@@ -627,7 +640,7 @@ import TestSupport
         _ = try await t.git("switch", "-q", "--detach", in: wt)
         let project = app.state.projects[0].id
         app.perform { _ = $0.addTask(projectId: project, name: "holder", mode: .worktree(path: wt, branch: stored, base: "main")) }
-        #expect(await app.restoreFromArchive(id) == .heldBySession(name: "holder", branch: "HEAD"))
+        #expect(await app.restoreFromArchive(id) == .heldBySession(name: "holder", branch: nil))
     }
 
     /// Both refusals on a server, in the window and through CLI/MCP; the branch is not rewritten.

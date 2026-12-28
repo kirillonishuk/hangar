@@ -262,6 +262,7 @@ import TestSupport
         #expect(!archived(app, id) && area.shownEditor === pane && pane.unsaved == [wt + "/a.txt"] && !pane.isHiddenOrHasHiddenAncestor)
         #expect(calls.confirms.count == (end == "asked again" ? 2 : 1) && calls.errors.count == (end == "asked again" ? 0 : 1))
         if end == "asked again" {
+            try #require(calls.confirms.count == 2)
             for part in ["late.txt", L10n.riskUnsaved("a.txt"), L10n.riskAgent("x")] { #expect(calls.confirms[1].info.contains(part), "\(part)") }
         }
     }

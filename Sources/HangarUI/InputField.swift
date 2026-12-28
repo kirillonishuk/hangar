@@ -114,10 +114,13 @@ private struct FieldClickArea: NSViewRepresentable {
 
 /// The box around a text field: a press on it puts the caret at the nearest point of the text, so a click, a drag, a double
 /// click and the field's own menu work as if the text line filled the box.
-final class FieldClickView: NSView {
+class FieldClickView: NSView {
     var enabled = true {
         didSet { if enabled != oldValue { window?.invalidateCursorRects(for: self) } }
     }
+
+    /// macOS 15 and later: `textCursor` shows the I-beam.
+    var ownsCursor = if #available(macOS 15, *) { false } else { true }
 
     override var mouseDownCanMoveWindow: Bool { false }
     override func hitTest(_ point: NSPoint) -> NSView? { enabled ? super.hitTest(point) : nil }
@@ -126,36 +129,67 @@ final class FieldClickView: NSView {
     /// Tracked here, not forwarded: AppKit's own tracking reads the real pointer, and above the text line it means «to the start».
     override func mouseDown(with event: NSEvent) {
         guard let window, let field = field() else { return super.mouseDown(with: event) }
-        if field.currentEditor() == nil { window.makeFirstResponder(field) }
-        guard let editor = field.currentEditor() as? NSTextView else { return }
-        let unit: NSSelectionGranularity = event.clickCount > 2 ? .selectByParagraph : event.clickCount == 2 ? .selectByWord : .selectByCharacter
-        func range(_ event: NSEvent) -> NSRange {
-            editor.selectionRange(forProposedRange: NSRange(location: Self.index(in: editor, at: near(event.locationInWindow, in: field), unit: unit), length: 0),
-                                  granularity: unit)
+        let typing = field.currentEditor() != nil
+        guard let editor = editor(of: field) else { return }
+        // As a press on the text: a composition is the input method's to end, and while it goes on the caret stays.
+        if editor.hasMarkedText() {
+            let taken = Self.moved(event, to: near(event.locationInWindow, in: field)).map { editor.inputContext?.handleEvent($0) == true } ?? false
+            if taken || editor.hasMarkedText() { return }
         }
-        let anchor = event.modifierFlags.contains(.shift) ? editor.selectedRange() : range(event)
+        let unit: NSSelectionGranularity = event.clickCount > 2 ? .selectByParagraph : event.clickCount == 2 ? .selectByWord : .selectByCharacter
+        func index(_ event: NSEvent) -> Int { Self.index(in: editor, at: near(event.locationInWindow, in: field), unit: unit) }
+        func range(_ event: NSEvent) -> NSRange {
+            editor.selectionRange(forProposedRange: NSRange(location: index(event), length: 0), granularity: unit)
+        }
+        var anchor = range(event)
+        if typing, event.modifierFlags.contains(.shift) {
+            // The end farther from the press stays: the selection grows or shrinks at the nearer one.
+            let old = editor.selectedRange(), at = index(event)
+            anchor = NSRange(location: abs(at - old.location) > abs(at - old.upperBound) ? old.location : old.upperBound, length: 0)
+        }
+        // A drag held still past the edge sends no events: these keep it scrolling.
+        NSEvent.startPeriodicEvents(afterDelay: 0.1, withPeriod: 0.05)
+        defer { NSEvent.stopPeriodicEvents() }
         var last = event
         while true {
             let up = last.type == .leftMouseUp
             editor.setSelectedRange(anchor.union(range(last)), affinity: .downstream, stillSelecting: !up)
             if up { return }
-            guard let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) else { return }
-            last = next
-            if next.type == .leftMouseDragged { editor.autoscroll(with: next) }
+            guard let next = window.nextEvent(matching: [.leftMouseDragged, .leftMouseUp, .periodic]) else { return }
+            if next.type != .periodic { last = next }
+            if last.type == .leftMouseDragged { editor.autoscroll(with: last) }
         }
     }
 
-    override func rightMouseDown(with event: NSEvent) {
-        guard let field = field(), let moved = NSEvent.mouseEvent(
-            with: event.type, location: near(event.locationInWindow, in: field), modifierFlags: event.modifierFlags, timestamp: event.timestamp,
-            windowNumber: event.windowNumber, context: nil, eventNumber: event.eventNumber, clickCount: event.clickCount, pressure: event.pressure)
-        else { return super.rightMouseDown(with: event) }
-        (field.currentEditor() ?? field).rightMouseDown(with: moved)
+    /// The field's own menu. AppKit asks for it on a right click and on Ctrl-click, and opens it.
+    override func menu(for event: NSEvent) -> NSMenu? {
+        guard let field = field() else { return super.menu(for: event) }
+        let typing = field.currentEditor() != nil
+        guard let editor = editor(of: field) else { return nil }
+        var point = near(event.locationInWindow, in: field)
+        if !typing {
+            editor.setSelectedRange(NSRange(location: Self.index(in: editor, at: point, unit: .selectByCharacter), length: 0))
+        } else if editor.selectedRange().length > 0, let window {
+            // Asked at the selection: elsewhere the editor would select the word there instead.
+            let rect = window.convertFromScreen(editor.firstRect(forCharacterRange: editor.selectedRange(), actualRange: nil))
+            point = NSPoint(x: rect.midX, y: rect.midY)
+        }
+        return Self.moved(event, to: point).flatMap { editor.menu(for: $0) }
+    }
+
+    /// The field's editor; a field not typed in yet gets the keyboard first (which selects all of it).
+    private func editor(of field: NSTextField) -> NSTextView? {
+        if field.currentEditor() == nil { window?.makeFirstResponder(field) }
+        return field.currentEditor() as? NSTextView
+    }
+
+    private static func moved(_ event: NSEvent, to point: NSPoint) -> NSEvent? {
+        NSEvent.mouseEvent(with: event.type, location: point, modifierFlags: event.modifierFlags, timestamp: event.timestamp, windowNumber: event.windowNumber,
+                           context: nil, eventNumber: event.eventNumber, clickCount: event.clickCount, pressure: event.pressure)
     }
 
     override func resetCursorRects() {
-        if #available(macOS 15, *) { return }  // `textCursor` does it there
-        if enabled { addCursorRect(bounds, cursor: .iBeam) }
+        if enabled, ownsCursor { addCursorRect(bounds, cursor: .iBeam) }
     }
 
     /// The caret position nearest to a window point; for words and lines the character under it.

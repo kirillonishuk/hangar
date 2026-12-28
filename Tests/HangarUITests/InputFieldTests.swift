@@ -1,4 +1,5 @@
 import AppKit
+import Git
 import SwiftUI
 import Testing
 import TestSupport
@@ -26,6 +27,23 @@ extension ExplorerFlowTests.Keyboard {
             override func nextEvent(matching mask: NSEvent.EventTypeMask) -> NSEvent? {
                 nextEvent(matching: mask, until: .distantFuture, inMode: .eventTracking, dequeue: true)
             }
+        }
+
+        /// Counts what the box asks of AppKit instead of doing it: no real timer events reach the test process, no menu ever opens.
+        @MainActor final class Periodic {
+            private(set) var log: [String] = []
+            private var saved: [(Method, IMP)] = []
+
+            init() {
+                let start: @convention(block) (AnyObject, TimeInterval, TimeInterval) -> Void = { [weak self] _, _, _ in MainActor.assumeIsolated { self?.log.append("start") } }
+                let stop: @convention(block) (AnyObject) -> Void = { [weak self] _ in MainActor.assumeIsolated { self?.log.append("stop") } }
+                for (name, block) in [(#selector(NSEvent.startPeriodicEvents(afterDelay:withPeriod:)), start as Any), (#selector(NSEvent.stopPeriodicEvents), stop as Any)] {
+                    let method = class_getClassMethod(NSEvent.self, name)!
+                    saved.append((method, method_setImplementation(method, imp_implementationWithBlock(block))))
+                }
+            }
+
+            func restore() { for (method, imp) in saved { method_setImplementation(method, imp) } }
         }
 
         /// A view in an offscreen window, pressed through the window as the mouse does it.
@@ -64,24 +82,26 @@ extension ExplorerFlowTests.Keyboard {
             func typing(in field: NSTextField) -> Bool { editor?.delegate === field }
 
             /// Down, moves, up: the text view tracks a press in the event queue, so the rest is queued before it.
-            func press(_ point: NSPoint, to end: NSPoint? = nil, clicks: Int = 1) {
+            func press(_ point: NSPoint, to end: NSPoint? = nil, ticks: Int = 0, clicks: Int = 1, flags: NSEvent.ModifierFlags = []) {
                 // In a run loop of its own: AppKit's tracking stops the current one, and the test process lives in the outer one.
                 var sent = false
                 CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.defaultMode.rawValue) {
-                    MainActor.assumeIsolated { self.send(point, to: end, clicks: clicks) }
+                    MainActor.assumeIsolated { self.send(point, to: end, ticks: ticks, clicks: clicks, flags: flags) }
                     sent = true
                     CFRunLoopStop(CFRunLoopGetMain())
                 }
                 while !sent { CFRunLoopRunInMode(.defaultMode, 1, false) }  // something else may stop it first
             }
 
-            private func send(_ point: NSPoint, to end: NSPoint?, clicks: Int) {
+            private func send(_ point: NSPoint, to end: NSPoint?, ticks: Int, clicks: Int, flags: NSEvent.ModifierFlags) {
                 func event(_ type: NSEvent.EventType, _ at: NSPoint, _ count: Int) -> NSEvent {
-                    NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                    NSEvent.mouseEvent(with: type, location: at, modifierFlags: flags, timestamp: ProcessInfo.processInfo.systemUptime,
                                        windowNumber: window.windowNumber, context: nil, eventNumber: 1, clickCount: count, pressure: 1)!
                 }
                 for n in 1...clicks {
-                    window.queued = (end.map { [event(.leftMouseDragged, $0, n)] } ?? []) + [event(.leftMouseUp, end ?? point, n)]
+                    let tick = NSEvent.otherEvent(with: .periodic, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil,
+                                                  subtype: 0, data1: 0, data2: 0)!  // the mouse held still
+                    window.queued = (end.map { [event(.leftMouseDragged, $0, n)] } ?? []) + Array(repeating: tick, count: ticks) + [event(.leftMouseUp, end ?? point, n)]
                     window.sendEvent(event(.leftMouseDown, point, n))
                     // Not tracked (nobody took the press): delivered as usual.
                     while !window.queued.isEmpty { window.sendEvent(window.queued.removeFirst()) }
@@ -230,6 +250,197 @@ extension ExplorerFlowTests.Keyboard {
             #expect(stage.hit(NSPoint(x: r.midX, y: r.midY))?.isDescendant(of: field) == true)
             #expect(answer(NSPoint(x: r.midX, y: r.maxY - 2)) == answer(NSPoint(x: r.midX, y: r.midY)))
             #expect(stage.hit(NSPoint(x: r.midX, y: r.maxY - 2))?.mouseDownCanMoveWindow == false)
+        }
+
+        // MARK: What a press on the text line does too
+
+        /// AppKit asks the view for this on a right click and on Ctrl-click alike. Never sent as an event: a real menu would open.
+        @Test func theMenuIsTheFieldsAndKeepsTheSelection() async throws {
+            let stage = await Stage(Box(kind: .icon, text: "hello world"))
+            defer { stage.close() }
+            let r = box(.icon, stage), field = try #require(stage.fields.first)
+            func menu(_ x: CGFloat, _ type: NSEvent.EventType, _ flags: NSEvent.ModifierFlags) throws -> NSMenu? {
+                let p = NSPoint(x: x, y: r.maxY - 2), area = try #require(stage.hit(p) as? FieldClickView)
+                return area.menu(for: try #require(NSEvent.mouseEvent(with: type, location: p, modifierFlags: flags, timestamp: 0, windowNumber: stage.window.windowNumber,
+                                                                      context: nil, eventNumber: 1, clickCount: 1, pressure: 1)))
+            }
+            for (type, flags) in [(NSEvent.EventType.rightMouseDown, NSEvent.ModifierFlags()), (.leftMouseDown, .control)] {
+                stage.window.makeFirstResponder(nil)
+                let unfocused = try menu(r.minX + 2, type, flags)
+                #expect(unfocused?.items.contains { $0.action == #selector(NSText.paste(_:)) } == true)
+                #expect(stage.typing(in: field))
+                let editor = try #require(stage.editor)
+                #expect(editor.selectedRange() == NSRange(location: 0, length: 0))  // not all of it
+                for kept in [NSRange(location: 6, length: 5), NSRange(location: 2, length: 2)] {
+                    for x in [r.minX + 2, r.maxX - 2] {
+                        editor.setSelectedRange(kept)
+                        let shown = try menu(x, type, flags)
+                        #expect(shown?.items.contains { $0.action == #selector(NSText.copy(_:)) } == true)
+                        #expect(editor.selectedRange() == kept)
+                    }
+                }
+            }
+        }
+
+        @Test func shiftClickMovesTheNearerEnd() async throws {
+            let stage = await Stage(Box(kind: .plain, text: "hello world"))
+            defer { stage.close() }
+            let r = box(.plain, stage), field = try #require(stage.fields.first), top = r.maxY - 2
+            stage.press(NSPoint(x: r.minX + 2, y: top))
+            let editor = try #require(stage.editor)
+            func x(_ i: Int) -> CGFloat {
+                stage.window.convertPoint(fromScreen: editor.firstRect(forCharacterRange: NSRange(location: i, length: 0), actualRange: nil).origin).x
+            }
+            func after(_ from: NSRange, _ point: NSPoint) -> NSRange {
+                editor.setSelectedRange(from)
+                stage.press(point, flags: .shift)
+                return editor.selectedRange()
+            }
+            let middle = NSRange(location: 2, length: 7)
+            #expect(after(middle, NSPoint(x: x(7), y: top)) == NSRange(location: 2, length: 5))  // shrinks from the end
+            #expect(after(middle, NSPoint(x: x(4), y: top)) == NSRange(location: 4, length: 5))  // and from the start
+            #expect(after(middle, NSPoint(x: r.maxX - 2, y: top)) == NSRange(location: 2, length: 9))
+            #expect(after(middle, NSPoint(x: r.minX + 2, y: top)) == NSRange(location: 0, length: 9))
+            #expect(after(NSRange(location: 4, length: 0), NSPoint(x: r.maxX - 2, y: top)) == NSRange(location: 4, length: 7))
+            // Not typing yet: a plain click, not everything.
+            stage.window.makeFirstResponder(nil)
+            stage.press(NSPoint(x: r.maxX - 2, y: top), flags: .shift)
+            #expect(stage.typing(in: field))
+            #expect(stage.editor?.selectedRange() == NSRange(location: 11, length: 0))
+        }
+
+        /// Held still past the edge, a drag goes on scrolling and selecting; the timer lives only as long as the drag.
+        @Test func aDragHeldPastTheEdgeScrolls() async throws {
+            let stage = await Stage(Box(kind: .plain, text: String(repeating: "word ", count: 60)))
+            defer { stage.close() }
+            let r = box(.plain, stage), top = r.maxY - 2, periodic = Periodic()
+            defer { periodic.restore() }
+            func selected(_ ticks: Int) -> Int {
+                stage.press(NSPoint(x: r.minX + 2, y: top))  // the caret at the visible start
+                stage.editor?.setSelectedRange(NSRange(location: 0, length: 0))
+                stage.editor?.scrollRangeToVisible(NSRange(location: 0, length: 0))
+                stage.press(NSPoint(x: r.minX + 2, y: top), to: NSPoint(x: r.maxX + 30, y: top), ticks: ticks)
+                return stage.editor?.selectedRange().length ?? 0
+            }
+            let still = selected(0), held = selected(20)
+            #expect(held > still + 5, "\(still) \(held)")
+            #expect(periodic.log == Array(repeating: ["start", "stop"], count: 4).flatMap { $0 })
+        }
+
+        /// A composition the input method keeps is left alone, as by a click on the text line: only the input method may end it.
+        @Test func aCompositionIsTheInputMethods() async throws {
+            let stage = await Stage(Box(kind: .plain, text: "hello"))
+            defer { stage.close() }
+            let r = box(.plain, stage), field = try #require(stage.fields.first), line = stage.line(field)
+            func typed(_ point: NSPoint) throws -> [String] {
+                stage.window.makeFirstResponder(nil)
+                stage.press(NSPoint(x: r.maxX - 2, y: line.midY))
+                let editor = try #require(stage.editor), none = NSRange(location: NSNotFound, length: 0)
+                editor.insertText("hello", replacementRange: NSRange(location: 0, length: (editor.string as NSString).length))
+                editor.setMarkedText("nihao", selectedRange: NSRange(location: 5, length: 0), replacementRange: none)
+                stage.press(point)
+                var seen = [editor.string, "\(editor.markedRange()) \(editor.selectedRange())"]
+                editor.setMarkedText("ni", selectedRange: NSRange(location: 2, length: 0), replacementRange: none)  // the input method goes on
+                seen.append(editor.string)
+                editor.insertText("X", replacementRange: none)
+                return seen + [editor.string]
+            }
+            for x in [r.minX + 9, r.maxX - 9] {
+                let onLine = try typed(NSPoint(x: x, y: line.midY)), onBox = try typed(NSPoint(x: x, y: r.maxY - 2))
+                #expect(onBox == onLine)
+                #expect(onBox.last == "helloX")
+            }
+        }
+
+        /// The caret is nearer to the gap after «hello», the letter under the pointer is still its «o».
+        @Test func aDoubleClickTakesTheLetterUnderThePointer() async throws {
+            let stage = await Stage(Box(kind: .plain, text: "hello world"))
+            defer { stage.close() }
+            let r = box(.plain, stage)
+            stage.press(NSPoint(x: r.minX + 2, y: r.maxY - 2))
+            let editor = try #require(stage.editor)
+            let gap = stage.window.convertPoint(fromScreen: editor.firstRect(forCharacterRange: NSRange(location: 5, length: 0), actualRange: nil).origin).x
+            stage.press(NSPoint(x: gap - 1, y: r.maxY - 2), clicks: 2)
+            #expect(editor.selectedRange() == NSRange(location: 0, length: 5))
+            stage.press(NSPoint(x: gap + 1, y: r.maxY - 2), clicks: 2)
+            #expect(editor.selectedRange() == NSRange(location: 5, length: 1))
+        }
+
+        /// A second press moves the caret only: ending and starting the editing would commit a rename or lose the undo.
+        @Test func aPressWhileTypingKeepsTheEditing() async throws {
+            let stage = await Stage(Box(kind: .plain, text: "hello"))
+            defer { stage.close() }
+            let r = box(.plain, stage)
+            stage.press(NSPoint(x: r.maxX - 2, y: r.maxY - 2))
+            let editor = try #require(stage.editor)
+            var ended = 0
+            let token = NotificationCenter.default.addObserver(forName: NSText.didEndEditingNotification, object: editor, queue: nil) { _ in MainActor.assumeIsolated { ended += 1 } }
+            defer { NotificationCenter.default.removeObserver(token) }
+            editor.insertText("!", replacementRange: NSRange(location: NSNotFound, length: 0))
+            stage.press(NSPoint(x: r.minX + 2, y: r.maxY - 2))
+            #expect(ended == 0 && stage.editor === editor && editor.string == "hello!")
+            #expect(editor.selectedRange() == NSRange(location: 0, length: 0))
+        }
+
+        /// The box alone over a plain AppKit field: what SwiftUI never hands it.
+        @Test func aFieldThatTakesNoTextTakesNoPress() throws {
+            let window = KeyWindow(contentRect: NSRect(x: -3000, y: 0, width: 200, height: 60), styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { window.close() }
+            let area = CursorRects(frame: NSRect(x: 0, y: 0, width: 200, height: 60)), host = NSView(frame: NSRect(x: 20, y: 20, width: 160, height: 20))
+            let field = NSTextField(string: "hello")
+            field.frame = host.bounds
+            host.addSubview(field)
+            window.contentView!.addSubview(area)
+            window.contentView!.addSubview(host)
+            func press(_ type: NSEvent.EventType) throws -> NSEvent {
+                try #require(NSEvent.mouseEvent(with: type, location: NSPoint(x: 5, y: 5), modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                context: nil, eventNumber: 1, clickCount: 1, pressure: 1))
+            }
+            #expect(area.acceptsFirstMouse(for: try press(.leftMouseDown)) == field.acceptsFirstMouse(for: nil))
+            field.isEditable = false
+            #expect(!area.acceptsFirstMouse(for: try press(.leftMouseDown)))
+            #expect(area.menu(for: try press(.rightMouseDown)) == nil)
+            area.mouseDown(with: try press(.leftMouseDown))
+            #expect(field.currentEditor() == nil)
+
+            let point = area.superview!.convert(NSPoint(x: 5, y: 5), from: nil)
+            #expect(area.hitTest(point) === area)
+            area.enabled = false
+            #expect(area.hitTest(point) == nil)
+
+            // macOS 14, where SwiftUI has no pointer style: the box's own cursor rect, none while disabled.
+            for (own, enabled, count) in [(true, true, 1), (true, false, 0), (false, true, 0)] {
+                (area.ownsCursor, area.enabled, area.rects) = (own, enabled, [])
+                area.resetCursorRects()
+                #expect(area.rects == Array(repeating: area.bounds, count: count))
+            }
+        }
+
+        private final class CursorRects: FieldClickView {
+            var rects: [NSRect] = []
+            override func addCursorRect(_ rect: NSRect, cursor: NSCursor) { if cursor == .iBeam { rects.append(rect) } }
+        }
+
+        /// The counter only shows once the commits are read.
+        @Test func theGitCounterIsPartOfTheField() async throws {
+            let repo = try await TempRepo.offMain()
+            defer { repo.cleanup() }
+            let model = GitPanelModel(textDebounce: .zero)
+            model.show(taskId: UUID(), root: repo.repo, git: { Git(repo: $0) }, remote: false)
+            model.tabShown = true
+            model.setOnScreen(true)
+            model.query.text = "zzz"
+            #expect(await waitUntil { model.loaded && model.loadTask == nil })
+            let stage = await Stage(GitSearchField(model: model).frame(width: 300).padding(10))
+            defer { stage.close() }
+            let field = try #require(stage.fields.first), line = stage.line(field)
+            let counter = NSPoint(x: line.maxX + Theme.Input.iconGap + 3, y: line.midY)  // «0»: a digit wide
+            let onCounter = stage.hit(counter) is FieldClickView
+            #expect(onCounter)
+            stage.press(counter)
+            let ok = stage.typing(in: field)
+            #expect(ok)
         }
 
         // MARK: The app's own views

@@ -151,6 +151,7 @@ struct GitSearchField: View {
                     Text(L10n.gitFound(model.commits.count, more: model.hasMore))
                         .font(Theme.Typography.secondary.font())
                         .foregroundStyle(Theme.ui.text3)
+                        .allowsHitTesting(false)  // the field's own (`fieldClickArea`)
                 }
                 Button { model.query.text = "" } label: {
                     IconView(icon: .close, size: Theme.Icon.inline, tint: Theme.ui.text3)

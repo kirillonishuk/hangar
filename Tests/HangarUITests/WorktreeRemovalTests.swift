@@ -140,10 +140,11 @@ import TestSupport
         p.executableURL = URL(fileURLWithPath: "/bin/sleep")
         p.arguments = ["600"]  // outlives the archive even under parallel load (terminated below)
         p.currentDirectoryURL = URL(fileURLWithPath: wt)
+        p.detachOutput()
         try p.run()
         defer { p.terminate() }
         #expect(await waitUntil { await processesWorking(in: wt).contains(p.processIdentifier) })
-        let clock = ContinuousClock(), start = clock.now
+        let clock = SuspendingClock(), start = clock.now  // blind to a system sleep mid-run
         #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
         #expect(clock.now - start >= .seconds(2.5))
         #expect(await app.wipeNow())

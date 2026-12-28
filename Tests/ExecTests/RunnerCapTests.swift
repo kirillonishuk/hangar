@@ -35,7 +35,7 @@ import TestSupport
         p.arguments = Array(argv.dropFirst())
         let stdin = Pipe()
         p.standardInput = stdin
-        p.standardOutput = FileHandle.nullDevice
+        p.detachOutput()
         try p.run()
         var pid: pid_t?
         _ = await waitUntil {

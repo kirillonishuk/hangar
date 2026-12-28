@@ -1334,6 +1334,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
                          onConfirm: { _ in end(.OK) }, onCancel: { end(.cancel) })
         }, done: { [weak self] response in
             self?.quitAlertShown = false
+            self?.quitConfirmed = false  // cancelled now: an earlier yes is off too
             guard response == .OK, let self else { then(false); return }
             guard !self.creatingCopy else {
                 then(false)
@@ -1356,7 +1357,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     /// «Выйти» in the «state.json is newer» alert (HD-179), once that alert is gone: a normal quit, but past the other open
     /// sheets, which would hold `terminate`.
     public func quitAfterStateAlert() {
-        let decision = currentQuitDecision()
+        // Its own question, whatever was confirmed before: a confirmed quit that never came must not end this one silently.
+        let decision = app.quitDecision(creating: creatingCopy, confirmed: false, asking: quitAlertShown, forced: false)
         switch decision {
         case .cancelCreating: notifyCreatingTask()
         case .alreadyAsking: break  // the question was open under the alert: its answer decides

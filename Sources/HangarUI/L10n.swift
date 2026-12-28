@@ -119,7 +119,7 @@ import Workspace
         case branchNamePrompt, branchFromCurrent, branchSwitching, branchCreating, branchesLoading, branchSwitchHint
         case branchDirtyRepo, branchSwitched, branchCreated
         case updatedAgo, justNow, minutesAgo, hoursAgo, daysAgo
-        case quitWork, quitAgents, quitSubagents, quitCommands, quitProcesses, quitScheduled, agentsWorkingInfo
+        case quitWork, quitWorkStops, quitAgents, quitSubagents, quitCommands, quitProcesses, quitScheduled, agentsWorkingInfo
         case keepAwakeTitle
         case keepAwakeOffHelp, keepAwakeActiveHelp, keepAwakeGraceHelp, keepAwakeScreenHelp, keepScreenOn, cmdKeepScreenOn
         case limitSession, limitSessionShort, limitWeekShort, limitNoData, limitWeekAll, limitWeek, limitWeekModel, resetIn, durationMin, durationHourMin, durationDayHour, durationUnderMin, durationHour
@@ -652,10 +652,13 @@ import Workspace
     static var noticeSend: String { s(.noticeSend) }
     static var noticeOpenLimits: String { s(.noticeOpenLimits) }
     /// «Работают агенты: 1, субагенты: 2, фоновые команды: 1. Выйти?»
-    static func quitWork(_ w: QuitWork) -> String {
+    static func quitWork(_ w: QuitWork) -> String { quitWork(.quitWork, w) }
+    /// «Остановятся агенты: 1, фоновые команды: 1» below a question about unsaved text.
+    static func quitWorkStops(_ w: QuitWork) -> String { quitWork(.quitWorkStops, w) }
+    private static func quitWork(_ key: Key, _ w: QuitWork) -> String {
         let parts = [(w.agents, Key.quitAgents), (w.subagents, .quitSubagents), (w.commands, .quitCommands), (w.others, .quitProcesses), (w.scheduled, .quitScheduled)]
             .filter { $0.0 > 0 }.map { f($0.1, $0.0) }.joined(separator: ", ")
-        let text = f(.quitWork, parts)
+        let text = f(key, parts)
         return text.prefix(1).uppercased() + text.dropFirst()
     }
 

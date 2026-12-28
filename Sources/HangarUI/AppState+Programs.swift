@@ -69,7 +69,8 @@ public struct QuitRisks: Equatable, Sendable {
     /// nil when there is nothing to ask about.
     @MainActor var question: (message: String, info: String)? {
         guard unsaved > 0 else { return quitConfirmation(work, programs: programs) }
-        return (L10n.editorUnsavedQuit(unsaved), L10n.editorUnsavedInfo + (programs.isEmpty ? "" : "\n\n" + programsLine(programs)))
+        return (L10n.editorUnsavedQuit(unsaved), L10n.editorUnsavedInfo + (work.count > 0 ? "\n\n" + L10n.quitWorkStops(work) : "")
+            + (programs.isEmpty ? "" : "\n\n" + programsLine(programs)))
     }
 }
 

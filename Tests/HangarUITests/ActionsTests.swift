@@ -1,3 +1,4 @@
+import AgentStatus
 import AppKit
 import ControlServer
 import Exec
@@ -469,11 +470,59 @@ import Workspace
         #expect(QuitRisks(unsaved: 1, programs: ["vim"]).question?.info == L10n.editorUnsavedInfo + "\n\n" + L10n.riskProgram("vim"))
         #expect(QuitRisks(work: QuitWork(agents: 1)).question?.message == L10n.quitWork(QuitWork(agents: 1)))
         #expect(QuitRisks().question == nil)
+        // One question names it all (HD-190, HD-194), under unsaved text too.
+        let all = QuitRisks(unsaved: 1, work: QuitWork(agents: 1, commands: 2, scheduled: 1), programs: ["vim"])
+        #expect(all.count == 6 && all.question?.message == L10n.editorUnsavedQuit(1))
+        #expect(all.question?.info == [L10n.editorUnsavedInfo, L10n.quitWorkStops(all.work), L10n.riskProgram("vim")].joined(separator: "\n\n"))
         #expect(ask(true, false) == .terminateNow && ask(false, true) == .terminateNow && looks == 1)
         app.probePrograms = { [:] }
         #expect(ask(false, false) == .terminateNow)
         app.diffUnsaved = { 2 }  // unsaved text alone asks too
         #expect(ask(false, false) == .ask(QuitRisks(unsaved: 2)))
+    }
+
+    /// Background work of an agent that answered and a program in a terminal: both in the one question.
+    @Test func quitNamesBackgroundWorkAndPrograms() throws {
+        defer { L10n.language = .system }
+        L10n.language = .ru
+        let (app, _, t, left, right) = try splitApp(.claude)
+        defer { cleanup() }
+        app.probePrograms = { [right: ForegroundProgram(name: "npm run dev", pids: [7])] }
+        app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
+        var stop = EventMessage(tab: t, leaf: left, kind: .stop)
+        stop.backgroundTasks = [BackgroundTask(id: "b", kind: .command, title: "pnpm dev")]
+        app.handle(.event(stop))
+        guard case .ask(let risks) = app.quitDecision(creating: false, confirmed: false, asking: false, forced: false) else { Issue.record("not asked"); return }
+        #expect(risks == QuitRisks(work: QuitWork(commands: 1), programs: ["npm run dev"]))
+        #expect(risks.question?.message == "Работают фоновые команды: 1. Выйти?")
+        #expect(risks.question?.info.hasSuffix("В терминале остановится: npm run dev") == true)
+    }
+
+    /// An agent out of sight may still work there (HD-191): closing its pane and removing its chat ask as for a working one.
+    @Test func anUnknownAgentIsAskedAbout() throws {
+        let (app, a, t, left, _) = try splitApp(.claude)
+        defer { cleanup() }
+        app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
+        app.signal(.lost(.connection), leaf: left)
+        #expect(app.state(ofLeaf: left) == .unknown)
+        let task = try #require(app.state.tasks.first { $0.id == a })
+        #expect(app.midTaskAgents(of: [task]) == [left: task.name] && app.workStops(of: [task]).contains(L10n.riskAgent(task.name)))
+        var risks = ArchiveRisks()
+        app.noteTabs(of: [task], in: &risks)
+        #expect(risks.agents == [left: task.name])
+        var asked: [String] = []
+        var ctx = ActionContext(app: app)
+        ctx.confirm = { m, _, _, _ in asked.append(m) }
+        Action.closePane.perform(.leaf(task: a, tab: t, leaf: left), ctx)
+        #expect(asked == [L10n.paneAgentWorking] && app.leaf(id: left) != nil)
+    }
+
+    /// shortcut: looked up in the source, a test opens no window: «Выйти» in the «state.json is newer» alert always looks anew.
+    @Test func theStateAlertsQuitLooksAnew() throws {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/HangarUI/MainWindow.swift")
+        let source = try String(contentsOf: file, encoding: .utf8)
+        let start = try #require(source.range(of: "func quitAfterStateAlert()"))
+        #expect(source[start.upperBound...].prefix(400).contains("confirmed: false"))
     }
 
     /// The process table can't be read: ask, once, rather than stop something silently.

@@ -289,6 +289,7 @@
 "notifySegmentOff" = "Off";
 "mutedSessionHelp" = "Notifications muted";
 "quitWork" = "%@ still running. Quit?";
+"quitWorkStops" = "Will stop: %@";
 "quitAgents" = "agents: %ld";
 "quitSubagents" = "subagents: %ld";
 "quitCommands" = "background commands: %ld";

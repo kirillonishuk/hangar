@@ -68,15 +68,14 @@ func toolbarLayout(contentX: CGFloat, lightsMaxX: CGFloat?) -> (toggleX: CGFloat
 
 /// Toolbar 52 (design system §3.1) across the window, over the top of the split: left of the chat column it is
 /// the sidebar's head (traffic lights, the sidebar toggle) and draws nothing, so the sidebar shows through; from the
-/// column on: the chat's name and project, its branch, then on the right «Обновить до X» and «не спать» while they
-/// apply, the bell and the inspector toggle. Empty space drags the window; double-click follows the system setting.
+/// column on: the chat's name and project, its branch, then on the right «Обновить до X» while it
+/// applies, the cup, the bell and the inspector toggle. Empty space drags the window; double-click follows the system setting.
 struct WindowTitleBar: View {
     let app: AppState
     let metrics: TitleBarMetrics
     let inboxAction: InboxAction
     let toggleSidebar: () -> Void
     var openSettings: (SettingsCategory) -> Void = { _ in }
-    @State private var keepAwakeAnchor = MenuAnchor()
 
     var body: some View {
         let collapsed = app.sidebarRail
@@ -153,17 +152,6 @@ struct WindowTitleBar: View {
         return true
     }
 
-    private func keepAwakeMenu() {
-        PopoverMenu.show([
-            .item(PopoverMenuItem(title: L10n.keepAwakeShort, checked: app.config.keepAwake) {
-                let on = !app.config.keepAwake
-                do { try app.setConfig("keep_awake", flag: on) { $0.keepAwake = on } } catch { app.beep() }
-            }),
-            .separator,
-            .item(PopoverMenuItem(title: L10n.settingsEllipsis) { openSettings(.general) }),
-        ], below: keepAwakeAnchor.view)
-    }
-
     @ViewBuilder private var trailing: some View {
         // «Обновить до 0.9.0» (HD-086): only while there is an offer; opens the update sheet.
         if let offer = app.updates.pill {
@@ -181,16 +169,7 @@ struct WindowTitleBar: View {
             .pointingHand()
             .help(L10n.updateAvailableHelp)
         }
-        // «Не спать» only while sleep is held; a click: turn it off or open its setting (Settings → Общие, HD-160).
-        let keep = app.keepAwake
-        if showsKeepAwake(enabled: app.config.keepAwake, held: keep.held) {
-            IconButton(icon: .keepAwake, size: .regular, help: L10n.keepAwakeHelp(enabled: true, held: true, working: keep.working),
-                       action: keepAwakeMenu)
-                .background(MenuAnchorView(anchor: keepAwakeAnchor))
-                #if DEBUG
-                .onAppear { debugKeepAwakeOpen = keepAwakeMenu }
-                #endif
-        }
+        KeepAwakeButton(app: app, openSettings: openSettings)
         InboxBell(app: app, act: inboxAction)
         // History covers the chat and the inspector: no toggle for what is not there (HD-160).
         if !app.sessionsViewVisible {
@@ -200,9 +179,6 @@ struct WindowTitleBar: View {
         }
     }
 }
-
-/// The toolbar's «не спать»: only while the sleep assertion is actually held for working agents.
-func showsKeepAwake(enabled: Bool, held: Bool) -> Bool { enabled && held }
 
 /// The chat's live HEAD (branch, or short hash when detached), `mono` 12 in a 28 box with a `line2` border; opens the
 /// branch switcher (spec §3.2) under itself, with the `accent` border and ring while it is open.
@@ -258,8 +234,6 @@ private struct BranchButton: View {
 #if DEBUG
 /// Debug channel `branchMenu`: as a click on the toolbar's branch button.
 @MainActor var debugBranchOpen: (() -> Void)?
-/// Debug channel `keepAwakeMenu`: as a click on the toolbar's «не спать».
-@MainActor var debugKeepAwakeOpen: (() -> Void)?
 #endif
 
 /// The bell (§3.1, §3.16): 16 in a 28 box; the count of what waits (permission, question, error — the Dock's number)

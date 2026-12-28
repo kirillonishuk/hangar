@@ -391,10 +391,12 @@
 "terminalFindDown" = "Match below";
 "terminalFindClose" = "Close search";
 "keepAwakeTitle" = "Keep awake while agents work";
-"keepAwakeOffHelp" = "Keep awake: off";
-"keepAwakeIdleHelp" = "Keep awake: on — the Mac won't sleep while agents work";
-"keepAwakeActiveHelp" = "Keep awake: on — the Mac stays awake, agents working: %ld";
-"keepAwakeGraceHelp" = "Keep awake: on — the Mac stays awake for up to 2 more min";
+"keepAwakeOffHelp" = "The screen turns off and locks as usual.\nClick to keep it on";
+"keepAwakeActiveHelp" = "The Mac stays awake, agents working: %ld. The screen may turn off.\nClick to keep it on";
+"keepAwakeGraceHelp" = "The Mac stays awake for up to 2 more min. The screen may turn off.\nClick to keep it on";
+"keepAwakeScreenHelp" = "The screen stays on and doesn’t lock when idle. Click to turn this off.\nLocking by hand, closing the lid and company policy still work";
+"keepScreenOn" = "Keep screen on";
+"cmdKeepScreenOn" = "Keep Screen On";
 "addLocalProject" = "Local folder…";
 "addRemoteProject" = "Remote (SSH)…";
 "hostConnected" = "connected";

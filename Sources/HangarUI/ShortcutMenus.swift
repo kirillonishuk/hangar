@@ -26,7 +26,7 @@ enum ShortcutGroup: CaseIterable {
              [SplitDirection.left, .right, .up, .down].map { .focusSplit($0) }]
         case .view:
             [[.toggleSidebar, .toggleInspector, .chatOnly, .toggleDrawer], [.inspectorFiles, .inspectorChanges, .inspectorGit, .findInFiles],
-             [.quickOpen, .commandPalette, .sessions, .limits]]
+             [.quickOpen, .commandPalette, .sessions, .limits], [.keepScreenOn]]
         case .help: [[.shortcuts]]
         }
     }

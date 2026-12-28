@@ -409,6 +409,7 @@ func paletteIcon(_ sc: Shortcut) -> Icon {
     case .nextAttention: .bell
     case .runAction: .play
     case .nextWorking: .chevronDown
+    case .keepScreenOn: .keepAwake
     case .revealInFinder: .finder
     case .copyPath: .copy
     case .settings: .settings

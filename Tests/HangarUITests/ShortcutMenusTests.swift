@@ -14,10 +14,10 @@ import Testing
 
     @Test func tableHasEveryShortcutOnce() {
         let items = tableItems
-        for sc in Shortcut.allCases + [.nextWorking] {
+        for sc in Shortcut.allCases + [.nextWorking, .keepScreenOn] {
             #expect(items.filter { $0 == sc }.count == 1, "\(sc)")
         }
-        #expect(items.count == Shortcut.allCases.count + 1)
+        #expect(items.count == Shortcut.allCases.count + 2)
     }
 
     @Test func keyEquivalentsFollowTheTable() {
@@ -28,6 +28,7 @@ import Testing
         #expect(menuKeyEquivalent(.rename).key == String(Character(Unicode.Scalar(NSF2FunctionKey)!)))
         #expect(menuKeyEquivalent(.focusSplit(.left)) == (String(Character(Unicode.Scalar(NSLeftArrowFunctionKey)!)), [.command, .option]))
         #expect(menuKeyEquivalent(.nextWorking) == ("", []))
+        #expect(menuKeyEquivalent(.keepScreenOn) == ("", []) && paletteCommands.contains(.keepScreenOn))
     }
 
     /// Every group menu: items in table order, tabs 1…9 and split focus as submenus, each item runs its own shortcut.

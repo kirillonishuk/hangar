@@ -121,7 +121,7 @@ import Workspace
         case updatedAgo, justNow, minutesAgo, hoursAgo, daysAgo
         case agentsWorking, agentsWorkingInfo
         case keepAwakeTitle
-        case keepAwakeOffHelp, keepAwakeIdleHelp, keepAwakeActiveHelp, keepAwakeGraceHelp
+        case keepAwakeOffHelp, keepAwakeActiveHelp, keepAwakeGraceHelp, keepAwakeScreenHelp, keepScreenOn, cmdKeepScreenOn
         case limitSession, limitSessionShort, limitWeekShort, limitNoData, limitWeekAll, limitWeek, limitWeekModel, resetIn, durationMin, durationHourMin, durationDayHour, durationUnderMin, durationHour
         case limitAlmost, limitReached, limitBadgeAlmost, limitBadgeFull, limitsShortcutHint, refresh, limitsHelp
         case integrationClaude, integrationCodex, integrationInstalled, integrationStatuslineByUser, integrationOutdated
@@ -622,12 +622,17 @@ import Workspace
     // Keep awake
     static var keepAwakeTitle: String { s(.keepAwakeTitle) }
     static var keepAwakeOffHelp: String { s(.keepAwakeOffHelp) }
-    static var keepAwakeIdleHelp: String { s(.keepAwakeIdleHelp) }
     static func keepAwakeActiveHelp(_ n: Int) -> String { f(.keepAwakeActiveHelp, n) }
     static var keepAwakeGraceHelp: String { s(.keepAwakeGraceHelp) }
-    /// ☕ tooltip: off / waiting for agents / how many work / the 2-min grace.
-    static func keepAwakeHelp(enabled: Bool, held: Bool, working: Int) -> String {
-        !enabled ? keepAwakeOffHelp : !held ? keepAwakeIdleHelp : working > 0 ? keepAwakeActiveHelp(working) : keepAwakeGraceHelp
+    static var keepAwakeScreenHelp: String { s(.keepAwakeScreenHelp) }
+    static var keepScreenOn: String { s(.keepScreenOn) }
+    /// The cup's tooltip: the state (for agents — how many work, or the 2-min grace) and what a click does.
+    static func keepAwakeHelp(_ look: KeepAwakeLook, working: Int) -> String {
+        switch look {
+        case .idle: keepAwakeOffHelp
+        case .agents: working > 0 ? keepAwakeActiveHelp(working) : keepAwakeGraceHelp
+        case .screen: keepAwakeScreenHelp
+        }
     }
     static var agentsWorkingInfo: String { s(.agentsWorkingInfo) }
 
@@ -1199,6 +1204,7 @@ import Workspace
         case .attentionFilter: s(.cmdAttentionOnly)
         case .nextAttention: s(.cmdNextAttention)
         case .nextWorking: s(.cmdNextWorking)
+        case .keepScreenOn: s(.cmdKeepScreenOn)
         case .runAction: s(.cmdRunAction)
         case .sessions: sessionsTitle
         case .findInFiles: s(.cmdFindInFiles)

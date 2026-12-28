@@ -29,7 +29,7 @@ extension Theme {
     /// Footer (§3.3): 44 high, icon buttons 28 at 12 from the edges, 4 apart; in the rail they stack, 8 above and below.
     public static let sidebarFooterHeight: CGFloat = 44
 
-    /// `PopoverMenu` (spec §3.12): 256 wide (a run-action list 320, a branch list 440), padding 6, items `row.list` 24;
+    /// `PopoverMenu` (spec §3.12): 256 wide (a run-action list and the cup's menu 320, a branch list 440), padding 6, items `row.list` 24;
     /// a long list scrolls past 16 items (the file row's menu, the longest, fits; HD-175).
     public static let menuWidth: CGFloat = 256
     public static let menuWidthWide: CGFloat = 320

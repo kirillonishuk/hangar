@@ -870,6 +870,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         case .sessions: app.toggleSessionsView()
         case .findInFiles: app.showSearch()
         case .nextWorking: app.selectNextWorking()
+        case .keepScreenOn: app.toggleKeepScreenOn()
         case .runAction: app.runPrimaryAction()
         case .shortcuts: showShortcuts()
         case .nextAttention:
@@ -1145,7 +1146,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
 
     /// Under a sheet the keys do nothing (the monitor skips them), so neither do the menus.
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        item.action != #selector(menuShortcut(_:)) || window?.attachedSheet == nil
+        if item.representedObject as? Shortcut == .keepScreenOn { item.state = app.keepAwake.screenOn ? .on : .off }
+        return item.action != #selector(menuShortcut(_:)) || window?.attachedSheet == nil
     }
 
     /// ⌘/ and «Справка → Сочетания клавиш».

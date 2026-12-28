@@ -155,6 +155,7 @@ extension MainWindowController {
             "inspectorChanges": .inspectorChanges, "inspectorGit": .inspectorGit, "revealInFinder": .revealInFinder, "copyPath": .copyPath,
             "quickOpen": .quickOpen, "commandPalette": .commandPalette, "sessions": .sessions, "findInFiles": .findInFiles,
             "nextAttention": .nextAttention, "runAction": .runAction, "shortcuts": .shortcuts, "chatOnly": .chatOnly,
+            "keepScreenOn": .keepScreenOn,
         ]
         switch parts.first ?? "" {
         case "task":
@@ -309,9 +310,11 @@ extension MainWindowController {
             debugBranchOpen?()
             PopoverMenu.panel?.hidesOnDeactivate = false
             PopoverMenu.panel?.orderFrontRegardless()
-        case "keepAwakeMenu":  // as a click on the toolbar's «не спать» (HD-160), kept open like `branchMenu`
+        case "keepAwakeMenu":  // as a right click on the toolbar's cup (HD-189), kept open like `branchMenu`
+            guard let frame = window?.frame else { return }
             PopoverMenu.debugPinned = true
-            debugKeepAwakeOpen?()
+            let menu = PopoverMenuContent(keepAwakeMenu(app: app) { [weak self] in self?.showSettings($0) }, width: Theme.menuWidthWide)
+            PopoverMenu.show(menu, at: NSPoint(x: frame.maxX - 100, y: frame.maxY - 40))
             PopoverMenu.panel?.hidesOnDeactivate = false
             PopoverMenu.panel?.orderFrontRegardless()
         case "runMenu":  // as a click on the toolbar run button's chevron (HD-133), kept open like `branchMenu`

@@ -1125,6 +1125,11 @@ enum EmptyProjectRow: Hashable {
         uiLog.info("config \(key, privacy: .public) removed")
     }
 
+    /// The cup, its menu, the palette and «Вид» (HD-189). A refusal of the system: a beep, and nothing shows «on».
+    func toggleKeepScreenOn() {
+        if !keepAwake.setScreenOn(!keepAwake.screenOn) { beep() }
+    }
+
     private func updateKeepAwake() { keepAwake.update(working: workingLeafCount, enabled: config.keepAwake) }
 
     /// Called on status and setting changes only (no timer); hands the label over only when it changes.

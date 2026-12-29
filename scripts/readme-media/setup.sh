@@ -52,8 +52,9 @@ H=__HANGAR_BIN__
 SID=; P=
 while [ $# -gt 0 ]; do
   case "$1" in
-    --version) echo "2.1.3 (Claude Code)"; exit 0 ;;
+    --version) echo "2.1.358 (Claude Code)"; exit 0 ;;
     mcp) exit 0 ;;
+    agents) echo '[]'; exit 0 ;;
     --settings) shift 2 ;;
     --session-id|--resume) SID=$2; shift 2 ;;
     --) shift ;;
@@ -62,7 +63,7 @@ while [ $# -gt 0 ]; do
 done
 P="${P# }"; SID=${SID:-$(uuidgen | tr A-Z a-z)}
 # Chats started without a prompt (ptask, wtask) get theirs from the folder.
-[ -z "$P" ] && [ "$(basename "$PWD")" = search-bar ] && P="Build a search bar with keyboard navigation"
+[ -z "$P" ] && [ "$(basename "$PWD")" = worktree-1 ] && P="Build a search bar with keyboard navigation"
 if [ -z "$P" ] && [ "$(basename "$PWD")" = api ]; then
   case "$PWD" in */sshd/*) P="Add created_at to orders and backfill it" ;; *) P="Add a /healthz endpoint for the load balancer" ;; esac
 fi
@@ -77,9 +78,10 @@ fi
 # On the fake server the hooks go through hangar-remote, as a real Claude's would there.
 ev() {
   local j="{\"session_id\":\"$SID\"${2:+,$2}}"
-  case "$PWD" in
+  [ "$1${TYPED:-}" = prompt1 ] && { "$H" event "$1" "$j" --tab-agent --agent-pid $$ >/dev/null 2>&1; return 0; }
+  case "$PWD:$P" in
     */sshd/*) printf %s "$j" | "$HOME/.hangar/bin/hangar-remote" event "$1" >/dev/null 2>&1 ;;
-    */Chats) "$H" event "$1" "$j" --tab-agent --agent-pid $$ >/dev/null 2>&1 ;;  # its prompt names the chat (HD-116)
+    */Chats:*|*grid*) "$H" event "$1" "$j" --tab-agent --agent-pid $$ >/dev/null 2>&1 ;;
     *) "$H" event "$1" "$j" >/dev/null 2>&1 ;;
   esac
   true
@@ -107,12 +109,26 @@ status() { # status <ctx%> <5h%> <week%>
     "$1" "$2" $((now + 7920)) "$3" $((now + 345600)) | "$H" statusline 2>/dev/null
 }
 prompt_box() { line "$d"; printf '%s>%s %s\n' "$d" "$n" "${1:-}"; line "$d"; printf '  %s\n' "$(status "${2:-12}" 34 18)"; printf '  %s? for shortcuts%s' "$d" "$n"; }
-if [ -z "$P" ]; then prompt_box; exec sleep 100000; fi
+if [ -z "$P" ]; then
+  prompt_box; printf '\e[10;3H'; IFS= read -r P; TYPED=1
+  [ -z "$P" ] && exec sleep 100000
+  printf '\e[9;1H\e[J'
+fi
 printf '%s>%s %s\n\n' "$d" "$n" "$P"
 ev prompt "\"prompt\":\"$P\""
+case "$P" in *grid*) # a closed chat with a conversation of its own on disk (the «Delete» sheet counts it)
+  f=/tmp/hg-media/claude/projects/$(printf %s "$PWD" | sed 's/[^A-Za-z0-9]/-/g'); mkdir -p "$f"; f=$f/$SID.jsonl
+  for i in $(seq 1 140); do printf '{"type":"user","cwd":"%s","sessionId":"%s","gitBranch":"main","timestamp":"%sT10:00:00.000Z","message":{"role":"user","content":"%s"}}\n' "$PWD" "$SID" "$(date -v-1d +%F)" "$P"; done > "$f"
+  touch -t "$(date -v-1d +%Y%m%d)1000" "$f" ;;
+esac
 S=1
 step() { printf '%s⏺%s %s\n' "$g" "$n" "$1"; [ -n "${2:-}" ] && printf '  %s⎿  %s%s\n' "$d" "$2" "$n"; printf '\n'; ev tool; sleep "$(echo "${3:-1.1} * $S" | bc)"; }
 say() { printf '%s⏺%s %s\n\n' "$n" "$n" "$1"; sleep "${2:-0.8}"; }
+sub() { # sub <n> <type> <title>: a background subagent under the chat
+  ev subagent-start "\"tool_name\":\"Agent\",\"tool_use_id\":\"toolu_$1\",\"tool_input\":{\"subagent_type\":\"$2\",\"description\":\"$3\",\"prompt\":\"$3\"}"
+  ev subagent-run "\"agent_id\":\"a$1\",\"agent_type\":\"$2\""
+  ev tool "\"tool_name\":\"Agent\",\"tool_use_id\":\"toolu_$1\",\"tool_response\":{\"agentId\":\"a$1\",\"status\":\"async_launched\"}"
+}
 case "$P" in
 *discount*)
   step "Read(src/checkout/cart.ts)" "Read 27 lines"
@@ -127,13 +143,17 @@ case "$P" in
   step "Bash(pnpm vitest run cart)" "✓ src/checkout/cart.test.ts (12 tests) 18ms" 1.4
   say "Done. Checkout accepts ${b}WELCOME10${n} and ${b}SPRING25${n}; unknown codes are ignored.
   ${c}addItem${n} no longer mutates the cart. All 12 tests pass." 0.3
-  ev stop '"last_assistant_message":"Done. Checkout accepts discount codes; tests pass."'
+  ev stop '"last_assistant_message":"Done. Checkout accepts discount codes; tests pass.","background_tasks":[{"id":"sh1","type":"shell","status":"running","description":"pnpm dev"}]'
   prompt_box "" 38 ;;
 *search*)
   S=6
   step "Read(src/ui/Button.tsx)" "Read 3 lines" 0.5
   step "Search(pattern: \"onKeyDown\", path: \"src\")" "Found 0 files" 0.5
   say "There's no keyboard handling yet. I'll build ${b}SearchBar${n}: ↑/↓ to move, Enter to open." 1
+  sub 1 general-purpose "Check keyboard use"
+  sub 2 Explore "Find other lists"
+  step "Agent(Check keyboard use)" "Running in the background" 0.2
+  step "Agent(Find other lists)" "Running in the background" 0.2
   step "Write(src/ui/SearchBar.tsx)" "Wrote 46 lines to src/ui/SearchBar.tsx" 0.6
   printf '%s✻%s Writing tests… %s(esc to interrupt)%s\n' "$o" "$n" "$d" "$n"
   exec sleep 100000 ;;
@@ -147,10 +167,10 @@ case "$P" in
   say "I'll add a ${b}/healthz${n} handler that pings the database."
   step "Write(internal/health/health.go)" "Wrote 24 lines to internal/health/health.go" 1.3
   step "Update(cmd/server/main.go)" "Updated cmd/server/main.go with 2 additions" 1.3
-  step "Bash(go test ./...)" "ok  example.com/api/internal/health  0.41s" 1.3
-  say "Done. GET /healthz returns 200 when the database is reachable, 503 otherwise." 0.3
-  ev stop '"last_assistant_message":"Done. GET /healthz is ready."'
-  prompt_box "" 17 ;;
+  printf '%s⏺%s Bash(go test ./...)\n\n' "$g" "$n"
+  line "$d"
+  printf ' %sBash command%s\n\n   go test ./...\n   %sRun all tests%s\n\n Do you want to proceed?\n %s❯ 1. Yes%s\n   2. No, and tell Claude what to do differently (esc)\n' "$b" "$n" "$d" "$n" "$c" "$n"
+  ev permission-request '"tool_name":"Bash","tool_input":{"command":"go test ./..."}' ;;
 *429*)
   say "${b}429${n} means this client is over its limit: retry after ${c}Retry-After${n}. ${b}503${n} means the service itself is overloaded." 0.3
   ev stop '"last_assistant_message":"429 is the client over its limit; 503 is the service overloaded."'
@@ -202,10 +222,12 @@ printf '  Would you like to run the following command?\n\n'
 printf '  %s$ pnpm vitest run cart --reporter=dot%s\n\n' "$b" "$n"
 printf '%s›%s 1. Yes, proceed\n  2. Yes, and don'"'"'t ask again for this command\n  3. No, and tell Codex what to do differently %sesc%s\n\n' "$c" "$n" "$d" "$n"
 printf '  %sPress enter to confirm or esc to cancel%s\a' "$d" "$n"
-exec sleep 100000
+# `touch /tmp/hg-media/ring` rings again: opening a chat that waits by its bell alone counts as an answer.
+while :; do sleep 0.5; [ -f /tmp/hg-media/ring ] && { rm -f /tmp/hg-media/ring; printf "\a"; }; done
 EOF
 chmod +x "$R/bin/claude" "$R/bin/codex"
 
+day() { date -v-"$1"d +%F; }  # <n> days ago: History and the branch menu say «yesterday», «7 d ago»
 # --- acme-web: a small TypeScript app with history, local and remote branches and uncommitted changes.
 W="$R/work/acme-web"
 mkdir -p "$W/src/checkout" "$W/src/ui" "$W/node_modules"
@@ -304,20 +326,20 @@ export { Summary } from "./checkout/Summary";
 export { addItem, subtotal } from "./checkout/cart";
 EOF
 commit() { git add -A; GIT_AUTHOR_DATE="$1" GIT_COMMITTER_DATE="$1" git commit -qm "$2" ${3:-}; }
-commit "2026-10-20T10:12:00" "Initial storefront skeleton"
+commit "$(day 11)T10:12:00" "Initial storefront skeleton"
 echo 'export const FREE_SHIPPING_FROM = 50;' > src/checkout/shipping.ts
-commit "2026-10-21T15:40:00" "feat(checkout): free shipping threshold"
+commit "$(day 10)T15:40:00" "feat: free shipping"
 sed -i '' 's/Storefront for ACME Corp./Storefront for ACME Corp. Run `pnpm dev`./' README.md
-commit "2026-10-22T09:05:00" "docs: how to run locally"
+commit "$(day 9)T09:05:00" "docs: how to run locally"
 printf 'export function Spinner() {\n  return <span className="spinner" aria-busy="true" />;\n}\n' > src/ui/Spinner.tsx
-GIT_AUTHOR_NAME="Grace Hopper" GIT_AUTHOR_EMAIL=grace@example.com commit "2026-10-23T11:30:00" "feat(ui): loading spinner"
+GIT_AUTHOR_NAME="Grace Hopper" GIT_AUTHOR_EMAIL=grace@example.com commit "$(day 8)T11:30:00" "feat(ui): spinner"
 # A remote with branches of its own (the branch switcher's «Remote» group), then local-only branches.
 git init -q --bare "$R/origin/acme-web.git"
 git remote add origin "$R/origin/acme-web.git"
 git push -q origin main
-git switch -q -c release/1.4; echo '1.4.1' > VERSION; commit "2026-10-24T08:00:00" "chore: release 1.4.1"; git push -q origin release/1.4
+git switch -q -c release/1.4; echo '1.4.1' > VERSION; commit "$(day 7)T08:00:00" "chore: release 1.4.1"; git push -q origin release/1.4
 git switch -q main; git switch -q -c feat/wishlist; echo 'export const WISHLIST_LIMIT = 50;' > src/checkout/wishlist.ts
-GIT_AUTHOR_NAME="Grace Hopper" GIT_AUTHOR_EMAIL=grace@example.com commit "2026-10-25T14:20:00" "feat: wishlist limit"; git push -q origin feat/wishlist
+GIT_AUTHOR_NAME="Grace Hopper" GIT_AUTHOR_EMAIL=grace@example.com commit "$(day 6)T14:20:00" "feat: wishlist limit"; git push -q origin feat/wishlist
 git switch -q main; git branch -q -D release/1.4 feat/wishlist
 git fetch -q origin
 git branch feat/search-bar
@@ -325,8 +347,8 @@ git branch fix/currency-rounding
 git branch feat/discount-codes
 git branch -q -u origin/main main
 # Separate copies (worktrees) beside the project, as Hangar makes them (HD-121).
-git worktree add -q "$R/work/acme-web.worktrees/search-bar" feat/search-bar
-git worktree add -q "$R/work/acme-web.worktrees/currency-rounding" fix/currency-rounding
+git worktree add -q "$R/work/acme-web.worktrees/worktree-1" feat/search-bar
+git worktree add -q "$R/work/acme-web.worktrees/worktree-2" fix/currency-rounding
 # Uncommitted work in progress (Changes tab / diff).
 cat > src/checkout/cart.ts <<'EOF'
 import type { Cart, LineItem } from "./types";
@@ -382,20 +404,20 @@ cd "$A"; git init -q -b main
 printf 'module example.com/api\n\ngo 1.23\n' > go.mod
 printf 'package main\n\nfunc main() {\n\tserve(":8080")\n}\n' > cmd/server/main.go
 printf 'package orders\n\ntype Order struct {\n\tID    string\n\tTotal int64\n}\n' > internal/orders/order.go
-commit "2026-10-19T12:00:00" "Initial API service"
+commit "$(day 12)T12:00:00" "Initial API service"
 printf 'package orders\n\nfunc List(limit int) []Order { return nil }\n' > internal/orders/list.go
-commit "2026-10-21T10:30:00" "feat(orders): list endpoint"
-GIT_AUTHOR_NAME="Grace Hopper" GIT_AUTHOR_EMAIL=grace@example.com commit "2026-10-22T16:05:00" "chore: go 1.23" --allow-empty
+commit "$(day 10)T10:30:00" "feat(orders): list endpoint"
+GIT_AUTHOR_NAME="Grace Hopper" GIT_AUTHOR_EMAIL=grace@example.com commit "$(day 9)T16:05:00" "chore: go 1.23" --allow-empty
 printf 'FROM golang:1.23-alpine\nWORKDIR /src\nCOPY . .\nRUN go build ./cmd/server\n' > Dockerfile
-commit "2026-10-24T09:40:00" "build: Dockerfile"
+commit "$(day 7)T09:40:00" "build: Dockerfile"
 printf 'package orders\n\nconst MaxPage = 100\n' > internal/orders/page.go
-GIT_AUTHOR_NAME="Grace Hopper" GIT_AUTHOR_EMAIL=grace@example.com commit "2026-10-28T13:15:00" "feat(orders): cap page size at 100"
+GIT_AUTHOR_NAME="Grace Hopper" GIT_AUTHOR_EMAIL=grace@example.com commit "$(day 3)T13:15:00" "feat(orders): cap page size at 100"
 
 # --- docs-site: a project with no open chats (the sidebar's «+ New chat» and «Archive · N» rows).
 DS="$R/work/docs-site"
 mkdir -p "$DS"; cd "$DS"; git init -q -b main
 printf '# docs-site\n' > README.md
-commit "2026-10-18T11:00:00" "Initial docs site"
+commit "$(day 13)T11:00:00" "Initial docs site"
 
 # --- Past conversations for History (fixture ~/.claude/projects and ~/.codex/sessions).
 enc() { printf '%s' "$1" | sed 's/[^A-Za-z0-9]/-/g'; }
@@ -410,25 +432,25 @@ conv() { # dir id title date branch msgs
     i=$((i + 1))
   done
 }
-conv "$W" 6b1f0c2e-1a2b-4c3d-8e9f-000000000002 "Why does the cart total round 0.1 + 0.2 wrong?" 2026-10-29 fix/currency-rounding 12
-conv "$W" 6b1f0c2e-1a2b-4c3d-8e9f-000000000003 "Sketch the search bar API before writing it" 2026-10-28 feat/search-bar 40
-conv "$W" 6b1f0c2e-1a2b-4c3d-8e9f-000000000004 "Write tests for formatPrice in EUR and USD" 2026-10-27 main 16
-conv "$W" 6b1f0c2e-1a2b-4c3d-8e9f-000000000005 "Refactor Summary into smaller components" 2026-10-26 main 8
-conv "$A" 6b1f0c2e-1a2b-4c3d-8e9f-000000000006 "Add pagination to GET /orders" 2026-10-28 main 22
+conv "$W" 6b1f0c2e-1a2b-4c3d-8e9f-000000000002 "Why does the cart total round 0.1 + 0.2 wrong?" $(day 2) fix/currency-rounding 12
+conv "$W" 6b1f0c2e-1a2b-4c3d-8e9f-000000000003 "Sketch the search bar API before writing it" $(day 3) feat/search-bar 40
+conv "$W" 6b1f0c2e-1a2b-4c3d-8e9f-000000000004 "Write tests for formatPrice in EUR and USD" $(day 4) main 16
+conv "$W" 6b1f0c2e-1a2b-4c3d-8e9f-000000000005 "Refactor Summary into smaller components" $(day 5) main 8
+conv "$A" 6b1f0c2e-1a2b-4c3d-8e9f-000000000006 "Add pagination to GET /orders" $(day 3) main 22
 # Chats without a project: their shared folder (History's «Chats» scope, by day).
 CH="$R/state/Chats"
-conv "$CH" 6b1f0c2e-1a2b-4c3d-8e9f-000000000021 "How do I undo the last commit but keep the changes?" 2026-10-30 "" 6
-conv "$CH" 6b1f0c2e-1a2b-4c3d-8e9f-000000000022 "Regex for ISO 8601 dates with an optional time" 2026-10-29 "" 4
-conv "$CH" 6b1f0c2e-1a2b-4c3d-8e9f-000000000023 "Compare Postgres advisory locks and SELECT FOR UPDATE" 2026-10-27 "" 10
+conv "$CH" 6b1f0c2e-1a2b-4c3d-8e9f-000000000021 "How do I undo the last commit but keep the changes?" $(day 1) "" 6
+conv "$CH" 6b1f0c2e-1a2b-4c3d-8e9f-000000000022 "Regex for ISO 8601 dates with an optional time" $(day 2) "" 4
+conv "$CH" 6b1f0c2e-1a2b-4c3d-8e9f-000000000023 "Compare Postgres advisory locks and SELECT FOR UPDATE" $(day 4) "" 10
 cx() { # id title date branch
-  local d="$R/codex/sessions/2026/10/$(echo $3 | cut -c9-10)"; mkdir -p "$d"; local f="$d/rollout-$3T10-00-00-$1.jsonl"
+  local d="$R/codex/sessions/$(echo $3 | tr - /)"; mkdir -p "$d"; local f="$d/rollout-$3T10-00-00-$1.jsonl"
   printf '{"timestamp":"%sT10:00:00.000Z","type":"session_meta","payload":{"id":"%s","cwd":"%s","git":{"branch":"%s"}}}\n' "$3" "$1" "$W" "$4" > "$f"
   for i in 1 2 3 4 5 6 7 8 9 10; do
     printf '{"timestamp":"%sT10:%02d:00.000Z","type":"event_msg","payload":{"type":"user_message","message":"%s"}}\n{"timestamp":"%sT10:%02d:30.000Z","type":"event_msg","payload":{"type":"agent_message","message":"ok"}}\n' "$3" $i "$2" "$3" $i >> "$f"
   done
 }
-cx 7c2a1d3e-2b3c-4d5e-9f00-000000000011 "Review the checkout flow for accessibility issues" 2026-10-29 main
-cx 7c2a1d3e-2b3c-4d5e-9f00-000000000012 "Migrate the cart store to a reducer" 2026-10-27 main
+cx 7c2a1d3e-2b3c-4d5e-9f00-000000000011 "Review the checkout flow for accessibility issues" $(day 2) main
+cx 7c2a1d3e-2b3c-4d5e-9f00-000000000012 "Migrate the cart store to a reducer" $(day 4) main
 mkdir -p "$R/claude"; echo '{}' > "$R/claude/settings.json"; mkdir -p "$R/codex"; : > "$R/codex/config.toml"
 
 # --- Fake ssh "server" (devbox): runs commands locally with HOME=<sshd>/home; never touches the network.

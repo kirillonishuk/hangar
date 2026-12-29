@@ -5,8 +5,8 @@ stop_app
 bash "$D/setup.sh" >/dev/null
 launch; sleep 5
 $C "resize 1440 900" "window back"; sleep 0.5
-scene
-$C "select 2"; sleep 1
+scene; record
+$C "select 2" "subagents"; sleep 2
 
 # Recording keeps the window in front (a hidden window pauses its terminals).
 $C "window front"; sleep 1
@@ -18,15 +18,17 @@ F=$R/frames; rm -rf "$F"; mkdir -p "$F"; rm -f $R/stop
     [ $((i % 4)) = 0 ] && $C "window front"
     sleep 0.12
   done ) & REC=$!
-sleep 2
-$C "select 1"; sleep 2
-$C "select 0"; $C "task discount-codes|Add a discount code field to the checkout"; sleep 11
-$C "key toggleInspector" "inspector" "inspector changes"; sleep 2
-$C "eddiff src/checkout/cart.ts"; sleep 3.5
-$C "select 2"; sleep 1
-$C "branchMenu"; sleep 3
-$C "menuPanel key 53"; sleep 0.5
-$C "key sessions"; sleep 3.5
+sleep 2.2
+$C "projectTab 1"; sleep 2.2
+$C "projectTab 0"; sleep 1
+$C "key newTask"; sleep 2.2
+$C "type Add a discount code field"; sleep 10.2
+$C "key toggleInspector" "inspector" "inspector changes"; sleep 1.7
+$C "eddiff src/checkout/cart.ts"; sleep 2.6
+$C "select 2"; sleep 0.8
+$C "branchMenu"; sleep 2.2
+$C "menuPanel key 53"; sleep 0.4
+$C "key sessions"; sleep 2.2
 touch $R/stop; wait $REC
 $C "window back"
 stop_app

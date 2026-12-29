@@ -63,6 +63,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
     @ObservationIgnored var connectTimeout: Double = 30
     @ObservationIgnored var checkTimeout: Double = 30
     @ObservationIgnored var probeTimeout: Double = 10
+    @ObservationIgnored var forwardTimeout: Double = 10
     static let maxAttempts = 10
     /// The check prints ~1 KB; a flood from the server is cut here.
     static let maxCheckOutput = 262_144
@@ -283,7 +284,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
             do { try server.start(); link.server = server } catch { uiLog.error("host socket \(host, privacy: .public): \(String(describing: error), privacy: .public)") }
         }
         if link.server != nil {
-            forwarding = await link.master.forward(remote: home + "/.hangar/hangar.sock", local: paths.hostSocket(host))
+            forwarding = await link.master.forward(remote: home + "/.hangar/hangar.sock", local: paths.hostSocket(host), timeout: forwardTimeout)
         }
         guard gen == link.generation else { return }
         // Checked right before `.connected` with no suspension in between; a later death finds `.connected` (see `lost`).

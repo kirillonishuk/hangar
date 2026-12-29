@@ -79,11 +79,11 @@ public final class SSHMaster: @unchecked Sendable {
     }
 
     /// Links `remote` (a socket path on the server) to the local socket through the master; true = forwarded.
-    public func forward(remote: String, local: String) async -> Bool {
+    public func forward(remote: String, local: String, timeout: Double = 10) async -> Bool {
         guard let host = validSSHHost(host), !remote.contains(":"), !local.contains(":") else { return false }
         let runner = Runner.ssh(host: host, controlPath: controlPath, sshPath: sshPath)
         let (cp, ssh) = (controlPath, sshPath)
-        return await withTimeout(10) {
+        return await withTimeout(timeout) {
             // sshd's StreamLocalBindUnlink defaults to no: a stale socket file would make -R fail.
             let prep = try? await runner.run(["sh", "-c", #"mkdir -p -m 700 "$HOME/.hangar/run" && rm -f "$1""#, "sh", remote], "")
             guard prep?.status == 0 else { return false }

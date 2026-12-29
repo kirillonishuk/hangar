@@ -218,6 +218,7 @@ import TestSupport
         func text() -> String { (try? String(contentsOfFile: settings, encoding: .utf8)) ?? "" }
         let write = ServerCheckModel.sshRun(remote: h.remote, host: "dev")
         let m = ServerCheckModel(host: "dev", remote: h.remote, run: write)
+        m.versionTimeout = .seconds(600)  // no answer in time = a claude without the new hooks
         #expect(await m.applyAgent(.claude, hooks: true, statusline: true) != .noAgent)
         #expect(text().contains("event stop") && !text().contains("event interrupt"))
         #expect(await m.ensureRemoteScript())

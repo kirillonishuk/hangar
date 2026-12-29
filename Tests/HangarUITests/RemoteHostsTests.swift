@@ -121,9 +121,12 @@ private enum ShortRoots {
                 wiredChange?(host)
             }
             // Under parallel load, or while the Mac naps with its lid closed, connecting and the check (a dozen processes)
-            // take far longer than in the app.
+            // take far longer than in the app. A forward given up on is a host that can't hear: its agents would never be unknown.
             app.remote.connectTimeout = 600
             app.remote.checkTimeout = 600
+            app.remote.forwardTimeout = 600
+            app.survivorsTimeout = 600
+            app.heldHooksWait = .seconds(600)
             let wired = app.remote.onUnreachable
             app.remote.onUnreachable = { [weak self] in self?.unreachable.append($0); wired?($0) }
         }

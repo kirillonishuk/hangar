@@ -60,8 +60,8 @@ import Workspace
         let timedOut = await app.waitForTab((tab, leaf), for: .any, timeout: .milliseconds(50))
         #expect(timedOut.status == "still-running" && timedOut.message == nil)
         // A question ends `any` but not `idle`; the Stop ends `idle` with its message.
-        let idle = Task { await app.waitForTab((tab, leaf), for: .idle, timeout: .seconds(10)) }
-        let any = Task { await app.waitForTab((tab, leaf), for: .any, timeout: .seconds(10)) }
+        let idle = Task { await app.waitForTab((tab, leaf), for: .idle, timeout: .seconds(600)) }
+        let any = Task { await app.waitForTab((tab, leaf), for: .any, timeout: .seconds(600)) }
         try await Task.sleep(for: .milliseconds(30))
         hook(app, .notification, tab: tab, leaf: leaf, message: "Allow?")
         #expect(await any.value.status == "waiting")
@@ -82,7 +82,7 @@ import Workspace
         hook(app, .stop, tab: tab, leaf: leaf, message: "old")
         #expect(await app.waitForTab((tab, leaf), for: .any, timeout: .seconds(5)).message == "old")
         #expect(await app.waitForTab((tab, leaf), for: .any, next: true, timeout: .milliseconds(60)).status == "still-running")
-        let waiter = Task { await app.waitForTab((tab, leaf), for: .idle, next: true, timeout: .seconds(10)) }
+        let waiter = Task { await app.waitForTab((tab, leaf), for: .idle, next: true, timeout: .seconds(600)) }
         try await Task.sleep(for: .milliseconds(30))
         // Both before the waiter runs again.
         hook(app, .prompt, tab: tab, leaf: leaf, message: "two")

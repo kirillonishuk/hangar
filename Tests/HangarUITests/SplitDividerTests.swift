@@ -26,16 +26,20 @@ import Testing
             let divider = try #require(split.subviews.first { !split.arrangedSubviews.contains($0) }?.layer)
             return ([divider] + (divider.sublayers ?? [])).compactMap(\.backgroundColor).first
         }
+        /// Core Animation takes the colour over when it gets to it; a loaded machine needs longer.
+        func becomes(_ color: NSColor) async throws {
+            var polls = 0
+            while try await drawn() != color.cgColor, polls < 100 { polls += 1 }
+            #expect(try await drawn() == color.cgColor)
+        }
         let widths = split.arrangedSubviews.map(\.frame.width)
-        #expect(try await drawn() == NSColor.red.cgColor)
+        try await becomes(.red)
         split.color = .green
         split.subviews.forEach { $0.needsDisplay = true }
         split.needsDisplay = true
         #expect(try await drawn() == NSColor.red.cgColor)  // a redraw is not enough; once this fails, `recolorDividers` can go
         NotificationCenter.default.post(name: .hangarThemeDidChange, object: nil)
-        var polls = 0  // Core Animation takes the colour over when it gets to it; a loaded machine needs longer
-        while try await drawn() != NSColor.green.cgColor, polls < 100 { polls += 1 }
-        #expect(try await drawn() == NSColor.green.cgColor)
+        try await becomes(.green)
         #expect(split.dividerStyle == .thin && split.arrangedSubviews.map(\.frame.width) == widths)
     }
 

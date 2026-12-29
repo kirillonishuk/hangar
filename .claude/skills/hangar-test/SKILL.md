@@ -8,7 +8,7 @@ description: Building, testing and live UI verification for Hangar — swift bui
 ## Build and unit tests
 - A fresh worktree has no `vendor/GhosttyKit.xcframework` (gitignored). Clone it from the main checkout instead of rebuilding: `cp -cR "$(git rev-parse --path-format=absolute --git-common-dir)/../vendor/GhosttyKit.xcframework" vendor/` (APFS clone, instant). Building it (`scripts/build-ghosttykit.sh`) needs Zig — an install, so ask first.
 - `swift build` — debug build (needed for live checks too).
-- `scripts/test.sh` — full suite (Swift Testing only: `@Suite`, `@Test`, `#expect`; there are no XCTest tests). It runs `swift test --disable-xctest` and also fails when a test process ended early with exit code 0, which SwiftPM reports as passed. Before a PR, show a full run.
+- `scripts/test.sh` — full suite (Swift Testing only: `@Suite`, `@Test`, `#expect`; there are no XCTest tests). It runs `swift test --disable-xctest` and also fails when a test process ended early with exit code 0, which SwiftPM reports as passed. It keeps tests in flight to twice the cores (HD-198); plain `swift test` starts all of them at once. Before a PR, show a full run.
 - While iterating: `scripts/test.sh --filter <SuiteOrTarget>` (options go through to `swift test`; e.g. `--filter TaskArchiveTests`, `--filter GitTests`). Report the filtered command honestly; it is not the full run.
 - CI (`.github/workflows/ci.yml`, step «Test») builds with `swift build --build-tests` (zero warnings: `scripts/check-warnings.sh`), then runs `scripts/test.sh --skip-build --filter "^<Target>\."` per test target in parallel and the SERIAL suites alone with `--no-parallel`, under `AppleLanguages ru en`. A test that passes only alone or only in one language is broken.
 

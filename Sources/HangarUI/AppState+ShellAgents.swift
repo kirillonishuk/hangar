@@ -5,7 +5,6 @@ import Workspace
 
 struct HeldHooks {
     static let limit = 32
-    static let wait: Duration = .seconds(5)
     var session: String?
     var events: [EventMessage]
 }
@@ -38,9 +37,9 @@ extension AppState {
         // A nested session's other hooks don't ask again: only its start and prompts do.
         guard heldHooks[leaf.id] == nil, e.kind == .sessionStart || e.kind == .prompt else { return false }
         heldHooks[leaf.id] = HeldHooks(session: e.session, events: [e])
-        let runner = remote.runner(host)
+        let (runner, wait) = (remote.runner(host), heldHooksWait)
         Task { [weak self] in
-            let alive = await answer(within: HeldHooks.wait) { () -> Bool? in
+            let alive = await answer(within: wait) { () -> Bool? in
                 let r = try? await runner.run(["/bin/sh", "-c", #"if kill -0 "$1" 2>/dev/null; then echo alive; else echo dead; fi"#, "sh", String(pid)], "")
                 return switch r?.stdout.split(whereSeparator: \.isWhitespace).last { case "alive": true; case "dead": false; default: nil }
             }

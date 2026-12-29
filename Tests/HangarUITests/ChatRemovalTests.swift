@@ -61,6 +61,12 @@ import TestSupport
             return app
         }
 
+        /// «Recent» is two minutes: a run stalled by other suites must not outlast it.
+        @MainActor func stopClock() {
+            let now = Date()
+            app.clock = { now }
+        }
+
         func write(_ path: String, _ text: String, age: TimeInterval = 3600) throws {
             let full = claude + "/" + path
             try FileManager.default.createDirectory(atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
@@ -162,6 +168,7 @@ import TestSupport
     private func expectStays(_ reason: StayReason, _ why: Comment, closed: TimeInterval = 1800, sourceLocation: SourceLocation = #_sourceLocation,
                              _ arrange: @MainActor (World) throws -> Void) async throws {
         let w = try World(closed: closed)
+        w.stopClock()
         try arrange(w)
         try w.app.saveState()
         let before = w.app.state, files = World.files(w.claude)
@@ -198,6 +205,7 @@ import TestSupport
     /// The chat's own agent wrote as it closed: not «recent». After that, or in a conversation its tab does not hold: it is.
     @Test func ownAgentJustLeftIsNotRecent() async throws {
         let w = try World(closed: 20)
+        w.stopClock()
         try w.write("projects/-p/\(w.own).jsonl", "bye", age: 19)
         try w.write("projects/-p/\(w.foreign).jsonl", "bye", age: 19)
         #expect(await w.stays() == [w.foreign: .recent])

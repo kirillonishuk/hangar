@@ -516,6 +516,8 @@ enum ProjectEndRow: Hashable {
     /// Detached tool shells of an agent pid (`detachedChildren`); tests replace it.
     /// Hooks of another session in a server's shell, held while the server says whether the leading claude is alive (HD-181).
     @ObservationIgnored var heldHooks: [UUID: HeldHooks] = [:]
+    /// How long a server may take to say whether a shell's leader is alive; tests raise it.
+    @ObservationIgnored var heldHooksWait: Duration = .seconds(5)
     @ObservationIgnored var processAlive: (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }
     @ObservationIgnored var probeDetached: (Int32) -> Int? = detachedChildren(of:)
     /// What runs in the terminals of this Mac, looked up only when one is about to be closed (HD-194); tests replace it.

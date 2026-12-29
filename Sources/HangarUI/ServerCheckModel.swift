@@ -215,12 +215,15 @@ printf '%s\n' "$b"
         }
     }
 
+    /// How long the server's claude may take to name its version; tests raise it.
+    @ObservationIgnored var versionTimeout: Duration = .seconds(10)
+
     /// The server's claude as it is now (it updates itself; the report may be hours old). nil also while the script there
     /// is older than this Hangar's: it would drop the new hooks (HD-181).
     private func serverClaudeVersion() async -> String? {
         guard let r = report, let tool = r.tools[.claude], !r.remoteOutdated(current: hangarRemoteVersion) else { return nil }
         let runner = remote.runner(host)
-        return await answer(within: .seconds(10)) {
+        return await answer(within: versionTimeout) {
             let out = try? await runner.run([tool.path, "--version"], "")
             return out?.status == 0 ? out.flatMap { claudeVersion($0.stdout) } : nil
         }

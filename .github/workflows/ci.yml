@@ -139,7 +139,7 @@ jobs:
         if: github.event_name != 'push'
         run: defaults write -g AppleLanguages -array ru en
 
-      # Parallel (swift-testing's default) instead of --no-parallel: a fraction of the time. One test target per process:
+      # Parallel (twice the cores, scripts/test.sh) instead of --no-parallel: a fraction of the time. One test target per process:
       # all targets in one process share a 3-thread cooperative pool on this runner, and the UI suites' blocking waits
       # starved the rest for over a minute. SERIAL suites hold production deadlines a loaded runner blows (language
       # servers' 3 s stop, the doctor's 15 s login-shell probe) or wait for the one keyboard focus (the file tree's): they run alone at the end. One retry per target absorbs

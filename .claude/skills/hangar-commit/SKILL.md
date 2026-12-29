@@ -40,6 +40,6 @@ Policy lives in `AGENTS.md` («Не ходить по кругу», «Готов
 
 ## Before push
 ```sh
-scripts/check-commits.sh origin/main..HEAD   # authorship + no co-author trailers
+scripts/check-commits.sh origin/main..HEAD   # authorship, no attribution trailers
 ```
 If it fails: fix with `git commit --amend --reset-author` / reword. `git push --force-with-lease` is fine on your own feature branch before others use it. Never force-push `main` or a shared branch without the owner's OK.

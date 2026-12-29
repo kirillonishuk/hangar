@@ -1,10 +1,12 @@
 # Releasing Hangar
 
 Releases are cut by `.github/workflows/release.yml` once a day from what was merged into `main`, not on every merge
-(decision HD-145). CI (`.github/workflows/ci.yml`) runs `swift build` and `scripts/test.sh` on every PR;
-a warning of ours in the debug or release build fails it (`scripts/check-warnings.sh`). The `Build & test` check is
-required by the `main` ruleset. The `Commit authorship` check (`scripts/check-commits.sh`) fails on commits by anyone
-but the owner or with `Co-Authored-By` trailers. CI also runs on every push to `main`, only to refresh the caches PRs
+(decision HD-145). CI (`.github/workflows/ci.yml`) runs `swift build` and `scripts/test.sh` on every PR that
+is not a draft; a draft gets only the quick Linux checks, «Ready for review» starts the full run (HD-199). A warning of
+ours in the debug or release build fails it (`scripts/check-warnings.sh`). The `Build & test` check is required by the
+`main` ruleset. The `Commit authorship` check fails on commits by anyone but the owner, on attribution trailers
+(`scripts/check-commits.sh`), on a PR title without a type or in Russian, on a broken decision file and on an agent rule
+file over its limit. CI also runs on every push to `main`, only to refresh the caches PRs
 read (GhosttyKit, SwiftPM `.build`). In CI and Release a Linux job takes GhosttyKit from the cache; the `macos-15` job
 runs only when its inputs changed (cache miss). With neither, `Build & test` fails rather than being skipped.
 

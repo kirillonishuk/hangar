@@ -19,7 +19,7 @@ Rules are in `AGENTS.md` («Простота», «Инженерные прав�
 
 ## UI
 - Colors, sizes, radii, fonts only from `Theme` (`Sources/HangarUI/Theme*.swift`). Colors are per-theme (`ThemePalette`, decision HD-085): add a token to every palette, never a literal. AppKit layers must react to `hangarThemeDidChange`.
-- Every user-visible string through `L10n` (`Sources/HangarUI/L10n.swift`): add the `Key` case and the string in **both** `Resources/ru.lproj` and `Resources/en.lproj/Localizable.strings` (a test checks completeness). ru is the source language.
+- Every user-visible string through `L10n` (`Sources/HangarUI/L10n.swift`): add the `Key` case and the string in **both** `Sources/HangarUI/Resources/ru.lproj/Localizable.strings` and `…/en.lproj/…` (a test checks completeness). ru is the source language.
 - Hotkeys match `keyCode` (works in the Russian layout), via the `Shortcut` table; tooltips via `L10n.help`.
 - No layout jumps (constant heights, reserved space), hand cursor on clickables.
 

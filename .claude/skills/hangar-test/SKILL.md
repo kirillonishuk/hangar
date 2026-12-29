@@ -27,15 +27,20 @@ description: Building, testing and live UI verification for Hangar — swift bui
 - Tests never touch real user files: temp dirs only, explicit URLs for Claude/Codex settings, fixture ssh config.
 
 ## Live UI check (DEBUG build only)
-Never run a release build or `/Applications/Hangar.app`; never `swift run` without isolation. Copy the pattern from `scripts/readme-media/common.sh` (`launch`, `cap`, `stop_app`):
-- Env: `HANGAR_STATE_DIR` and `HANGAR_CONFIG` under `/tmp/<name>`, `HANGAR_DEBUG_NO_ACTIVATE=1`, `HANGAR_DEBUG_CHANNEL=<name>` (parallel instances don't cross-talk), `HANGAR_DEBUG_PROJECT=<fixture repo>` (enables the debug channel), `HANGAR_CLAUDE_SETTINGS` / `HANGAR_CODEX_CONFIG` under `/tmp`, `HANGAR_SSH` / `HANGAR_SSH_CONFIG` pointing at a fake ssh + fixture config. Fake `claude` / `codex` via `[agents]` in the temp config (see `scripts/readme-media/setup.sh`).
-- Window chrome (titlebar, toolbar, corners): the SDK the binary records decides how macOS draws the window. The default `swift build` (swiftbuild backend, `.build/out/Products/Debug`) records SDK 14: old window (corners 12, titlebar 52); native-layout builds (`.build/arm64-apple-macosx/debug`) and the release record the real SDK (26.x). Check `otool -l <bin> | grep -A4 LC_BUILD_VERSION`; if it says 14, build `swift build --build-system native --scratch-path .build-native --product HangarApp` for chrome checks and delete `.build-native` afterwards (HD-120).
-- Start `.build/debug/HangarApp` in the background with `env -i` + those vars, save the pid.
-- Drive it with distributed notifications `dev.hangar.debug.<channel>`, object = command (`scripts/readme-media/hgcmd.swift`; commands are the `case`s in `Sources/HangarUI/MainWindow+Debug.swift`, e.g. `task`, `select`, `key`, `settings`, `theme`, `dump <file>`, `snap <file>`). Pause between commands.
-- Capture by window id of that pid (`scripts/readme-media/wid.swift`, `comp.swift`, or `screencapture -l <id>`) — never full-screen grabs (they leak the owner's desktop). If terminal layers come out blank, use `snap <file>`. Screenshots for the owner: `.superpowers/<task>/shots/` of the main checkout.
-- CLI / MCP / hook calls: an agent running inside Hangar inherits `HANGAR_SOCKET` of the owner's real app. Unset every `HANGAR_*` first (`env -i … HANGAR_SOCKET=<test state dir>/hangar.sock .build/debug/hangar …`) and check that `projects list` shows only the fixtures before any write.
-- Don't use the `activate` debug command or `osascript … activate`: it steals the owner's focus.
-- Always stop afterwards: `kill -TERM <pid>`, then the fake agents/ssh and the app's `tmux -L hangar` servers you started: write their pids down while the app runs, never `pkill` by name (`record` and `stop_app` show how). Leave nothing running.
+Never run a release build or `/Applications/Hangar.app`; never `swift run`. After `swift build`:
+```sh
+scripts/debug-app.sh start <name>                     # own state, config, fake agents and project in /tmp/hangar-debug-<name>
+scripts/debug-app.sh cmd <name> "task demo|Fix it"    # the debug channel; pause between commands
+scripts/debug-app.sh shot <name> <file.png>           # the app's own windows; never grab the full screen, it shows the owner's desktop
+scripts/debug-app.sh cli <name> projects list         # the CLI against this app
+scripts/debug-app.sh stop <name>                      # always; also after a failed check
+```
+- Commands are the `case`s in `Sources/HangarUI/MainWindow+Debug.swift`: `select`, `key`, `settings`, `theme`, `lang`, `resize`, `dump <file>`, `snap <file>` (draws the window itself: for blank terminal layers or no Screen Recording permission). Never `activate` or `osascript … activate`: it steals the owner's focus.
+- An agent inside Hangar inherits `HANGAR_SOCKET` of the owner's real app: a bare `.build/debug/hangar …`, MCP or hook call reaches that app. Use `cli`.
+- Never `pkill` by name: other HangarApp processes belong to the owner or another agent.
+- Servers, waiting and failed chats: `setup.sh`, `launch`, `scene`, `stop_app` in `scripts/readme-media/` (`common.sh`; one run at a time).
+- Screenshots for the owner: `.superpowers/<task>/shots/` of the main checkout.
+- Window chrome (titlebar, toolbar, corners): the SDK the binary records decides how macOS draws the window. The default `swift build` (swiftbuild backend, `.build/out/Products/Debug`) records SDK 14: old window (corners 12, titlebar 52); native-layout builds (`.build/arm64-apple-macosx/debug`) and the release record the real SDK (26.x). Check `otool -l <bin> | grep -A4 LC_BUILD_VERSION`; if it says 14, build `swift build --build-system native --scratch-path .build-native --product HangarApp` and `--product hangar`, start with `BIN=.build-native/debug` and delete `.build-native` afterwards (HD-120).
 
 ## Never
 - Real `claude mcp add` / `codex mcp add`, or anything writing `~/.claude`, `~/.codex`, Ghostty config, real Hangar state — without the owner's consent.

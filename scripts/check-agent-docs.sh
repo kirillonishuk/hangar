@@ -9,7 +9,7 @@ limit() { # <file> <max lines> <max bytes>
   local l b; l=$(wc -l < "$1" | tr -d ' '); b=$(size "$1")
   [ "$l" -le "$2" ] && [ "$b" -le "$3" ] || err "$1: $l lines, $b bytes; limit $2 lines, $3 bytes"
 }
-limit AGENTS.md 80 11264
+limit AGENTS.md 80 10240
 limit CLAUDE.md 5 512
 for f in .claude/agents/*.md; do limit "$f" 35 3584; done
 for f in .claude/skills/*/SKILL.md; do limit "$f" 70 10240; done

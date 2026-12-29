@@ -12,8 +12,8 @@ runs only when its inputs changed (cache miss). With neither, `Build & test` fai
 
 ## When a release is cut
 
-- **Daily at 06:00 UTC**, if `main` has PRs merged since the last `v*` tag that are not labelled `no-release`. One
-  release covers all of them.
+- **Daily, scheduled for 06:00 UTC** (GitHub starts it hours late, usually between 12:00 and 15:30 UTC), if
+  `main` has PRs merged since the last `v*` tag that are not labelled `no-release`. One release covers all of them.
 - **Urgent:** label the PR `release-now` before merging; the merge releases `main` immediately (that PR and everything
   merged before it).
 - **Manual:** Actions → Release → Run workflow (`workflow_dispatch`), see «Manual releases».
@@ -22,7 +22,7 @@ runs only when its inputs changed (cache miss). With neither, `Build & test` fai
 ## Branches and PRs
 
 - `main` changes only through PRs. No direct pushes and no force pushes to `main` (the ruleset blocks both).
-- Branch prefixes: `feat/`, `fix/`, `docs/`, `ci/`, `chore/`.
+- Branch names, commit messages, authorship: `.claude/skills/hangar-commit/SKILL.md`.
 
 ## Version
 
@@ -45,15 +45,14 @@ bump and the release notes.
 
 ## Before merge
 
-- [ ] CI is green.
-- [ ] Full `scripts/test.sh` run locally.
-- [ ] Independent review done.
-- [ ] UI changes: screenshots from an isolated DEBUG build (`swift run HangarApp` with `HANGAR_STATE_DIR` and
-      `HANGAR_CONFIG` pointing at throwaway paths) are in the PR body, and the owner has looked at them.
+- [ ] CI is green: `Build & test` finished with `success` on the last commit.
+- [ ] Independent review done, findings resolved; the reviewer's full `scripts/test.sh` run is shown (final commit or only
+      small fixes after it).
+- [ ] UI changes: screenshots from an isolated DEBUG build (`.claude/skills/hangar-test/SKILL.md`, «Live UI check»)
+      are in the PR body, and the owner has looked at them.
 - [ ] A decision in `docs/decisions/` or the spec is updated if behaviour changed.
 - [ ] PR title, PR body and release notes are in English.
-- [ ] Every commit is authored by the owner from `git config` (no `--author` / `GIT_AUTHOR_*` overrides) and has no
-      `Co-Authored-By` or other attribution trailers. CI checks this (`Commit authorship`).
+- [ ] `Commit authorship` is green: it checks authors, attribution trailers and the PR title, but GitHub doesn't require it.
 - [ ] No secrets, real hostnames, usernames or home paths in the diff or screenshots.
 - [ ] Bump label or `no-release` set if the title alone is not right; `release-now` only if it must ship today.
 

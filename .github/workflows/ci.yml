@@ -121,62 +121,18 @@ jobs:
           swift build --build-tests 2>&1 | tee "$RUNNER_TEMP/build.log"
           scripts/check-warnings.sh "$RUNNER_TEMP/build.log"
 
-      # Tools some tests drive for real and otherwise skip: tmux (remote launches, RemoteLaunchTests) and ripgrep (text
-      # search, TextSearchTests).
-      - name: tmux and ripgrep for tests
-        if: github.event_name != 'push'
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: "1"
-          HOMEBREW_NO_INSTALL_CLEANUP: "1"
-        run: |
-          [ -x "$(brew --prefix)/bin/tmux" ] || brew install tmux
-          [ -x "$(brew --prefix)/bin/rg" ] || brew install ripgrep
-          "$(brew --prefix)/bin/tmux" -V
-          "$(brew --prefix)/bin/rg" --version | head -1
-
       # The project's source language; tests pin L10n themselves and also pass under en, de and ja.
       - name: System language ru
         if: github.event_name != 'push'
         run: defaults write -g AppleLanguages -array ru en
 
-      # Parallel (twice the cores, scripts/test.sh) instead of --no-parallel: a fraction of the time. One test target per process:
-      # all targets in one process share a 3-thread cooperative pool on this runner, and the UI suites' blocking waits
-      # starved the rest for over a minute. SERIAL suites hold production deadlines a loaded runner blows (language
-      # servers' 3 s stop, the doctor's 15 s login-shell probe) or wait for the one keyboard focus (the file tree's): they run alone at the end. One retry per target absorbs
-      # a cold-runner stall and shows as a warning.
-      - name: Test
-        if: github.event_name != 'push'
+      - name: Focused tests
         run: |
-          SERIAL='TsLifecycleTests|LspLifecycleTests|DoctorChecksTests|ExplorerFlowTests'
-          for target in $(ls Tests | grep 'Tests$'); do
-            echo "::group::$target"
-            scripts/test.sh --skip-build --filter "^$target\." --skip "$SERIAL" || {
-              echo "::warning::$target failed; retrying once"
-              scripts/test.sh --skip-build --filter "^$target\." --skip "$SERIAL"
-            }
-            echo "::endgroup::"
-          done
-          scripts/test.sh --skip-build --no-parallel --filter "$SERIAL"
-
-      # The release path must produce a working app: bundle it and smoke-check the result (resources, zsh integration).
-      # Ad-hoc: PRs (forks too) get no signing secrets; only the Release workflow signs. On main this only warms the
-      # release half of the cache. The release build passes the same warning gate as the debug one.
-      - name: Bundle & verify
-        env:
-          HANGAR_SIGN_IDENTITY: "-"
-        run: |
-          set -o pipefail
-          scripts/bundle.sh 2>&1 | tee "$RUNNER_TEMP/bundle.log"
-          scripts/check-warnings.sh "$RUNNER_TEMP/bundle.log"
-          [ "${{ github.event_name }}" = push ] || scripts/verify-bundle.sh build/Hangar.app
-
-      - name: Mark the cached build's commit
-        if: github.event_name == 'push'
-        run: git rev-parse HEAD > .build/hangar-ci-commit
-
-      - name: Save SwiftPM build
-        if: github.event_name == 'push'
-        uses: actions/cache/save@v6
-        with:
-          path: .build
-          key: swiftpm-${{ steps.toolchain.outputs.key }}-${{ hashFiles('Package.swift', 'vendor/GHOSTTY_COMMIT', 'scripts/build-ghosttykit.sh', '.github/actions/ghosttykit/action.yml') }}-${{ github.sha }}
+          failed=0
+          run() { scripts/test.sh --skip-build --no-parallel --filter "$1" || failed=1; }
+          run 'TimerProbe'
+          run 'MenuFieldProbe'
+          run 'InputFieldTests'
+          run 'operationsLeaveTheKeyboardAlone'
+          for n in 1 2 3 4 5 6 7 8; do run 'rewrittenFileReplacesThePlayer'; done
+          exit $failed

@@ -1,5 +1,5 @@
 name: Set up Hangar build
-description: Selects the newest Xcode 26 on the runner and downloads GhosttyKit from the run's ghosttykit job.
+description: Selects the newest Xcode 26 on the runner and downloads GhosttyKit from the run's ghosttykit artifact.
 
 runs:
   using: composite

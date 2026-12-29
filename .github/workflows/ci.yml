@@ -36,8 +36,22 @@ jobs:
       - name: Decisions (docs/decisions/HD-NNN-*.md and index)
         run: scripts/check-decisions.sh
 
+  ghosttykit-cached:
+    name: GhosttyKit (cache)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      hit: ${{ steps.ghosttykit.outputs.hit }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: ghosttykit
+        uses: ./.github/actions/ghosttykit-cached
+
+  # Only on a cache miss (or when the job above failed): macos-15 machines can be unavailable for hours.
   ghosttykit:
     name: GhosttyKit
+    needs: ghosttykit-cached
+    if: ${{ !cancelled() && (needs.ghosttykit-cached.result != 'success' || needs.ghosttykit-cached.outputs.hit != 'true') }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -46,10 +60,16 @@ jobs:
 
   build-test:
     name: Build & test
-    needs: ghosttykit
-    runs-on: macos-26
+    needs: [ghosttykit-cached, ghosttykit]
+    # A required check that is skipped counts as passed. So without GhosttyKit this job still runs, on Linux, and fails.
+    if: ${{ !cancelled() }}
+    runs-on: ${{ ((needs.ghosttykit-cached.result == 'success' && needs.ghosttykit-cached.outputs.hit == 'true') || needs.ghosttykit.result == 'success') && 'macos-26' || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
+      - name: GhosttyKit is available
+        if: runner.os != 'macOS'
+        run: echo "::error::no GhosttyKit from the cache or the macos-15 job, nothing was built or tested"; exit 1
+
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup

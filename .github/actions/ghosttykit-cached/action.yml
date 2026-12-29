@@ -1,0 +1,34 @@
+name: GhosttyKit from the cache
+description: >
+  Uploads the `ghosttykit` artifact straight from the Actions cache, on any Linux or macOS runner, so that a run needs
+  a macos-15 machine (./.github/actions/ghosttykit) only when the cache has no GhosttyKit for these inputs.
+
+outputs:
+  hit:
+    description: "'true' when the cache had GhosttyKit and the artifact is uploaded"
+    value: ${{ steps.cache.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    # path and key are copied from ../ghosttykit/action.yml and must stay identical: together they identify the entry.
+    - name: Restore GhosttyKit
+      id: cache
+      uses: actions/cache/restore@v6
+      with:
+        path: |
+          vendor/GhosttyKit.xcframework
+          vendor/ghostty-src/zig-out/share
+        key: ghosttykit-${{ hashFiles('vendor/GHOSTTY_COMMIT', 'scripts/build-ghosttykit.sh', '.github/actions/ghosttykit/action.yml') }}-zig0.15.2-xcode16
+
+    - name: Upload GhosttyKit
+      if: steps.cache.outputs.cache-hit == 'true'
+      uses: actions/upload-artifact@v7
+      with:
+        name: ghosttykit
+        path: |
+          vendor/GhosttyKit.xcframework
+          vendor/ghostty-src/zig-out/share
+        retention-days: 1
+        include-hidden-files: true # share/ghostty/shell-integration/zsh/.zshenv is a dotfile
+        if-no-files-found: error

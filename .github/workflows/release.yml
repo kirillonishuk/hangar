@@ -124,10 +124,28 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           [ "$release" = false ] || echo "Releasing $VERSION from $SHA (Info.plist: ${CURRENT:-n/a})"
 
-  ghosttykit:
-    name: GhosttyKit
+  ghosttykit-cached:
+    name: GhosttyKit (cache)
     needs: plan
     if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      hit: ${{ steps.ghosttykit.outputs.hit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+      - id: ghosttykit
+        uses: ./.github/actions/ghosttykit-cached
+
+  # Only on a cache miss (or when the job above failed): macos-15 machines can be unavailable for hours.
+  ghosttykit:
+    name: GhosttyKit
+    needs: [plan, ghosttykit-cached]
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      (needs.ghosttykit-cached.result != 'success' || needs.ghosttykit-cached.outputs.hit != 'true') }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -138,7 +156,12 @@ jobs:
 
   release:
     name: Build & publish
-    needs: [plan, ghosttykit]
+    needs: [plan, ghosttykit-cached, ghosttykit]
+    # !cancelled() because one of the GhosttyKit jobs is normally skipped; every needed result is therefore checked here.
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.release == 'true' &&
+      ((needs.ghosttykit-cached.result == 'success' && needs.ghosttykit-cached.outputs.hit == 'true') ||
+      needs.ghosttykit.result == 'success') }}
     runs-on: macos-26
     timeout-minutes: 90
     env:

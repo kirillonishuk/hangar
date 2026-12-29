@@ -5,7 +5,7 @@ description: Hangar design system v2 (direction B, macOS-native) — tokens (spa
 
 # Hangar design (утверждено владельцем 30.10, решение HD-112)
 
-Источник правды — `docs/superpowers/specs/2026-10-30-design-system.md` (токены §2, компоненты §3, тексты §4, главное/второстепенное §5, бывшая строка состояния §6, миграция `Theme` §7, порядок внедрения §8). Макет — `docs/superpowers/mockups/design-system-v2.html`. Ниже — сжатая выжимка; если расходится со спекой, права спека.
+Источник правды — `docs/superpowers/specs/2026-10-30-design-system.md` (токены §2, компоненты §3, тексты §4, главное/второстепенное §5, исключения из токенов §7.1). Макеты: `docs/superpowers/mockups/design-system-v2.html`; его тулбара больше нет, полоса окна — `project-tabs-v1.html` (HD-184). Ниже — сжатая выжимка; если расходится со спекой, права спека.
 
 ## Правила
 1. Каждое число — токен из таблиц ниже. Нового числа нет без правки спеки (и файла решения в `docs/decisions/`, если это решение).
@@ -34,7 +34,7 @@ description: Hangar design system v2 (direction B, macOS-native) — tokens (spa
 | Прозрачности | .4 неактивно · .15 заливка цветом роли · .25 кольцо фокуса · .35 затемнение |
 | Движение | мгновенно; сайдбар 180 мс; «ждёт» — один пульс; «работает» — спиннер крутится (CoreAnimation, только пока окно на экране, HD-144); Reduce Motion — ничего |
 
-Имена в Swift (`Theme+Tokens.swift`): `Theme.Space.s1…s8`, `Space.iconGap` · `Theme.Typography.title/body/secondary/caption/mono/monoSmall` → `.font(.semibold)` / `.nsFont()` · `Theme.Radius.control/segmentItem/popover/window` · `Theme.Height.controlRegular/controlSmall/rowSidebar/rowList/rowLarge/barToolbar/barTabs/tab/barPane/cardRow` · `Theme.Icon.toolbar/row/inline/statusDot/statusBadge/tabDot` · `Theme.Badge.height/paddingH` · `Theme.Opacity.inactive/fill/ring/scrim`. Роли — `Theme.<роль>` (NSColor) и `Theme.ui.<роль>` (SwiftUI). Старых алиасов нет; числа вне токенов и разрешённые файлы — спека §7.1, литералы ловит тест-растяжка `DesignTokenGuardTests` (не доказательство — смотри и сам).
+Имена в Swift (`Theme+Tokens.swift`): `Theme.Space.s1…s8`, `Space.iconGap` · `Theme.Typography.title/body/secondary/caption/mono/monoSmall` → `.font(.semibold)` / `.nsFont()` · `Theme.Radius.control/segmentItem/popover/window` · `Theme.Height.controlRegular/controlSmall/rowSidebar/rowList/rowLarge/barToolbar/barTabs/tab/barPane/cardRow` · `Theme.Icon.toolbar/row/inline/statusDot/statusBadge/tabDot` · `Theme.Badge.height/paddingH` · `Theme.Opacity.inactive/fill/ring/scrim`. Роли — `Theme.<роль>` (NSColor) и `Theme.ui.<роль>` (SwiftUI). `barToolbar` = 52 — шапка Истории и настроек, не полоса окна (она `barTabs`). Старых алиасов нет; числа вне токенов и разрешённые файлы — спека §7.1, литералы ловит тест-растяжка `DesignTokenGuardTests` (не доказательство — смотри и сам).
 
 Роли цвета (каждая тема заполняет все): `bg0` контент · `bg1` хром (полоса окна, оба сайдбара, вкладки, карточки) · `bg2` всплывающее · `field` · `hover` · `hover2` (нажатие, активная вкладка/сегмент) · `selected` · `selectedFocus` + `onAccent` · `line` `line2` · `text0` `text1` `text2` `text3` · `accent` `accentText` · `working` `waiting` `done` `failed` `failedText` `idle` · `gitA` `gitM` `gitD` · `diffAdd` `diffDel` · `limOk` `limTrack` · `ansi`, `editor*`.
 

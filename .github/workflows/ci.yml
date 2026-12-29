@@ -2,15 +2,21 @@ name: CI
 
 # Pushes to main only refresh the caches every PR reads (GhosttyKit, SwiftPM .build): a cache saved by a PR run is
 # scoped to that PR, so without a run on main each PR started cold.
+# A draft PR runs only the Linux jobs; «Ready for review» starts the full run (HD-199).
 on:
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]  # the last one cancels a run that waits for macOS
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      filter:
+        description: "One suite only, e.g. TaskArchiveTests (never counts as Build & test)"
+        default: ""
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.ref, inputs.filter) }}
   cancel-in-progress: true
 
 permissions:
@@ -22,19 +28,38 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
 
-      - name: Owner-only authors, no Co-Authored-By
+      - name: Owner-only authors, no AI attribution
         env:
           RANGE: ${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}
         run: scripts/check-commits.sh "$RANGE"
 
       - name: Decisions (docs/decisions/HD-NNN-*.md and index)
         run: scripts/check-decisions.sh
+
+      - name: Agent rule files within their limits
+        run: scripts/check-agent-docs.sh
+
+      # Read from the API, not from the event: after fixing the title or body rerun this job, no push needed.
+      - name: PR title and body
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          LC_ALL: C.UTF-8  # \p{Cyrillic} needs it
+        run: |
+          title=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .title)
+          body=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""')
+          grep -qE '^(feat|fix|docs|ci|chore|test|perf|refactor)(\([^)]+\))?!?: ' <<<"$title" || { echo "::error::PR title needs a type: feat: …, fix: …"; exit 1; }
+          ! grep -qP '\p{Cyrillic}' <<<"$title" || { echo "::error::PR title must be in English"; exit 1; }
+          ! grep -qiE 'generated with \[?(claude|codex)|^co-authored-by:' <<<"$body" || { echo "::error::remove the AI attribution from the PR body"; exit 1; }
 
   ghosttykit-cached:
     name: GhosttyKit (cache)
@@ -51,7 +76,7 @@ jobs:
   ghosttykit:
     name: GhosttyKit
     needs: ghosttykit-cached
-    if: ${{ !cancelled() && (needs.ghosttykit-cached.result != 'success' || needs.ghosttykit-cached.outputs.hit != 'true') }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && (needs.ghosttykit-cached.result != 'success' || needs.ghosttykit-cached.outputs.hit != 'true') }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -59,10 +84,15 @@ jobs:
       - uses: ./.github/actions/ghosttykit
 
   build-test:
-    name: Build & test
+    # GitHub matches the required check `Build & test` by name and takes "skipped" for passed. So only a full run may have
+    # that name. GitHub doesn't evaluate the name of a skipped job: on a draft the check shows this raw expression, ugly but
+    # not `Build & test`, so the merge waits for the run that «Ready for review» starts. Never make this a plain string, and
+    # keep the draft case: it holds the guarantee should GitHub begin to evaluate it.
+    name: ${{ github.event.pull_request.draft && 'Tests wait for «Ready for review»' || inputs.filter && 'Partial test run' || 'Build & test' }}
     needs: [ghosttykit-cached, ghosttykit]
-    # A required check that is skipped counts as passed. So without GhosttyKit this job still runs, on Linux, and fails.
-    if: ${{ !cancelled() }}
+    # Without GhosttyKit this job still runs, on Linux, and fails, also when the run was cancelled before GhosttyKit was
+    # ready. Cancelled later, while queued or running, it ends "cancelled", which blocks the merge.
+    if: ${{ github.event.pull_request.draft != true && (!cancelled() || needs.ghosttykit-cached.result == 'cancelled' || needs.ghosttykit.result == 'cancelled') }}
     runs-on: ${{ ((needs.ghosttykit-cached.result == 'success' && needs.ghosttykit-cached.outputs.hit == 'true') || needs.ghosttykit.result == 'success') && 'macos-26' || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
@@ -146,7 +176,10 @@ jobs:
       # a cold-runner stall and shows as a warning.
       - name: Test
         if: github.event_name != 'push'
+        env:
+          FILTER: ${{ inputs.filter }}
         run: |
+          if [ -n "$FILTER" ]; then scripts/test.sh --skip-build --filter "$FILTER"; exit; fi
           SERIAL='TsLifecycleTests|LspLifecycleTests|DoctorChecksTests|ExplorerFlowTests'
           for target in $(ls Tests | grep 'Tests$'); do
             echo "::group::$target"
@@ -162,6 +195,7 @@ jobs:
       # Ad-hoc: PRs (forks too) get no signing secrets; only the Release workflow signs. On main this only warms the
       # release half of the cache. The release build passes the same warning gate as the debug one.
       - name: Bundle & verify
+        if: ${{ !inputs.filter }}
         env:
           HANGAR_SIGN_IDENTITY: "-"
         run: |

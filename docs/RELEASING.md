@@ -1,17 +1,19 @@
 # Releasing Hangar
 
 Releases are cut by `.github/workflows/release.yml` once a day from what was merged into `main`, not on every merge
-(decision HD-145). CI (`.github/workflows/ci.yml`) runs `swift build` and `scripts/test.sh` on every PR;
-a warning of ours in the debug or release build fails it (`scripts/check-warnings.sh`). The `Build & test` check is
-required by the `main` ruleset. The `Commit authorship` check (`scripts/check-commits.sh`) fails on commits by anyone
-but the owner or with `Co-Authored-By` trailers. CI also runs on every push to `main`, only to refresh the caches PRs
+(decision HD-145). CI (`.github/workflows/ci.yml`) runs `swift build` and `scripts/test.sh` on every PR that
+is not a draft; a draft gets only the quick Linux checks, «Ready for review» starts the full run (HD-199). A warning of
+ours in the debug or release build fails it (`scripts/check-warnings.sh`). The `main` ruleset requires two checks:
+`Build & test` and `Commit authorship`. The second fails on commits by anyone but the owner, on attribution trailers
+(`scripts/check-commits.sh`), on a PR title without a type or in Russian, on a broken decision file and on an agent rule
+file over its limit. CI also runs on every push to `main`, only to refresh the caches PRs
 read (GhosttyKit, SwiftPM `.build`). In CI and Release a Linux job takes GhosttyKit from the cache; the `macos-15` job
 runs only when its inputs changed (cache miss). With neither, `Build & test` fails rather than being skipped.
 
 ## When a release is cut
 
-- **Daily at 06:00 UTC**, if `main` has PRs merged since the last `v*` tag that are not labelled `no-release`. One
-  release covers all of them.
+- **Daily, scheduled for 06:00 UTC** (GitHub starts it hours late, usually between 12:00 and 15:30 UTC), if
+  `main` has PRs merged since the last `v*` tag that are not labelled `no-release`. One release covers all of them.
 - **Urgent:** label the PR `release-now` before merging; the merge releases `main` immediately (that PR and everything
   merged before it).
 - **Manual:** Actions → Release → Run workflow (`workflow_dispatch`), see «Manual releases».
@@ -20,7 +22,7 @@ runs only when its inputs changed (cache miss). With neither, `Build & test` fai
 ## Branches and PRs
 
 - `main` changes only through PRs. No direct pushes and no force pushes to `main` (the ruleset blocks both).
-- Branch prefixes: `feat/`, `fix/`, `docs/`, `ci/`, `chore/`.
+- Branch names, commit messages, authorship: `.claude/skills/hangar-commit/SKILL.md`.
 
 ## Version
 
@@ -43,21 +45,20 @@ bump and the release notes.
 
 ## Before merge
 
-- [ ] CI is green.
-- [ ] Full `scripts/test.sh` run locally.
-- [ ] Independent review done.
-- [ ] UI changes: screenshots from an isolated DEBUG build (`swift run HangarApp` with `HANGAR_STATE_DIR` and
-      `HANGAR_CONFIG` pointing at throwaway paths) are in the PR body, and the owner has looked at them.
+- [ ] CI is green: `Build & test` finished with `success` on the last commit.
+- [ ] Independent review done, findings resolved; the reviewer's full `scripts/test.sh` run is shown (final commit or only
+      small fixes after it), or "docs-only: none".
+- [ ] UI changes: screenshots from an isolated DEBUG build (`.claude/skills/hangar-test/SKILL.md`, «Live UI check»)
+      are in the PR body, and the owner has looked at them.
 - [ ] A decision in `docs/decisions/` or the spec is updated if behaviour changed.
 - [ ] PR title, PR body and release notes are in English.
-- [ ] Every commit is authored by the owner from `git config` (no `--author` / `GIT_AUTHOR_*` overrides) and has no
-      `Co-Authored-By` or other attribution trailers. CI checks this (`Commit authorship`).
+- [ ] `Commit authorship` is green: authors, no attribution, PR title, decision files, limits of agent rule files.
 - [ ] No secrets, real hostnames, usernames or home paths in the diff or screenshots.
 - [ ] Bump label or `no-release` set if the title alone is not right; `release-now` only if it must ship today.
 
 ## Merge
 
-- Merge commit (no squash, no rebase). Commit title: `Merge #N: <summary>`, body: the PR title.
+- Merge commit; GitHub allows no squash or rebase. Commit title: `Merge #N: <summary>`, body: the PR title.
 - PRs without `release-now` can be merged back to back: nothing is released until the daily run.
 - `release-now` PRs: one at a time. Wait for the previous Release run to finish before merging the next one: release
   runs share one concurrency group, a second waiting run replaces the first, and every run builds the current `main`.

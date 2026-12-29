@@ -158,7 +158,8 @@ import Workspace
         try wav(seconds: 30).write(to: file)
         pane.setVisible(true)  // checks the disk, as a file event does
         try #require(await waitUntil { pane.media.map { $0.view.playerView?.player !== old } == true })
-        #expect(old.rate == 0 && old.currentItem == nil)
+        // The stop came before the new player; CI still saw a rate once (never reproduced here): it must settle.
+        #expect(await waitUntil { old.rate == 0 && old.currentItem == nil }, "rate \(old.rate), item \(String(describing: old.currentItem))")
         #expect(pane.media?.view.playerView?.player?.rate == 0)
     }
 

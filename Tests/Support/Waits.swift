@@ -8,12 +8,20 @@ import Foundation
 /// Runs on the caller's actor, so `cond` may read main-actor state.
 public func waitUntil(polls: Int = 3000, every: Duration = .milliseconds(20), isolation: isolated (any Actor)? = #isolation,
                       _ cond: () async -> Bool) async -> Bool {
+    _ = unthrottled
+    let start = ContinuousClock.now
     for _ in 0..<polls {
         if await cond() { return true }
         try? await Task.sleep(for: every)
     }
-    return await cond()
+    if await cond() { return true }
+    print("waitUntil gave up: \(polls) polls in \(ContinuousClock.now - start)")
+    return false
 }
+
+/// No App Nap: the test process shows no window, and on CI a 20 ms sleep took about 100 ms, also with nothing else running.
+nonisolated(unsafe) private let unthrottled = ProcessInfo.processInfo.beginActivity(
+    options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "Hangar tests")
 
 /// Wall-clock budget for blocking waits off the main actor (socket reads, child exits, CLI requests): what they wait
 /// for is often answered on the main actor, so it must outlast a stall; generous, a timeout only ever means failure.

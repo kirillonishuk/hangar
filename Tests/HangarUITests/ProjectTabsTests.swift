@@ -4,6 +4,7 @@ import ControlServer
 import Exec
 import Foundation
 import Testing
+import TestSupport
 @testable import HangarUI
 import SwiftUI
 import Workspace
@@ -320,6 +321,11 @@ import Workspace
         func settle() async throws {
             for _ in 0..<4 { window.contentView?.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(30)) }
         }
+        /// The bar scrolls by itself some turns after the choice, later under load.
+        func scrolls(to x: CGFloat) async -> Bool {
+            await waitUntil { window.contentView?.layoutSubtreeIfNeeded(); return app.debugProjectScroll?(nil) == x }
+        }
+        #expect(await scrolls(to: 0))
         try await settle()
         let scroll = try #require(app.debugProjectScroll), drag = try #require(app.debugProjectDrag)
         #expect(app.state.selectedProjectId == shown && scroll(nil) == 0)
@@ -327,15 +333,13 @@ import Workspace
         try await settle()
         #expect(scroll(nil) == 400)  // nothing chosen: it stays where it was scrolled
         app.selectProject(shown)
-        try await settle()
-        #expect(scroll(nil) == 0)
+        #expect(await scrolls(to: 0), "\(scroll(nil))")
         _ = scroll(400)
         drag(shown, 1)
         try await settle()
         #expect(scroll(nil) == 400)
         drag(shown, nil)
-        try await settle()
-        #expect(scroll(nil) == 0)
+        #expect(await scrolls(to: 0), "\(scroll(nil))")
     }
     #endif
 
@@ -454,14 +458,17 @@ import Workspace
         window.contentViewController = root
         window.setContentSize(NSSize(width: 900, height: 400))
         root.view.layoutSubtreeIfNeeded()
-        try await Task.sleep(for: .milliseconds(100))
-        root.view.layoutSubtreeIfNeeded()
-        let bar = root.titleBar, y = bar.frame.midY
-        let moves = { (x: CGFloat) in bar.hitTest(NSPoint(x: x, y: y)) is WindowDragArea.DragView }
-        let toggle = root.metrics.leading, common = toggle + Theme.Height.controlRegular + Theme.Space.s2
-        let first = common + Theme.ProjectTabs.iconWidth + Theme.tabGap
-        for x in [toggle + 14, common + 4, common + 28, first + 4, first + 40, first + 70, 802, 830, 880] { #expect(!moves(x), "\(x)") }
-        for x in [toggle - 6, 600, 700, 780, 896] { #expect(moves(x), "\(x)") }
+        let bar = root.titleBar
+        let moves = { (x: CGFloat) in bar.hitTest(NSPoint(x: x, y: bar.frame.midY)) is WindowDragArea.DragView }
+        func places() -> (tabs: [CGFloat], empty: [CGFloat]) {
+            let toggle = root.metrics.leading, common = toggle + Theme.Height.controlRegular + Theme.Space.s2
+            let first = common + Theme.ProjectTabs.iconWidth + Theme.tabGap
+            return ([toggle + 14, common + 4, common + 28, first + 4, first + 40, first + 70, 802, 830, 880], [toggle - 6, 600, 700, 780, 896])
+        }
+        // SwiftUI lays the bar out some turns later.
+        _ = await waitUntil { root.view.layoutSubtreeIfNeeded(); return !places().tabs.contains(where: moves) && places().empty.allSatisfy(moves) }
+        for x in places().tabs { #expect(!moves(x), "\(x)") }
+        for x in places().empty { #expect(moves(x), "\(x)") }
         window.contentViewController = nil
         window.close()
     }

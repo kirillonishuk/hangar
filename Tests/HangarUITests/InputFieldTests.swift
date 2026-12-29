@@ -75,6 +75,18 @@ extension ExplorerFlowTests.Keyboard {
                 return all(host).filter { f in hit(NSPoint(x: line(f).midX, y: line(f).midY))?.isDescendant(of: f) == true }
             }
 
+            /// Every text field and click box, seen or not, and what a press on its middle reaches.
+            var report: String {
+                func all(_ v: NSView) -> [NSView] { v.subviews.flatMap { [$0] + all($0) } }
+                func chain(_ v: NSView?) -> String { sequence(first: v) { $0?.superview }.prefix(6).map { $0.map { "\(type(of: $0))" } ?? "nil" }.joined(separator: " < ") }
+                let rows = all(host).filter { $0 is NSTextField || $0 is FieldClickView }.map { v in
+                    let r = v is NSTextField ? line(v as! NSTextField) : v.convert(v.bounds, to: nil)
+                    return "\(type(of: v)) frame \(v.frame) line \(r) hidden \(v.isHiddenOrHasHiddenAncestor) editable \((v as? NSTextField)?.isEditable as Any) hit \(chain(hit(NSPoint(x: r.midX, y: r.midY))))"
+                }
+                return (["macOS \(ProcessInfo.processInfo.operatingSystemVersionString), window \(window.frame) visible \(window.isVisible) occlusion \(window.occlusionState.rawValue), "
+                    + "host \(host.frame) fits \(host.fittingSize), screens \(NSScreen.screens.map(\.frame)), first responder \(chain(window.firstResponder as? NSView))"] + rows).joined(separator: "\n")
+            }
+
             /// The text line in window points.
             func line(_ field: NSTextField) -> NSRect { field.superview!.convert(field.superview!.bounds, to: nil) }
             func hit(_ point: NSPoint) -> NSView? { host.hitTest(host.superview!.convert(point, from: nil)) }
@@ -449,9 +461,10 @@ extension ExplorerFlowTests.Keyboard {
         private func check(_ name: String, fields count: Int, side: Bool = true, _ view: some View) async {
             let stage = await Stage(view)
             defer { stage.close() }
-            _ = await waitUntil { stage.fields.count == count }  // the project settings ask git first
+            // The project settings ask git first.
+            _ = await waitUntil { stage.host.layoutSubtreeIfNeeded(); return stage.fields.count == count }
             let fields = stage.fields
-            #expect(fields.count == count, "\(name)")
+            #expect(fields.count == count, "\(name): \(fields.count == count ? "" : stage.report)")
             for field in fields {
                 let l = stage.line(field)
                 var spots = [NSPoint(x: l.midX, y: l.maxY + 4), NSPoint(x: l.midX, y: l.minY - 4)]

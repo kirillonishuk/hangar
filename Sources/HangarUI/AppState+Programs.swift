@@ -41,11 +41,13 @@ extension AppState {
         return (agents.isEmpty ? "" : "\n\n" + L10n.riskAgent(riskNames(agents))) + programsStop(runningPrograms(of: chats))
     }
 
+    var unsavedCount: Int { unsavedEditorFiles().count + (diffUnsaved?() ?? 0) }
+
     /// Whether ⌘Q asks, and about what: looked up once, so the question never speaks of less than the decision saw. A forced quit
     /// and a confirmed one never ask: nothing to look up.
     func quitDecision(creating: Bool, confirmed: Bool, asking: Bool, forced: Bool) -> QuitDecision {
         let risks = forced || confirmed ? QuitRisks()
-            : QuitRisks(unsaved: unsavedEditorFiles().count + (diffUnsaved?() ?? 0), work: quitWork, programs: runningPrograms(of: state.tasks))
+            : QuitRisks(unsaved: unsavedCount, work: quitWork, programs: runningPrograms(of: state.tasks))
         return HangarUI.quitDecision(creating: creating, risks: risks, confirmed: confirmed, asking: asking, forced: forced)
     }
 

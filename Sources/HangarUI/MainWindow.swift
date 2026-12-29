@@ -1386,14 +1386,28 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         }
     }
 
-    /// Before `NSApp.terminate`: true — nothing is left to it. With a sheet open AppKit drops it without a word, so the close
-    /// button's way is taken.
+    /// Before `NSApp.terminate`: true — nothing is left to it, past a sheet the close button's way is taken.
     public func quitsByItself() -> Bool {
-        if quitQuestion.waitsForMove { return true }
-        guard !quitQuestion.confirmed, NSApp.windows.contains(where: { $0.attachedSheet != nil }) else { return false }
-        comeForwardToAsk()
-        askAndQuit()
-        return true
+        let route = quitQuestion.route(sheetOpen: NSApp.windows.contains { $0.attachedSheet != nil })
+        if route == .pastSheets {
+            comeForwardToAsk()
+            askAndQuit()
+        }
+        return route != .appKit
+    }
+
+    /// The quit Apple event: does what the answer says, except for `ordinary` and `force`, which are the caller's.
+    public func answerQuit(reason: OSType?) -> QuitRequestAnswer {
+        let answer = quitQuestion.answer(reason: reason, typed: newTaskModel?.hasTypedText == true, creating: creatingCopy)
+        switch answer {
+        case .ordinary, .force: break
+        case .keepQuestion: comeForwardToAsk()
+        case .ask:
+            comeForwardToAsk()
+            askAndQuit()
+        case .waitForMove: quitPastSheets()
+        }
+        return answer
     }
 
     /// After «Выйти», once its sheet is gone, or with nothing to ask about.

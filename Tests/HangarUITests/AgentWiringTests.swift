@@ -509,14 +509,10 @@ import Workspace
         #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 0)), confirmed: false, asking: true, forced: false) == .terminateNow)
     }
 
-    /// Logout/shutdown and SIGTERM quit at once: no confirm sheet, not even for a worktree being created.
+    /// SIGTERM, and logout/shutdown with nothing to lose, quit at once: no confirm sheet, not even for a worktree being created.
     @Test func forcedQuitNeverAsks() {
         #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: false, forced: true) == .terminateNow)
         #expect(quitDecision(creating: true, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: true, forced: true) == .terminateNow)
-        #expect(isForcedQuit(sigterm: true, reason: nil))
-        #expect(isForcedQuit(sigterm: false, reason: OSType(kAEShutDown)))
-        #expect(!isForcedQuit(sigterm: false, reason: OSType(kAEQuitAll)))
-        #expect(!isForcedQuit(sigterm: false, reason: nil))
         #expect(isSystemShutdown(reason: OSType(kAELogOut)))
         #expect(isSystemShutdown(reason: OSType(kAEReallyLogOut)))
         #expect(isSystemShutdown(reason: OSType(kAERestart)))
@@ -525,6 +521,39 @@ import Workspace
         #expect(isSystemShutdown(reason: OSType(kAEShowShutdownDialog)))
         #expect(!isSystemShutdown(reason: OSType(kAEQuitAll)))
         #expect(!isSystemShutdown(reason: nil))
+    }
+
+    /// The Mac goes down (HD-194): every combination of unsaved text, a copy being made, a move and a question on screen.
+    @Test func theMacWaitsForWhatWouldBeLost() {
+        let table: [(unsaved: Bool, creating: Bool, moving: Bool, up: Bool, answer: QuitRequestAnswer)] = [
+            (false, false, false, false, .force), (false, false, false, true, .force),
+            (true, false, false, false, .ask), (true, false, false, true, .keepQuestion),
+            (false, true, false, false, .ask), (false, true, false, true, .keepQuestion),
+            (true, true, false, false, .ask), (true, true, false, true, .keepQuestion),
+            (false, false, true, false, .waitForMove), (false, false, true, true, .keepQuestion),
+            (true, false, true, false, .ask), (true, false, true, true, .keepQuestion),
+            (false, true, true, false, .ask), (false, true, true, true, .keepQuestion),
+            (true, true, true, false, .ask), (true, true, true, true, .keepQuestion),
+        ]
+        for row in table {
+            func answer(_ reason: OSType?) -> QuitRequestAnswer {
+                quitRequestAnswer(reason: reason, unsaved: row.unsaved, creating: row.creating, moving: row.moving, questionUp: row.up)
+            }
+            for reason in [kAELogOut, kAEReallyLogOut, kAERestart, kAEShutDown] { #expect(answer(OSType(reason)) == row.answer, "\(row)") }
+            #expect(answer(nil) == .ordinary && answer(OSType(kAEQuitAll)) == .ordinary)
+            #expect(row.answer.refusesTheMac == (row.unsaved || row.creating || row.moving))
+        }
+        #expect(!QuitRequestAnswer.ordinary.refusesTheMac)
+    }
+
+    /// Who takes `terminate`: AppKit loses it behind a sheet, and quits at once when asked again during the wait for a move.
+    @Test func aQuitBehindASheetIsTakenFromAppKit() {
+        #expect(terminateRoute(waitsForMove: false, confirmed: false, sheetOpen: false) == .appKit)
+        #expect(terminateRoute(waitsForMove: false, confirmed: false, sheetOpen: true) == .pastSheets)
+        #expect(terminateRoute(waitsForMove: false, confirmed: true, sheetOpen: true) == .appKit)
+        for confirmed in [false, true] {
+            for sheet in [false, true] { #expect(terminateRoute(waitsForMove: true, confirmed: confirmed, sheetOpen: sheet) == .alreadyQuitting) }
+        }
     }
 
     /// Dock badge = leaves needing the user (permission, question, failed), set only when the number changes;

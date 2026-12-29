@@ -16,6 +16,14 @@ import AppKit
         app.quitDecision(creating: creating, confirmed: confirmed, asking: isOpen, forced: forced)
     }
 
+    /// `typed`: text in «Новый чат». A quit agreed to that waits for a move counts as a question that is up: nothing to add.
+    func answer(reason: OSType?, typed: Bool, creating: Bool) -> QuitRequestAnswer {
+        quitRequestAnswer(reason: reason, unsaved: typed || app.unsavedCount > 0, creating: creating,
+                          moving: !app.movingConversations.isEmpty, questionUp: isOpen || waitsForMove)
+    }
+
+    func route(sheetOpen: Bool) -> TerminateRoute { terminateRoute(waitsForMove: waitsForMove, confirmed: confirmed, sheetOpen: sheetOpen) }
+
     /// The answer to `applicationShouldTerminate`. `reply`: for a later one. A worktree being created would be left half-done: refused.
     func shouldTerminate(creating: Bool, forced: Bool, refuse: () -> Void, ask: (QuitRisks, @escaping @MainActor (Bool) -> Void) -> Void,
                          reply: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply {

@@ -531,6 +531,27 @@ import Workspace
         #expect(refused == 1 && asked.count == 2)
     }
 
+    /// The Mac goes down: agents don't hold it, unsaved text does, in a file or «Новый чат»; the question that is up stays.
+    @Test func theMacGoesDown() throws {
+        let (app, _, t, left, _) = try splitApp(.claude)
+        defer { cleanup() }
+        app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
+        let question = QuitQuestion(app: app), down = OSType(kAEShutDown)
+        func answer(_ reason: OSType?, typed: Bool = false, creating: Bool = false) -> QuitRequestAnswer {
+            question.answer(reason: reason, typed: typed, creating: creating)
+        }
+        #expect(answer(down) == .force && answer(nil) == .ordinary)
+        #expect(answer(down, typed: true) == .ask && answer(down, creating: true) == .ask)
+        question.isOpen = true
+        #expect(answer(down) == .force)
+        app.diffUnsaved = { 1 }
+        #expect(answer(down) == .keepQuestion)
+        question.isOpen = false
+        #expect(answer(down) == .ask)
+        #expect(question.route(sheetOpen: true) == .pastSheets && question.route(sheetOpen: false) == .appKit)
+        question.quit { #expect(question.route(sheetOpen: true) == .appKit) }
+    }
+
     /// A yes is for one quit: one that did not happen (another window stayed, a sheet held it) leaves the next to ask again.
     @Test func aYesHoldsForOneQuit() throws {
         let (app, _, t, left, _) = try splitApp(.claude)

@@ -302,9 +302,11 @@ import TestSupport
         }
         let trash = app.chatTrash
         let press: @MainActor () -> Void = {
-            #expect(quit(forced: true) == .terminateNow)  // logout, SIGTERM: at once
+            #expect(quit(forced: true) == .terminateNow)  // SIGTERM: at once
+            #expect(question.answer(reason: OSType(kAEShutDown), typed: false, creating: false) == (asked ? .ask : .waitForMove))
             answer = quit()
-            waited = question.waitsForMove  // one more ⌘Q is not handed to AppKit
+            // One more ⌘Q is not handed to AppKit; the Mac going down is told no and waits too.
+            waited = question.route(sheetOpen: false) == .alreadyQuitting && question.answer(reason: OSType(kAEShutDown), typed: false, creating: false) == .keepQuestion
         }
         app.chatTrash = { path in
             DispatchQueue.main.sync { MainActor.assumeIsolated { press() } }

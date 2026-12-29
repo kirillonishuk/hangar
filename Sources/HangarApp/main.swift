@@ -17,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var server: ControlServer?
     /// Claude's freshest limits: the local socket and every host's socket merge into it (HD-137).
     let usageSnapshot = UsageSnapshot()
-    /// `kill -TERM` (logout of a launchd job, a script) or the system going down: quit through `applicationWillTerminate`, never ask.
+    /// `kill -TERM` (logout of a launchd job, a script) or the system going down with nothing to lose: quit through `applicationWillTerminate`, never ask.
     private var mustQuit = false
     private var sigterm: DispatchSourceSignal?
 
@@ -137,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func stateBecameNewer(_ url: URL) {
         if quitting {
             // The last save, at quit: say it once, unless nobody would answer.
-            if !newerTold, !quitForced { newerTold = true; stateNewerAlert(url).runModal() }
+            if !newerTold, !mustQuit { newerTold = true; stateNewerAlert(url).runModal() }
             return
         }
         guard !newerAlertUp, let window = windowController?.window else { return }
@@ -152,7 +152,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var newerAlertUp = false
     private var newerTold = false
     private var quitting = false
-    private var quitForced = false
 
     private var activateAllowed: Bool {
         #if DEBUG
@@ -163,29 +162,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
-    /// SIGTERM, or the system goes down.
-    private var isForced: Bool {
-        // 0x7768793F = keyAEQuitReason ('why?')
-        let reason = NSAppleEventManager.shared().currentAppleEvent?
-            .attributeDescriptor(forKeyword: AEKeyword(0x7768793F))?.enumCodeValue
-        return isForcedQuit(sigterm: mustQuit, reason: reason)
-    }
-
-    /// The Dock's «Quit»: AppKit's own handler drops it before `terminate` while a sheet is open. Still here after `terminate`
-    /// with no sheet left to go: refused, and the sender is told so, as AppKit does.
+    /// Every quit Apple event. AppKit's own handler drops it before `terminate` while a sheet is open, and lets the system take
+    /// unsaved text with it. Still here after `terminate`: refused, and the sender is told so, as AppKit does.
     @objc func quitEvent(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
-        if isForced { return quitWithoutAsking() }
-        if quitsByItself() { return }
-        NSApp.terminate(nil)
+        // 0x7768793F = keyAEQuitReason ('why?')
+        let reason = event.attributeDescriptor(forKeyword: AEKeyword(0x7768793F))?.enumCodeValue
+        let answer = windowController?.answerQuit(reason: reason) ?? (isSystemShutdown(reason: reason) ? .force : .ordinary)
+        if answer == .force { return quitWithoutAsking() }
+        if !answer.refusesTheMac {
+            if quitsByItself() { return }
+            NSApp.terminate(nil)
+        }
         reply.setParam(NSAppleEventDescriptor(int32: Int32(userCanceledErr)), forKeyword: AEKeyword(keyErrorNumber))
     }
 
-    func quitsByItself() -> Bool { !isForced && windowController?.quitsByItself() == true }
+    func quitsByItself() -> Bool { !mustQuit && windowController?.quitsByItself() == true }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let wc = windowController else { return .terminateNow }
-        quitForced = isForced
-        return wc.shouldTerminate(forced: quitForced) { NSApp.reply(toApplicationShouldTerminate: $0) }
+        return wc.shouldTerminate(forced: mustQuit) { NSApp.reply(toApplicationShouldTerminate: $0) }
     }
 
     /// `hangar://` links (HD-066). A cold launch may deliver them before the window exists: kept until it does.

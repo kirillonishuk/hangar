@@ -13,6 +13,8 @@ import Workspace
     var name = ""
     /// The first message for the agent; names the chat while «Название» is empty.
     var message = ""
+    /// Lost with the sheet.
+    var hasTypedText: Bool { !(name + message).allSatisfy(\.isWhitespace) }
     /// «Задание для …» unfolded; the sheet opens as it was left last time (HD-164).
     var promptOpen = false
     /// Who gets the chat's first tab (HD-164; the settings' default agent until chosen).

@@ -21,6 +21,19 @@ import TestSupport
     private func repo() async throws -> TempRepo { try await TempRepo.offMain() }
     private func emptyRepo() async throws -> TempRepo { try await TempRepo.offMain { try TempRepo(emptyWithBranch: "main") } }
 
+    /// Restarting the Mac asks about it (HD-194).
+    @Test func typedTextCountsAsUnsaved() async throws {
+        let m = model(try await repo())
+        #expect(!m.hasTypedText)
+        m.name = " \n"
+        #expect(!m.hasTypedText)
+        m.message = "fix it"
+        #expect(m.hasTypedText)
+        m.message = ""
+        m.name = "login"
+        #expect(m.hasTypedText)
+    }
+
     private func copy(_ t: TempRepo, _ n: Int) -> TaskMode {
         .worktree(path: t.repo + ".worktrees/worktree-\(n)", branch: "worktree-\(n)", base: "origin/main")
     }

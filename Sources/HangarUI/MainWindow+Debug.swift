@@ -1023,6 +1023,7 @@ extension MainWindowController {
         case "merge", "moveLeaf", "detach": debugMove(parts[0], arg.split(separator: " ").map(String.init))
         // Runs applicationWillTerminate like ⌘Q. From a run-loop block, not this main-queue callback: the quit sheet's
         // nested loop could not drain the main queue (the SIGTERM source) while a main-queue block is on the stack.
+        case "unsaved": app.diffUnsaved = { Int(arg) ?? 0 }  // unsaved <n>: as if n files in diffs had unsaved text
         case "quit":  // quit [red]: ⌘Q, or the red button
             RunLoop.main.perform { MainActor.assumeIsolated { arg == "red" ? self.window?.performClose(nil) : NSApp.terminate(nil) } }
         // notices <file>: what would be on screen, one per line (no bundle in DEBUG, so no real banners).

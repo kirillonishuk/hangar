@@ -379,12 +379,36 @@ public func isSystemShutdown(reason: OSType?) -> Bool {
         .contains { OSType($0) == reason }
 }
 
-/// Logout/restart/shutdown or SIGTERM: the quit must go through without a sheet nobody would answer.
-public func isForcedQuit(sigterm: Bool, reason: OSType?) -> Bool {
-    sigterm || isSystemShutdown(reason: reason)
+public enum QuitRequestAnswer: Equatable, Sendable {
+    /// A person's quit: the usual way.
+    case ordinary
+    /// The Mac goes down and nothing would be lost: quit without a question, whatever runs.
+    case force
+    /// The Mac is told no: the question comes up, the one that is up stays, or the quit comes after the move.
+    case ask, keepQuestion, waitForMove
+
+    public var refusesTheMac: Bool { self == .ask || self == .keepQuestion || self == .waitForMove }
 }
 
-/// A forced quit (`isForcedQuit`) never asks (state is saved anyway); otherwise a worktree being
+/// The answer to a quit event by its reason (HD-194). A Mac must be able to restart while agents work, but not at the price of
+/// `unsaved` text, a copy half made or a move cut short.
+func quitRequestAnswer(reason: OSType?, unsaved: Bool, creating: Bool, moving: Bool, questionUp: Bool) -> QuitRequestAnswer {
+    guard isSystemShutdown(reason: reason) else { return .ordinary }
+    guard unsaved || creating || moving else { return .force }
+    if questionUp { return .keepQuestion }
+    return unsaved || creating ? .ask : .waitForMove
+}
+
+/// Who takes `NSApp.terminate`.
+enum TerminateRoute: Equatable { case appKit, pastSheets, alreadyQuitting }
+
+/// With a sheet open AppKit drops the quit without a word; during the wait for a move one more makes it quit at once.
+func terminateRoute(waitsForMove: Bool, confirmed: Bool, sheetOpen: Bool) -> TerminateRoute {
+    if waitsForMove { return .alreadyQuitting }
+    return sheetOpen && !confirmed ? .pastSheets : .appKit
+}
+
+/// A forced quit (SIGTERM, or `QuitRequestAnswer.force`) never asks (state is saved anyway); otherwise a worktree being
 /// created wins (quitting would leave it half-made); then working agents, unless already confirmed.
 /// `asking`: the confirm sheet is already up, so a repeated ⌘Q/close is refused (no second sheet, no pending reply).
 public func quitDecision(creating: Bool, risks: QuitRisks, confirmed: Bool, asking: Bool, forced: Bool) -> QuitDecision {

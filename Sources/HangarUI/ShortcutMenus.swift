@@ -19,14 +19,15 @@ enum ShortcutGroup: CaseIterable {
         switch self {
         case .app: [[.settings]]  // the app menu's «Настройки…» is built by hand (a real key equivalent, other windows need it)
         case .chat:
-            [[.newTask, .newFreeChat, .newSubSession, .addProject], [.rename, .archiveTask],
+            [[.newTask, .newTaskSheet, .newFreeChat, .newSubSession, .addProject], [.rename, .archiveTask],
              [.prevTask, .nextTask, .nextAttention, .nextWorking, .attentionFilter], [.runAction, .revealInFinder, .copyPath]]
         case .tab:
             [[.newTab, .closeTab], [.splitRight, .splitDown], [.prevTab, .nextTab], (1...9).map { .tab($0) },
              [SplitDirection.left, .right, .up, .down].map { .focusSplit($0) }]
         case .view:
             [[.toggleSidebar, .toggleInspector, .chatOnly, .toggleDrawer], [.inspectorFiles, .inspectorChanges, .inspectorGit, .findInFiles],
-             [.quickOpen, .commandPalette, .sessions, .limits]]
+             [.prevProject, .nextProject, .chatsTab, .allProjects], (1...9).map { .projectTab($0) },
+             [.quickOpen, .commandPalette, .sessions, .limits], [.keepScreenOn]]
         case .help: [[.shortcuts]]
         }
     }
@@ -77,9 +78,14 @@ final class ShownKeysMenu: NSMenu {
     return menu
 }
 
+/// The checkmark of a menu item; only «Не гасить экран» has one (HD-189).
+@MainActor func shortcutMenuState(_ sc: Shortcut, app: AppState) -> NSControl.StateValue {
+    sc == .keepScreenOn && app.keepAwake.screenOn ? .on : .off
+}
+
 // MARK: Cheatsheet
 
-/// A cheatsheet line: tabs 1…9 are one line.
+/// A cheatsheet line: tabs 1…9 are one line, projects 1…9 another.
 struct CheatRow: Equatable, Identifiable {
     var title: String
     var keys: String
@@ -93,6 +99,9 @@ struct CheatRow: Equatable, Identifiable {
         let rows = group.sections.flatMap { section -> [CheatRow] in
             if case .tab = section.first, let last = section.last {
                 return [CheatRow(title: L10n.shortcutsTabs, keys: section[0].label + "…" + last.key.symbol)]
+            }
+            if case .projectTab = section.first, let last = section.last {
+                return [CheatRow(title: L10n.shortcutsProjects, keys: section[0].label + "…" + last.key.symbol)]
             }
             return section.filter { $0.key.code != .max }.map { CheatRow(title: L10n.shortcutMenuTitle($0, inCheatsheet: true), keys: $0.label) }
         }.filter { q.isEmpty || $0.title.localizedCaseInsensitiveContains(q) || $0.keys.localizedCaseInsensitiveContains(q) }

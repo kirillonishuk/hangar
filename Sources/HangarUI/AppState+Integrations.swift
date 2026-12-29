@@ -182,10 +182,20 @@ extension AppState {
     /// Settings files of this Mac (the login shell's `CLAUDE_CONFIG_DIR` / `CODEX_HOME` once per run).
     func integrationFiles() async -> (claude: URL, codex: URL, claudeJSON: URL) {
         if let cached = integrationPathsCache { return cached }
+        if let asking = askingAgentDirs { return await asking.value }
+        let asking = Task {
+            defer { askingAgentDirs = nil }
+            return await readIntegrationFiles()
+        }
+        askingAgentDirs = asking
+        return await asking.value
+    }
+
+    private func readIntegrationFiles() async -> (claude: URL, codex: URL, claudeJSON: URL) {
         var claudeDir: String?
         let paths: (claude: URL, codex: URL)
-        if let find = findAgentDirs {
-            let dirs = await find()
+        let dirs = await findAgentDirs?()
+        if let dirs {
             claudeDir = dirs.claude
             paths = integrationPaths(home: FileManager.default.homeDirectoryForCurrentUser, claudeConfigDir: dirs.claude, codexHome: dirs.codex)
         } else {
@@ -194,7 +204,15 @@ extension AppState {
         let json = claudeJSONURL ?? claudeJSONPath(home: FileManager.default.homeDirectoryForCurrentUser, claudeConfigDir: claudeDir)
         let result = (paths.claude, paths.codex, json)
         integrationPathsCache = result
+        agentDirsSilent = findAgentDirs != nil && dirs == nil
         return result
+    }
+
+    /// Settings speak of Codex once it is on this Mac (or not looked up yet) or a connected server, or something of it was turned on (HD-195).
+    var offersCodex: Bool {
+        integrations.agentCLI[.codex] != .some(nil) || config.codexIntegration == true || config.codexSkill
+            || config.defaultAgent == .codex || config.agentCommands[.codex] != LeafKind.codex.rawValue
+            || remote.hosts.values.contains { $0.state == .connected && $0.report?.tools[.codex] != nil }
     }
 
     /// The agent's CLI on this Mac (login shell), looked up until found.
@@ -235,10 +253,11 @@ extension AppState {
         let files = await integrationFiles()
         guard let cli = integrationCLI, !installBlocked(cli: cli), let on = integrationOn(agent) else { return }
         let ours = localOwnership(cli: cli)
+        let version = agent == .claude && on && config.claudeHooks ? await findClaudeVersion() : nil
         let mark: MachineMark
         do {
             let w: FileWrite? = switch agent {
-            case .claude: try claudeApplyFile(files.claude, cli: cli, hooks: on && config.claudeHooks,
+            case .claude: try claudeApplyFile(files.claude, cli: cli, version: version, hooks: on && config.claudeHooks,
                                               statusline: on && config.wantsStatuslineWrapper, ours: ours, now: Date())
             case .codex: try codexApplyFile(files.codex, cli: cli, notify: on && config.codexNotify, ours: ours, now: Date())
             }
@@ -579,8 +598,9 @@ extension AppState {
         do {
             let original = try readUserFile(url)
             let ours = localOwnership(cli: cli)
+            let version = agent == .claude && choice.hooks ? await findClaudeVersion() : nil
             let text = agent == .claude
-                ? try claudeApply(original, cli: cli, hooks: choice.hooks, statusline: choice.statusline || choice.limits, ours: ours)
+                ? try claudeApply(original, cli: cli, version: version, hooks: choice.hooks, statusline: choice.statusline || choice.limits, ours: ours)
                 : try codexApply(original, cli: cli, notify: choice.hooks, ours: ours)
             if let text { out.append(PlannedChange(path: tildePath(url.path), diff: collapsed(lineDiff(original ?? "", text)))) }
         } catch {

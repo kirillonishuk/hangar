@@ -16,6 +16,10 @@ public struct HostInfo: Equatable {
     public var report: ServerReport?
     /// The host socket is forwarded to the server: agent statuses and limits arrive.
     public var forwarding = false
+    /// Hooks can reach Hangar: the socket is there and something on the server can write to it.
+    public var canHear: Bool { forwarding && report?.socketClient != nil }
+    /// `canHear` of the last connection, kept after its loss.
+    public var hears = false
     public var authFailed = false
     /// The login shell (path) is csh/tcsh: given up with a readable reason, no retry.
     public var unsupportedShell: String?
@@ -26,6 +30,12 @@ public struct HostInfo: Equatable {
     public var needsAttention: Bool {
         guard state == .connected, let r = report else { return false }
         return !r.missingRequired.isEmpty || r.remoteOutdated(current: hangarRemoteVersion) || r.socketClient == nil || !forwarding
+    }
+
+    /// The dot on the server's row and on the «Серверы» tab, the row at the bottom of its projects: `needsAttention`, or the connection was given up.
+    public var hasProblem: Bool {
+        if case .unreachable = state { return true }
+        return needsAttention
     }
 }
 
@@ -44,12 +54,16 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
     @ObservationIgnored public var onConnected: ((String) -> Void)?
     /// Reconnect gave up or was refused (auth, unsupported shell): the host's leaves are no longer running anything we see.
     @ObservationIgnored public var onUnreachable: ((String) -> Void)?
+    /// A connected host's link broke or was closed by the user: its agents go on unseen.
+    @ObservationIgnored public var onLost: ((String) -> Void)?
     /// Any change of a host's info (AppKit views that don't observe, e.g. a leaf's «connecting» bar).
     @ObservationIgnored public var onChange: ((String) -> Void)?
 
     /// Test seams.
+    @ObservationIgnored var connectTimeout: Double = 30
     @ObservationIgnored var checkTimeout: Double = 30
     @ObservationIgnored var probeTimeout: Double = 10
+    @ObservationIgnored var forwardTimeout: Double = 10
     static let maxAttempts = 10
     /// The check prints ~1 KB; a flood from the server is cut here.
     static let maxCheckOutput = 262_144
@@ -148,6 +162,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         guard let link = links[host] else { return }
         close(link, host)
         set(host) { $0.state = .disconnected }
+        onLost?(host)
     }
 
     /// The host's last project went away (Task 9): disconnect and forget it; repeating is harmless.
@@ -245,7 +260,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         do { try paths.prepare() } catch { return failed(host, link, .exited(-1, "\(error)")) }
         link.master.onExit = { [weak self] f in Task { @MainActor in self?.lost(host, f) } }
         let home: String
-        switch await link.master.connect() {
+        switch await link.master.connect(timeout: connectTimeout) {
         case let .success(h): home = h
         case let .failure(f):
             if gen == link.generation { failed(host, link, f) }
@@ -269,13 +284,13 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
             do { try server.start(); link.server = server } catch { uiLog.error("host socket \(host, privacy: .public): \(String(describing: error), privacy: .public)") }
         }
         if link.server != nil {
-            forwarding = await link.master.forward(remote: home + "/.hangar/hangar.sock", local: paths.hostSocket(host))
+            forwarding = await link.master.forward(remote: home + "/.hangar/hangar.sock", local: paths.hostSocket(host), timeout: forwardTimeout)
         }
         guard gen == link.generation else { return }
         // Checked right before `.connected` with no suspension in between; a later death finds `.connected` (see `lost`).
         if link.died { link.master.exit(); return failed(host, link, .unreachable("connection lost")) }
         link.attempts = 0; link.reconnecting = false
-        set(host) { $0 = HostInfo(state: .connected, home: home, report: report, forwarding: forwarding, authFailed: false) }
+        set(host) { $0 = HostInfo(state: .connected, home: home, report: report, forwarding: forwarding, authFailed: false); $0.hears = $0.canHear }
         onConnected?(host)
     }
 
@@ -324,6 +339,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
             return
         }
         set(host) { $0.forwarding = false }
+        onLost?(host)
         link.reconnecting = true
         link.attempts = 0
         switch f {

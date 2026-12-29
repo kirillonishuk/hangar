@@ -27,47 +27,24 @@ import Testing
     }
 
     @Test(arguments: [
-        ("feat/JS-13333", true), ("fix/JS-1", true), ("Refactor", true), ("a.b_c-d", true), ("x@y", false), ("!!!", false),
-        ("Fix login", false), ("feat//x", false), ("a..b", false), ("-x", false), ("x.lock", false),
-        ("feat/x.lock", false), ("/x", false), ("x/", false), ("x.", false), (".x", false), ("a/.b", false),
-        ("@", false), ("a@{b", false), ("a~b", false), ("a^b", false), ("a:b", false), ("a?b", false),
-        ("a*b", false), ("a[b", false), ("a\\b", false), ("a\tb", false), ("a\u{7f}b", false), ("", false),
-        ("HEAD", false), ("Привет", false), ("a\u{a0}b", false),
-    ])
-    func branchNameCases(input: String, expected: Bool) {
-        #expect(isBranchName(input) == expected, "\(input.debugDescription)")
+        ("worktree-1", 1), ("worktree-12", 12), ("Worktree-3", 3), ("worktree-3/x", 3), ("worktree-3.hangar-removing", 3),
+        ("worktree-3.8f0c.hangar-removing", 3), ("worktree-", nil), ("worktree", nil), ("worktree-3x", nil), ("worktree-3-old", nil),
+        ("my-worktree-3", nil), ("worktree-x", nil), ("worktree--3", nil), ("worktree-99999999999999999999", nil), ("", nil),
+    ] as [(String, Int?)])
+    func copyNumbers(name: String, expected: Int?) { #expect(copyNumber(name) == expected) }
+
+    @Test func nextNumberIsTheSmallestFree() {
+        #expect(nextCopyNumber(taken: []) == 1)
+        #expect(nextCopyNumber(taken: [1, 2, 4]) == 3)
+        #expect(nextCopyNumber(taken: [2, 7]) == 1)
+        #expect(copyName(3) == "worktree-3")
     }
 
-    /// Everything `isBranchName` accepts git accepts too.
-    @Test func acceptedNamesPassGit() throws {
-        let inputs = ["feat/JS-13333", "fix/JS-1", "Refactor", "a.b_c-d", "A/B/C", "v1.2/X_9"]
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-naming-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-        for input in inputs {
-            #expect(isBranchName(input))
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-            p.arguments = ["git", "check-ref-format", "--branch", input]
-            p.currentDirectoryURL = dir
-            p.standardOutput = Pipe(); p.standardError = Pipe()
-            try p.run(); p.waitUntilExit()
-            #expect(p.terminationStatus == 0, "\(input.debugDescription)")
-        }
-    }
-
-    @Test func worktreeFolderOfSlashBranchIsOneSlug() {
-        #expect(worktreePath(projectPath: "/u/dev/shop", root: nil, branch: "feat/JS-13333") == "/u/dev/shop.worktrees/feat-js-13333")
-        #expect(worktreePath(projectPath: "/u/dev/shop", root: "/tmp/wt", branch: "feat/JS-13333") == "/tmp/wt/feat-js-13333")
-    }
-
-    @Test func worktreePathDefault() {
-        #expect(worktreePath(projectPath: "/u/dev/shop-api", root: nil, branch: "feat/oauth") == "/u/dev/shop-api.worktrees/feat-oauth")
-        #expect(worktreePath(projectPath: "/u/dev/shop-api/", root: nil, branch: "feat/oauth") == "/u/dev/shop-api.worktrees/feat-oauth")
-    }
-
-    @Test func worktreePathRootTrailingSlash() {
-        #expect(worktreePath(projectPath: "/u/dev/shop-api", root: "/tmp/wt/", branch: "Fix") == "/tmp/wt/fix")
+    @Test func copiesFolderOfAProject() {
+        #expect(copiesFolder(projectPath: "/u/dev/shop-api/", root: nil) == "/u/dev/shop-api.worktrees")
+        #expect(copiesFolder(projectPath: "/u/dev/shop-api", root: "/tmp/wt/") == "/tmp/wt")
+        #expect(copyPath(in: "/tmp/wt", name: "worktree-1") == "/tmp/wt/worktree-1")
+        #expect(copyPath(in: copiesFolder(projectPath: "/u/app", root: "/"), name: "worktree-1") == "/worktree-1")
     }
 
     @Test func slugIsAlwaysValidBranchName() async throws {
@@ -88,10 +65,6 @@ import Testing
         }
     }
 
-    @Test func worktreePathCustomRoot() {
-        #expect(worktreePath(projectPath: "/u/dev/shop-api", root: "/tmp/wt", branch: "Fix") == "/tmp/wt/fix")
-    }
-
     @Test func defaultRootIsNextToTheProject() {
         #expect(defaultWorktreeRoot(projectPath: "/u/dev/frontend-cd") == "/u/dev/frontend-cd.worktrees")
         #expect(defaultWorktreeRoot(projectPath: "/u/dev/frontend-cd///") == "/u/dev/frontend-cd.worktrees")
@@ -101,9 +74,6 @@ import Testing
         #expect(defaultWorktreeRoot(projectPath: "/Users/me") == "/Users/me.worktrees")
         #expect(defaultWorktreeRoot(projectPath: "/") == "/.worktrees")
         #expect(defaultWorktreeRoot(projectPath: "//") == "/.worktrees")
-        #expect(worktreePath(projectPath: "/Users", root: nil, branch: "fix") == "/Users.worktrees/fix")
-        #expect(worktreePath(projectPath: "/", root: nil, branch: "fix") == "/.worktrees/fix")
-        #expect(worktreePath(projectPath: "/u/app", root: "/", branch: "fix") == "/fix")
         for path in ["/u/dev/app", "/u/dev/app/", "/Users", "/Users/me"] {
             #expect(!worktreeRootInsideProject(defaultWorktreeRoot(projectPath: path), project: path, local: false), "\(path)")
         }

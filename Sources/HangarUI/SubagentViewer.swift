@@ -15,6 +15,8 @@ import SwiftUI
     @ObservationIgnored private weak var app: AppState?
     @ObservationIgnored private var reader = TranscriptReader()
     @ObservationIgnored private(set) var watcher: FileWatcher?
+    /// The agent id whose transcript was not found: all project folders are searched, so not again on every event.
+    @ObservationIgnored private var missed: String?
     /// On screen (`AppState.syncSubagentPanel`): only then is the transcript read and watched.
     @ObservationIgnored private(set) var visible = false
 
@@ -36,12 +38,19 @@ import SwiftUI
     func remember() {
         if let live = app?.subagent(leaf: leaf, id: id) { last = live }
     }
+    /// Why there are no steps.
+    var note: String? {
+        guard url == nil else { return nil }
+        if remote { return L10n.subagentRemoteNote }
+        // A claude run by hand may keep its files elsewhere: once its subagent runs, no file means no promise either.
+        return item?.agentId != nil && app?.leaf(id: leaf)?.kind != .claude ? L10n.subagentUnavailableNote : L10n.subagentPendingNote
+    }
     var remote: Bool { app?.remoteLeafHost(leaf) != nil }
 
     /// Opens (or re-resolves after the row got its agent id): reads what is there and watches the file.
     func start() {
-        guard watcher == nil, let app, let agentId = item?.agentId,
-              let target = app.subagentTranscriptURL(leaf: leaf, agentId: agentId) else { return }
+        guard watcher == nil, let app, let agentId = item?.agentId, agentId != missed else { return }
+        guard let target = app.subagentTranscriptURL(leaf: leaf, agentId: agentId) else { missed = agentId; return }
         url = target
         load()
         // The folder, not the file: an atomic replace keeps being seen. Only this file's events reach `load`.
@@ -59,12 +68,15 @@ import SwiftUI
     func setVisible(_ on: Bool) {
         guard on != visible else { return }
         visible = on
+        missed = nil
         if on { start() } else { stop() }
     }
 
     /// The row got its agent id or finished: look for the transcript again, or read the rest — only while on screen.
-    func itemChanged() {
+    /// `own`: by this subagent's own event.
+    func itemChanged(own: Bool = false) {
         guard visible else { return }
+        if own { missed = nil }
         if watcher == nil { start() } else { load() }
     }
 
@@ -75,7 +87,7 @@ import SwiftUI
         entries += new
         // Already read for the view: an interrupted subagent sends no SubagentStop, its transcript says so.
         if let last = new.last, last.kind == .prompt, last.text.hasPrefix("[Request interrupted by user"), let agentId = item?.agentId {
-            app?.updateSubagents(leaf, .interrupted(agentId: agentId))
+            app?.subagentInterrupted(leaf: leaf, agentId: agentId)
         }
         if entries.count > Self.maxEntries { entries.removeSubrange(1..<(entries.count - Self.maxEntries + 1)) }
     }
@@ -112,8 +124,8 @@ struct SubagentPanel: View {
                         if let item = model.item { title(item) }
                         if let prompt = model.prompt { block(L10n.subagentPrompt, prompt) }
                         ForEach(model.steps) { entry in row(entry) }
-                        if model.url == nil {
-                            Text(model.remote ? L10n.subagentRemoteNote : L10n.subagentPendingNote)
+                        if let note = model.note {
+                            Text(note)
                                 .font(Theme.Typography.secondary.font()).foregroundStyle(Theme.ui.text3)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -152,7 +164,7 @@ struct SubagentPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: Theme.Space.iconGap) {
                 StatusDot(state: item.dotState, seen: item.dotSeen)
-                Text(verbatim: [item.type, L10n.subagentState(item.state), L10n.subagentElapsed(item.elapsed(now: Date()))].joined(separator: " · "))
+                Text(verbatim: [item.type, L10n.subagentState(item.state), item.elapsed(now: Date()).map(L10n.subagentElapsed)].compactMap { $0 }.joined(separator: " · "))
                     .font(Theme.Typography.secondary.font())
                     .foregroundStyle(Theme.ui.text2)
                     .lineLimit(1).truncationMode(.middle)
@@ -209,6 +221,6 @@ extension Subagent {
     /// A finished one is quiet — the seen-done ring (HD-135): its result is in the panel, not something to attend to.
     var dotSeen: Bool { state == .done }
 
-    /// Running: since the start; finished: how long it ran.
-    func elapsed(now: Date) -> TimeInterval { (ended ?? now).timeIntervalSince(started) }
+    /// Running: since the start; finished: how long it ran; nil — its start was missed.
+    func elapsed(now: Date) -> TimeInterval? { startKnown ? (ended ?? now).timeIntervalSince(started) : nil }
 }

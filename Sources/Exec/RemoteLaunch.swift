@@ -6,6 +6,8 @@ public func remoteSessionName(_ leaf: UUID) -> String { "hangar-" + leaf.uuidStr
 
 /// Runs on the host through `Runner.ssh`; `=` makes tmux match the name exactly, not as a prefix.
 /// `-L hangar`: Hangar's own tmux server, so the user's `kill-server` on the default one never ends agents.
+/// Names of Hangar's live sessions, one per line.
+public let listSessionsArgs = ["tmux", "-L", "hangar", "list-sessions", "-F", "#{session_name}"]
 public func killSessionArgs(_ leaf: UUID) -> [String] { ["tmux", "-L", "hangar", "kill-session", "-t", "=" + remoteSessionName(leaf)] }
 
 /// A remote tab: `ssh -t` through the host's master into the leaf's tmux session (or straight into the agent without tmux).

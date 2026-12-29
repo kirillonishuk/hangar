@@ -1,5 +1,7 @@
+import AgentStatus
 import AppKit
 import ControlServer
+import Exec
 import Foundation
 import Testing
 @testable import HangarUI
@@ -49,7 +51,7 @@ import Workspace
         #expect(Action.list(for: .task(a), app: app)
             == [.newSubSession, .rename, .togglePin, .toggleMute, .revealInFinder, .copyPath, .openInEditor, .archive])
         #expect(Action.list(for: .project(p), app: app)
-            == [.newTask, .projectSessions, .rename, .projectSettings, .projectNotifications, .revealInFinder, .copyPath, .openInEditor, .removeProject])
+            == [.newTask, .projectSessions, .rename, .projectSettings, .projectNotifications, .revealInFinder, .copyPath, .openInEditor, .closeProjectTab, .removeProject])
         let tab = UUID()
         #expect(Action.list(for: .tab(task: a, tab: tab), app: app) == [.rename, .splitRight, .splitDown, .closeTab])
         #expect(Action.openInEditor.title(for: .task(a), app: app) == L10n.openIn("Zed"))
@@ -91,7 +93,7 @@ import Workspace
         #expect(shortcut(keyCode: 120, modifiers: .function) == .rename)
         #expect(shortcut(keyCode: 13, modifiers: [.command, .shift]) == .archiveTask)
         #expect(shortcut(keyCode: 11, modifiers: .command) == .toggleSidebar)  // B
-        #expect(shortcut(keyCode: 45, modifiers: [.command, .shift]) == .addProject)
+        #expect(shortcut(keyCode: 45, modifiers: [.command, .shift]) == .newTaskSheet)
         #expect(shortcut(keyCode: 126, modifiers: [.command, .option, .numericPad, .function]) == .focusSplit(.up))  // ↑: split, else task
         #expect(shortcut(keyCode: 125, modifiers: [.command, .option]) == .focusSplit(.down))  // ↓
         #expect(shortcut(keyCode: 126, modifiers: .command) == nil)  // ⌘↑ stays with the terminal
@@ -101,15 +103,17 @@ import Workspace
         #expect(Action.closeTab.shortcut == .closeTab)
     }
 
-    @Test func deleteAndRemoveAskFirstAndKeepDisk() throws {
+    @Test func deleteAndRemoveAskFirstAndKeepDisk() async throws {
         let (app, p, _, archived) = try makeApp()
         defer { cleanup() }
         var pending: [() -> Void] = []
         var ctx = ActionContext(app: app)
         ctx.confirm = { _, _, _, then in pending.append(then) }
+        var asked: [UUID] = []
+        ctx.deleteChat = { asked.append($0) }
         Action.deletePermanently.perform(.task(archived), ctx)
-        #expect(app.state.tasks.count == 2)  // nothing until confirmed
-        pending.removeFirst()()
+        #expect(app.state.tasks.count == 2 && asked == [archived] && pending.isEmpty)  // the sheet asks
+        await deleteTaskPermanently(archived, alsoWorktree: false, ctx: ctx)
         #expect(!app.state.tasks.contains { $0.id == archived })
         Action.removeProject.perform(.project(p), ctx)
         #expect(app.state.projects.count == 1)
@@ -118,21 +122,12 @@ import Workspace
         #expect(FileManager.default.fileExists(atPath: dir.path))
     }
 
-    @Test func actionUsesCheckboxForWorktreeTask() throws {
+    @Test func copyIsOfferedOnlyForItsOwn() throws {
         let (app, _, _, archived) = try makeApp()
         defer { cleanup() }
-        var plain = 0, boxed = 0
-        var ctx = ActionContext(app: app)
-        ctx.confirm = { _, _, _, _ in plain += 1 }
-        ctx.confirmWithCheckbox = { _, _, _, checkbox, _ in
-            #expect(checkbox == L10n.alsoDeleteWorktree)
-            boxed += 1
-        }
-        Action.deletePermanently.perform(.task(archived), ctx)
-        #expect(plain == 1 && boxed == 0)
+        #expect(ChatDeletion(archived, ctx: ActionContext(app: app), close: {})?.model.offersCopy == false)
         app.perform { $0.tasks[1].mode = .worktree(path: "/wt/b", branch: "b", base: "main") }
-        Action.deletePermanently.perform(.task(archived), ctx)
-        #expect(plain == 1 && boxed == 1)
+        #expect(ChatDeletion(archived, ctx: ActionContext(app: app), close: {})?.model.offersCopy == true)
     }
 
     @Test func renameStartsInlineEditing() throws {
@@ -145,6 +140,9 @@ import Workspace
         #expect(app.renaming == nil)
         #expect(app.state.tasks[0].name == "fixed")
         app.perform { $0.sidebarCollapsed = true }
+        #expect(!Action.rename.isEnabled(for: .task(a), app: app))
+        #expect(Action.rename.isEnabled(for: .project(p), app: app))  // the field is on its tab (HD-184)
+        app.perform { $0.hideTab(p) }
         #expect(!Action.rename.isEnabled(for: .project(p), app: app))
     }
 
@@ -171,23 +169,6 @@ import Workspace
         #expect(app.groupTasks(p).map(\.name) == ["e", "a", "d"])
         app.moveTask(ids[3], toGroupIndex: 2)
         #expect(app.groupTasks(p).map(\.name) == ["a", "d", "e"])
-    }
-
-    @Test func taskSwitchingSkipsCollapsedProjects() throws {
-        let (app, p, a, _) = try makeApp()
-        defer { cleanup() }
-        let q = app.addProject(path: dir.path)
-        app.createTask(projectId: q, name: "q", firstMessage: "", mode: .mainFolder)
-        let qTask = app.state.tasks.last!.id
-        app.select(taskId: a)
-        app.setCollapsed(projectId: p, true)
-        #expect(app.orderedTasks.map(\.id) == [qTask])
-        app.setPinned(a, true)
-        #expect(app.orderedTasks.map(\.id) == [a, qTask])  // pinned stays reachable
-        app.setPinned(a, false)
-        app.select(taskId: qTask)
-        app.selectTask(offset: 1)
-        #expect(app.state.selectedTaskId == qTask)
     }
 
     @Test func dropIndexByCenters() {
@@ -433,6 +414,218 @@ import Workspace
         #expect(tab(app, a, t)?.root.leaves.map(\.id) == [left])
     }
 
+    /// HD-194: a program in a shell is named and asked about; a prompt closes at once (above).
+    @Test func closingARunningProgramAsks() throws {
+        let (app, a, t, left, right) = try splitApp()
+        defer { cleanup() }
+        app.probePrograms = { [right: ForegroundProgram(name: "npm run dev", pids: [7])] }
+        var asked: [(String, String, String)] = []
+        var pending: (() -> Void)?
+        var ctx = ActionContext(app: app)
+        ctx.confirm = { m, i, b, then in asked.append((m, i, b)); pending = then }
+        Action.closeTab.perform(.tab(task: a, tab: t), ctx)
+        #expect(asked.last.map { $0 == (L10n.programRunning("npm run dev"), L10n.tabProgramInfo, L10n.closeTab) } == true)
+        Action.closePane.perform(.leaf(task: a, tab: t, leaf: right), ctx)
+        #expect(asked.last.map { $0 == (L10n.programRunning("npm run dev"), L10n.paneProgramInfo, L10n.closePane) } == true)
+        #expect(asked.count == 2 && tab(app, a, t)?.root.leaves.count == 2)
+        let confirm = try #require(pending)
+        confirm()
+        #expect(tab(app, a, t)?.root.leaves.map(\.id) == [left])
+    }
+
+    /// Removing a chat or a project says what it stops, agents and programs alike.
+    @Test func removingNamesWhatStops() throws {
+        let (app, a, t, left, right) = try splitApp(.claude)
+        defer { cleanup() }
+        app.probePrograms = { [right: ForegroundProgram(name: "npm run dev", pids: [7])] }
+        app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
+        let task = try #require(app.state.tasks.first { $0.id == a })
+        let stops = "\n\n" + L10n.riskAgent(task.name) + "\n\n" + L10n.riskProgram("npm run dev")
+        var infos: [String] = []
+        var ctx = ActionContext(app: app)
+        ctx.confirm = { _, i, _, _ in infos.append(i) }
+        Action.removeProject.perform(.project(task.projectId), ctx)
+        Action.removeFreeChat.perform(.task(a), ctx)
+        #expect(infos == [L10n.removeProjectInfo + stops, L10n.removeFreeChatInfo + stops])
+    }
+
+    /// ⌘Q: the decision and the question come from one look at the processes.
+    @Test func quitCountsAndNamesPrograms() throws {
+        let (app, _, _, _, right) = try splitApp()
+        defer { cleanup() }
+        var looks = 0
+        app.probePrograms = { looks += 1; return [right: ForegroundProgram(name: "npm run dev", pids: [7])] }
+        let ask = { (confirmed: Bool, forced: Bool) in app.quitDecision(creating: false, confirmed: confirmed, asking: false, forced: forced) }
+        guard case .ask(let risks) = ask(false, false) else { Issue.record("not asked"); return }
+        #expect(looks == 1 && risks == QuitRisks(programs: ["npm run dev"]) && risks.count == 1)
+        #expect(risks.question?.message == L10n.programsQuit("npm run dev") && risks.question?.info == L10n.programsQuitInfo)
+        #expect(QuitRisks(unsaved: 1, work: QuitWork(agents: 1), programs: ["vim"]).count == 3)
+        #expect(QuitRisks(unsaved: 1, programs: ["vim"]).question?.info == L10n.editorUnsavedInfo + "\n\n" + L10n.riskProgram("vim"))
+        #expect(QuitRisks(work: QuitWork(agents: 1)).question?.message == L10n.quitWork(QuitWork(agents: 1)))
+        #expect(QuitRisks().question == nil)
+        // One question names it all (HD-190, HD-194), under unsaved text too.
+        let all = QuitRisks(unsaved: 1, work: QuitWork(agents: 1, commands: 2, scheduled: 1), programs: ["vim"])
+        #expect(all.count == 6 && all.question?.message == L10n.editorUnsavedQuit(1))
+        #expect(all.question?.info == [L10n.editorUnsavedInfo, L10n.quitWorkStops(all.work), L10n.riskProgram("vim")].joined(separator: "\n\n"))
+        #expect(ask(true, false) == .terminateNow && ask(false, true) == .terminateNow && looks == 1)
+        app.probePrograms = { [:] }
+        #expect(ask(false, false) == .terminateNow)
+        app.diffUnsaved = { 2 }  // unsaved text alone asks too
+        #expect(ask(false, false) == .ask(QuitRisks(unsaved: 2)))
+    }
+
+    /// Background work of an agent that answered and a program in a terminal: both in the one question.
+    @Test func quitNamesBackgroundWorkAndPrograms() throws {
+        defer { L10n.language = .system }
+        L10n.language = .ru
+        let (app, _, t, left, right) = try splitApp(.claude)
+        defer { cleanup() }
+        app.probePrograms = { [right: ForegroundProgram(name: "npm run dev", pids: [7])] }
+        app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
+        var stop = EventMessage(tab: t, leaf: left, kind: .stop)
+        stop.backgroundTasks = [BackgroundTask(id: "b", kind: .command, title: "pnpm dev")]
+        app.handle(.event(stop))
+        guard case .ask(let risks) = app.quitDecision(creating: false, confirmed: false, asking: false, forced: false) else { Issue.record("not asked"); return }
+        #expect(risks == QuitRisks(work: QuitWork(commands: 1), programs: ["npm run dev"]))
+        #expect(risks.question?.message == "Работают фоновые команды: 1. Выйти?")
+        #expect(risks.question?.info.hasSuffix("В терминале остановится: npm run dev") == true)
+    }
+
+    /// An agent out of sight may still work there (HD-191): closing its pane and removing its chat ask as for a working one.
+    @Test func anUnknownAgentIsAskedAbout() throws {
+        let (app, a, t, left, _) = try splitApp(.claude)
+        defer { cleanup() }
+        app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
+        app.signal(.lost(.connection), leaf: left)
+        #expect(app.state(ofLeaf: left) == .unknown)
+        let task = try #require(app.state.tasks.first { $0.id == a })
+        #expect(app.midTaskAgents(of: [task]) == [left: task.name] && app.workStops(of: [task]).contains(L10n.riskAgent(task.name)))
+        var risks = ArchiveRisks()
+        app.noteTabs(of: [task], in: &risks)
+        #expect(risks.agents == [left: task.name])
+        var asked: [String] = []
+        var ctx = ActionContext(app: app)
+        ctx.confirm = { m, _, _, _ in asked.append(m) }
+        Action.closePane.perform(.leaf(task: a, tab: t, leaf: left), ctx)
+        #expect(asked == [L10n.paneAgentWorking] && app.leaf(id: left) != nil)
+    }
+
+    /// The window's close button and «Выйти» in the «state.json is newer» alert hand on what is at risk, and ask (for an open sheet) with nothing at risk too.
+    @Test func aQuitAsksAboutTheRisks() throws {
+        let (app, _, t, left, _) = try splitApp(.claude)
+        defer { cleanup() }
+        app.probePrograms = { [:] }
+        let question = QuitQuestion(app: app)
+        var asked: [QuitRisks] = [], refused = 0
+        let alertQuit = { (creating: Bool) in question.start(creating: creating, refuse: { refused += 1 }, ask: { asked.append($0) }) }
+        alertQuit(false)
+        #expect(asked == [QuitRisks()])
+        app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
+        app.diffUnsaved = { 1 }
+        alertQuit(false)
+        #expect(asked.last == QuitRisks(unsaved: 1, work: QuitWork(agents: 1)) && asked.count == 2)
+        alertQuit(true)
+        #expect(refused == 1 && asked.count == 2)
+        question.isOpen = true
+        alertQuit(false)
+        #expect(refused == 1 && asked.count == 2)
+    }
+
+    /// The Mac goes down: agents don't hold it, unsaved text does, in a file or «Новый чат»; the question that is up stays.
+    @Test func theMacGoesDown() throws {
+        let (app, _, t, left, _) = try splitApp(.claude)
+        defer { cleanup() }
+        app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
+        let question = QuitQuestion(app: app), down = OSType(kAEShutDown)
+        func answer(_ reason: OSType?, typed: Bool = false, creating: Bool = false) -> QuitRequestAnswer {
+            question.answer(reason: reason, typed: typed, creating: creating)
+        }
+        #expect(answer(down) == .force && answer(nil) == .ordinary)
+        #expect(answer(down, typed: true) == .ask && answer(down, creating: true) == .ask)
+        question.isOpen = true
+        #expect(answer(down) == .force)
+        app.diffUnsaved = { 1 }
+        #expect(answer(down) == .keepQuestion)
+        question.isOpen = false
+        #expect(answer(down) == .ask)
+        #expect(question.route(sheetOpen: true) == .pastSheets && question.route(sheetOpen: false) == .appKit)
+        question.quit { #expect(question.route(sheetOpen: true) == .appKit) }
+    }
+
+    /// A yes is for one quit: one that did not happen (another window stayed, a sheet held it) leaves the next to ask again.
+    @Test func aYesHoldsForOneQuit() throws {
+        let (app, _, t, left, _) = try splitApp(.claude)
+        defer { cleanup() }
+        app.probePrograms = { [:] }
+        app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
+        let question = QuitQuestion(app: app), ask = QuitDecision.ask(QuitRisks(work: QuitWork(agents: 1)))
+        #expect(question.decision(creating: false) == ask)
+        var during: QuitDecision?
+        question.quit { during = question.decision(creating: false) }
+        #expect(during == .terminateNow && question.decision(creating: false) == ask)
+    }
+
+    /// The title is cut after `sheetTitleMaxLines`: many long names must not push the question itself out. All of them are below.
+    @Test(arguments: [Language.ru, .en]) func manyProgramsKeepTheTitleShort(_ language: Language) throws {
+        defer { L10n.language = .system }
+        L10n.language = language
+        let (app, a, t, _, _) = try splitApp()
+        defer { cleanup() }
+        let names = (1...5).map { "node\($0) packages/web-app/scripts/dev-serve" }
+        let more = names[0] + ", " + names[1] + " " + L10n.riskMore(3)
+        var asked = [try #require(quitConfirmation(QuitWork(), programs: names))]
+        #expect(asked[0] == (L10n.programsQuit(more), L10n.programsQuitInfo + "\n\n" + L10n.riskProgram(names.joined(separator: ", "))))
+        let leaves = try #require(tab(app, a, t)).root.leaves
+        app.probePrograms = { [leaves[0].id: ForegroundProgram(name: names[0], pids: [7]), leaves[1].id: ForegroundProgram(name: names[1], pids: [8])] }
+        var ctx = ActionContext(app: app)
+        ctx.confirm = { m, i, _, _ in asked.append((message: m, info: i)) }
+        Action.closeTab.perform(.tab(task: a, tab: t), ctx)
+        #expect(asked.last.map { $0 == (L10n.programRunning(names[0] + ", " + names[1]), L10n.tabProgramInfo) } == true)
+        asked.append((message: L10n.programRunning(more), info: ""))
+        let font = Theme.Typography.title.nsFont(.semibold), width = Theme.sheetWidth - 2 * Theme.sheetPaddingH
+        for question in asked {
+            let height = (question.message as NSString).boundingRect(with: NSSize(width: width, height: .infinity),
+                                                                     options: .usesLineFragmentOrigin, attributes: [.font: font]).height
+            #expect(height <= ceil(font.ascender - font.descender + font.leading) * CGFloat(Theme.sheetTitleMaxLines) + 1)
+        }
+    }
+
+    /// The process table can't be read: ask, once, rather than stop something silently.
+    @Test func unknownProgramsAsk() throws {
+        let (app, a, t, _, _) = try splitApp()
+        defer { cleanup() }
+        app.probePrograms = { nil }
+        var asked: [String] = []
+        var ctx = ActionContext(app: app)
+        ctx.confirm = { m, i, _, _ in asked += [m, i] }
+        Action.closeTab.perform(.tab(task: a, tab: t), ctx)
+        #expect(asked == [L10n.programUnknown, L10n.programUnknownInfo])
+        #expect(app.quitDecision(creating: false, confirmed: false, asking: false, forced: false) == .ask(QuitRisks(programs: [unknownProgram])))
+        #expect(QuitRisks(programs: [unknownProgram]).question?.message == L10n.programUnknown)
+        #expect(app.programsStop([unknownProgram]) == "\n\n" + L10n.programUnknown)
+        #expect(ArchiveRisks(programs: [t: unknownProgram]).summary == "whatever runs in its terminals (could not check)")
+    }
+
+    /// An agent has its own question: idle it closes without one, working it is asked about once and the program is named there.
+    @Test func agentsAreNotPrograms() throws {
+        let (app, a, t, left, right) = try splitApp(.claude)
+        defer { cleanup() }
+        app.probePrograms = { [left: ForegroundProgram(name: "claude", pids: [5]), right: ForegroundProgram(name: "claude", pids: [7])] }
+        #expect(app.runningPrograms(of: app.state.tasks) == ["claude"])  // no hooks: nobody else asks about it
+        var start = EventMessage(tab: t, leaf: right, kind: .sessionStart, session: "s")
+        start.claudePid = 7
+        app.handle(.event(start))
+        #expect(app.runningPrograms(of: app.state.tasks).isEmpty)
+        app.probePrograms = { [right: ForegroundProgram(name: "vim", pids: [8])] }
+        app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
+        var asked: [(String, String)] = []
+        var ctx = ActionContext(app: app)
+        ctx.confirm = { m, i, _, _ in asked.append((m, i)) }
+        Action.closeTab.perform(.tab(task: a, tab: t), ctx)
+        #expect(asked.count == 1 && asked.first?.0 == L10n.paneAgentWorking)
+        #expect(asked.first?.1 == L10n.tabAgentWorkingInfo + "\n\n" + L10n.riskProgram("vim"))
+    }
+
     /// Ruling R1: closing a whole tab with a working agent asks too.
     @Test func closeTabWithWorkingAgentAsks() throws {
         let (app, a, t, left, _) = try splitApp(.claude)
@@ -531,7 +724,7 @@ import Workspace
 
     /// Unsaved files and a working agent in one tab: one question, the unsaved one (it loses data).
     @Test func closeTabUnsavedWinsOverWorkingAgent() throws {
-        let (app, a, t, left, _) = try splitApp(.claude)
+        let (app, a, t, left, right) = try splitApp(.claude)
         defer { cleanup() }
         var editor = UUID()
         app.perform { s in
@@ -541,12 +734,18 @@ import Workspace
         app.editorUnsaved = { $0 == editor ? ["/repo/a.ts"] : [] }
         app.handle(.event(EventMessage(tab: t, leaf: left, kind: .prompt)))
         #expect(app.state(ofLeaf: left) == .working)
+        app.probePrograms = { [right: ForegroundProgram(name: "vim", pids: [8])] }
         var asked: [String] = []
         var ctx = ActionContext(app: app)
-        ctx.confirm = { m, _, _, _ in asked.append(m) }
+        ctx.confirm = { m, i, _, _ in asked += [m, i] }
         Action.closeTab.perform(.tab(task: a, tab: t), ctx)
-        #expect(asked == [L10n.editorUnsavedTitle("a.ts")])
+        #expect(asked == [L10n.editorUnsavedTitle("a.ts"), L10n.editorUnsavedInfo + "\n\n" + L10n.riskProgram("vim")])
         #expect(tab(app, a, t) != nil)
+        // Many files: two names in the title, all of them below.
+        app.editorUnsaved = { $0 == editor ? (1...5).map { "/repo/\($0).ts" } : [] }
+        app.probePrograms = { [:] }
+        Action.closePane.perform(.leaf(task: a, tab: t, leaf: editor), ctx)
+        #expect(asked.suffix(2) == [L10n.editorUnsavedTitle("1.ts, 2.ts " + L10n.riskMore(3)), L10n.editorUnsavedInfo + "\n\n1.ts, 2.ts, 3.ts, 4.ts, 5.ts"])
     }
 
     /// ⌘W closes the focused pane of a split tab: only that pane advertises it, not the tab (menu, × tooltip).

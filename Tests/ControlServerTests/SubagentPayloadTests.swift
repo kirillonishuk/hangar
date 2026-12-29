@@ -28,12 +28,13 @@ import AgentStatus
         let done = event("tool", #"{"tool_name":"Task","tool_use_id":"toolu_2","tool_response":{"status":"completed","agentId":"b1"}}"#)
         #expect(done?.backgrounded == false && done?.agentId == "b1")
         let bash = event("tool", #"{"tool_name":"Bash","tool_use_id":"toolu_3","tool_response":{"agentId":"x"}}"#)
-        #expect(bash?.tool == nil && bash?.toolUseId == nil && bash?.agentId == nil)
+        #expect(bash?.tool == "Bash" && bash?.toolUseId == nil && bash?.agentId == nil)
     }
 
     /// HD-149: `agent_id` on any other event means it fired inside a subagent.
     @Test func eventsInsideASubagentAreMarked() {
         #expect(event("tool", #"{"tool_name":"Bash","agent_id":"a1","agent_type":"Explore"}"#)?.inSubagent == true)
+        #expect(event("tool", #"{"tool_name":"Bash","agent_id":"a1"}"#)?.fromAgent == "a1")
         #expect(event("subagent-start", #"{"tool_use_id":"t","agent_id":"a1"}"#)?.inSubagent == true)
         #expect(event("tool", #"{"tool_name":"Bash"}"#)?.inSubagent == nil)
         #expect(event("tool", #"{"tool_name":"Bash","agent_id":"../x"}"#)?.inSubagent == nil)
@@ -59,28 +60,47 @@ import AgentStatus
     }
 
     /// Stop's `background_tasks` (hooks reference, Stop input): a subagent task's `id` is its agent id.
-    @Test func stopCarriesTheGoingBackgroundIds() throws {
+    @Test func stopCarriesTheGoingBackgroundTasks() throws {
         let stop = event("stop", #"""
-        {"background_tasks":[{"id":"a2","type":"subagent","status":"running","agent_type":"general-purpose"},
-         {"id":"b9","type":"shell","status":"running"},{"id":"a1","type":"subagent","status":"completed"},{"id":"../x"}]}
+        {"background_tasks":[{"id":"a2","type":"subagent","status":"running","agent_type":"general-purpose","description":"Audit\nx"},
+         {"id":"b9","type":"shell","status":"running"},{"id":"a1","type":"subagent","status":"completed"},{"id":"../x"}],"session_crons":[{},{}]}
         """#)
-        #expect(stop?.backgroundIds == ["a2", "b9"] && stop?.background == 3)
-        #expect(event("stop", #"{"background_tasks":[]}"#)?.backgroundIds == [])
-        #expect(event("stop", "{}")?.backgroundIds == nil)
-        #expect(event("subagent-stop", #"{"agent_id":"a1","background_tasks":[{"id":"a2"}]}"#)?.backgroundIds == nil)
+        let tasks = [BackgroundTask(id: "a2", kind: .subagent, title: "Audit", type: "general-purpose"), BackgroundTask(id: "b9", kind: .command)]
+        #expect(stop?.backgroundTasks == tasks && stop?.background == 3 && stop?.scheduled == 2)
+        #expect(event("stop", #"{"background_tasks":[]}"#)?.backgroundTasks == [])
+        #expect(event("stop", "{}")?.backgroundTasks == nil)
+        #expect(event("subagent-stop", #"{"agent_id":"a1","background_tasks":[{"id":"a2"}]}"#)?.backgroundTasks == nil)
         let many = (0..<100).map { #"{"id":"t\#($0)"}"# }.joined(separator: ",")
-        #expect(event("stop", #"{"background_tasks":[\#(many)]}"#)?.backgroundIds == nil)
+        #expect(event("stop", #"{"background_tasks":[\#(many)]}"#)?.backgroundTasks == nil)
         // Checked again at the socket: a hostile id drops the whole list.
         var bad = try #require(stop)
-        bad.backgroundIds = ["ok", "../x"]
+        bad.backgroundTasks = [BackgroundTask(id: "ok", kind: .other), BackgroundTask(id: "../x", kind: .subagent)]
+        bad.scheduled = -1
         guard case .success(.event(let back)) = ControlMessage.decode(ControlMessage.event(bad).encoded().dropLast()) else {
             Issue.record("decode"); return
         }
-        #expect(back.backgroundIds == nil)
+        #expect(back.backgroundTasks == nil && back.scheduled == nil)
         guard case .success(.event(let good)) = ControlMessage.decode(ControlMessage.event(stop!).encoded().dropLast()) else {
             Issue.record("decode"); return
         }
-        #expect(good.backgroundIds == ["a2", "b9"])
+        #expect(good.backgroundTasks == tasks && good.scheduled == 2)
+    }
+
+    @Test func backgroundTasksByKindAndWithinALine() throws {
+        #expect(["subagent", "teammate", "shell", "monitor", "workflow", nil].map(BackgroundTask.kind) == [.subagent, .subagent, .command, .command, .other, .other])
+        let long = String(repeating: "Ж", count: 300)
+        let many = (0..<99).map { #"{"id":"\#(String(repeating: "a", count: 120))\#($0)","type":"subagent","description":"\#(long)","agent_type":"\#(long.prefix(64))"}"# }
+        let m = try #require(event("stop", #"{"last_assistant_message":"\#(String(repeating: "Ж", count: 3000))","background_tasks":[\#(many.joined(separator: ","))]}"#))
+        #expect(m.backgroundTasks?.count == 99 && m.backgroundTasks?.filter { $0.title != nil }.count == SubagentList.cap)
+        let line = ControlMessage.event(m).encoded()
+        #expect(line.count < ControlServer.maxLine)
+        guard case .success(.event(let back)) = ControlMessage.decode(line.dropLast()) else { Issue.record("decode"); return }
+        #expect(back.backgroundTasks == m.backgroundTasks)
+    }
+
+    @Test func aFailedLaunchNamesItsCall() {
+        #expect(event("tool-failure", #"{"tool_name":"Agent","tool_use_id":"t1"}"#)?.toolUseId == "t1")
+        #expect(event("tool-failure", #"{"tool_name":"Bash","tool_use_id":"t1"}"#)?.toolUseId == nil)
     }
 
     @Test func theSocketChecksTheFieldsAgain() throws {

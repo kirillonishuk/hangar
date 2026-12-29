@@ -32,8 +32,8 @@ func terminalTitle(_ raw: String) -> String {
 
 public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
 
-/// A row under an expanded project that has no chats in its list (`AppState.emptyProjectRows`).
-enum EmptyProjectRow: Hashable {
+/// A row under a project's chats (`AppState.projectEndRows`).
+enum ProjectEndRow: Hashable {
     case newChat
     case archive(count: Int)
 }
@@ -59,9 +59,21 @@ enum EmptyProjectRow: Hashable {
     /// The user showed that panel in a window too narrow for it: it stays until hidden or until the window fits it.
     var keepsInspector = false
     var keepsSidebar = false
+    /// What the user had chosen before showing it: hiding it again in that window is no new choice.
+    @ObservationIgnored private var inspectorBeforeKept = false
+    @ObservationIgnored private var railBeforeKept = false
     /// What is on screen: the saved flags, «Только чат» and the adaptive window together.
     var inspectorShown: Bool { state.inspectorVisible && !state.chatOnly && !autoHidesInspector }
     var sidebarRail: Bool { state.sidebarCollapsed || state.chatOnly || autoRailsSidebar }
+    /// Set while a project tab is dragged: Esc puts it back.
+    @ObservationIgnored var cancelProjectDrag: (() -> Void)?
+    /// Grows with every explicit choice of a project, also of the selected one: its tab scrolls into sight.
+    var projectChoice = 0
+    /// ⌃⌘P and ⌘O: the menus of the window bar's «⌄» and «+» (set by `ProjectTabsView`).
+    @ObservationIgnored var showProjectsMenu: (() -> Void)?
+    /// «Показать» in the rows of the automatic deletion: their sheet on the main window.
+    @ObservationIgnored var showCleanupList: (() -> Void)?
+    @ObservationIgnored var showAddProjectMenu: (() -> Void)?
     /// Row or tab currently edited inline (F2 / double-click).
     var renaming: ActionTarget?
     /// Agent state per leaf (hooks + terminal fallbacks); in memory only.
@@ -72,7 +84,9 @@ enum EmptyProjectRow: Hashable {
         }
     }
     /// Claude subagents per agent leaf, from hooks only (spec agent-subagents); in memory only.
-    var subagents: [UUID: SubagentList] = [:]
+    var subagents: [UUID: SubagentList] = [:] {
+        didSet { updateKeepAwake() }
+    }
     /// Chats whose subagent list is unfolded (folded by default, not persisted).
     var subagentsExpanded: Set<UUID> = []
     /// The inspector's «Субагент» view (spec agent-subagents §5); nil — the inspector shows its segment.
@@ -159,6 +173,8 @@ enum EmptyProjectRow: Hashable {
     /// Diff tabs with an edited, unsaved working file (quitting asks).
     @ObservationIgnored var diffUnsaved: (() -> Int)?
     /// Full paths of the diff tabs' edited, unsaved working files (a revert refuses them, HD-156).
+    /// The one of this chat's diff.
+    @ObservationIgnored var diffUnsavedPath: ((UUID) -> String?)?
     @ObservationIgnored var diffUnsavedPaths: (() -> [String])?
     /// A destructive confirmation sheet (message, info, button, then on confirm) — set by the window.
     @ObservationIgnored var confirmDestructive: ((String, String, String, @escaping () -> Void) -> Void)?
@@ -190,12 +206,40 @@ enum EmptyProjectRow: Hashable {
     /// Chats whose agent works in another worktree of the project (HD-134), and the «Скрыть» clicks («<chat>|<path>»).
     var agentElsewhere: [UUID: WorktreeEntry] = [:]
     var hiddenAgentPlaces: Set<String> = []
+    /// Chats made at once (⌘N) and not yet asked anything: the only ones told that their folder is busy (HD-183). The value:
+    /// the project can have copies. «Скрыть» and the first prompt take a chat out.
+    /// shortcut: in memory only, a restart drops the hint; persist if it is missed.
+    var freshChats: [UUID: Bool] = [:]
     /// Worktrees inside each project's repository git doesn't ignore, relative to its top level (HD-134).
     var unignoredCopies: [UUID: [String]] = [:]
     /// Relinked claude tabs whose conversation is being copied before they launch (HD-122), and those whose copy failed
     /// (they launch without it).
     @ObservationIgnored var transcriptSyncs: [UUID: Task<Void, Never>] = [:]
     @ObservationIgnored var transcriptSyncFailed: Set<UUID> = []
+    /// Where each claude tab's current conversation began, until its first prompt puts it on the chat's list (HD-192).
+    @ObservationIgnored var conversationStarts: [UUID: (id: String, origin: ChatConversation.Origin?)] = [:]
+    /// Conversations may be moved to the Trash (HD-192): only the launcher that holds the single-instance lock turns it on.
+    @ObservationIgnored public var conversationRemovalAllowed = false
+    @ObservationIgnored var removingChats: Set<UUID> = []
+    /// On their way to the Trash right now: no tab starts on one.
+    var movingConversations: Set<String> = []
+    /// Quitting is agreed to: no other chat starts on its way.
+    @ObservationIgnored var quitting = false
+    /// Where a removal cut short left conversation files (found once, at launch), for its row.
+    var interruptedRemoval: String?
+    /// Claude sessions running on this Mac; nil — no answer, which never means «none». Injectable for tests.
+    @ObservationIgnored lazy var askClaudeAgents: @MainActor () async -> [RunningClaude]? = { [weak self] in await self?.queryClaudeAgents() }
+    @ObservationIgnored var agentLeavePoll: Duration = .milliseconds(100)
+    /// Where a chat's conversations go; a DEBUG build has no way to the real Trash.
+    @ObservationIgnored public var chatTrash: @Sendable (String) throws -> Void = { path in
+        #if DEBUG
+        throw CocoaError(.featureUnsupported)
+        #else
+        _ = try FileOps.systemTrash(path)
+        #endif
+    }
+    /// Tests stop a removal after any step.
+    @ObservationIgnored var removalStep: @Sendable (ChatRemovalStep) throws -> Void = { _ in }
     /// A leaf's conversation copy finished: the window starts the waiting leaf again.
     @ObservationIgnored var onTranscriptSynced: ((UUID) -> Void)?
     /// A remote project's last definite repository probe: its sheets open with it at once, no ssh round trip first (HD-122).
@@ -205,6 +249,9 @@ enum EmptyProjectRow: Hashable {
     var debugHover: ActionTarget?
     /// Debug hook: a tab drag fed to the tab strip as its gesture would (tab, x translation, pointer; nil pointer = end).
     /// An inactive window drops synthetic clicks, so `mouse` can't start one.
+    @ObservationIgnored var debugProjectDrag: ((UUID, CGFloat?) -> Void)?
+    /// Scrolls the project tabs when given an offset; the offset they stand at.
+    @ObservationIgnored var debugProjectScroll: ((CGFloat?) -> CGFloat)?
     @ObservationIgnored var debugTabDrag: ((UUID, CGFloat, CGPoint?) -> Void)?
     #endif
     /// The inspector's Git tab (fed by `InspectorWatch` like the inspector).
@@ -269,6 +316,20 @@ enum EmptyProjectRow: Hashable {
     var codexRefresh = CodexRefreshState.idle
     /// Injectable for tests.
     @ObservationIgnored var clock: () -> Date = Date.init
+    /// Closed chats deleted by themselves (HD-192): the period is in config.toml, everything else in state.json, written at once.
+    @ObservationIgnored private(set) lazy var chatCleaner = ChatCleaner(
+        app: self, stored: state.cleanup, period: { [unowned self] in config.deleteClosedChats },
+        setPeriod: { [unowned self] new in
+            if let new {
+                try setConfig("delete_closed_chats", literal: String(new.rawValue)) { $0.deleteClosedChats = new }
+            } else {
+                try removeConfig("delete_closed_chats") { $0.deleteClosedChats = nil }
+            }
+        },
+        save: { [unowned self] new in
+            perform { $0.cleanup = new }
+            saveNow()
+        })
     @ObservationIgnored var beep: () -> Void = { NSSound.beep() }
     @ObservationIgnored var uptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
     /// Finds the codex executable (login shell); injectable for tests.
@@ -280,6 +341,8 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored var codexNotFound = false
     /// CLI/MCP `tasks create` calls in progress: like the new-task sheet's create, they hold off ⌘Q.
     private(set) var controlCreating = 0
+    /// Copies are made one at a time per copies folder, whoever asks (HD-182).
+    @ObservationIgnored let copyQueue = CopyQueue()
     /// Starts, types into and reads terminals for CLI/MCP; set by the terminal area.
     @ObservationIgnored var terminals: TerminalAccess?
     /// Runtime only, never saved; not observed (written on keystrokes).
@@ -319,7 +382,7 @@ enum EmptyProjectRow: Hashable {
     /// A new worktree's setup leaves (HD-058, HD-127) until they end or are relaunched: never saved, so a restart brings back
     /// no dead setup tab; one that ends without its code (Ctrl-C) is still marked failed.
     @ObservationIgnored var setupLeaves: Set<UUID> = []
-    /// `.hangar/actions.json` per chat folder as last read (HD-133); the toolbar, menus and palette show these.
+    /// `.hangar/actions.json` per chat folder as last read (HD-133); the tab bar, menus and palette show these.
     var repoActions: [String: RepoActions] = [:]
     /// Action leaves being stopped by Hangar (restart, «Остановить»): their exit is not a failure; the value runs once they end.
     @ObservationIgnored var stoppingActions: [UUID: () -> Void] = [:]
@@ -337,6 +400,23 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored var lastKills: [Task<Void, Never>] = []
     /// Worktree folders being removed, shown over the chat area (HD-132).
     let worktreeRemovals = WorktreeRemovals()
+    /// Pending wipes (HD-178): timers armed, running now, asked back by a restore; and what a finished one goes on with.
+    @ObservationIgnored var scheduledRemovals: Set<UUID> = []
+    @ObservationIgnored var runningRemovals: Set<UUID> = []
+    /// Their folders left for good in this run; only the wipe goes on.
+    @ObservationIgnored var givenUpRemovals: Set<UUID> = []
+    @ObservationIgnored var cancelledRemovals: Set<UUID> = []
+    /// Stops the check of a copy that runs now: by removal id, or by chat while its archive checks the copy.
+    @ObservationIgnored var runningChecks: [UUID: () -> Void] = [:]
+    /// Chats an «Отменить» or «Восстановить» is bringing back: an archive still checking their copies leaves those alone.
+    @ObservationIgnored var returningTasks: Set<UUID> = []
+    /// Runs the block once after the seconds (tests run it by hand).
+    @ObservationIgnored var removalTimer: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, run in
+        Task {
+            try? await Task.sleep(until: .now + .seconds(delay), clock: .continuous)
+            run()
+        }
+    }
     /// Sessions an archive is checking or stopping right now (HD-154): a second archive of one waits for nothing, it refuses.
     @ObservationIgnored var archivingTasks: Set<UUID> = []
     /// Called after every mutation (AppKit parts that don't use Observation sync from here).
@@ -358,7 +438,8 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored public var claudeSettingsURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/settings.json")
     @ObservationIgnored public var codexConfigURL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex/config.toml")
     /// `CLAUDE_CONFIG_DIR` / `CODEX_HOME` from the login shell (they move the files above); nil keeps the URLs as set.
-    @ObservationIgnored public lazy var findAgentDirs: (() async -> (claude: String?, codex: String?))? = { [userShell] in
+    /// An answer of nil: the shell said nothing, so nobody knows where the files are.
+    @ObservationIgnored public lazy var findAgentDirs: (() async -> (claude: String?, codex: String?)?)? = { [userShell] in
         await resolveAgentDirs(runner: .local, shell: userShell)
     }
     /// Integrations by function (HD-111): marks, MCP, the questions waiting.
@@ -372,6 +453,10 @@ enum EmptyProjectRow: Hashable {
     /// Claude's `.claude.json` (MCP); nil = from `CLAUDE_CONFIG_DIR` or home. DEBUG runs pin it (main.swift).
     @ObservationIgnored public var claudeJSONURL: URL?
     @ObservationIgnored var integrationPathsCache: (claude: URL, codex: URL, claudeJSON: URL)?
+    /// The login shell gave no answer: the paths above are a guess.
+    @ObservationIgnored var agentDirsSilent = false
+    /// The question to the login shell under way: whoever needs the answer waits for this one.
+    @ObservationIgnored var askingAgentDirs: Task<(claude: URL, codex: URL, claudeJSON: URL), Never>?
     /// The agent's executable on this Mac (login shell, `agentExecutable`); injectable for tests.
     @ObservationIgnored lazy var findAgentCLI: (MCPAgent) async -> String? = { [weak self, userShell] agent in
         let command = await MainActor.run { self?.config.agentCommands[agent == .claude ? .claude : .codex] } ?? agent.rawValue
@@ -381,6 +466,15 @@ enum EmptyProjectRow: Hashable {
         guard name.hasPrefix("/") else { return nil }
         #endif
         return await resolveCommand(name, runner: .local, shell: userShell)
+    }
+    /// `claude --version` on this Mac, asked anew before every write: claude updates itself, and it warns about hooks it
+    /// doesn't know (HD-181). nil — not found or no answer; injectable for tests.
+    @ObservationIgnored lazy var findClaudeVersion: @MainActor () async -> String? = { [weak self, userShell] in
+        guard let cli = await self?.agentCLIPath(.claude) else { return nil }
+        return await answer(within: .seconds(10)) {
+            let r = try? await Runner.local.run(loginShellArgv([cli, "--version"], shell: userShell), NSHomeDirectory())
+            return r?.status == 0 ? r.flatMap { claudeVersion($0.stdout) } : nil
+        }
     }
     /// Runs the agents' `mcp add` / `mcp remove`; tests use a fake.
     @ObservationIgnored var mcpRunner: Runner = .local
@@ -392,6 +486,8 @@ enum EmptyProjectRow: Hashable {
     @ObservationIgnored var onIntegrationError: ((String) -> Void)?
     /// Connect upgrades an older `hangar-remote` and the Claude hooks on the server (HD-096); DEBUG: only with a fake ssh.
     @ObservationIgnored public var autoUpgradeRemote = true
+    /// How long the tabs of a host wait for the list of its surviving sessions (HD-191), seconds.
+    @ObservationIgnored var survivorsTimeout = 10.0
     /// ssh binary for remote hosts; DEBUG runs may point it at a fake (`HANGAR_SSH`, main.swift) before first use.
     @ObservationIgnored public var sshPath = "/usr/bin/ssh"
     /// The user's ssh config (read-only): its `Host` names fill the remote-project drop-down; DEBUG: `HANGAR_SSH_CONFIG`.
@@ -418,7 +514,14 @@ enum EmptyProjectRow: Hashable {
     /// Tests shorten it.
     @ObservationIgnored var subPollInterval: Duration = .seconds(10)
     /// Detached tool shells of an agent pid (`detachedChildren`); tests replace it.
+    /// Hooks of another session in a server's shell, held while the server says whether the leading claude is alive (HD-181).
+    @ObservationIgnored var heldHooks: [UUID: HeldHooks] = [:]
+    /// How long a server may take to say whether a shell's leader is alive; tests raise it.
+    @ObservationIgnored var heldHooksWait: Duration = .seconds(5)
+    @ObservationIgnored var processAlive: (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }
     @ObservationIgnored var probeDetached: (Int32) -> Int? = detachedChildren(of:)
+    /// What runs in the terminals of this Mac, looked up only when one is about to be closed (HD-194); tests replace it.
+    @ObservationIgnored var probePrograms: () -> [UUID: ForegroundProgram]? = { foregroundPrograms() }
     /// How long `tabs send --wait` waits for the turn to start; tests shorten it.
     @ObservationIgnored var sendWaitTimeout: Duration = .seconds(ControlMethod.sendWaitSeconds)
     /// A host's state changed (leaf bars of AppKit views; set by `TerminalArea`).
@@ -456,6 +559,15 @@ enum EmptyProjectRow: Hashable {
         search.currentTarget = { [weak self] in self?.searchTarget }
     }
 
+    /// Tab leaves whose process runs in this run of the app: showing any other one starts it.
+    @ObservationIgnored private var runningLeaves: Set<UUID> = []
+
+    /// Showing the chat starts nothing: its tab in front runs already.
+    func isRunning(_ task: HangarTask) -> Bool {
+        guard let tab = task.tabs.first(where: { $0.id == task.activeTabId }) else { return false }
+        return tab.root.leaves.allSatisfy { runningLeaves.contains($0.id) }
+    }
+
     func isRestored(leafId: UUID) -> Bool { restoredLeaves.contains(leafId) }
 
     private func markRestored(_ tasks: [HangarTask]) {
@@ -466,6 +578,7 @@ enum EmptyProjectRow: Hashable {
 
     /// Context of a leaf's first launch in its view; the new-task prompt is consumed here.
     func launchContext(for leafId: UUID) -> LaunchContext {
+        runningLeaves.insert(leafId)
         if let prompt = pendingPrompts.removeValue(forKey: leafId) { return .created(prompt: prompt) }
         return restoredLeaves.contains(leafId) ? .restored : .created(prompt: nil)
     }
@@ -475,11 +588,28 @@ enum EmptyProjectRow: Hashable {
         do { try store.saveNow(savedState) } catch { uiLog.error("state save on quit failed: \(String(describing: error), privacy: .public)") }
     }
 
+    /// Open, or archived but not for sure yet: until then its unsaved editors and diff wait hidden, in case it stays (HD-178).
+    func keepsBuffers(_ task: HangarTask) -> Bool { !task.archived || archivingTasks.contains(task.id) }
+
+    /// Writes right away and says when it could not (HD-178).
+    func saveState() throws { try store.saveNow(savedState) }
+
     public func perform(_ mutate: (inout WorkspaceState) -> Void) {
         let remoteBefore = liveRemoteLeaves()
         let hostsBefore = Set(state.projects.compactMap(\.host))
         let selectedBefore = state.selectedTaskId
+        let removalsBefore = state.pendingRemovals
+        let closedBefore = state.tasks.filter(\.archived).count
         mutate(&state)
+        // The last server went while its tab was open (HD-184).
+        if state.selectedTab == .servers, !hasServers { state.select(tab: .chats) }
+        // A chat or project gone with its waiting removal (HD-178): the folder stays, the row about it goes.
+        for old in removalsBefore where pendingRemoval(old.id) == nil {
+            worktreeRemovals.finish(old.id)
+        }
+        // One refused now: a row on screen says so, without «Повторить».
+        for old in removalsBefore where old.keptReason == nil && pendingRemoval(old.id)?.keptReason != nil
+            && worktreeRemovals.items.contains(where: { $0.id == old.id }) { showKept(old.id) }
         // Archived or closed leaves drop their status (and their attention) here.
         let live = liveLeafIds
         // A host whose last project went is forgotten (after its sessions are killed).
@@ -499,11 +629,11 @@ enum EmptyProjectRow: Hashable {
             for (id, s) in dropped where s.attention != nil { onAttention?(id, nil) }
         }
         // Archived or deleted tasks drop their diff tab.
-        if diffTabs.keys.contains(where: { id in !state.tasks.contains { $0.id == id && !$0.archived } }) {
-            diffTabs = diffTabs.filter { entry in state.tasks.contains { $0.id == entry.key && !$0.archived } }
+        if diffTabs.keys.contains(where: { id in !state.tasks.contains { $0.id == id && keepsBuffers($0) } }) {
+            diffTabs = diffTabs.filter { entry in state.tasks.contains { $0.id == entry.key && keepsBuffers($0) } }
         }
-        if viewedFiles.keys.contains(where: { id in !state.tasks.contains { $0.id == id && !$0.archived } }) {
-            viewedFiles = viewedFiles.filter { entry in state.tasks.contains { $0.id == entry.key && !$0.archived } }
+        if viewedFiles.keys.contains(where: { id in !state.tasks.contains { $0.id == id && keepsBuffers($0) } }) {
+            viewedFiles = viewedFiles.filter { entry in state.tasks.contains { $0.id == entry.key && keepsBuffers($0) } }
         }
         inspector.retainPlaces { id in state.tasks.contains { $0.id == id && !$0.archived } }
         // Another session getting selected (palette, a new or restored one) leaves «Сессии».
@@ -513,6 +643,7 @@ enum EmptyProjectRow: Hashable {
         store.scheduleSave(savedState)
         didChange?()
         refreshSeen()
+        if state.tasks.filter(\.archived).count > closedBefore { chatCleaner.wake() }  // one was closed
     }
 
     /// What state.json gets: the state without setup leaves (their tab goes when it has nothing else), with the open folders
@@ -550,7 +681,16 @@ enum EmptyProjectRow: Hashable {
         Set(state.tasks.filter { $0.projectId == projectId }.compactMap(\.branch))
     }
 
-    /// Pinned tasks (any project), shown only in the PINNED section.
+    /// Folders of every copy on `host` the app knows of: all chats, archived too, and those waiting to be deleted.
+    func copyPaths(host: String?) -> [String] {
+        let projects = Set(state.projects.filter { $0.host == host }.map(\.id))
+        return state.tasks.compactMap { task in
+            guard projects.contains(task.projectId), case .worktree(let path, _, _) = task.mode else { return nil }
+            return path
+        } + state.pendingRemovals.filter { $0.host == host }.map(\.path)
+    }
+
+    /// Pinned chats of every project: «Закреплённые» of «Чаты».
     var pinnedTasks: [HangarTask] { state.projects.flatMap { state.tasks(in: $0.id).filter(\.pinned) } }
 
     /// Unpinned active tasks of a project, in order.
@@ -558,18 +698,22 @@ enum EmptyProjectRow: Hashable {
 
     var archivedTasks: [HangarTask] { state.tasks.filter(\.archived) }
 
-    /// Under an expanded project with no chats in its list (never had any, or all archived), instead of nothing:
-    /// «+ Новый чат», then «Архив · N» when some are archived (HD-125).
-    func emptyProjectRows(_ projectId: UUID) -> [EmptyProjectRow] {
-        guard groupTasks(projectId).isEmpty else { return [] }
+    var selectedProject: Project? { state.selectedProjectId.flatMap(project) }
+
+    /// After a project's chats: «+ Новый чат» while it has none, «Архив · N» when some are archived.
+    func projectEndRows(_ projectId: UUID) -> [ProjectEndRow] {
         let archived = state.tasks.filter { $0.projectId == projectId && $0.archived }.count
-        return archived > 0 ? [.newChat, .archive(count: archived)] : [.newChat]
+        return (state.tasks(in: projectId).isEmpty ? [.newChat] : []) + (archived > 0 ? [.archive(count: archived)] : [])
     }
 
-    /// Visible tasks in sidebar order: pinned, then each expanded project's group.
+    /// The selected tab's chats as its sidebar lists them (⇧⌘[ and ⇧⌘]): a project's, or on «Чаты» those without a project.
+    /// Pinned chats of projects are not its own, and an asleep chat is only woken by a click; so are servers' terminals,
+    /// which would start connecting.
     var orderedTasks: [HangarTask] {
-        state.withSubSessions(sidebarFreeChats()).map(\.task).filter { !$0.archived } + pinnedTasks
-            + state.projects.filter { !$0.collapsed }.flatMap { groupRows($0.id).map(\.task) }
+        if state.selectedTab == .servers { return [] }
+        guard let id = state.selectedProjectId else { return state.withSubSessions(sidebarFreeChats()).map(\.task).filter { !$0.archived } }
+        let rows = projectRows(id)
+        return (rows.pinned + rows.rest).map(\.task)
     }
 
     func defaultTitle(_ kind: LeafKind) -> String {
@@ -653,6 +797,9 @@ enum EmptyProjectRow: Hashable {
         // An action runs only when asked (HD-133): a restored or never-run action tab waits for ↩.
         if leaf.action != nil, !actionLaunches(context, remote: remoteLeafHost(leaf.id) != nil) { throw LaunchError.actionNotStarted }
         if leaf.cwd == state.chatsFolder { ensureChatsFolder() }
+        // Before anything replaces the tab's conversation id: a launch that waits or fails must find it as it was.
+        if integrationGate(leaf.kind, host: nil) { throw LaunchError.awaitingConsent }
+        if leaf.kind == .claude, remoteLeafHost(leaf.id) == nil, !folderExists(leaf.cwd) { throw LaunchError.missingCwd(leaf.cwd) }
         var mode = launchMode(for: leaf, context)
         // An agent resumes only by its own id (HD-119): without one it starts anew.
         if mode.restoring, leaf.kind == .claude || leaf.kind == .codex, validSessionId(leaf.agentSessionId) == nil {
@@ -665,23 +812,58 @@ enum EmptyProjectRow: Hashable {
         // On this Mac the transcript decides (on a server, the launch command does): resumed only where claude finds it.
         if leaf.kind == .claude, mode.restoring, remoteLeafHost(leaf.id) == nil, let id = validSessionId(leaf.agentSessionId),
            UUID(uuidString: id) != nil {
-            switch transcriptChoice(id: id, cwd: leaf.cwd, configDir: claudeConfigDir) {
-            case .resume: break
-            case .start: mode.restoring = false  // nothing was said: started under the same id
-            case .foreign:
+            if movingConversations.contains(id) { throw LaunchError.conversationMoving }
+            let listed = listedConversation(id, of: leaf.id)
+            // Under the same id: nothing is known to have been said. Whose the id is, only the launch that chose it knows.
+            func startSame() {
                 mode.restoring = false
-                mode.unlinked = true
+                if conversationStarts[leaf.id]?.id != id { conversationStarts[leaf.id] = (id, nil) }
+            }
+            func startNew() {
+                mode.restoring = false
                 newId = true
+            }
+            let choice = transcriptChoice(id: id, cwd: leaf.cwd, configDir: claudeConfigDir)
+            if choice != .resume, !claudeFolderKnown {
+                // It may be in a folder Hangar doesn't know: claude looks there itself, and the tab keeps its id.
+                if integrationPathsCache != nil { Task { await learnClaudeFolder() } }
+                if listed == nil, choice != .foreign {
+                    startSame()
+                } else if context == .retryOrNew {
+                    mode.lost = .notResumed
+                    startNew()
+                } else if case .relaunch(let previous, let code?) = context, previous.restoring, !previous.used, code != 0, conversationStarts[leaf.id]?.id != id {
+                    throw LaunchError.conversationNotResumed  // a short run without input or SessionStart: claude did not find it
+                }
+            } else {
+                switch choice {
+                case .resume: break
+                case .unreadable(let folder, let own) where listed != nil:
+                    if own, context != .retryOrNew { throw LaunchError.conversationsUnreadable(folder) }
+                    mode.lost = .unreadable(folder)
+                    startNew()
+                case .start, .unreadable:
+                    if let listed {
+                        mode.lost = listed.origin == nil ? .unknown : .spoken
+                        startNew()
+                    } else {
+                        startSame()
+                    }
+                case .foreign:
+                    mode.unlinked = true
+                    startNew()
+                }
             }
         }
         // A new claude conversation is born under an id stored right away: the tab knows its chat before any hook.
         if newId {
-            leaf.agentSessionId = UUID().uuidString.lowercased()
+            let id = UUID().uuidString.lowercased()
+            leaf.agentSessionId = id
+            conversationStarts[leaf.id] = (id, .here)
             setAgentSessionIdQuietly(leaf)
         }
         // Tabs and the drawer alike get the task's port (HD-060).
         let port = state.tasks.first { $0.drawer.leaf?.id == leaf.id || $0.tabs.contains { $0.root.leaf(id: leaf.id) != nil } }?.port
-        if integrationGate(leaf.kind, host: nil) { throw LaunchError.awaitingConsent }
         uiLog.info("launch leaf=\(leaf.id.uuidString.prefix(8), privacy: .public) kind=\(leaf.kind.rawValue, privacy: .public) restoring=\(mode.restoring) prompt=\(mode.initialPrompt != nil)")
         if let host = hostShellHost(ofLeaf: leaf.id) {
             // state.json is editable: a host that is not safe on an ssh command line never launches.
@@ -743,9 +925,25 @@ enum EmptyProjectRow: Hashable {
 
     // MARK: Actions
 
-    @discardableResult func addProject(path: String) -> UUID {
+    /// This Mac's project in that folder, however either path is written (symlinks, a trailing `/`).
+    func localProject(at path: String) -> Project? {
+        let real = realPath(path)
+        return state.projects.first { $0.host == nil && realPath($0.path) == real }
+    }
+
+    /// A folder that is a project already gives that project, its closed tab back. `select`: the window also goes to it;
+    /// CLI/MCP leave the selection alone.
+    @discardableResult func addProject(path: String, select: Bool = false) -> UUID {
+        if let known = localProject(at: path)?.id {
+            if select { projectChoice += 1 }
+            perform { s in if select { s.selectProject(known) } else { s.showTab(known) } }
+            return known
+        }
         var id = UUID()
-        perform { id = $0.addProject(name: (path as NSString).lastPathComponent, path: path) }
+        perform { s in
+            id = s.addProject(name: (path as NSString).lastPathComponent, path: path)
+            if select { s.selectProject(id) }
+        }
         Task { await syncProjectStatuslines(host: nil) }
         return id
     }
@@ -828,7 +1026,7 @@ enum EmptyProjectRow: Hashable {
     func moveTask(_ id: UUID, toGroupIndex index: Int) {
         guard let task = state.tasks.first(where: { $0.id == id }) else { return }
         // Sub-chats move with their parent: the slots are the top-level rows.
-        let others = groupRows(task.projectId).filter { $0.depth == 0 }.map(\.task).filter { $0.id != id }
+        let others = projectRows(task.projectId).rest.filter { $0.depth == 0 }.map(\.task).filter { $0.id != id }
         let all = state.tasks(in: task.projectId).map(\.id).filter { $0 != id }
         guard let last = others.last, let lastSlot = all.firstIndex(of: last.id) else { return }
         let slot = index < others.count ? all.firstIndex(of: others[max(index, 0)].id) ?? lastSlot + 1 : lastSlot + 1
@@ -849,7 +1047,6 @@ enum EmptyProjectRow: Hashable {
         }
     }
     func setPinned(_ taskId: UUID, _ pinned: Bool) { perform { $0.setPinned(taskId: taskId, pinned) } }
-    func setCollapsed(projectId: UUID, _ collapsed: Bool) { perform { $0.setProjectCollapsed(id: projectId, collapsed) } }
 
     func addTab(_ kind: LeafKind) {
         guard let task = selectedTask else { return }
@@ -883,6 +1080,10 @@ enum EmptyProjectRow: Hashable {
     /// `focus: false`: the keyboard stays where it is (a click in the tree, so F2 and ⌘⌫ still act on the row).
     func openInEditor(path: String, line: Int?, column: Int? = nil, preview: Bool = false, focus: Bool = true) {
         guard let task = selectedTask else { return }
+        if focus {  // the inspector's lists don't take the keyboard back a moment later
+            inspector.dropListFocus()
+            search.dropListFocus()
+        }
         tabKeepsKeyboardOut = !focus
         defer { tabKeepsKeyboardOut = false }
         deactivateDiff()  // the file's tab is shown instead
@@ -911,32 +1112,59 @@ enum EmptyProjectRow: Hashable {
         if !inspectorShown { revealInspector() }
     }
 
-    /// ⌥⌘I and the toolbar button act on what is on screen: an inspector the narrow window hid comes back (HD-162).
+    /// ⌥⌘I and the window bar's button act on what is on screen: an inspector the narrow window hid comes back (HD-162).
     func toggleInspector() {
-        if inspectorShown {
-            keepsInspector = false
-            perform { $0.inspectorVisible = false }
-        } else {
-            revealInspector()
+        guard inspectorShown else { return revealInspector() }
+        let peek = keepsInspector
+        perform {
+            endPeek(&$0)
+            if !peek { $0.inspectorVisible = false }
         }
+    }
+
+    /// A panel shown only because it was asked for in a narrow window goes: the user's choice for a wide one is back.
+    private func endPeek(_ s: inout WorkspaceState) {
+        if keepsInspector { s.inspectorVisible = inspectorBeforeKept }
+        if keepsSidebar { s.sidebarCollapsed = railBeforeKept }
+        keepsInspector = false
+        keepsSidebar = false
     }
 
     /// Shows the inspector even in a narrow window (the sidebar goes to its rail instead) and leaves «Только чат».
     func revealInspector() {
         guard !inspectorShown else { didChange?(); return }
-        keepsInspector = true  // dropped by the window when it isn't needed
-        keepsSidebar = false  // the last panel asked for wins the room
         perform {
+            endPeek(&$0)  // the last panel asked for wins the room
+            inspectorBeforeKept = $0.inspectorVisible
+            keepsInspector = true  // dropped by the window when it isn't needed
             $0.inspectorVisible = true
             $0.chatOnly = false
         }
     }
 
+    /// ⌘0 and the window bar's button, also on what is on screen (HD-162): a rail expands even in a narrow window (the
+    /// inspector goes first) and leaves «Только чат».
+    func toggleSidebar() {
+        let expand = sidebarRail, peek = keepsSidebar
+        perform {
+            endPeek(&$0)  // the last panel asked for wins the room
+            if expand {
+                railBeforeKept = $0.sidebarCollapsed
+                keepsSidebar = true  // dropped by the window when it isn't needed
+                $0.sidebarCollapsed = false
+                $0.chatOnly = false
+            } else if !peek {
+                $0.sidebarCollapsed = true
+            }
+        }
+    }
+
     /// «Только чат» (HD-162): the sidebar on its rail and no inspector, one key both ways.
     func toggleChatOnly() {
-        keepsInspector = false
-        keepsSidebar = false
-        perform { $0.chatOnly.toggle() }
+        perform {
+            endPeek(&$0)
+            $0.chatOnly.toggle()
+        }
     }
 
     /// The inspector shows that segment's own list (what `InspectorView` picks): it can take the keyboard (HD-161).
@@ -952,7 +1180,7 @@ enum EmptyProjectRow: Hashable {
         activate(tabId: task.tabs[i].id)
     }
 
-    /// ⌘⇧[ / ⌘⇧]: previous/next task in sidebar order, wrapping around.
+    /// ⌘⇧[ / ⌘⇧]: previous/next chat of the selected tab in sidebar order, wrapping around.
     func selectTask(offset: Int) {
         let tasks = orderedTasks
         guard !tasks.isEmpty else { return }
@@ -1038,6 +1266,7 @@ enum EmptyProjectRow: Hashable {
 
     /// ↩ relaunched a leaf: the new process carries its tab of now, so the tabs it ran under before are no longer trusted.
     func relaunched(leafId: UUID) {
+        runningLeaves.insert(leafId)
         formerTabs[leafId] = nil
         setupLeaves.remove(leafId)  // ↩ after a failed setup gives a plain shell, kept like any other
         signal(.relaunched, leaf: leafId)
@@ -1045,6 +1274,7 @@ enum EmptyProjectRow: Hashable {
 
     /// A tab leaf's process ended (0 closes it, `SplitView`); a setup leaf without its code (-1: Ctrl-C) still failed (HD-127).
     func exited(leafId: UUID, code: Int32) {
+        runningLeaves.remove(leafId)
         if leaf(id: leafId)?.action != nil { return actionExited(leafId, code: code) }
         signal(.exited(code: code < 0 && setupLeaves.contains(leafId) ? 1 : code), leaf: leafId)
     }
@@ -1102,6 +1332,11 @@ enum EmptyProjectRow: Hashable {
         uiLog.info("config \(key, privacy: .public) removed")
     }
 
+    /// The cup, its menu, the palette and «Вид» (HD-189). A refusal of the system: a beep, and nothing shows «on».
+    func toggleKeepScreenOn() {
+        if !keepAwake.setScreenOn(!keepAwake.screenOn) { beep() }
+    }
+
     private func updateKeepAwake() { keepAwake.update(working: workingLeafCount, enabled: config.keepAwake) }
 
     /// Called on status and setting changes only (no timer); hands the label over only when it changes.
@@ -1125,6 +1360,7 @@ enum EmptyProjectRow: Hashable {
     func setLanguage(_ language: Language) throws {
         try setConfig("language", language.rawValue) { $0.language = language }
         L10n.language = language
+        rewordKept()
         languageDidChange?()
         didChange?()
     }
@@ -1136,10 +1372,20 @@ func dockBadgeLabel(count: Int, enabled: Bool) -> String { enabled && count > 0 
 /// Text of the alert shown at launch for a problem with state.json; nil when there is nothing to tell.
 @MainActor public func loadAlert(for result: LoadResult) -> String? {
     switch result {
-    case .empty, .loaded: nil
+    case .empty, .loaded, .newer: nil  // newer: `stateNewerAlert`
     case .recoveredFromCorrupt(let backup): L10n.stateCorrupt(backup.path)
     case .unreadable(let url): L10n.stateUnreadable(url.path)
     }
+}
+
+/// state.json is newer than this app (HD-179): nothing can be saved, so the only way on is out.
+@MainActor public func stateNewerAlert(_ url: URL) -> NSAlert {
+    let alert = NSAlert()
+    alert.alertStyle = .critical
+    alert.messageText = L10n.stateNewer
+    alert.informativeText = L10n.stateNewerInfo(url.path)
+    alert.addButton(withTitle: L10n.quit)
+    return alert
 }
 
 /// Index of the tab ⌘<number> selects among `count` tabs: 1…8 by position, 9 the last one (as VS Code and browsers).

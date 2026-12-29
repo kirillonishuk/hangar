@@ -4,25 +4,28 @@ import Git
 import Observation
 import Workspace
 
-/// Worktree folders being removed (HD-132): each shows over the chat area while its folder goes (the risk check, the
-/// rename aside, the background delete); a failure stays with «Повторить» until it succeeds or is dismissed.
+/// Worktree folders being deleted (HD-132) and ones left in place (HD-178), shown over the chat area. A failure or a kept
+/// folder stays until it succeeds or is dismissed.
 @MainActor @Observable final class WorktreeRemovals {
     struct Item: Identifiable, Equatable {
         let id: UUID
         /// The chat's name, or the folder's for a leftover found at launch.
         let name: String
-        /// Where the folder is now (the tombstone once moved aside): «Показать в Finder».
+        /// Where the folder is now: «Показать в Finder».
         var path: String
         /// On this Mac: Finder can show it.
         let local: Bool
         var failure: String?
+        /// false: left in its place on purpose, `failure` says why (HD-178).
+        var canRetry = true
         /// Visible only after `delay`, so a quick removal never flashes; a failure shows at once.
         var shown = false
     }
 
     private(set) var items: [Item] = []
     @ObservationIgnored private var retries: [UUID: @MainActor () -> Void] = [:]
-    /// Folders between the last check and the end of their rename aside (host + `worktreeKey`): a restore or delete waits.
+    @ObservationIgnored private var dismissals: [UUID: @MainActor () -> Void] = [:]
+    /// Folders being checked and moved aside (host + `worktreeKey`): a restore, delete or archive of one waits.
     @ObservationIgnored private var moving: [String: [CheckedContinuation<Void, Never>]] = [:]
     @ObservationIgnored private let delay: TimeInterval
     /// Runs the show item after the delay (tests run it by hand).
@@ -43,11 +46,19 @@ import Workspace
         return id
     }
 
-    func moved(_ id: UUID, to tomb: String) { update(id) { $0.path = tomb } }
+    /// A folder left in its place; `dismissed` runs on «×».
+    func keep(_ id: UUID, name: String, path: String, local: Bool, reason: String, retry: (@MainActor () -> Void)?,
+              dismissed: @escaping @MainActor () -> Void) {
+        items.removeAll { $0.id == id }
+        items.append(Item(id: id, name: name, path: path, local: local, failure: reason, canRetry: retry != nil, shown: true))
+        retries[id] = retry
+        dismissals[id] = dismissed
+    }
 
     func finish(_ id: UUID) {
         items.removeAll { $0.id == id }
         retries[id] = nil
+        dismissals[id] = nil
     }
 
     func fail(_ id: UUID, _ message: String, retry: @escaping @MainActor () -> Void) {
@@ -62,10 +73,12 @@ import Workspace
         again()
     }
 
-    /// «×» on a failure: forgotten here; a tombstone left behind goes at the next launch.
+    /// «×»: forgotten here; a folder given up goes at the next launch, a kept one stays.
     func dismiss(_ id: UUID) {
         guard items.first(where: { $0.id == id })?.failure != nil else { return }
+        let dismissed = dismissals[id]
         finish(id)
+        dismissed?()
     }
 
     func startMoving(_ key: String) {
@@ -80,8 +93,8 @@ import Workspace
 
     /// Returns once `key` is not being moved aside (at once when it isn't).
     func untilMoved(_ key: String) async {
-        guard moving[key] != nil else { return }
-        await withCheckedContinuation { moving[key, default: []].append($0) }
+        // Again after each wait: another waiter may have started its own turn.
+        while moving[key] != nil { await withCheckedContinuation { moving[key, default: []].append($0) } }
     }
 
     private func update(_ id: UUID, _ change: (inout Item) -> Void) {
@@ -91,39 +104,18 @@ import Workspace
 }
 
 /// The key `WorktreeRemovals` tracks a folder by: its machine and its place.
-func removalKey(host: String?, path: String) -> String { (host ?? "") + ":" + worktreeKey(path) }
+func removalKey(host: String?, path: String) -> String { (host ?? "") + ":" + worktreeKey(host == nil ? realPath(path) : path) }
 
 extension AppState {
-    /// Moves a checked worktree folder aside and deletes it in the background, shown under `item` (begun here when nil).
-    /// nil: the folder left its path; otherwise why it is still there, and the item shows that with «Повторить» (`retry`).
-    @discardableResult
-    func removeWorktree(_ path: String, name: String, host: String?, git: Git, runner: Runner, item: UUID? = nil,
-                        retry: @escaping @MainActor () -> Void) async -> String? {
-        let id = item ?? worktreeRemovals.begin(name: name, path: path, local: runner.isLocal)
-        let key = removalKey(host: host, path: path)
-        worktreeRemovals.startMoving(key)
-        let tomb: String
-        do {
-            tomb = try await moveWorktreeAside(path, git: git, runner: runner)
-        } catch {
-            worktreeRemovals.doneMoving(key)
-            worktreeRemovals.fail(id, error.localizedDescription, retry: retry)
-            return error.localizedDescription
-        }
-        worktreeRemovals.doneMoving(key)
-        worktreeRemovals.moved(id, to: tomb)
-        Task { await deleteTombstoneTracked(tomb, item: id, runner: runner) }
-        return nil
-    }
-
-    /// The background half: done → the item goes; failed → it stays with «Повторить» (delete again).
-    func deleteTombstoneTracked(_ tomb: String, item id: UUID, runner: Runner) async {
+    /// Deletes a folder already moved aside: done → the item goes; failed → it stays with «Повторить» (delete again).
+    func deleteTombstoneTracked(_ tomb: String, item id: UUID, runner: Runner, done: @escaping @MainActor () -> Void = {}) async {
         do {
             try await deleteTombstone(tomb, runner: runner)
             worktreeRemovals.finish(id)
+            done()
         } catch {
             worktreeRemovals.fail(id, error.localizedDescription) { [weak self] in
-                Task { await self?.deleteTombstoneTracked(tomb, item: id, runner: runner) }
+                Task { await self?.deleteTombstoneTracked(tomb, item: id, runner: runner, done: done) }
             }
         }
     }

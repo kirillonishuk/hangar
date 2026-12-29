@@ -119,7 +119,7 @@ import Workspace
         permission(h, command: nil)
         let n2 = notice(for: try item(h, h.tab0.root.leaves[0].id), app: h.app)
         #expect(n2.category == .permission)
-        #expect(n2.body == "Claude needs your permission to use Bash")
+        #expect(n2.body == "Bash")
     }
 
     @Test func noticeBodyStripsControls() throws {
@@ -153,6 +153,21 @@ import Workspace
         #expect(notice(for: try item(g, g.tab0.root.leaves[0].id), app: g.app).sound == nil)
         send(g, g.tab0, .stop, message: "ok")
         #expect(notice(for: try item(g, g.tab0.root.leaves[0].id), app: g.app).sound == "Glass")
+    }
+
+    /// Asked before the connection was lost: whatever is on screen now, nothing is typed into it (HD-191).
+    @Test func anUncertainRequestOnlyOpens() throws {
+        let f = make(config { $0.allowFromNotification = true })
+        let codex = f.tab1.root.leaves[0].id, claude = f.tab0.root.leaves[0].id
+        f.app.signal(.desktopNotification(text: "Run tests?"), leaf: codex)
+        permission(f)
+        let q = try item(f, codex).attention.requestKey, p = try item(f, claude).attention.requestKey
+        #expect(f.app.notificationAction(leaf: codex, requestKey: q, .reply("yes")) == .send(text: "yes", keys: [.enter]))
+        for leaf in [codex, claude] { f.app.signal(.lost(.connection), leaf: leaf) }
+        #expect(f.app.notificationAction(leaf: codex, requestKey: q, .reply("yes")) == .reveal)
+        #expect(f.app.notificationAction(leaf: claude, requestKey: p, .allow) == .reveal)
+        #expect(notice(for: try item(f, codex), app: f.app).category == .open)
+        #expect(notice(for: try item(f, claude), app: f.app).category == .permission)
     }
 
     @Test func staleRequestKeyOnlyOpens() throws {
@@ -320,6 +335,57 @@ import Workspace
         #expect(shown.notices.isEmpty)
     }
 
+    /// «Готово» was already announced; a background subagent's request after it is answered: no second «готово» (HD-181).
+    @Test func anAnnouncedEndIsNotPostedAgain() async throws {
+        for (kind, reason) in [(HookKind.stop, AttentionReason.done), (.stopFailure, .limit)] {
+            let f = make()
+            let shown = Shown()
+            let n = notifier(shown)
+            n.attach(to: f.app, leafVisible: { _ in false }, appActive: { false })
+            let leaf = f.tab0.root.leaves[0].id
+            func ask() async throws {
+                var m = EventMessage(tab: f.tab0.id, leaf: leaf, kind: .permissionRequest)
+                (m.tool, m.command, m.fingerprint, m.fromAgent, m.inSubagent) = ("Bash", "make", "0123456789abcdef", "bg", true)
+                f.app.handle(.event(m))
+                await n.lastPost?.value
+                #expect(shown.notices.map(\.requestKey) == [try item(f, leaf).attention.requestKey])
+                m.kind = .tool  // allowed in the terminal: the command ran
+                f.app.handle(.event(m))
+                await n.lastPost?.value
+            }
+            send(f, f.tab0, .prompt)
+            send(f, f.tab0, kind, message: "Ready")
+            await n.lastPost?.value
+            #expect(shown.added.count == 1)
+            try await ask()
+            #expect(f.app.statuses.status(leaf).attention?.reason == reason)
+            #expect(shown.added.count == 2 && shown.notices.isEmpty)
+            // The next end is news again.
+            send(f, f.tab0, .prompt)
+            send(f, f.tab0, kind, message: "Ready")
+            await n.lastPost?.value
+            #expect(shown.added.count == 3)
+        }
+    }
+
+    /// An end hidden behind a request was never announced: it is posted once the request is over.
+    @Test func anEndHiddenByARequestIsPostedAfterIt() async throws {
+        let f = make()
+        let shown = Shown()
+        let n = notifier(shown)
+        n.attach(to: f.app, leafVisible: { _ in false }, appActive: { false })
+        let leaf = f.tab0.root.leaves[0].id
+        var m = EventMessage(tab: f.tab0.id, leaf: leaf, kind: .permissionRequest)
+        (m.tool, m.command, m.fingerprint, m.fromAgent, m.inSubagent) = ("Bash", "make", "0123456789abcdef", "bg", true)
+        send(f, f.tab0, .prompt)
+        f.app.handle(.event(m))
+        send(f, f.tab0, .stop, message: "Ready")
+        m.kind = .tool
+        f.app.handle(.event(m))
+        await n.lastPost?.value
+        #expect(shown.notices.map(\.category) == [.open] && f.app.statuses.status(leaf).attention?.reason == .done)
+    }
+
     /// Only an agent exiting non-zero has failed; a shell's `npm test` or Ctrl-C is not news.
     @Test func shellExitIsNoFailure() async {
         let f = make()
@@ -373,14 +439,61 @@ import Workspace
         #expect(f.app.notificationAction(leaf: codex, requestKey: qKey, .reply("yes")) == .reveal)
     }
 
-    /// A newer PermissionRequest is pending: the shown request is no longer the one Enter would approve.
-    @Test func allowWaitsForPendingRequest() throws {
+    /// Two open requests: nobody can say which dialog ↩ would answer, so neither banner allows (HD-181).
+    @Test func allowNeedsASingleRequest() throws {
         let f = make(config { $0.allowFromNotification = true })
         permission(f)
         let leaf = f.tab0.root.leaves[0].id
         let key = try item(f, leaf).attention.requestKey
         send(f, f.tab0, .permissionRequest, tool: "Bash", command: "rm -rf build")
-        #expect(try item(f, leaf).attention.requestKey == key)
+        let newer = try item(f, leaf)
+        #expect(newer.attention.requestKey != key && newer.attention.command == "rm -rf build")
+        #expect(notice(for: newer, app: f.app).category == .permission)
+        for k in [key, newer.attention.requestKey] {
+            #expect(f.app.notificationAction(leaf: leaf, requestKey: k, .allow) == .reveal)
+        }
+        // The newer one ran: the older may have been rejected with a comment, which no hook tells.
+        send(f, f.tab0, .tool, tool: "Bash")
+        #expect(f.app.notificationAction(leaf: leaf, requestKey: key, .allow) == .reveal)
+    }
+
+    /// The main agent stopped while a subagent asked, then «Разрешить»: the hidden «готово» comes now, once (HD-181).
+    @Test func allowingUncoversTheHiddenEnd() async throws {
+        let f = make(config { $0.allowFromNotification = true })
+        let shown = Shown()
+        let n = notifier(shown)
+        n.attach(to: f.app, leafVisible: { _ in false }, appActive: { false })
+        let leaf = f.tab0.root.leaves[0].id
+        var m = EventMessage(tab: f.tab0.id, leaf: leaf, kind: .permissionRequest)
+        (m.tool, m.command, m.fingerprint, m.fromAgent, m.inSubagent) = ("Bash", "make", "0123456789abcdef", "bg", true)
+        send(f, f.tab0, .prompt)
+        f.app.handle(.event(m))
+        send(f, f.tab0, .stop, message: "Ready")
+        await n.lastPost?.value
+        #expect(shown.added.count == 1)
+        f.app.sendAnswer(leafId: leaf, requestKey: try item(f, leaf).attention.requestKey, text: nil, keys: [.enter])
+        await n.lastPost?.value
+        #expect(shown.notices.map(\.body) == ["Ready"] && shown.added.count == 2)
+        m.kind = .tool
+        f.app.handle(.event(m))
+        await n.lastPost?.value
+        #expect(shown.notices.map(\.body) == ["Ready"] && shown.added.count == 2)
+    }
+
+    /// Input in the terminal takes «Разрешить» away, not the banner: the request still waits. Its button only opens now.
+    @Test func typingKeepsTheBannerButNotAllow() async throws {
+        let f = make(config { $0.allowFromNotification = true })
+        let shown = Shown()
+        let n = notifier(shown)
+        n.attach(to: f.app, leafVisible: { _ in false }, appActive: { false })
+        permission(f)
+        await n.lastPost?.value
+        let leaf = f.tab0.root.leaves[0].id
+        let key = try item(f, leaf).attention.requestKey
+        #expect(notice(for: try item(f, leaf), app: f.app).category == .permissionAllow && shown.notices.count == 1)
+        f.app.typed(leafId: leaf)
+        #expect(shown.notices.map(\.requestKey) == [key] && shown.added.count == 1 && f.app.state(ofLeaf: leaf) == .waiting)
+        #expect(notice(for: try item(f, leaf), app: f.app).category == .permission)
         #expect(f.app.notificationAction(leaf: leaf, requestKey: key, .allow) == .reveal)
     }
 

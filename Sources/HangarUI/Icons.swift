@@ -6,14 +6,14 @@ import Workspace
 /// Every icon in the UI (icons-v2.html, decision HD-056): line glyphs drawn in code on a 16 grid, 1.5 pt stroke at every
 /// size, round caps and joins; only the agents keep their brand logos. No glyph data outside this file.
 enum Icon: CaseIterable {
-    case sidebarLeft, sidebarRight, add, project, projectOpen, branch, sshHost, mac, editor, shell, diff, keepAwake, limits, settings
+    case sidebarLeft, sidebarRight, add, project, projectOpen, chats, branch, sshHost, mac, editor, shell, diff, keepAwake, cupEmpty, cupFull, limits, settings
     case archive, splitRight, splitDown, close, pin, chevronDown, chevronUp, chevronLeft, chevronRight, more
     case rename, finder, copy, openExternal, restore, trash, remove, refresh, reconnect, disconnect, checkServer
-    case history
+    case history, schedule
     case search
     case appearance, bell, bellSlash, plug
     case lock, question, alert, check
-    case spinner, questionMark, exclamation, hourglass
+    case spinner, questionMark, exclamation, hourglass, unknown
     case popOut
     case filter
     case play, stop
@@ -21,6 +21,12 @@ enum Icon: CaseIterable {
     case newFile, newFolder, collapseAll
     case web
     case claude, codex
+
+    private static let cup: [Stroke] = [
+        .shape(p(2.75, 7), p(10.75, 7), p(10.75, 13.25, r: 3), p(2.75, 13.25, r: 3)),
+        .line(p(10.75, 8), p(13.25, 8, r: 1.75), p(13.25, 11.5, r: 1.75), p(10.75, 11.5)),
+    ]
+    private static let steam: [Stroke] = [.line(p(5.25, 2.75), p(5.25, 4.5)), .line(p(8.25, 2.75), p(8.25, 4.5))]
 
     /// The strokes in the mockup's 16×16 SVG space (y down); copied from its `<symbol id="g-…">` path data.
     var glyph: [Stroke] {
@@ -33,6 +39,8 @@ enum Icon: CaseIterable {
         case .projectOpen:  // expanded project (HD-125): the back of `.project` and a front flap tilted open
             [.line(p(3.25, 11), p(5.1, 7.25, r: 1.25), p(14.5, 7.25, r: 1.25), p(12.85, 13.25, r: 1.5), p(1.75, 13.25, r: 2),
                    p(1.75, 2.75, r: 2), p(6.35, 2.75), p(7.95, 4.5), p(12.25, 4.5, r: 1.5), p(12.25, 6.5))]
+        case .chats:  // «Чаты», the first tab of the window (HD-184): a speech bubble
+            [.shape(p(1.75, 2.75, r: 2), p(14.25, 2.75, r: 2), p(14.25, 11.25, r: 2), p(8, 11.25), p(4.75, 14), p(4.75, 11.25), p(1.75, 11.25, r: 2))]
         case .branch:
             [.line(p(4, 2.25), p(4, 10.25)), .circle(p(4, 12), 1.75), .circle(p(12, 4), 1.75),
              .arc(from: p(12, 5.75), to: p(5.75, 12), r: 6.25, large: false, sweep: true)]
@@ -45,10 +53,11 @@ enum Icon: CaseIterable {
         case .diff:
             [.line(p(4.75, 2.5), p(4.75, 7)), .line(p(2.5, 4.75), p(7, 4.75)), .line(p(9, 11.25), p(13.5, 11.25)),
              .line(p(12.5, 3.5), p(3.5, 12.5))]
-        case .keepAwake:
-            [.shape(p(2.75, 7), p(10.75, 7), p(10.75, 13.25, r: 3), p(2.75, 13.25, r: 3)),
-             .line(p(10.75, 8), p(13.25, 8, r: 1.75), p(13.25, 11.5, r: 1.75), p(10.75, 11.5)),
-             .line(p(5.25, 2.75), p(5.25, 4.5)), .line(p(8.25, 2.75), p(8.25, 4.5))]
+        case .keepAwake: Self.cup + Self.steam
+        case .cupEmpty: Self.cup
+        case .cupFull:  // strokes close enough to fill the body: glyphs have no fills
+            Self.cup + Self.steam + [.line(p(3.5, 8.25), p(10, 8.25)), .line(p(3.5, 9.5), p(10, 9.5)), .line(p(3.75, 10.75), p(9.75, 10.75)),
+                                     .line(p(5, 12), p(8.5, 12))]
         case .limits:
             [.arc(from: p(2.75, 12), to: p(13.25, 12), r: 5.75, large: true, sweep: true), .line(p(8, 9.65), p(10.9, 6.9)),
              .circle(p(8, 9.65), 0.6)]
@@ -95,6 +104,7 @@ enum Icon: CaseIterable {
              .shape(p(3.75, 5.75), p(12.25, 5.75), p(12.25, 12, r: 4.25), p(3.75, 12, r: 4.25)), .line(p(8, 12), p(8, 13.25))]
         case .disconnect: [.line(p(8, 2.75), p(8, 7.75)), .arc(from: p(4.5, 4.75), to: p(11.5, 4.75), r: 5, large: true, sweep: false)]
         case .checkServer: [.circle(p(8, 8), 6.25), .line(p(5.25, 8.25), p(7.1, 10.1), p(10.75, 6.25))]
+        case .schedule: [.circle(p(8, 8), 6.25), .line(p(8, 4.75), p(8, 8), p(10.25, 9.5))]  // work Claude will come back to (HD-197): a plain clock
         // redesign-v1.html `g-history`
         case .history:
             [.arc(from: p(1.75, 8), to: p(3.58, 3.58), r: 6.25, large: true, sweep: false), .line(p(3.58, 3.58), p(1.75, 5.4)),
@@ -150,6 +160,11 @@ enum Icon: CaseIterable {
         case .hourglass:
             [.line(p(3.75, 2.25), p(12.25, 2.25)), .line(p(3.75, 13.75), p(12.25, 13.75)),
              .shape(p(5, 2.25), p(11, 2.25), p(8, 8)), .shape(p(8, 8), p(11, 13.75), p(5, 13.75))]
+        case .unknown:  // a dashed ring (HD-191): eight dashes
+            (0..<8).map { i in
+                let a = Double(i) * .pi / 4, b = a + .pi / 7
+                return .arc(from: p(8 + 6 * cos(a), 8 + 6 * sin(a)), to: p(8 + 6 * cos(b), 8 + 6 * sin(b)), r: 6, large: false, sweep: true)
+            }
         case .web:  // a localhost page's tab (HD-176): a globe
             [.circle(p(8, 8), 6.25), .line(p(1.75, 8), p(14.25, 8)),
              .curve(p(8, 1.75), p(4.5, 5), p(4.5, 11), p(8, 14.25)), .curve(p(8, 1.75), p(11.5, 5), p(11.5, 11), p(8, 14.25))]
@@ -347,7 +362,7 @@ struct IconView: View {
 }
 
 /// Which icon shows an agent state (HD-144): working — a spinner that turns, done — a check (dimmed once seen),
-/// waiting — «?», failed — «!», limit — an hourglass, idle — nothing. Shapes, not colour alone, so «Differentiate
+/// waiting — «?», failed — «!», limit — an hourglass, unknown — a dashed ring, idle — nothing. Shapes, not colour alone, so «Differentiate
 /// without colour» needs nothing extra.
 enum StatusMark {
     static func icon(_ state: AgentState) -> Icon? {
@@ -357,6 +372,7 @@ enum StatusMark {
         case .waiting: .questionMark
         case .failed: .exclamation
         case .limit: .hourglass
+        case .unknown: .unknown
         case .idle: nil
         }
     }
@@ -546,6 +562,8 @@ extension EnvironmentValues {
     @Entry var rowHighlight = RowHighlight()
     /// Inside a selected `HoverRow` on `selectedFocus`: every text and icon of the row takes this colour.
     @Entry var rowSelectedText: Color?
+    /// A click can replace the whole list (the sidebar): the second click of a double-click counts only on the row that got the first.
+    @Entry var rowOwnsDoubleClick = false
 }
 
 /// Rows, tabs and small buttons: hover (lighter, 120 ms fade), pressed slightly darker, selection fades in 150 ms.
@@ -576,6 +594,15 @@ struct HoverButtonStyle: ButtonStyle {
     }
 }
 
+enum RowClick { case single, double }
+
+/// What a press on a row means by the system's click count; nil — nothing: where rows own their double-clicks, the second
+/// press belongs to the row that got the first, not to the one that came under the pointer since.
+func rowClick(count: Int, gotFirst: Bool, owns: Bool) -> RowClick? {
+    guard count >= 2 else { return .single }
+    return owns && !gotFirst ? nil : .double
+}
+
 /// Row container with hover (lighter, 120 ms) and pressed (darker) backgrounds — only when it has an action;
 /// hands `hover` to the content so rows can reveal `+`/pin on hover. Tap fires on mouse up inside.
 struct HoverRow<Content: View>: View {
@@ -593,6 +620,8 @@ struct HoverRow<Content: View>: View {
     @ViewBuilder var content: (_ hover: Bool) -> Content
     @Environment(\.hoverPalette) private var palette
     @Environment(\.rowHighlight) private var highlight
+    @Environment(\.rowOwnsDoubleClick) private var ownsDoubleClick
+    @State private var clicked = false
     @State private var hover = false
     @State private var pressed = false
     @State private var dragging = false
@@ -636,7 +665,9 @@ struct HoverRow<Content: View>: View {
                         dragging = false
                         onDragEnd?(value.translation.height)
                     } else if abs(value.translation.width) < Theme.dragThreshold, abs(value.translation.height) < Theme.dragThreshold {
-                        if let doubleAction, (NSApp.currentEvent?.clickCount ?? 1) >= 2 { doubleAction() } else { action?() }
+                        guard let click = rowClick(count: NSApp.currentEvent?.clickCount ?? 1, gotFirst: clicked, owns: ownsDoubleClick) else { return }
+                        clicked = true
+                        if let doubleAction, click == .double { doubleAction() } else { action?() }
                     }
                 })
     }
@@ -689,9 +720,9 @@ extension View {
     /// Pointing hand over everything clickable (DESIGN.md «Курсор»); text fields, terminals and dividers keep theirs.
     func pointingHand(_ enabled: Bool = true) -> some View { modifier(PointingHand(enabled: enabled)) }
 
-    /// I-beam inside a clickable (pointing-hand) row, e.g. the inline rename field.
-    @ViewBuilder func textCursor() -> some View {
-        if #available(macOS 15, *) { pointerStyle(.horizontalText) } else { self }
+    /// I-beam inside a clickable (pointing-hand) row, e.g. the inline rename field; only through `fieldClickArea`.
+    @ViewBuilder func textCursor(_ enabled: Bool = true) -> some View {
+        if #available(macOS 15, *) { pointerStyle(enabled ? .horizontalText : nil) } else { self }
     }
 }
 

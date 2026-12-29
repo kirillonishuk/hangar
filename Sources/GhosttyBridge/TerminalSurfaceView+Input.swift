@@ -106,22 +106,18 @@ extension TerminalSurfaceView {
     }
 
     public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard event.type == .keyDown, focused, let surface else { return false }
+        guard event.type == .keyDown, focused else { return false }
 
         // ⌘C/⌘V/⌘A by keyCode so they work in any layout (Russian included).
         if event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.capsLock, .numericPad, .function]) == .command {
-            let binding: String? = switch Int(event.keyCode) {
-            case kVK_ANSI_C: "copy_to_clipboard"
-            case kVK_ANSI_V: "paste_from_clipboard"
-            case kVK_ANSI_A: "select_all"
-            default: nil
-            }
-            if Int(event.keyCode) == kVK_ANSI_V, onPaste?() == true { return true }
-            if let binding {
-                _ = ghostty_surface_binding_action(surface, binding, UInt(binding.utf8.count))
-                return true
+            switch Int(event.keyCode) {
+            case kVK_ANSI_C: copy(nil); return true
+            case kVK_ANSI_V: paste(nil); return true
+            case kVK_ANSI_A: selectAll(nil); return true
+            default: break
             }
         }
+        guard let surface else { return false }
 
         // The user's Ghostty keybinds.
         var ev = Self.keyEvent(event, GHOSTTY_ACTION_PRESS)
@@ -277,11 +273,15 @@ extension TerminalSurfaceView {
         super.updateTrackingAreas()
     }
 
+    // A press or the wheel may move a dialog's selection (while tracked, or as arrows in a full-screen program), so both are
+    // `onInput` — even when Ghostty keeps them for itself, which it does not tell for the arrows. Not `hadInput`: nothing typed.
+
     public override func mouseDown(with event: NSEvent) {
-        guard let surface else { return }
         capturedLink = probeLink(event)
         leaveLinkProbe(event)
         if capturedLink != nil { return }  // opened on release
+        onInput?()
+        guard let surface else { return }
         _ = ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_LEFT, Self.mods(event.modifierFlags))
     }
 
@@ -327,6 +327,7 @@ extension TerminalSurfaceView {
     }
 
     public override func rightMouseDown(with event: NSEvent) {
+        onInput?()
         guard let surface,
               ghostty_surface_mouse_button(surface, GHOSTTY_MOUSE_PRESS, GHOSTTY_MOUSE_RIGHT, Self.mods(event.modifierFlags))
         else { return super.rightMouseDown(with: event) }
@@ -338,7 +339,7 @@ extension TerminalSurfaceView {
         else { return super.rightMouseUp(with: event) }
     }
 
-    public override func otherMouseDown(with event: NSEvent) { otherButton(event, GHOSTTY_MOUSE_PRESS) }
+    public override func otherMouseDown(with event: NSEvent) { onInput?(); otherButton(event, GHOSTTY_MOUSE_PRESS) }
     public override func otherMouseUp(with event: NSEvent) { otherButton(event, GHOSTTY_MOUSE_RELEASE) }
 
     private func otherButton(_ event: NSEvent, _ state: ghostty_input_mouse_state_e) {
@@ -374,6 +375,7 @@ extension TerminalSurfaceView {
     }
 
     public override func scrollWheel(with event: NSEvent) {
+        onInput?()
         guard let surface else { return }
         var x = event.scrollingDeltaX, y = event.scrollingDeltaY
         let precise = event.hasPreciseScrollingDeltas
@@ -399,7 +401,10 @@ extension TerminalSurfaceView {
     // MARK: Edit menu actions (responder chain)
 
     @objc func copy(_ sender: Any?) { perform(binding: "copy_to_clipboard") }
-    @objc func paste(_ sender: Any?) { if onPaste?() != true { perform(binding: "paste_from_clipboard") } }
+    @objc func paste(_ sender: Any?) {
+        hadInput = true
+        if onPaste?() != true { perform(binding: "paste_from_clipboard") }
+    }
     @objc public override func selectAll(_ sender: Any?) { perform(binding: "select_all") }
 
     private func perform(binding: String) {
@@ -482,7 +487,9 @@ extension TerminalSurfaceView: @preconcurrency NSTextInputClient {
             return
         }
         let len = chars.utf8.count
-        if len > 0 { chars.withCString { ghostty_surface_text(surface, $0, UInt(len)) } }
+        guard len > 0 else { return }
+        hadInput = true  // dictation, the emoji panel
+        chars.withCString { ghostty_surface_text(surface, $0, UInt(len)) }
     }
 
     /// Swallows unhandled selectors (no NSBeep) and re-dispatches Cmd keys bounced through AppKit's text system.

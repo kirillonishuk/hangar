@@ -75,6 +75,19 @@ extension Git {
         parseWorktreeList(try await exec(["--no-optional-locks", "worktree", "list", "--porcelain"]))
     }
 
+    /// Everything in the copies folder, hidden entries too, in one command; empty when there is no such folder.
+    public func namesInCopiesFolder(_ folder: String) async -> [String] {
+        let r = try? await runner.run(["sh", "-c", #"cd -- "$1" 2>/dev/null && ls -1A"#, "sh", folder], "/")
+        return (r?.stdout ?? "").split(separator: "\n").map(String.init)
+    }
+
+    /// The copies folder as git lists paths in it (symlinks resolved on its machine), also when it or its last parts are gone.
+    public func realCopiesFolder(_ folder: String) async -> String? {
+        let find = #"d=$1; t=; while [ ! -d "$d" ]; do t="/${d##*/}$t"; d=${d%/*}; d=${d:-/}; done; cd -- "$d" && printf '%s%s' "$(pwd -P)" "$t""#
+        guard folder.hasPrefix("/"), let r = try? await runner.run(["sh", "-c", find, "sh", folder], "/"), r.status == 0 else { return nil }
+        return r.stdout
+    }
+
     /// `path` with symlinks resolved on the repository's machine (`pwd -P`); nil when it can't be entered.
     public func resolvedPath(_ path: String) async -> String? {
         guard let r = try? await runner.run(["sh", "-c", #"cd -- "$1" 2>/dev/null && pwd -P"#, "sh", path], "/"), r.status == 0 else { return nil }

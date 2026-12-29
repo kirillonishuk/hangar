@@ -47,7 +47,7 @@ public enum Theme {
     public static let tabGap: CGFloat = Space.s1
     /// Inline rename field in a tab.
     public static let tabRenameWidth: CGFloat = 140
-    /// The toolbar run button's action name (design system §3.1, HD-133): longer names are cut at the end.
+    /// The run button's action name (design system §3.4, HD-133): longer names are cut at the end.
     public static let runActionNameMax: CGFloat = 160
     /// «Название» of a project action in Project Settings (design system §3.18, HD-133).
     public static let actionNameWidth: CGFloat = 140
@@ -105,6 +105,10 @@ public enum Theme {
 
     /// Every sheet (§3.14: new chat, remote project, server, integration, update): one width; project settings — below.
     public static let sheetWidth: CGFloat = 520
+    /// The text of a confirmation scrolls past this: the sheet fits the smallest window (500).
+    public static let sheetInfoMaxHeight: CGFloat = 320
+    /// …with its end faded out while there is more below.
+    public static let sheetInfoFade: CGFloat = Space.s6
     /// «Настройки проекта» only (HD-157): the action rows' command needs the room.
     public static let projectSettingsWidth: CGFloat = 640
     /// Initial sheet height; SwiftUI content resizes the sheet.
@@ -200,7 +204,7 @@ extension Theme {
 
     /// «Входящие»: the titlebar bell and its popover (look of the limits popover).
     public enum Inbox {
-        /// The toolbar bell's counter (§3.13): a `failed` circle 14 high.
+        /// The bell's counter (§3.13): a `failed` circle 14 high.
         public static let badge: CGFloat = 14
         public static let popoverWidth: CGFloat = 380
         public static let popoverPaddingV: CGFloat = Space.s2

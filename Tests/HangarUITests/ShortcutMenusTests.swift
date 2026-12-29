@@ -14,10 +14,10 @@ import Testing
 
     @Test func tableHasEveryShortcutOnce() {
         let items = tableItems
-        for sc in Shortcut.allCases + [.nextWorking] {
+        for sc in Shortcut.allCases + [.nextWorking, .keepScreenOn] {
             #expect(items.filter { $0 == sc }.count == 1, "\(sc)")
         }
-        #expect(items.count == Shortcut.allCases.count + 1)
+        #expect(items.count == Shortcut.allCases.count + 2)
     }
 
     @Test func keyEquivalentsFollowTheTable() {
@@ -28,6 +28,7 @@ import Testing
         #expect(menuKeyEquivalent(.rename).key == String(Character(Unicode.Scalar(NSF2FunctionKey)!)))
         #expect(menuKeyEquivalent(.focusSplit(.left)) == (String(Character(Unicode.Scalar(NSLeftArrowFunctionKey)!)), [.command, .option]))
         #expect(menuKeyEquivalent(.nextWorking) == ("", []))
+        #expect(menuKeyEquivalent(.keepScreenOn) == ("", []) && paletteCommands.contains(.keepScreenOn))
     }
 
     /// Every group menu: items in table order, tabs 1…9 and split focus as submenus, each item runs its own shortcut.
@@ -77,9 +78,10 @@ import Testing
         let keys = Set(all.map(\.keys))
         for sc in Shortcut.allCases {
             if case .tab = sc { continue }
+            if case .projectTab = sc { continue }
             #expect(keys.contains(sc.label), "\(sc)")
         }
-        #expect(keys.contains("⌘1…9"))
+        #expect(keys.contains("⌘1…9") && keys.contains("⌃⌘1…9"))
         #expect(!all.contains { $0.title == L10n.command(.nextWorking) })  // no key, not in the cheatsheet
         #expect(cheatsheet(query: "⌘/").flatMap(\.rows).map(\.title) == [L10n.command(.shortcuts)])
         let byTitle = cheatsheet(query: L10n.command(.newTab).uppercased())

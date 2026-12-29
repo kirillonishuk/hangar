@@ -16,7 +16,12 @@ import Workspace
             == "Состояние повреждено, копия: /tmp/x/state.json.bak")
         #expect(loadAlert(for: .unreadable(url))
             == "Файл состояния не читается: /tmp/x/state.json. Hangar работает без сохранения.")
+        #expect(stateNewerAlert(url).messageText == "Проекты и чаты сохранены более новой версией Hangar")
+        #expect(stateNewerAlert(url).informativeText.contains("github.com/kirillonishuk/hangar/releases"))
         L10n.language = .en
+        #expect(stateNewerAlert(url).informativeText.contains("github.com/kirillonishuk/hangar/releases"))
+        #expect(stateNewerAlert(url).informativeText.contains("/tmp/x/state.json"))
+        #expect(stateNewerAlert(url).buttons.map(\.title) == ["Quit"])
         #expect(loadAlert(for: .unreadable(url))?.contains("/tmp/x/state.json") == true)
         #expect(loadAlert(for: .unreadable(url))?.contains("Файл") == false)
     }
@@ -105,6 +110,7 @@ import Workspace
         let cfg = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-cfg-\(UUID())")
         defer { try? FileManager.default.removeItem(at: cfg) }
         app.claudeSettingsURL = cfg.appendingPathComponent("settings.json")
+        app.findAgentDirs = nil
         let start = try launch(app, tab: 0, .restored)
         #expect(!start.1.restoring && !start.1.unlinked && start.0.command.contains("--session-id \(id)") && storedId(app, tab: 0) == id)
         let folder = cfg.appendingPathComponent("projects/-tmp")

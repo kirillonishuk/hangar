@@ -34,6 +34,11 @@ extension AppState {
         checkWorktrees(projectId: task.projectId)
     }
 
+    /// The project's worktree list if it was not asked for yet: its sidebar and its settings show what needs it (HD-134).
+    func loadWorktrees(projectId: UUID) {
+        if worktreeLists[projectId] == nil { checkWorktrees(projectId: projectId) }
+    }
+
     /// One `git worktree list` for all worktree chats of the project (a path that doesn't match is resolved on its
     /// machine once, so a symlinked stored path is not taken for a moved copy). A failed check (host offline, folder
     /// gone) keeps the last answer, and an unchecked chat falls back to its stored folder as before. Asked again while

@@ -93,7 +93,11 @@ extension AppState {
     func reloadConfigHosts() {
         let hosts = configHosts()
         if hosts != configHostList { configHostList = hosts }
+        if state.selectedTab == .servers, !hasServers { perform { _ in } }
     }
+
+    /// The «Серверы» tab is there only with something in it (HD-184).
+    var hasServers: Bool { !sidebarHosts.isEmpty }
 
     /// The SSH HOSTS section: hosts of remote projects (their own rows), typed-in terminals, then the ssh config's.
     var sidebarHosts: [String] {

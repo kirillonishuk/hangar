@@ -191,7 +191,7 @@ struct PaletteView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: Theme.paletteGap) {
-                IconView(icon: modeIcon, tint: Theme.ui.text2)
+                IconView(icon: modeIcon, tint: Theme.ui.text2).allowsHitTesting(false)
                 PickerSearchField(text: Binding(get: { model.query }, set: { model.setQuery($0) }),
                                   placeholder: L10n.paletteSearch,
                                   font: Theme.Typography.title.nsFont(),
@@ -204,9 +204,11 @@ struct PaletteView: View {
                     .font(Theme.Typography.caption.font(.semibold))
                     .foregroundStyle(Theme.ui.text3)
                     .fixedSize()
+                    .allowsHitTesting(false)
             }
             .padding(.vertical, Theme.paletteQueryPaddingV)
             .padding(.horizontal, Theme.palettePaddingH)
+            .fieldClickArea()
             Rectangle().fill(Theme.ui.line2).frame(height: 1)
             list.frame(height: Theme.paletteListHeight)
             Rectangle().fill(Theme.ui.line2).frame(height: 1)
@@ -357,6 +359,7 @@ struct PaletteView: View {
         case .path: FileIconView(name: item.title)
         case .command(let sc): IconView(icon: paletteIcon(sc))
         case .action: IconView(icon: .play)
+        case .project(_, let action): IconView(icon: action.icon)
         }
     }
 
@@ -381,7 +384,7 @@ struct PaletteView: View {
             }
             .foregroundStyle(on ? Theme.ui.onAccent : Theme.ui.text3)
         case .command(let sc): ShortcutHint(text: sc.label)
-        case .action, .file, .path: EmptyView()
+        case .action, .project, .file, .path: EmptyView()
         }
     }
 }
@@ -389,7 +392,7 @@ struct PaletteView: View {
 /// Command glyphs: the same icons as the buttons and menus that run them.
 func paletteIcon(_ sc: Shortcut) -> Icon {
     switch sc {
-    case .newTask, .newFreeChat, .newSubSession, .newTab: .add
+    case .newTask, .newTaskSheet, .newFreeChat, .newSubSession, .newTab: .add
     case .addProject, .inspectorFiles: .project
     case .closeTab: .close
     case .splitRight: .splitRight
@@ -398,8 +401,10 @@ func paletteIcon(_ sc: Shortcut) -> Icon {
     case .rename: .rename
     case .prevTask: .chevronUp
     case .nextTask: .chevronDown
-    case .prevTab: .chevronLeft
-    case .nextTab, .tab, .focusSplit, .quickOpen, .commandPalette, .attentionFilter: .chevronRight
+    case .prevTab, .prevProject: .chevronLeft
+    case .chatsTab: .chats
+    case .allProjects, .projectTab: .project
+    case .nextTab, .nextProject, .tab, .focusSplit, .quickOpen, .commandPalette, .attentionFilter: .chevronRight
     case .toggleSidebar, .chatOnly: .sidebarLeft
     case .toggleInspector: .sidebarRight
     case .inspectorChanges: .diff
@@ -409,6 +414,7 @@ func paletteIcon(_ sc: Shortcut) -> Icon {
     case .nextAttention: .bell
     case .runAction: .play
     case .nextWorking: .chevronDown
+    case .keepScreenOn: .keepAwake
     case .revealInFinder: .finder
     case .copyPath: .copy
     case .settings: .settings

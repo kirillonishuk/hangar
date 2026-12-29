@@ -39,7 +39,7 @@ func pluralForm(_ n: Int) -> PluralForm {
         self.init(head: head, tail: subagents > 0 ? L10n.subagentCount(subagents) : L10n.agentCount(agents), tone: tone)
     }
 
-    var text: String { "\(head) · \(tail)" }
+    var text: String { tail.isEmpty ? head : "\(head) · \(tail)" }
 }
 
 /// After this many minutes a waiting row's word carries the time: «ждёт 12 м» (HD-135).
@@ -54,20 +54,24 @@ let rowWaitingMinutes = 5
     return minutes < 60 ? L10n.rowWaitingMin(minutes) : L10n.rowWaitingHour(minutes / 60)
 }
 
-/// A folded project's row: the most urgent state among its sessions and how many sessions are in it.
-struct FoldedProjectBadge: Equatable {
+/// A project tab's status: the most urgent state among its chats.
+struct ProjectBadge: Equatable {
     var state: AgentState
-    var count: Int
+    /// Only for done: every finished chat was looked at.
+    var seen = false
 }
 
-/// waiting > limit > error > working; nil when no session is in any of them.
-func foldedProjectBadge(_ states: [AgentState]) -> FoldedProjectBadge? {
-    for p in [AgentState.waiting, .limit, .failed, .working] {
-        let n = states.filter { $0 == p }.count
-        if n > 0 { return FoldedProjectBadge(state: p, count: n) }
-    }
-    return nil
+/// waiting > limit > error > done unseen > working > unknown > done seen; nil when no chat is in any of them.
+func projectBadge(_ chats: [(state: AgentState, seen: Bool)]) -> ProjectBadge? {
+    for state in [AgentState.waiting, .limit, .failed] where chats.contains(where: { $0.state == state }) { return ProjectBadge(state: state) }
+    if chats.contains(where: { $0.state == .done && !$0.seen }) { return ProjectBadge(state: .done) }
+    if chats.contains(where: { $0.state == .working }) { return ProjectBadge(state: .working) }
+    if chats.contains(where: { $0.state == .unknown }) { return ProjectBadge(state: .unknown) }
+    return chats.contains { $0.state == .done } ? ProjectBadge(state: .done, seen: true) : nil
 }
+
+/// Nothing goes on in the chat until the user does something.
+func needsAction(_ state: AgentState) -> Bool { [.waiting, .failed, .limit].contains(state) }
 
 extension AppState {
     /// The row's status line from the task's agent leaves (tabs and the TERMINAL drawer). Waiting: how long, who and
@@ -82,6 +86,7 @@ extension AppState {
             return SessionStatus(head: L10n.waitingFor(waitingTime(since: wait.attention.since, now: now)),
                                  tail: body.isEmpty ? wait.agent : "\(wait.agent) · \(body)", tone: .waiting)
         }
+        if state == .unknown { return SessionStatus(head: unknownText(leaves), tail: "", tone: .normal) }
         if state == .failed, let code = attentionItems.first(where: { $0.taskId == task.id && $0.attention.exitCode != nil })?.attention.exitCode {
             return SessionStatus(head: L10n.rowStatus(.failed), tail: L10n.agentExited(code), tone: .failed)  // a crash (HD-160)
         }
@@ -91,8 +96,14 @@ extension AppState {
 
     /// The task's request that has waited longest (a permission or a question); nil — none.
     func longestWait(of task: HangarTask) -> AttentionItem? {
-        attentionItems.filter { $0.taskId == task.id && [.permission, .question].contains($0.attention.reason) }
+        attentionItems.filter { $0.taskId == task.id && !$0.uncertain && [.permission, .question].contains($0.attention.reason) }
             .min { $0.attention.since < $1.attention.since }
+    }
+
+    /// Since when the chat calls: its longest wait; nobody waits — its oldest failure or limit.
+    func callingSince(_ task: HangarTask) -> Date? {
+        longestWait(of: task)?.attention.since
+            ?? attentionItems.filter { $0.taskId == task.id && !$0.uncertain && $0.attention.reason != .done }.map(\.attention.since).min()
     }
 
     /// VoiceOver: «currency-rounding, ждёт ответа 4 мин» / «…, готово, не просмотрено».
@@ -103,7 +114,9 @@ extension AppState {
         return L10n.rowWithStatusText(name, L10n.statusLabel(state, seen: doneSeen(task)))
     }
 
-    func foldedBadge(of projectId: UUID) -> FoldedProjectBadge? {
-        foldedProjectBadge(state.tasks(in: projectId).map { displayState(of: $0) })
+    /// The rail has no words: a folded parent's tile carries what its sub-chats need, unless it needs something itself.
+    func railState(of task: HangarTask) -> AgentState {
+        let own = ownState(of: task)
+        return needsAction(own) ? own : foldedSubChats(of: task)?.state ?? displayState(of: task)
     }
 }

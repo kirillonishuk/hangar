@@ -206,11 +206,26 @@ printf '%s\n' "$b"
     }
 
     /// The new text of the agent's file on the server for these functions; nil = nothing to change.
-    private func updated(_ agent: MCPAgent, _ original: String?, hooks: Bool, statusline: Bool) throws -> String? {
+    private func updated(_ agent: MCPAgent, _ original: String?, hooks: Bool, statusline: Bool) async throws -> String? {
         guard let cli else { return nil }
+        let version = agent == .claude && hooks ? await serverClaudeVersion() : nil
         return switch agent {
-        case .claude: try claudeApply(original, cli: cli, hooks: hooks, statusline: statusline, ours: remoteOwnership(cli: cli))
+        case .claude: try claudeApply(original, cli: cli, version: version, hooks: hooks, statusline: statusline, ours: remoteOwnership(cli: cli))
         case .codex: try codexApply(original, cli: cli, notify: hooks, ours: remoteOwnership(cli: cli))
+        }
+    }
+
+    /// How long the server's claude may take to name its version; tests raise it.
+    @ObservationIgnored var versionTimeout: Duration = .seconds(10)
+
+    /// The server's claude as it is now (it updates itself; the report may be hours old). nil also while the script there
+    /// is older than this Hangar's: it would drop the new hooks (HD-181).
+    private func serverClaudeVersion() async -> String? {
+        guard let r = report, let tool = r.tools[.claude], !r.remoteOutdated(current: hangarRemoteVersion) else { return nil }
+        let runner = remote.runner(host)
+        return await answer(within: versionTimeout) {
+            let out = try? await runner.run([tool.path, "--version"], "")
+            return out?.status == 0 ? out.flatMap { claudeVersion($0.stdout) } : nil
         }
     }
 
@@ -222,7 +237,7 @@ printf '%s\n' "$b"
         guard r.tools[agent == .claude ? .claude : .codex] != nil else { return .noAgent }
         do {
             let original = try await read(path)
-            guard let text = try updated(agent, original, hooks: hooks, statusline: statusline) else { return .done(changed: nil, backup: nil) }
+            guard let text = try await updated(agent, original, hooks: hooks, statusline: statusline) else { return .done(changed: nil, backup: nil) }
             let w = await write(path, original: original, updated: text)
             guard w.status == 0 else {
                 uiLog.error("\(agent.rawValue, privacy: .public) integration on \(self.host, privacy: .public) failed: \(w.status)")
@@ -243,7 +258,7 @@ printf '%s\n' "$b"
         guard let r = report, r.tools[agent == .claude ? .claude : .codex] != nil, let path = integrationPath(agent) else { return nil }
         do {
             let original = try await read(path)
-            guard let text = try updated(agent, original, hooks: hooks, statusline: statusline) else { return nil }
+            guard let text = try await updated(agent, original, hooks: hooks, statusline: statusline) else { return nil }
             return PlannedChange(path: host + ":" + path, diff: collapsed(lineDiff(original ?? "", text)))
         } catch {
             return nil

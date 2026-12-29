@@ -111,6 +111,14 @@ struct TempRepo {
         return try await withCheckedThrowingContinuation { c in Thread { c.resume(with: Result { try work(repo) }) }.start() }
     }
 
+    /// `git worktree add` then fails after it made the copy.
+    func failingPostCheckoutHook() throws {
+        let hook = repo + "/.git/hooks/post-checkout"
+        try FileManager.default.createDirectory(atPath: repo + "/.git/hooks", withIntermediateDirectories: true)
+        try "#!/bin/sh\necho 'hook says no' >&2\nexit 1\n".write(toFile: hook, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: hook)
+    }
+
     func cleanup() {
         try? FileManager.default.removeItem(atPath: root)
     }

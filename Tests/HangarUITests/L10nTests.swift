@@ -103,17 +103,17 @@ import Workspace
         #expect(L10n.sectionPinned == "Pinned")
     }
 
-    /// One tooltip for the ☕ in the Settings row and in the rail.
+    /// The cup's tooltip says the state and what a click does.
     @Test func keepAwakeHelpFollowsState() {
         defer { L10n.language = .system }
         L10n.language = .en
-        #expect(L10n.keepAwakeHelp(enabled: false, held: true, working: 2) == "Keep awake: off")
-        #expect(L10n.keepAwakeHelp(enabled: true, held: false, working: 0) == "Keep awake: on — the Mac won't sleep while agents work")
-        #expect(L10n.keepAwakeHelp(enabled: true, held: true, working: 2) == "Keep awake: on — the Mac stays awake, agents working: 2")
-        #expect(L10n.keepAwakeHelp(enabled: true, held: true, working: 0) == "Keep awake: on — the Mac stays awake for up to 2 more min")
+        #expect(L10n.keepAwakeHelp(.idle, working: 0) == "The screen turns off and locks as usual.\nClick to keep it on")
+        #expect(L10n.keepAwakeHelp(.agents, working: 2).hasPrefix("The Mac stays awake, agents working: 2."))
+        #expect(L10n.keepAwakeHelp(.agents, working: 0).hasPrefix("The Mac stays awake for up to 2 more min."))
+        #expect(L10n.keepAwakeHelp(.screen, working: 2).contains("Click to turn this off"))
         L10n.language = .ru
-        #expect(L10n.keepAwakeHelp(enabled: false, held: false, working: 0) == "Не засыпать: выключено")
-        #expect(L10n.keepAwakeHelp(enabled: true, held: false, working: 0) == "Не засыпать: включено — Mac не уснёт, пока агенты работают")
+        #expect(L10n.keepAwakeHelp(.idle, working: 0) == "Экран гаснет и блокируется как обычно.\nКлик — не гасить экран")
+        #expect(L10n.keepAwakeHelp(.screen, working: 0).contains("Клик — выключить"))
     }
 
     @Test func systemLanguageResolution() {

@@ -66,6 +66,7 @@ public struct ThemePalette: Sendable {
         case .done: done
         case .failed: failed
         case .idle: idle
+        case .unknown: text2  // idle is below 3 : 1 on a selected row; its slot is empty anyway
         }
     }
 

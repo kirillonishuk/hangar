@@ -14,6 +14,17 @@ extension Theme {
     public static let toastShadow = (opacity: 0.4, radius: CGFloat(12), y: CGFloat(8))
     /// 16 above the chat area's bottom: the hosting view's margin for the shadow is counted in.
     public static let toastBottom: CGFloat = Space.s4 - toastShadow.radius
+    /// The strip of rows that stay (HD-192): 8 above and under them, the rest of the shadow's room goes over the edges.
+    public static let toastStripOverlap: CGFloat = toastShadow.radius - Space.s2
+
+    /// The branch button right of the tabs: its name up to this; with less room than the least, only the icon.
+    public static let branchNameMax: CGFloat = 160
+    public static let branchNameMin: CGFloat = 40
+    /// The chat's name before the tabs while the sidebar is a rail: up to this; the least it is cut to.
+    public static let chatNameMax: CGFloat = 200
+    public static let chatNameMin: CGFloat = 64
+    /// The strip is never narrower than one tab with its controls and the paddings around them.
+    public static let tabStripMin: CGFloat = tabTitleLeading + tabMinWidth + 2 * (tabGap + Height.controlRegular) + tabTitleTrailing
 
     /// Tab `×`: its hover box reaches this far around the 12 pt icon (into the tab's padding), corner radius.
     public static let tabCloseInset: CGFloat = Space.s1

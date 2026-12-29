@@ -19,6 +19,7 @@ extension AppState {
     /// Marks the leaves that came on screen since the last call as seen. Only newcomers: «Отметить непрочитанным» on
     /// the chat in view holds until it is left and shown again (or the app comes back to the front).
     func refreshSeen() {
+        chatCleaner.rowMayBeSeen()
         let shown = onScreenLeaves
         let fresh = shown.subtracting(shownLeaves)
         shownLeaves = shown
@@ -45,7 +46,7 @@ extension AppState {
     /// «Отметить непрочитанным» is offered: the chat shows a seen «готово».
     func canMarkUnread(_ taskId: UUID) -> Bool {
         guard let task = state.tasks.first(where: { $0.id == taskId && !$0.archived }) else { return false }
-        return displayState(of: task) == .done && doneSeen(task)
+        return ownState(of: task) == .done && doneSeen(task)
     }
 
     /// Its done leaves are new again: solid dot, back in «Готово недавно».

@@ -15,18 +15,31 @@ extension AppState {
 
     func subSessionLink(_ id: UUID) -> String { LinkTarget.task(id).link.url.absoluteString }
 
-    /// Sidebar rows of a project: its unpinned chats with their sub-chats under them (folded ones hidden).
-    func groupRows(_ projectId: UUID) -> [(task: HangarTask, depth: Int)] { state.withSubSessions(groupTasks(projectId)) }
+    /// A project's sidebar rows, each chat with its sub-chats under it (folded ones hidden): the pinned chats' block, then the rest.
+    func projectRows(_ projectId: UUID) -> (pinned: [(task: HangarTask, depth: Int)], rest: [(task: HangarTask, depth: Int)]) {
+        let chats = state.tasks(in: projectId)
+        let rows = state.withSubSessions(chats.filter(\.pinned) + chats.filter { !$0.pinned })
+        let rest = rows.firstIndex { $0.depth == 0 && !$0.task.pinned } ?? rows.count
+        return (Array(rows[..<rest]), Array(rows[rest...]))
+    }
 
     func toggleSubsCollapsed(_ id: UUID) {
         guard let task = state.tasks.first(where: { $0.id == id }) else { return }
         perform { $0.setSubsCollapsed(taskId: id, !task.subsCollapsed) }
     }
 
-    /// A folded parent's counter: open sub-chats (recursively) and how many of them work.
-    func subChatCounts(of id: UUID) -> (total: Int, working: Int) {
-        let all = state.withSubSessions([state.tasks.first { $0.id == id }].compactMap { $0 }, expandedOnly: false).dropFirst()
-        return (all.count, all.filter { displayState(of: $0.task) == .working }.count)
+    /// A folded parent's end: «1 подчат ждёт», «подчат на лимите», «ошибка в подчате» (`state` says which), else
+    /// «2 подчата · 1 работает»; nil — not folded or no open sub-chats, at any depth.
+    func foldedSubChats(of task: HangarTask) -> (text: String, state: AgentState?)? {
+        guard task.subsCollapsed else { return nil }
+        let subs = state.withSubSessions([task], expandedOnly: false).dropFirst().map(\.task)
+        guard !subs.isEmpty else { return nil }
+        let states = subs.map(callingState)
+        let waiting = states.filter { $0 == .waiting }.count
+        if waiting > 0 { return (L10n.subChatsWaiting(waiting), .waiting) }
+        if states.contains(.limit) { return (L10n.subChatLimit, .limit) }
+        if states.contains(.failed) { return (L10n.subChatError, .failed) }
+        return (L10n.subChatsCounter(subs.count, working: subs.filter { displayState(of: $0) == .working }.count), nil)
     }
 
     // MARK: Creation
@@ -34,7 +47,7 @@ extension AppState {
     /// MCP/CLI `sessions_spawn` and the «New Sub-chat» sheet: the sub-session, its agent started at once with the prompt.
     /// It works in the parent's own folder (the same worktree or main folder, HD-131); `worktree` — in a new worktree instead.
     func spawnSubSession(parent parentId: UUID, name: String, prompt: String, kind: LeafKind, worktree: Bool,
-                         base: String?) async -> Result<UUID, ControlError> {
+                         base: String?, branch: String? = nil) async -> Result<UUID, ControlError> {
         guard let parent = state.tasks.first(where: { $0.id == parentId && !$0.archived }) else {
             return .failure(ControlError(code: .notFound, message: "parent is gone"))
         }
@@ -44,7 +57,7 @@ extension AppState {
             guard !free, let project = project(parent.projectId) else {
                 return .failure(ControlError(code: .badParams, message: "a chat without a project has no repository for a worktree"))
             }
-            switch await countingCreation({ await worktreeMode(project, name: name, base: base) }) {
+            switch await countingCreation({ await worktreeMode(project, base: base, branch: branch) }) {
             case .success(let m): (mode, setup) = m
             case .failure(let e): return .failure(e)
             }
@@ -91,12 +104,12 @@ extension AppState {
     }
 
     /// A hook of `leaf` was applied: a sub-session's agent leaf updates its watch.
-    func subSessionHook(leaf: UUID, kind: HookKind, background: Int?, message: String?) {
+    func subSessionHook(leaf: UUID, kind: HookKind, background: Int?, message: String?, interrupted: Bool) {
         guard let taskId = location(ofLeaf: leaf)?.task, let task = state.tasks.first(where: { $0.id == taskId }) else { return }
         if task.parentTaskId != nil, agentLeaf(of: task)?.id == leaf {
             var w = watch(of: task)
             w.hook(state: state(ofLeaf: leaf), background: background, message: message,
-                   isStop: kind == .stop || kind == .codexNotify, now: clock())
+                   isStop: kind == .stop || kind == .codexNotify, interrupted: interrupted, now: clock())
             subWatches[task.id] = w
             evaluateSubSessions()
         }

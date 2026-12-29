@@ -7,17 +7,11 @@ import Workspace
 
 /// Empty background that drags the window (titlebar zone is covered by our content).
 struct WindowDragArea: NSViewRepresentable {
-    var toolTip: String?
-    /// A double-click's own meaning (the toolbar title renames); false — the system's.
-    var onDoubleClick: (() -> Bool)?
-
     final class DragView: NSView {
-        var onDoubleClick: (() -> Bool)?
         override var mouseDownCanMoveWindow: Bool { true }
         override func mouseDown(with event: NSEvent) {
             guard let window else { return }
             guard event.clickCount == 2 else { window.performDrag(with: event); return }
-            if onDoubleClick?() == true { return }
             // fullSizeContentView hides the real titlebar, so honour the system double-click setting here.
             switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") {
             case "Minimize": window.miniaturize(nil)
@@ -27,10 +21,7 @@ struct WindowDragArea: NSViewRepresentable {
         }
     }
     func makeNSView(context: Context) -> DragView { DragView() }
-    func updateNSView(_ view: DragView, context: Context) {
-        view.toolTip = toolTip
-        view.onDoubleClick = onDoubleClick
-    }
+    func updateNSView(_ view: DragView, context: Context) {}
 }
 
 /// Tab bar row and terminal area of the selected session.
@@ -56,7 +47,7 @@ final class TaskColumnController: NSViewController {
         terminalArea = TerminalArea(app: app)
         let undo = ArchiveUndo()
         archiveUndo = undo
-        toast = NSHostingView(rootView: UndoToastView(undo: undo, removals: app.worktreeRemovals) { [weak undo] id in undo?.onUndo(id) })
+        toast = NSHostingView(rootView: UndoToastView(app: app, undo: undo) { [weak undo] id in undo?.onUndo(id) })
         tabBar = NSHostingView(rootView: TabBarView(app: app, ctx: ActionContext(app: app)))
         super.init(nibName: nil, bundle: nil)
     }
@@ -66,10 +57,10 @@ final class TaskColumnController: NSViewController {
     override func loadView() {
         let v = NSView()
         tabBar.sizingOptions = []
-        tabBar.safeAreaRegions = []  // laid out by hand under the toolbar, like the toolbar itself
+        tabBar.safeAreaRegions = []  // laid out by hand, like the window bar
         toast.sizingOptions = [.intrinsicContentSize]
         sessions.sizingOptions = []
-        sessions.safeAreaRegions = []  // starts right under the toolbar, inside the titlebar's safe area on macOS 26
+        sessions.safeAreaRegions = []  // starts right under the window bar, whatever titlebar inset the window reports
         toast.safeAreaRegions = []
         sessions.isHidden = true
         worktreeNotice.sizingOptions = []
@@ -79,7 +70,7 @@ final class TaskColumnController: NSViewController {
             v.addSubview(sub)
         }
         NSLayoutConstraint.activate([
-            tabBar.topAnchor.constraint(equalTo: v.topAnchor, constant: Theme.Height.barToolbar),
+            tabBar.topAnchor.constraint(equalTo: v.topAnchor),
             tabBar.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             tabBar.trailingAnchor.constraint(equalTo: v.trailingAnchor),
             tabBar.heightAnchor.constraint(equalToConstant: Theme.Height.barTabs),
@@ -89,31 +80,58 @@ final class TaskColumnController: NSViewController {
             terminalArea.topAnchor.constraint(equalTo: worktreeNotice.bottomAnchor),
             terminalArea.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             terminalArea.trailingAnchor.constraint(equalTo: v.trailingAnchor),
-            terminalArea.bottomAnchor.constraint(equalTo: v.bottomAnchor),
-            sessions.topAnchor.constraint(equalTo: v.topAnchor, constant: Theme.Height.barToolbar),
+            sessions.topAnchor.constraint(equalTo: v.topAnchor),
             sessions.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             sessions.trailingAnchor.constraint(equalTo: v.trailingAnchor),
-            sessions.bottomAnchor.constraint(equalTo: v.bottomAnchor),
+            sessions.bottomAnchor.constraint(equalTo: terminalArea.bottomAnchor),
             toast.centerXAnchor.constraint(equalTo: terminalArea.centerXAnchor),
-            toast.bottomAnchor.constraint(equalTo: terminalArea.bottomAnchor, constant: -(Theme.Height.barPane + Theme.toastBottom)),  // above the TERMINAL bar
+            toast.widthAnchor.constraint(lessThanOrEqualTo: terminalArea.widthAnchor),
         ])
+        toast.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        overTerminals = [
+            terminalArea.bottomAnchor.constraint(equalTo: v.bottomAnchor),
+            toast.bottomAnchor.constraint(equalTo: terminalArea.bottomAnchor, constant: -(Theme.Height.barPane + Theme.toastBottom)),  // above the TERMINAL bar
+        ]
+        inStrip = [
+            terminalArea.bottomAnchor.constraint(equalTo: toast.topAnchor, constant: Theme.toastStripOverlap),
+            toast.bottomAnchor.constraint(equalTo: v.bottomAnchor, constant: Theme.toastStripOverlap),
+        ]
+        NSLayoutConstraint.activate(overTerminals)
         let height = worktreeNotice.heightAnchor.constraint(equalToConstant: 0)
         height.isActive = true
         noticeHeight = height
         view = v
-        syncNotice()
+        trackNotice()
+        trackRows()
     }
 
-    /// Shows or hides the notice row; the terminals give it its height (only when the copy's state changes).
+    private var overTerminals: [NSLayoutConstraint] = [], inStrip: [NSLayoutConstraint] = []
+
+    private func trackRows() {
+        let stay = withObservationTracking { app.hasStayingRows } onChange: { [weak self] in
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.trackRows() } }
+        }
+        guard stay != inStrip[0].isActive else { return }
+        NSLayoutConstraint.deactivate(stay ? overTerminals : inStrip)
+        NSLayoutConstraint.activate(stay ? inStrip : overTerminals)
+    }
+
+    /// The row follows statuses too (another chat's agent starts or stops): observation, no polling.
+    private func trackNotice() {
+        withObservationTracking { syncNotice() } onChange: { [weak self] in
+            DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.trackNotice() } }
+        }
+    }
+
+    /// Shows or hides the notice row; the terminals give it its height (only when a notice comes or goes).
     func syncNotice() {
-        let want: CGFloat = app.selectedWorktreeProblem == nil && app.selectedAgentElsewhere == nil ? 0 : Theme.Height.barPane
+        let want: CGFloat = app.selectedNotice == nil ? 0 : Theme.Height.barPane
         if noticeHeight?.constant != want { noticeHeight?.constant = want }
         worktreeNotice.isHidden = want == 0
     }
 }
 
-/// Window content (design system §3.1): the three columns full height, the toolbar over their top 52 (the sidebar's
-/// head with the traffic lights left of the chat column).
+/// Window content (design system §3.1): the window bar 36 with the traffic lights, the three columns under it.
 final class WindowRootController: NSViewController {
     private let split: NSSplitViewController
     let titleBar: NSHostingView<WindowTitleBar>
@@ -125,7 +143,7 @@ final class WindowRootController: NSViewController {
         self.split = split
         let metrics = TitleBarMetrics()
         self.metrics = metrics
-        titleBar = NSHostingView(rootView: WindowTitleBar(app: app, metrics: metrics, inboxAction: { _, _, _ in }, toggleSidebar: {}))
+        titleBar = NSHostingView(rootView: WindowTitleBar(app: app, ctx: ActionContext(app: app), metrics: metrics, inboxAction: { _, _, _ in }, toggleSidebar: {}))
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -137,47 +155,30 @@ final class WindowRootController: NSViewController {
         let v = NSView()
         addChild(split)
         titleBar.sizingOptions = []
-        // The bar is placed by hand (52 from the top, centred on the lights): a titlebar safe area the window reports
-        // differently on another Mac (screen, toolbar, macOS version) must not move it.
+        // The bar is placed by hand (36 from the top, centred on the lights): a titlebar safe area the window reports
+        // differently on another Mac (screen, macOS version) must not move it.
         titleBar.safeAreaRegions = []
         for sub in [split.view, titleBar] as [NSView] {
             sub.translatesAutoresizingMaskIntoConstraints = false
             v.addSubview(sub)
         }
         NSLayoutConstraint.activate([
-            split.view.topAnchor.constraint(equalTo: v.topAnchor),
+            split.view.topAnchor.constraint(equalTo: titleBar.bottomAnchor),
             split.view.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             split.view.trailingAnchor.constraint(equalTo: v.trailingAnchor),
             split.view.bottomAnchor.constraint(equalTo: v.bottomAnchor),
             titleBar.topAnchor.constraint(equalTo: v.topAnchor),
             titleBar.leadingAnchor.constraint(equalTo: v.leadingAnchor),
             titleBar.trailingAnchor.constraint(equalTo: v.trailingAnchor),
-            titleBar.heightAnchor.constraint(equalToConstant: Theme.Height.barToolbar),
+            titleBar.heightAnchor.constraint(equalToConstant: Theme.Height.barTabs),
         ])
         view = v
-        // The toolbar's content follows the chat column's edge, also while the sidebar is dragged or animates.
-        if split.splitViewItems.count > 1 {
-            let column = split.splitViewItems[1].viewController.view
-            column.postsFrameChangedNotifications = true
-            observers.append(NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: column,
-                                                                    queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.updateContentX() }
-            })
-        }
-    }
-
-    private func updateContentX() {
-        guard split.splitViewItems.count > 1 else { return }
-        let column = split.splitViewItems[1].viewController.view
-        let x = column.convert(column.bounds, to: view).minX
-        if metrics.contentX != x { metrics.contentX = x }
     }
 
     override func viewDidLayout() {
         super.viewDidLayout()
         TrafficLights.place(in: view.window)
         metrics.update(from: view.window)
-        updateContentX()
     }
 
     override func viewDidAppear() {
@@ -197,12 +198,11 @@ final class WindowRootController: NSViewController {
         }
         TrafficLights.place(in: view.window)
         metrics.update(from: view.window)
-        updateContentX()
     }
 }
 
-/// Traffic lights at x 20, centre y 26 in the 52 head (§3.1) without a toolbar, which on macOS 26 would give the window
-/// the larger corner radius (HD-123): the titlebar container grows to 52, the buttons keep their size and system spacing.
+/// Traffic lights at x 20, centre y 18 in the 36 window bar (§3.1) without a toolbar, which on macOS 26 would give the window
+/// the larger corner radius (HD-123): the titlebar container grows to 36, the buttons keep their size and system spacing.
 /// shortcut: re-placed only on content layout, resize and full screen; setting the window's title, subtitle,
 /// representedURL or a native tab bar resets the lights, so re-place if any of these is added.
 @MainActor enum TrafficLights {
@@ -211,7 +211,7 @@ final class WindowRootController: NSViewController {
               let close = window.standardWindowButton(.closeButton), let mini = window.standardWindowButton(.miniaturizeButton),
               let zoom = window.standardWindowButton(.zoomButton), let bar = close.superview,
               let container = bar.superview else { return }
-        let height = Theme.Height.barToolbar
+        let height = Theme.Height.barTabs
         let top = window.frame.height - height
         if container.frame.height != height || container.frame.minY != top {
             container.frame = NSRect(x: container.frame.minX, y: top, width: container.frame.width, height: height)
@@ -297,14 +297,14 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         window.appearance = NSAppearance(named: .darkAqua)
         window.minSize = Theme.windowMinSize
 
-        let splitView = HangarSplitView()
+        let splitView = HangarSplitView(frame: .zero)
         splitView.isVertical = true
         splitView.dividerStyle = .thin
         split.splitView = splitView
 
         let sidebarHost = NSHostingController(rootView: AnyView(EmptyView()))
         sidebarHost.sizingOptions = []
-        sidebarHost.safeAreaRegions = []  // full height under the toolbar, whatever titlebar inset the window reports
+        sidebarHost.safeAreaRegions = []  // from the window bar down, whatever titlebar inset the window reports
         // Plain item: a `sidebar` item on macOS 26 floats over the content (Liquid Glass), not a full-height column.
         sidebarItem = NSSplitViewItem(viewController: sidebarHost)
         sidebarItem.canCollapse = false
@@ -336,23 +336,22 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         column.tabBar.rootView = TabBarView(app: app, ctx: ctx)
         column.terminalArea.actionContext = ctx
         paneDrag = PaneDragController(app: app, area: column.terminalArea, tabBar: column.tabBar)
-        root.titleBar.rootView = WindowTitleBar(app: app, metrics: root.metrics,
+        root.titleBar.rootView = WindowTitleBar(app: app, ctx: ctx, metrics: root.metrics,
                                                 inboxAction: { [weak self] in self?.inboxAction(leaf: $0, requestKey: $1, $2) },
                                                 toggleSidebar: { [weak self] in self?.toggleSidebar() },
                                                 openSettings: { [weak self] category in
                                                     self?.showSettings(nil)
                                                     self?.settings.model.category = category
                                                 })
+        column.worktreeNotice.rootView = WorktreeNoticeBar(app: app, newChatInCopy: { [weak self] in self?.presentNewTask(projectId: $0, copy: true) })
         column.sessions.rootView = SessionsHost(app: app, model: column.sessionsModel, ctx: ctx)
-        // Undo selects the task again only if the archive left nothing selected (it was the selected one).
         app.branchModel.toast = { [weak self] in self?.column.archiveUndo.show(message: $0) }
         app.showToast = { [weak self] in self?.column.archiveUndo.show(message: $0) }
         app.undoToast = { [weak self] text, undo in self?.column.archiveUndo.show(message: text, undo: undo) }
         app.confirmDestructive = { [weak self] message, info, button, then in self?.confirm(message, info, button, then) }
-        column.archiveUndo.onUndo = { [weak self] id in
+        column.archiveUndo.onUndo = { [weak self] chats in
             guard let self else { return }
-            let reselect = self.app.selectedTask == nil
-            Task { await restoreArchivedTask(id, ctx: self.ctx, reselect: reselect) }
+            Task { await undoArchive(chats, ctx: self.ctx) }
         }
         splitView.onDragEnd = { [weak self, weak splitView] in
             switch splitView?.draggedDivider {
@@ -375,6 +374,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
                 if !sessionsShown { DispatchQueue.main.async { self.column.terminalArea.focusActiveLeaf() } }
             }
             self.syncPanels()
+            self.column.archiveUndo.keep(only: Set(self.app.state.tasks.map(\.id)))
             self.column.syncNotice()
             self.column.terminalArea.sync()
             self.inspectorWatch?.update()
@@ -385,7 +385,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             }
         }
         column.terminalArea.onAddProject = { [weak self] in self?.chooseProjectKind() }
-        column.terminalArea.onNewTask = { [weak self] in self?.presentNewTask(projectId: nil) }
+        column.terminalArea.onNewTask = { [weak self] in
+            guard let self else { return }
+            app.emptyAreaButton { self.presentConnectHost() }
+        }
         app.onIntegrationAsk = { [weak self] in self?.presentIntegrationAsk() }
         app.editActions = { [weak self] id in self?.presentProjectSettings(id) }
         app.actionFailed = { [weak self] title, details in self?.showError(title, details) }
@@ -394,12 +397,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             guard let self, let window = self.window, window.attachedSheet == nil else { return }
             sheetWindow = window.beginHangarSheet({ end in
                 ConfirmSheet(message: L10n.actionConfirmTitle(name), info: L10n.actionConfirmInfo(command), button: L10n.actionConfirmButton,
-                             destructive: false, onConfirm: { _ in end(.OK); then() }, onCancel: { end(.cancel) })
+                             destructive: false, onConfirm: { end(.OK); then() }, onCancel: { end(.cancel) })
             }, done: { [weak self] _ in self?.sheetWindow = nil })
         }
         // A short title; the error itself wraps (and can be copied) below it.
         app.onIntegrationError = { [weak self] text in
-            self?.window?.beginHangarSheet { end in ConfirmSheet(message: L10n.integrationSaveFailed, info: text, onConfirm: { _ in end(.OK) }) }
+            self?.window?.beginHangarSheet { end in ConfirmSheet(message: L10n.integrationSaveFailed, info: text, onConfirm: { end(.OK) }) }
         }
         // A restored tab may have asked while the window was being built: shown once it is up.
         DispatchQueue.main.async { [weak self] in self?.presentIntegrationAsk() }
@@ -421,6 +424,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
                 self?.app.reloadConfigHosts()
                 self?.app.updates.checkIfDue()  // at most hourly (HD-086)
                 self?.app.refreshSeen()
+                self?.app.chatCleaner.wake()
             }
         }
         // Leaving the app forgets what was on screen: coming back shows (and marks seen) the chat in view again (HD-135).
@@ -428,6 +432,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             MainActor.assumeIsolated { self?.app.refreshSeen() }
         }
         app.screenShown = { [weak self] in self?.windowVisible ?? false }
+        app.showCleanupList = { [weak self] in self?.showCleanupList() }
         app.reloadConfigHosts()
         app.updates.onShow = { [weak self] in self?.presentUpdate() }
         #if DEBUG
@@ -556,25 +561,14 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         syncInspector()
     }
 
-    /// Animates only the width (ease-in-out); the rows keep their markers in place. In a window too narrow for the
-    /// expanded sidebar it expands anyway (the inspector goes first, HD-162); «Только чат» ends.
+    /// Animates only the width (ease-in-out); the rows keep their markers in place.
     private func toggleSidebar() {
         sidebarAnimation?.invalidate()
         sidebarAnimation = nil
         let from = sidebarItem.viewController.view.frame.width
         togglingSidebar = true
         defer { togglingSidebar = false }
-        if app.sidebarRail {
-            app.keepsSidebar = true  // dropped by `syncPanels` when it isn't needed
-            app.keepsInspector = false  // the last panel asked for wins the room
-            app.perform {
-                $0.sidebarCollapsed = false
-                $0.chatOnly = false
-            }
-        } else {
-            app.keepsSidebar = false
-            app.perform { $0.sidebarCollapsed = true }
-        }
+        app.toggleSidebar()
         if Motion.reduced { applySidebarWidth(); return }
         let to = targetSidebarWidth
         sidebarItem.minimumThickness = min(from, to, Theme.sidebarRailWidth)
@@ -616,6 +610,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     func handleKeyDown(_ event: NSEvent) -> Bool {
         // Esc mid-drag cancels the drop, before anything else could take it (sheet, palette, «Сессии», terminal).
         if event.keyCode == 53, paneDrag?.cancel() == true { return true }
+        if event.keyCode == 53, let cancel = app.cancelProjectDrag {
+            cancel()
+            return true
+        }
         // ⌘⇧L also closes the limits popover while it has the keyboard.
         if app.limitsPopoverShown, !event.isARepeat, shortcut(keyCode: event.keyCode, modifiers: event.modifierFlags) == .limits {
             app.toggleLimitsPopover()
@@ -713,10 +711,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         }
         if let sc = shortcut(keyCode: event.keyCode, modifiers: event.modifierFlags) {
             if sc == .rename { return dispatch(sc, fromMenu: false) }
-            // Held keys must not open/close/split dozens of tabs; the repeat is swallowed, not sent to the terminal.
-            let once: [Shortcut] = [.closeTab, .newTab, .splitRight, .splitDown, .toggleDrawer, .limits, .revealInFinder, .copyPath, .quickOpen, .commandPalette, .nextAttention, .shortcuts]
             app.hangarShortcutConsumed()
-            if event.isARepeat && once.contains(sc) { return true }
+            if event.isARepeat && sc.firesOnce { return true }  // swallowed, not sent to the terminal
             return dispatch(sc, fromMenu: false)
         }
         let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
@@ -772,11 +768,13 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             openSettings: { [weak self] in self?.showSettings(nil) },
             toggleDrawer: { [weak self] id in self?.column.terminalArea.toggleDrawer(taskId: id) },
             confirm: { [weak self] message, info, button, then in self?.confirm(message, info, button, then) },
-            confirmWithCheckbox: { [weak self] message, info, button, checkbox, then in
-                self?.confirm(message, info, button, checkbox: checkbox, then)
-            },
+            ask: { [weak self] message, info, button in await self?.ask(message, info, button) ?? false },
+            deleteChat: { [weak self] in self?.presentDeleteChat($0) },
+            toast: { [weak self] in self?.column.archiveUndo.show(message: $0) },
             showError: { [weak self] message, info in self?.showError(message, info) },
-            didArchive: { [weak self] id in self?.column.archiveUndo.show(id) })
+            didArchive: { [weak self] in self?.column.archiveUndo.finish($0) },
+            archiving: { [weak self] in self?.column.archiveUndo.announce($0) },
+            didNotArchive: { [weak self] in self?.column.archiveUndo.withdraw($0) })
     }
 
     /// The terminal leaf whose surface or find bar has the keyboard.
@@ -833,7 +831,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             return
         }
         switch sc {
-        case .newTask: presentNewTask(projectId: nil)
+        case .newTask: app.newChat()
+        case .newTaskSheet: presentNewTask(projectId: nil)
         case .newFreeChat: app.newFreeChat()
         case .newTab: app.addTab(.shell)
         case .closeTab, .splitRight, .splitDown, .rename, .archiveTask, .toggleDrawer, .revealInFinder, .copyPath, .newSubSession:
@@ -844,7 +843,12 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         case .toggleInspector: app.toggleInspector()
         case .chatOnly: app.toggleChatOnly()
         case .toggleSidebar: toggleSidebar()
-        case .addProject: chooseProjectKind()
+        case .addProject: if window?.attachedSheet == nil { app.showAddProjectMenu?() }
+        case .projectTab(let n): app.selectProject(number: n)
+        case .chatsTab: app.selectTab(.chats)
+        case .prevProject: app.cycleProject(-1)
+        case .nextProject: app.cycleProject(1)
+        case .allProjects: if window?.attachedSheet == nil { app.showProjectsMenu?() }
         // shortcut: ⌘, is also the app menu's key (discoverable there, and it serves other windows); the menu alone misses it
         // while a terminal has focus (Ghostty's default super+comma binding takes the key first). Drop this if that binding goes.
         case .settings: showSettings(nil)
@@ -870,6 +874,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         case .sessions: app.toggleSessionsView()
         case .findInFiles: app.showSearch()
         case .nextWorking: app.selectNextWorking()
+        case .keepScreenOn: app.toggleKeepScreenOn()
         case .runAction: app.runPrimaryAction()
         case .shortcuts: showShortcuts()
         case .nextAttention:
@@ -909,7 +914,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             files = []
         }
         let model = PaletteModel(tasks: tasks, files: files, commands: (task.map { app.actions(of: $0).map { PaletteItem(action: $0.name, title: L10n.actionPalette($0.name)) } } ?? [])
-                                     + paletteCommands.map { PaletteItem(command: $0, title: L10n.command($0)) },
+                                     + paletteCommands.map { PaletteItem(command: $0, title: L10n.command($0)) } + paletteProjectCommands(app),
                                  query: commands ? ">" : "", loadFiles: load,
                                  pathBlock: task == nil ? .noSession : project?.host != nil || app.isHostShellTask(task!.id) ? .remote : nil)
         paletteRoot = root
@@ -954,6 +959,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         case .path: break
         case .command(let sc): perform(sc)
         case .action(let name): if let task = app.selectedTask { app.runAction(name, taskId: task.id) }
+        case .project(let id, let action): action.perform(.project(id), ctx)
         }
     }
 
@@ -1145,7 +1151,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
 
     /// Under a sheet the keys do nothing (the monitor skips them), so neither do the menus.
     public func validateMenuItem(_ item: NSMenuItem) -> Bool {
-        item.action != #selector(menuShortcut(_:)) || window?.attachedSheet == nil
+        if let sc = item.representedObject as? Shortcut { item.state = shortcutMenuState(sc, app: app) }
+        return item.action != #selector(menuShortcut(_:)) || window?.attachedSheet == nil
     }
 
     /// ⌘/ and «Справка → Сочетания клавиш».
@@ -1184,18 +1191,19 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             guard response == .OK, let url = panel.url else { return }
             MainActor.assumeIsolated {
                 guard let self else { return }
-                let id = self.app.addProject(path: url.path)
+                let id = self.app.addProject(path: url.path, select: true)
                 // The open panel is still attached until this handler returns.
                 if thenNewTask { DispatchQueue.main.async { self.presentNewTask(projectId: id) } }
             }
         }
     }
 
-    func presentNewTask(projectId: UUID?) {
+    /// The sheet; `copy`: with «В отдельной копии» chosen, whatever the project's default.
+    func presentNewTask(projectId: UUID?, copy: Bool = false) {
         guard let window, window.attachedSheet == nil else { return }
         let id = projectId ?? app.state.newChatProjectId()
         guard let id, let project = app.project(id) else { chooseProjectKind(thenNewTask: true); return }
-        withRepository(project, sheet: "newTask") { [weak self] known in self?.showNewTask(project, known: known) }
+        withRepository(project, sheet: "newTask") { [weak self] known in self?.showNewTask(project, known: known, copy: copy) }
     }
 
     /// Runs `then` with the project's repository answer, so a sheet never shows git-only parts that then vanish: a
@@ -1225,11 +1233,11 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         return app.repoProbes[project.id].map { var p = $0; p.cached = true; return p }
     }
 
-    private func showNewTask(_ project: Project, known: NewTaskModel.Probe?) {
+    private func showNewTask(_ project: Project, known: NewTaskModel.Probe?, copy: Bool) {
         guard let window, window.attachedSheet == nil else { return }
         let sheet = makeSheet(over: window)
         sheet.autorecalculatesKeyViewLoop = true  // Tab reaches the copy's fields, which appear after the sheet opens
-        let host = NSHostingController(rootView: newTaskSheet(project, known: known, carrying: nil))
+        let host = NSHostingController(rootView: newTaskSheet(project, known: known, carrying: nil, copy: copy))
         host.sizingOptions = [.preferredContentSize]
         sheet.contentViewController = host
         sheetWindow = sheet
@@ -1238,13 +1246,15 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
 
     /// «Новый чат» for `project` with a fresh model; `old`: the model of the project switched away from — its name,
     /// prompt, fold and agent carry over (HD-164).
-    private func newTaskSheet(_ project: Project, known: NewTaskModel.Probe?, carrying old: NewTaskModel?) -> NewTaskSheet {
+    private func newTaskSheet(_ project: Project, known: NewTaskModel.Probe?, carrying old: NewTaskModel?, copy: Bool = false) -> NewTaskSheet {
         let id = project.id
         newTaskLoad?.cancel()
         old?.cancelFetch()
         let model = NewTaskModel(project: project, git: app.git(for: project), taskBranches: app.taskBranches(id), known: known,
                                  chatNames: { [weak app] in app?.state.tasks.filter { $0.projectId == id }.map(\.name) ?? [] },
-                                 chatAt: { [weak app] in app?.folderChatName(at: $0, projectId: id) })
+                                 branchHolder: { [weak app] in app?.branchHolder($0, at: $1, projectId: id) },
+                                 copyPaths: { [weak app] in app?.copyPaths(host: project.host) ?? [] }, copyQueue: app.copyQueue)
+        if copy { model.worktree = true }
         model.agent = old?.agent ?? app.config.defaultAgent
         model.promptOpen = old?.promptOpen ?? app.state.newChatPromptOpen
         if let old {
@@ -1301,56 +1311,129 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     /// No closing (→ quitting) while the new-task sheet runs `git worktree add`.
     /// A new-task create is in progress: closing the window or quitting would abandon a half-made worktree.
     public var isCreatingTask: Bool { newTaskModel?.creating == true }
+    /// Closing the main window quits, also with the settings window open: that one alone would keep the app running.
     public func windowShouldClose(_ sender: NSWindow) -> Bool {
-        switch currentQuitDecision() {
-        case .terminateNow: return true
-        case .cancelCreating: notifyCreatingTask(); return false
-        case .alreadyAsking: return false
-        case .ask:
-            // Closing the last window quits: ask once (confirmQuit sets quitConfirmed), then close without a second question.
-            confirmQuit { [weak self] ok in
-                if ok { self?.window?.close() }
-            }
-            return false
-        }
+        askAndQuit()
+        return false
     }
 
-    /// Set after the user confirmed quitting with working agents, so close -> terminate doesn't ask again.
-    private var quitConfirmed = false
-    private var quitAlertShown = false
+    private lazy var quitQuestion = QuitQuestion(app: app)
+    private weak var creatingNotice: NSWindow?
+    private struct DeletionSheet { weak var window: NSWindow?; weak var model: DeleteChatModel? }
+    private var deletionSheet: DeletionSheet?
+
+    private var deletingSheet: NSWindow? { deletionSheet?.model?.isDeleting == true ? deletionSheet?.window : nil }
 
     /// Sheet (not modal) on the main window; `then(true)` = quit confirmed. Never stacks a second alert:
-    /// with one already up, `then(false)` right away. `then` is always called exactly once.
-    public func confirmQuit(then: @escaping @MainActor (Bool) -> Void) {
-        let unsaved = (app.unsavedEditorFiles().count + (app.diffUnsaved?() ?? 0))
-        let text = unsaved > 0 ? (L10n.editorUnsavedQuit(unsaved), L10n.editorUnsavedInfo) : quitConfirmation(working: app.quitWorkingCount)
+    /// with one already up, `then(false)` right away; also when a copy began to be created meanwhile (CLI/MCP).
+    /// `then` is always called exactly once.
+    public func confirmQuit(_ risks: QuitRisks, then: @escaping @MainActor (Bool) -> Void) {
+        // An open sheet («Новый чат», settings) may hold typed text; `terminate` itself never gets here past one.
+        // A deletion under way holds nothing typed: the quit waits for its move by itself (HD-192).
+        let sheetOpen = NSApp.windows.compactMap(\.attachedSheet).contains { $0 !== deletingSheet }
+        let text = risks.question ?? (sheetOpen ? (L10n.sheetOpenQuit, L10n.sheetOpenQuitInfo) : nil)
         guard let window, let text else { then(true); return }
-        guard !quitAlertShown else { then(false); return }
-        quitAlertShown = true
+        guard !quitQuestion.isOpen else { then(false); return }
+        quitQuestion.isOpen = true
         // Quit from Settings («Обновить до …» there): the question would hide behind that window.
         if NSApp.isActive, !window.isKeyWindow { window.makeKeyAndOrderFront(nil) }
-        window.beginHangarSheet({ end in
+        comeForwardToAsk()
+        topSheet(of: window).beginHangarSheet({ end in  // on the window it would queue unseen behind an open sheet
             ConfirmSheet(message: text.message, info: text.info, button: L10n.quit,
-                         onConfirm: { _ in end(.OK) }, onCancel: { end(.cancel) })
+                         onConfirm: { end(.OK) }, onCancel: { end(.cancel) })
         }, done: { [weak self] response in
-            self?.quitAlertShown = false
-            let ok = response == .OK
-            if ok { self?.quitConfirmed = true }
-            then(ok)
+            self?.quitQuestion.isOpen = false
+            guard response == .OK, let self else { then(false); return }
+            guard !self.creatingCopy else {
+                then(false)
+                quitAfterSheet { self.notifyCreatingTask() }
+                return
+            }
+            then(true)
         })
     }
 
-    /// For `applicationShouldTerminate`.
-    public func currentQuitDecision(forced: Bool = false) -> QuitDecision {
-        quitDecision(creating: isCreatingTask || app.controlCreating > 0, working: app.quitWorkingCount + (app.unsavedEditorFiles().count + (app.diffUnsaved?() ?? 0)),
-                     confirmed: quitConfirmed,
-                     asking: quitAlertShown, forced: forced)
+    /// Asked to quit from the Dock or a script while another app is in front: an unseen question looks like an app that won't
+    /// quit. macOS may refuse to bring it forward, then its Dock icon bounces until it is.
+    func comeForwardToAsk() {
+        guard !NSApp.isActive else { return }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["HANGAR_DEBUG_NO_ACTIVATE"] != nil { return }  // a verification run beside the user's work
+        #endif
+        bringUp()
+        NSApp.requestUserAttention(.criticalRequest)
     }
 
-    /// Non-modal feedback for a refused close/quit: a sheet on the new-task sheet (or on the window).
+    /// A worktree is being made, from «Новый чат» or for the CLI/MCP.
+    private var creatingCopy: Bool { isCreatingTask || app.controlCreating > 0 }
+
+    /// `applicationShouldTerminate`; `reply` comes later when a question or a chat on its way to the Trash holds the quit.
+    public func shouldTerminate(forced: Bool, reply: @escaping @MainActor (Bool) -> Void) -> NSApplication.TerminateReply {
+        let answer = quitQuestion.shouldTerminate(creating: creatingCopy, forced: forced, refuse: notifyCreatingTask,
+                                                  ask: { confirmQuit($0, then: $1) }, reply: reply)
+        // Refused, or asked already: what says so must be seen.
+        if answer == .terminateCancel { comeForwardToAsk() }
+        return answer
+    }
+
+    /// A quit from the window's close button, or from the «state.json is newer» alert (HD-179) once that one is gone: past the
+    /// other open sheets, which would hold `terminate`.
+    public func askAndQuit() {
+        quitQuestion.start(creating: creatingCopy, refuse: notifyCreatingTask) { risks in
+            confirmQuit(risks) { [weak self] ok in
+                if ok { self?.quitPastSheets() }
+            }
+        }
+    }
+
+    /// Before `NSApp.terminate`: true — nothing is left to it, past a sheet the close button's way is taken.
+    public func quitsByItself() -> Bool {
+        let route = quitQuestion.route(sheetOpen: NSApp.windows.contains { $0.attachedSheet != nil })
+        if route == .pastSheets {
+            comeForwardToAsk()
+            askAndQuit()
+        }
+        return route != .appKit
+    }
+
+    /// The quit Apple event: does what the answer says, except for `ordinary` and `force`, which are the caller's.
+    public func answerQuit(reason: OSType?) -> QuitRequestAnswer {
+        let answer = quitQuestion.answer(reason: reason, typed: newTaskModel?.hasTypedText == true, creating: creatingCopy)
+        switch answer {
+        case .ordinary, .force: break
+        case .keepQuestion: comeForwardToAsk()
+        case .ask:
+            comeForwardToAsk()
+            askAndQuit()
+        case .waitForMove: quitPastSheets()
+        }
+        return answer
+    }
+
+    /// After «Выйти», once its sheet is gone, or with nothing to ask about.
+    private func quitPastSheets() {
+        quitAfterSheet { [weak self] in
+            guard let self else { return }
+            // Again: one may have begun since the answer, and the sheets must not go for a quit that is refused.
+            if creatingCopy { notifyCreatingTask(); return }
+            dismissModalsForForcedQuit()
+            quitQuestion.quit { NSApp.terminate(nil) }
+        }
+    }
+
+    /// Non-modal feedback for a refused close/quit: a sheet on the new-task sheet (or whatever is open, or the window);
+    /// it goes when the creation ends.
     public func notifyCreatingTask() {
-        guard let host = sheetWindow ?? window, host.attachedSheet == nil else { return }
-        host.beginHangarSheet { end in ConfirmSheet(message: L10n.creatingWorktreeWait, onConfirm: { _ in end(.OK) }) }
+        guard let window, creatingNotice?.sheetParent == nil else { return }
+        creatingNotice = topSheet(of: window).beginHangarSheet { end in ConfirmSheet(message: L10n.creatingWorktreeWait, onConfirm: { end(.OK) }) }
+        closeCreatingNoticeWhenDone()
+    }
+
+    private func closeCreatingNoticeWhenDone() {
+        let creating = withObservationTracking { creatingCopy } onChange: { [weak self] in
+            Task { @MainActor in self?.closeCreatingNoticeWhenDone() }
+        }
+        if !creating, let notice = creatingNotice { notice.sheetParent?.endSheet(notice) }
     }
 
     private func makeSheet(over window: NSWindow) -> NSWindow {
@@ -1385,7 +1468,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         let add: (String, String) -> Void = { [weak self] host, path in
             close()
             guard let self else { return }
-            let id = self.app.addRemoteProject(host: host, path: path)
+            let id = self.app.addRemoteProject(host: host, path: path, select: true)
             if thenNewTask { DispatchQueue.main.async { self.presentNewTask(projectId: id) } }
         }
         remoteProjectModel = model
@@ -1474,6 +1557,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
     private func showProjectSettings(_ project: Project, known: NewTaskModel.Probe?) {
         guard let window, window.attachedSheet == nil else { return }
         let id = project.id
+        app.loadWorktrees(projectId: id)  // its tab may not have been opened since launch
         let sheet = NSWindow(contentRect: NSRect(x: 0, y: 0, width: Theme.sheetWidth, height: Theme.sheetPlaceholderHeight),
                              styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
         sheet.backgroundColor = Theme.bg2
@@ -1496,7 +1580,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         }, onActions: { [weak self] actions, hidden in self?.app.perform { $0.setActions(projectId: id, actions, hidden: hidden) } },
         loadRepo: { [weak self] in await self?.app.loadRepoActions(folder: project.path, project: project) ?? RepoActions() },
         discover: { [weak self] in await self?.app.discoverActions(folder: project.path, project: project) ?? [] },
-        notIgnored: app.unignoredCopies[id] ?? [], onHideFromGit: { [weak self] in await self?.app.hideCopiesFromGit(id) },
+        notIgnored: { [weak self] in self?.app.unignoredCopies[id] ?? [] }, onHideFromGit: { [weak self] in await self?.app.hideCopiesFromGit(id) },
         onCancel: close)
         let host = NSHostingController(rootView: view)
         host.sizingOptions = [.preferredContentSize]
@@ -1505,29 +1589,45 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         window.beginSheet(sheet)
     }
 
+    /// Archive / delete / remove confirmation as a Hangar sheet (`ConfirmSheet`).
     private func confirm(_ message: String, _ info: String, _ button: String, _ then: @escaping () -> Void) {
-        confirm(message, info, button, checkbox: nil) { _ in then() }
-    }
-
-    /// Archive / delete / remove confirmation as a Hangar sheet (`ConfirmSheet`); `checkbox` (off by default) is its
-    /// switch row, and `then` gets its state.
-    private func confirm(_ message: String, _ info: String, _ button: String, checkbox: String?, _ then: @escaping (Bool) -> Void) {
         guard let window, window.attachedSheet == nil else { return }
         sheetWindow = window.beginHangarSheet({ end in
-            ConfirmSheet(message: message, info: info, button: button, checkbox: checkbox,
-                         onConfirm: { checked in end(.OK); then(checked) }, onCancel: { end(.cancel) })
+            ConfirmSheet(message: message, info: info, button: button, onConfirm: { end(.OK); then() }, onCancel: { end(.cancel) })
         }, done: { [weak self] _ in self?.sheetWindow = nil })
+    }
+
+    /// The same question over whatever sheet is open; a forced quit answers no.
+    private func ask(_ message: String, _ info: String, _ button: String) async -> Bool {
+        guard let window else { return false }
+        return await withCheckedContinuation { answer in
+            topSheet(of: window).beginHangarSheet({ end in
+                ConfirmSheet(message: message, info: info, button: button, onConfirm: { end(.OK) }, onCancel: { end(.cancel) })
+            }, done: { answer.resume(returning: $0 == .OK) })
+        }
+    }
+
+    /// «Удалить навсегда» of a closed chat (HD-192).
+    func presentDeleteChat(_ id: UUID) {
+        guard let window, window.attachedSheet == nil else { return }
+        weak var sheet: NSWindow?
+        guard let deletion = ChatDeletion(id, ctx: ctx, close: { [weak window] in sheet.map { window?.endSheet($0) } }) else { return }
+        #if DEBUG
+        Self.debugDeleteModel = deletion.model
+        #endif
+        sheet = window.beginHangarSheet({ _ in DeleteChatSheet(model: deletion.model) }, done: { _ in Task { await deletion.finish() } })
+        deletionSheet = sheet.map { DeletionSheet(window: $0, model: deletion.model) }
     }
 
     private func showError(_ message: String, _ info: String) {
         guard let window, window.attachedSheet == nil else { return }
-        window.beginHangarSheet { end in ConfirmSheet(message: message, info: info, onConfirm: { _ in end(.OK) }) }
+        window.beginHangarSheet { end in ConfirmSheet(message: message, info: info, onConfirm: { end(.OK) }) }
     }
 
     private func showConfigWarning(_ text: String) {
         guard let window else { return }
         window.beginHangarSheet { end in
-            ConfirmSheet(message: L10n.configNotApplied, info: "\(text)\n\(L10n.usingDefaults)", onConfirm: { _ in end(.OK) })
+            ConfirmSheet(message: L10n.configNotApplied, info: "\(text)\n\(L10n.usingDefaults)", onConfirm: { end(.OK) })
         }
     }
 }

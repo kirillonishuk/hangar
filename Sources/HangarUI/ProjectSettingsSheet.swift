@@ -59,7 +59,8 @@ struct ProjectSettingsSheet: View {
     @State private var repo = RepoActions()
     @State private var actionsError: ActionInputError?
     /// Worktrees inside the repository git doesn't ignore (HD-134), and the click that hides them locally (nil — done).
-    var notIgnored: [String] = []
+    /// Read while drawing: git may answer after the sheet is shown.
+    var notIgnored: () -> [String] = { [] }
     var onHideFromGit: () async -> String? = { nil }
     @State private var hideFromGit: HideFromGit = .offered
     private enum HideFromGit: Equatable { case offered, running, done, failed(String) }
@@ -99,7 +100,7 @@ struct ProjectSettingsSheet: View {
          onActions: @escaping ([ProjectAction], [String]) -> Void = { _, _ in },
          loadRepo: @escaping () async -> RepoActions = { RepoActions() },
          discover: @escaping () async -> [ActionSuggestionGroup] = { [] },
-         notIgnored: [String] = [], onHideFromGit: @escaping () async -> String? = { nil },
+         notIgnored: @escaping () -> [String] = { [] }, onHideFromGit: @escaping () async -> String? = { nil },
          onCancel: @escaping () -> Void) {
         self.notIgnored = notIgnored
         self.onHideFromGit = onHideFromGit
@@ -229,19 +230,20 @@ struct ProjectSettingsSheet: View {
         if isGit == false, let noCopiesNote { message(noCopiesNote, Theme.ui.text3) }
         if isGit == true {
             if !keptBeside, worktreesInsideNoticeShown(project) { insideNotice }
-            if !notIgnored.isEmpty, hideFromGit != .done { notIgnoredNotice }
+            let copies = notIgnored()
+            if !copies.isEmpty, hideFromGit != .done { notIgnoredNotice(copies) }
         }
     }
 
     /// Copies inside the project git doesn't ignore (HD-134): what it costs, the exact `info/exclude` lines, and the one
     /// button that adds them — nothing is written unless it is clicked.
-    private var notIgnoredNotice: some View {
+    private func notIgnoredNotice(_ copies: [String]) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.s2) {
-            Text(verbatim: L10n.worktreesNotIgnoredNotice(notIgnored.joined(separator: ", ")))
+            Text(verbatim: L10n.worktreesNotIgnoredNotice(copies.joined(separator: ", ")))
                 .font(Theme.Typography.secondary.font()).foregroundStyle(Theme.ui.text1)
                 .lineLimit(nil)  // the sheet's rows are one line; this explanation is not
                 .fixedSize(horizontal: false, vertical: true)
-            Text(verbatim: L10n.excludeWillAdd(excludeLines(for: notIgnored).joined(separator: " ")))
+            Text(verbatim: L10n.excludeWillAdd(excludeLines(for: copies).joined(separator: " ")))
                 .font(Theme.Typography.secondary.font()).foregroundStyle(Theme.ui.text3)
                 .lineLimit(nil)
                 .fixedSize(horizontal: false, vertical: true)

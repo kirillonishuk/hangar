@@ -55,7 +55,8 @@ import TestSupport
         let install = TsInstall(tsserver: dir + "/node_modules/typescript/lib/tsserver.js", version: "5.6.3", node: "/bin/sh", cwd: dir)
         let (script, log) = (script, log)
         return Languages(lookup: { _, _, _ in lookup ?? .found(install) },
-                         launch: { _, i in TsLaunch(executable: script, args: [log, mode], cwd: i.cwd) },
+                         // The fake forks for every line: 3 s to log its `exit` are too few under load.
+                         launch: { _, i in TsLaunch(executable: script, args: [log, mode], cwd: i.cwd, stopGrace: .seconds(600)) },
                          grace: grace, debounce: .milliseconds(30))
     }
 

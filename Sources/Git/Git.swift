@@ -129,22 +129,37 @@ public struct Git: Sendable {
 
     // MARK: Worktrees
 
-    /// On failure a branch created by this call is deleted (git creates it before checking the folder).
+    /// The branch first, on its own: `git branch` either creates it or refuses, so whose it is is never a guess (a
+    /// refusal is a `GitError` with `args[0] == "branch"`). When the copy then fails, only what this call made is removed.
     /// `track`: the new branch follows `base` (a remote-only branch checked out as itself, HD-169); otherwise no upstream (HD-042).
     public func addWorktree(path: String, newBranch: String, base: String, track: Bool = false) async throws {
-        let existed = await refExists("refs/heads/" + newBranch)
+        let commit = try await exec(["rev-parse", "--verify", base + "^{commit}"]).trimmed
+        try await exec(["branch", "--no-track", "--", newBranch, base])
         do {
-            try await exec(["worktree", "add", track ? "--track" : "--no-track", "-b", newBranch, "--", path, base])
+            // Apart from the creation: `--track` can make the branch, fail on the config and look like a refusal.
+            if track { try await exec(["branch", "--set-upstream-to=" + base, newBranch]) }
+            try await addWorktree(path: path, existingBranch: newBranch, undoing: true)
         } catch {
-            // Safe: the branch was just created at `base` and has no commits of its own (a tracked remote's commits stay on the remote).
-            if !existed, await refExists("refs/heads/" + newBranch) { _ = try? await exec(["branch", "-D", "--", newBranch]) }
+            // A commit made on it meanwhile keeps it; git itself refuses while something has it checked out.
+            if (try? await exec(["rev-parse", "--verify", "--quiet", "refs/heads/" + newBranch]).trimmed) == commit {
+                _ = try? await exec(["branch", "-D", "--", newBranch])
+            }
             throw error
         }
     }
 
-    /// Checks out a kept branch again (restore from archive, decision HD-057): no `-b`, nothing is created.
-    public func addWorktree(path: String, existingBranch: String) async throws {
-        try await exec(["worktree", "add", "--", path, existingBranch])
+    /// Checks out an existing branch: nothing is created but the copy. `undoing`: a failed add can still leave the copy (a
+    /// `post-checkout` hook that failed), and it is then removed; restore (HD-057) keeps it, its next try finds it whole.
+    public func addWorktree(path: String, existingBranch: String, undoing: Bool = false) async throws {
+        let before = undoing ? Set(try await worktrees().map(\.path)) : []
+        do { try await exec(["worktree", "add", "--", path, existingBranch]) } catch {
+            // git lists real paths. Only a folder that is git's copy now, was not one before, and is on our branch.
+            if undoing, let real = await resolvedPath(path), !before.contains(real),
+               let now = try? await worktrees(), now.contains(where: { $0.path == real && $0.branch == existingBranch }) {
+                _ = try? await exec(["worktree", "remove", "--force", "--", path])
+            }
+            throw error
+        }
     }
 
     /// A git failure (not "no such branch") throws: restore must not offer dropping the worktree on a broken connection.
@@ -165,18 +180,6 @@ public struct Git: Sendable {
         try await exec(["worktree", "repair", "--", path])
     }
 
-    /// `unlocking`: that worktree's lock goes first (best effort, "not locked" is fine): prune skips a locked one, and its
-    /// stale registration would block the restore's `worktree add` and `branch -d`.
-    public func pruneWorktrees(unlocking path: String? = nil) async throws {
-        if let path { await unlockWorktree(path: path) }
-        try await exec(["worktree", "prune"])
-    }
-
-    /// Best effort: "not locked" and "not a working tree" are fine.
-    public func unlockWorktree(path: String) async {
-        _ = try? await exec(["worktree", "unlock", "--", path])
-    }
-
     /// Any `status --porcelain` output, untracked files included (`worktree remove` refuses those too).
     public func isDirty(path: String) async throws -> Bool {
         let r = try await runner.run(["git", "status", "--porcelain"], path)
@@ -187,10 +190,9 @@ public struct Git: Sendable {
     /// What `isDirty` sees, per path: `XY <blob hash of the file now>` (hash empty for a deleted path), untracked files
     /// one by one. Two equal results mean nothing uncommitted changed in between, also a further edit of a modified file
     /// (archive's «В архив всё равно» deletes only what the dialog saw, HD-154).
-    /// shortcut: a path git can't hash (a symlink to a folder) leaves every hash empty — then only the status letters
-    /// and paths are compared; hash one by one if that ever matters.
+    /// A nested repository, a submodule or a link has no hash: git can't hash a folder, and one such path would fail the rest.
     public func dirtyFingerprint(path: String) async throws -> [String: String] {
-        let args = ["status", "--porcelain=v1", "-z", "--untracked-files=all"]
+        let args = ["--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignore-submodules=none"]
         let r = try await runner.run(["git"] + args, path)
         guard r.status == 0 else { throw GitError(args: args, status: r.status, stderr: r.stderr.trimmed) }
         var codes: [String: String] = [:]
@@ -200,7 +202,9 @@ public struct Git: Sendable {
             codes[String(entry.dropFirst(3))] = code
             if code.contains("R") || code.contains("C") { _ = fields.popFirst() }  // the rename's source follows
         }
-        let present = codes.filter { !$0.value.contains("D") }.keys.sorted()
+        let pick = #"for f; do [ -f "$f" ] && [ ! -L "$f" ] && printf '%s\0' "$f"; done; exit 0"#
+        let files = codes.isEmpty ? "" : (try? await runner.run(["sh", "-c", pick, "sh"] + codes.keys.sorted(), path))?.stdout ?? ""
+        let present = files.split(separator: "\0").map(String.init)
         var hashes: [String: String] = [:]
         if !present.isEmpty, let h = try? await runner.run(["git", "hash-object", "--"] + present, path), h.status == 0 {
             let lines = h.stdout.split(separator: "\n").map(String.init)
@@ -211,7 +215,7 @@ public struct Git: Sendable {
 
     /// Paths git ignores (`!!` entries of `status --porcelain --ignored`): `worktree remove` deletes them silently.
     public func ignoredFiles(path: String) async throws -> [String] {
-        let args = ["status", "--porcelain", "--ignored"]
+        let args = ["--no-optional-locks", "status", "--porcelain", "--ignored"]
         let r = try await runner.run(["git"] + args, path)
         guard r.status == 0 else { throw GitError(args: args, status: r.status, stderr: r.stderr.trimmed) }
         return r.stdout.split(separator: "\n").filter { $0.hasPrefix("!! ") }.map { String($0.dropFirst(3)) }

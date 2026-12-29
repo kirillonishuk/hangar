@@ -142,6 +142,12 @@ extension MainWindowController {
         return .leaf(task: task.id, tab: tab.id, leaf: tab.root.leaves[n].id)
     }
 
+    /// Every listed chat, whatever the tab, in the order the scenarios count them: without a project, pinned, then per project.
+    private var debugChats: [HangarTask] {
+        app.state.withSubSessions(app.sidebarFreeChats()).map(\.task).filter { !$0.archived } + app.pinnedTasks
+            + app.state.projects.flatMap { app.state.withSubSessions(app.groupTasks($0.id)).map(\.task) }
+    }
+
     private func debugCommand(_ command: String) {
         uiLog.info("debug command: \(command, privacy: .public)")
         let parts = command.split(separator: " ", maxSplits: 1).map(String.init)
@@ -149,12 +155,14 @@ extension MainWindowController {
         let shortcuts: [String: Shortcut] = [
             "newTab": .newTab, "closeTab": .closeTab, "splitRight": .splitRight, "splitDown": .splitDown,
             "prevTask": .prevTask, "nextTask": .nextTask, "toggleSidebar": .toggleSidebar, "toggleInspector": .toggleInspector,
-            "rename": .rename, "archiveTask": .archiveTask, "newFreeChat": .newFreeChat, "newSubSession": .newSubSession, "toggleDrawer": .toggleDrawer, "limits": .limits,
+            "rename": .rename, "archiveTask": .archiveTask, "newTask": .newTask, "newTaskSheet": .newTaskSheet, "addProject": .addProject, "newFreeChat": .newFreeChat, "newSubSession": .newSubSession, "toggleDrawer": .toggleDrawer, "limits": .limits,
             "prevTab": .prevTab, "nextTab": .nextTab, "focusLeft": .focusSplit(.left), "focusRight": .focusSplit(.right),
             "focusUp": .focusSplit(.up), "focusDown": .focusSplit(.down), "inspectorFiles": .inspectorFiles,
             "inspectorChanges": .inspectorChanges, "inspectorGit": .inspectorGit, "revealInFinder": .revealInFinder, "copyPath": .copyPath,
             "quickOpen": .quickOpen, "commandPalette": .commandPalette, "sessions": .sessions, "findInFiles": .findInFiles,
             "nextAttention": .nextAttention, "runAction": .runAction, "shortcuts": .shortcuts, "chatOnly": .chatOnly,
+            "chatsTab": .chatsTab, "prevProject": .prevProject, "nextProject": .nextProject, "allProjects": .allProjects,
+            "keepScreenOn": .keepScreenOn, "attentionFilter": .attentionFilter,
         ]
         switch parts.first ?? "" {
         case "task":
@@ -191,11 +199,11 @@ extension MainWindowController {
             else if app.showsNoTabs { app.openConversation(rows[n]) }
         case "key":
             if let sc = shortcuts[arg] { perform(sc) } else if let n = Int(arg) { perform(.tab(n)) }
-        case "select": if let n = Int(arg), app.orderedTasks.indices.contains(n) { app.select(taskId: app.orderedTasks[n].id) }
+        case "select": if let n = Int(arg), debugChats.indices.contains(n) { app.select(taskId: debugChats[n].id) }
         case "hook":  // hook <task index> <kind> [error | {hook payload json}]: a hook event on the chat's first leaf (no agent)
             let f = arg.split(separator: " ", maxSplits: 2).map(String.init)
-            guard f.count >= 2, let n = Int(f[0]), app.orderedTasks.indices.contains(n), let kind = HookKind(rawValue: f[1]),
-                  let tab = app.orderedTasks[n].tabs.first, let leaf = tab.root.leaves.first else { return }
+            guard f.count >= 2, let n = Int(f[0]), debugChats.indices.contains(n), let kind = HookKind(rawValue: f[1]),
+                  let tab = debugChats[n].tabs.first, let leaf = tab.root.leaves.first else { return }
             let rest = f.count > 2 ? f[2] : nil
             let m = rest?.hasPrefix("{") == true
                 ? eventMessage(kind: kind.rawValue, tab: tab.id, leaf: leaf.id, args: [], payload: rest.map { Data($0.utf8) })
@@ -204,7 +212,7 @@ extension MainWindowController {
         case "type":
             column.terminalArea.focusedLeaf?.surface?.sendText(arg)
             column.terminalArea.focusedLeaf?.surface?.sendEnter()
-        case "pin": if let n = Int(arg), app.orderedTasks.indices.contains(n) { app.setPinned(app.orderedTasks[n].id, true) }
+        case "pin": if let n = Int(arg), debugChats.indices.contains(n) { app.setPinned(debugChats[n].id, true) }
         // search <text>: the Search tab's query (HD-091); searchToggle case|word|regex.
         case "search": app.search.text = arg
         case "searchExclude": app.search.exclude = arg
@@ -225,6 +233,9 @@ extension MainWindowController {
         case "sessionsHover":  // sessionsHover <n> | -1: the n-th row drawn as hovered (snapshots can't hover)
             let rows = column.sessionsModel.visibleList
             column.sessionsModel.hovered = Int(arg).flatMap { rows.indices.contains($0) ? rows[$0].id : nil }
+        case "sessionsEnd":  // History scrolled to its end
+            func scroll(_ v: NSView) -> NSScrollView? { v as? NSScrollView ?? v.subviews.lazy.compactMap(scroll).first }
+            if let s = scroll(column.sessions), let doc = s.documentView { doc.scroll(NSPoint(x: 0, y: doc.isFlipped ? doc.frame.height : 0)) }
         case "sessionsScope":  // sessionsScope all | local | chats | <host>
             app.showSessionsView(scope: arg == "all" ? .all : arg == "local" ? .local : arg == "chats" ? .chats : .host(arg))
         // chat new | sleep <n> | wake <n> | remove <n> (its confirmation sheet): chats without a project, n in sidebar order.
@@ -250,7 +261,10 @@ extension MainWindowController {
             default: m.resetFilters()
             }
         case "sessionsProject": if let n = Int(arg), app.state.projects.indices.contains(n) { app.showSessionsView(projectId: app.state.projects[n].id) }
-        case "archive": if let n = Int(arg), app.orderedTasks.indices.contains(n) { app.archive(taskId: app.orderedTasks[n].id) }
+        case "archive": if let n = Int(arg), debugChats.indices.contains(n) { app.archive(taskId: debugChats[n].id) }
+        case "deleteChat": debugDeleteChat(arg)
+        case "interrupted": app.interruptedRemoval = arg.isEmpty ? nil : arg  // interrupted <folder>: the row
+        case "cleanup": debugCleanup(arg)
         case "retryRemoval":  // as «Повторить» on the first failed worktree removal row (HD-132)
             app.worktreeRemovals.items.first { $0.failure != nil }.map { app.worktreeRemovals.retry($0.id) }
         case "closeSubagent": app.closeSubagentPanel()
@@ -267,14 +281,13 @@ extension MainWindowController {
                 let rows = app.subagentRows(of: t)
                 if rows.indices.contains(n) { app.openSubagentPanel(leaf: rows[n].leaf, id: rows[n].item.id) }
             }
-        case "fold": if let p = app.state.projects.first { app.setCollapsed(projectId: p.id, !p.collapsed) }
         case "hover", "menu":
             // hover task|project <n> | hover none: the sidebar row drawn as hovered (snapshots can't hover).
             // menu task|project <n>: its «⋯» menu, 200/120 pt into the window.
             let f = arg.split(separator: " ").map(String.init)
             let n = f.count > 1 ? Int(f[1]) ?? -1 : -1
             let target: ActionTarget? = switch f.first {
-            case "task": app.orderedTasks.indices.contains(n) ? .task(app.orderedTasks[n].id) : nil
+            case "task": debugChats.indices.contains(n) ? .task(debugChats[n].id) : nil
             case "project": app.state.projects.indices.contains(n) ? .project(app.state.projects[n].id) : nil
             case "leaf": debugLeafTarget(n)
             case "chat": app.state.freeChatTasks.indices.contains(n) ? .task(app.state.freeChatTasks[n].id) : nil
@@ -283,7 +296,7 @@ extension MainWindowController {
             // menu chatsnap <n> <png>: the n-th chat without a project's «⋯» menu, drawn like `menu snap`.
             let snapChat = f.first == "chatsnap" && f.count > 2 && app.state.freeChatTasks.indices.contains(n)
             if parts[0] == "menu", snapChat || f.first == "snap", f.count > 1,
-               let first = snapChat ? app.state.freeChatTasks[n] : app.orderedTasks.first {
+               let first = snapChat ? app.state.freeChatTasks[n] : debugChats.first {
                 let f = snapChat ? [f[0], f[2]] : f
                 // menu snap <png>: the first task's «⋯» menu drawn offscreen (an inactive app's menu closes at once).
                 // The first item highlighted, as under the pointer.
@@ -304,14 +317,30 @@ extension MainWindowController {
             } else if let target, let frame = window?.frame {
                 PopoverMenu.show(actionMenu(for: target, ctx: ctx), at: NSPoint(x: frame.minX + 200, y: frame.maxY - 120))
             }
+        case "projectTab":  // projectTab <index> | servers | hide <index> | drag <index> <dx> | drop <index>: the window bar's tabs (HD-184)
+            if arg == "servers" { app.selectTab(.servers); return }
+            let f = arg.split(separator: " ").map(String.init)
+            guard let n = f.last.flatMap(Int.init) ?? Int(arg), let i = f.count > 1 ? Int(f[1]) : n, app.state.projects.indices.contains(i) else { return }
+            let id = app.state.projects[i].id
+            switch f[0] {
+            case "hide": Action.closeProjectTab.perform(.project(id), ctx)
+            case "drag": app.debugProjectDrag?(id, CGFloat(n))
+            case "drop": app.debugProjectDrag?(id, nil)
+            default: app.selectProject(id)
+            }
+        case "projectsMenu", "addMenu":  // «⌄» / «+» of the window bar, kept open like `branchMenu`
+            PopoverMenu.debugPinned = true
+            if parts[0] == "addMenu" { app.showAddProjectMenu?() } else { app.showProjectsMenu?() }
         case "branchMenu":  // as a click on the toolbar's branch button, kept open over the inactive app; `menuPanel …` drives it
             PopoverMenu.debugPinned = true
             debugBranchOpen?()
             PopoverMenu.panel?.hidesOnDeactivate = false
             PopoverMenu.panel?.orderFrontRegardless()
-        case "keepAwakeMenu":  // as a click on the toolbar's «не спать» (HD-160), kept open like `branchMenu`
+        case "keepAwakeMenu":  // as a right click on the toolbar's cup (HD-189), kept open like `branchMenu`
+            guard let frame = window?.frame else { return }
             PopoverMenu.debugPinned = true
-            debugKeepAwakeOpen?()
+            let menu = PopoverMenuContent(keepAwakeMenu(app: app) { [weak self] in self?.showSettings($0) }, width: Theme.menuWidthWide)
+            PopoverMenu.show(menu, at: NSPoint(x: frame.maxX - 100, y: frame.maxY - 40))
             PopoverMenu.panel?.hidesOnDeactivate = false
             PopoverMenu.panel?.orderFrontRegardless()
         case "runMenu":  // as a click on the toolbar run button's chevron (HD-133), kept open like `branchMenu`
@@ -350,7 +379,7 @@ extension MainWindowController {
         case "link": if let url = URL(string: arg) { openLink(url) }  // link <url>: as a clicked hangar:// link (HD-088)
         case "snap":
             // Chrome snapshot when the screen can't be captured (Metal terminal layers may come out blank).
-            let target = arg.contains("integration") ? settings.window?.attachedSheet : arg.contains("settings") ? settings.window : arg.contains("popover") ? popoverWindow : (window?.attachedSheet ?? window)
+            let target = arg.contains("integration") ? settings.window?.attachedSheet : arg.contains("settings") ? settings.window : arg.contains("popover") ? popoverWindow : window.map(topSheet)
             // "…-window…": the whole frame view, with the traffic lights.
             guard let view = arg.contains("-window") ? target?.contentView?.superview : target?.contentView,
                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
@@ -402,6 +431,11 @@ extension MainWindowController {
             let onSurface = window?.firstResponder === leaf?.surface
             let text = "open=\(find != nil) needle=\(find?.model.needle ?? "") counter=\(find?.model.counter ?? "-") total=\(find?.model.total.map(String.init) ?? "nil") selected=\(find?.model.selected.map(String.init) ?? "nil") fieldFocused=\(inBar) surfaceFocused=\(onSurface) barY=\(find.map { Int($0.view.frame.minY) } ?? -1) surfaceY=\(leaf?.surface.map { Int($0.frame.minY) } ?? -1)\n"
             try? text.write(toFile: arg, atomically: true, encoding: .utf8)
+        case "wheel":  // wheel <lines>: a scroll wheel turn over the focused terminal (the pointer stays put)
+            if let n = Int32(arg), let surface = column.terminalArea.focusedLeaf?.surface,
+               let e = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: n, wheel2: 0, wheel3: 0).flatMap(NSEvent.init(cgEvent:)) {
+                surface.scrollWheel(with: e)
+            }
         case "keys":
             // keys <chars>: real key presses into the focused terminal ("␣" = space, "⎋" = Esc).
             guard let surface = column.terminalArea.focusedLeaf?.surface, let w = surface.window else { return }
@@ -425,7 +459,7 @@ extension MainWindowController {
             let f = arg.split(separator: " ").map(String.init)
             guard f.count == 3, let action = Action.allCases.first(where: { "\($0)" == f[0] }), let n = Int(f[2]) else { return }
             let target: ActionTarget? = switch f[1] {
-            case "task": app.orderedTasks.indices.contains(n) ? .task(app.orderedTasks[n].id) : nil
+            case "task": debugChats.indices.contains(n) ? .task(debugChats[n].id) : nil
             case "archived": app.archivedTasks.indices.contains(n) ? .task(app.archivedTasks[n].id) : nil
             case "project": app.state.projects.indices.contains(n) ? .project(app.state.projects[n].id) : nil
             case "leaf": debugLeafTarget(n)
@@ -433,7 +467,7 @@ extension MainWindowController {
             }
             if let target { action.perform(target, ctx) }
         case "post":
-            // post <keyCode> [cmd,shift,opt] — through NSApp, so the key monitor sees it like a real key.
+            // post <keyCode> [cmd,shift,opt[,repeat]] — through NSApp, so the key monitor sees it like a real key.
             // "post popover …" → the open popover's window.
             var f = arg.split(separator: " ").map(String.init)
             let toPopover = f.first == "popover"
@@ -443,11 +477,12 @@ extension MainWindowController {
             for m in (f.count > 1 ? f[1] : "").split(separator: ",") {
                 mods.insert(["cmd": .command, "shift": .shift, "opt": .option, "ctrl": .control][String(m)] ?? [])
             }
+            let held = f.count > 1 && f[1].split(separator: ",").contains("repeat")
             let chars = [36: "\r", 53: "\u{1b}", 125: "\u{F701}", 126: "\u{F700}"][Int(code)] ?? ""
             for type in [NSEvent.EventType.keyDown, .keyUp] {
                 if let e = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: mods, timestamp: ProcessInfo.processInfo.systemUptime,
                                             windowNumber: window.windowNumber, context: nil, characters: chars,
-                                            charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) {
+                                            charactersIgnoringModifiers: chars, isARepeat: type == .keyDown && held, keyCode: code) {
                     NSApp.postEvent(e, atStart: false)
                 }
             }
@@ -535,7 +570,7 @@ extension MainWindowController {
             let f = arg.split(separator: " ").map(String.init)
             guard f.count == 2, let n = Int(f[1]) else { return }
             if f[0] == "project", app.state.projects.indices.contains(n) { app.chromeClicked(.project(app.state.projects[n].id)) }
-            if f[0] == "task", app.orderedTasks.indices.contains(n) { app.chromeClicked(.task(app.orderedTasks[n].id)) }
+            if f[0] == "task", debugChats.indices.contains(n) { app.chromeClicked(.task(debugChats[n].id)) }
             if f[0] == "leaf", let target = debugLeafTarget(n) { app.chromeClicked(target) }
         case "activate": NSApp.activate(ignoringOtherApps: true)  // an inactive window drops synthetic first clicks
         case "typeText": ((popoverWindow ?? window?.attachedSheet ?? window)?.firstResponder as? NSTextView)?.insertText(arg, replacementRange: NSRange(location: NSNotFound, length: 0))
@@ -620,8 +655,10 @@ extension MainWindowController {
                 try? text.write(toFile: f[1], atomically: true, encoding: .utf8)
             default: break
             }
-        case "sheet":  // sheet [<project index>]
-            presentNewTask(projectId: Int(arg).flatMap { app.state.projects.indices.contains($0) ? app.state.projects[$0].id : nil })
+        case "sheet":  // sheet [<project index>] [copy]
+            let f = arg.split(separator: " ")
+            presentNewTask(projectId: f.first.flatMap { Int($0) }.flatMap { app.state.projects.indices.contains($0) ? app.state.projects[$0].id : nil },
+                           copy: f.last == "copy")
         case "settings":  // settings [general|appearance|notifications|integrations|advanced]
             showSettings(nil)
             if let category = SettingsCategory(rawValue: arg) { settings.model.category = category }
@@ -699,7 +736,7 @@ extension MainWindowController {
             app.refreshSeen()
         case "rowHelp":  // rowHelp <file>: each sidebar chat's tooltip and VoiceOver label (snapshots can't hover)
             let now = Date()
-            let lines = app.orderedTasks.map { t in
+            let lines = debugChats.map { t in
                 "\(t.name)\t\(app.sessionStatus(of: t, now: now).text)\t\(app.rowAccessibility(t.name, task: t, state: app.displayState(of: t), now: now))"
             }
             try? lines.joined(separator: "\n").write(toFile: arg, atomically: true, encoding: .utf8)
@@ -851,7 +888,7 @@ extension MainWindowController {
                 if a.count == 3, let root = m.root, let from = Int(a[1]), let to = Int(a[2]) { app.sendLinesToChat(root + "/" + a[0], from: from, to: to) }
             case "revertUndo": column.archiveUndo.undoMessage()  // the toast's «Вернуть»
             case "sheetConfirm":  // ⌘↩ into the attached sheet's view (the inactive app gets no real key)
-                if let sheet = window?.attachedSheet, let view = sheet.contentView,
+                if let sheet = window.map(topSheet), let view = sheet.contentView,
                    let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
                                             windowNumber: sheet.windowNumber, context: nil, characters: "\r",
                                             charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
@@ -986,7 +1023,9 @@ extension MainWindowController {
         case "merge", "moveLeaf", "detach": debugMove(parts[0], arg.split(separator: " ").map(String.init))
         // Runs applicationWillTerminate like ⌘Q. From a run-loop block, not this main-queue callback: the quit sheet's
         // nested loop could not drain the main queue (the SIGTERM source) while a main-queue block is on the stack.
-        case "quit": RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        case "unsaved": app.diffUnsaved = { Int(arg) ?? 0 }  // unsaved <n>: as if n files in diffs had unsaved text
+        case "quit":  // quit [red]: ⌘Q, or the red button
+            RunLoop.main.perform { MainActor.assumeIsolated { arg == "red" ? self.window?.performClose(nil) : NSApp.terminate(nil) } }
         // notices <file>: what would be on screen, one per line (no bundle in DEBUG, so no real banners).
         case "notices":
             let lines = debugNotices.enumerated().map { i, n in

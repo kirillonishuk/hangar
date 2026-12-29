@@ -79,11 +79,11 @@ public final class SSHMaster: @unchecked Sendable {
     }
 
     /// Links `remote` (a socket path on the server) to the local socket through the master; true = forwarded.
-    public func forward(remote: String, local: String) async -> Bool {
+    public func forward(remote: String, local: String, timeout: Double = 10) async -> Bool {
         guard let host = validSSHHost(host), !remote.contains(":"), !local.contains(":") else { return false }
         let runner = Runner.ssh(host: host, controlPath: controlPath, sshPath: sshPath)
         let (cp, ssh) = (controlPath, sshPath)
-        return await withTimeout(10) {
+        return await withTimeout(timeout) {
             // sshd's StreamLocalBindUnlink defaults to no: a stale socket file would make -R fail.
             let prep = try? await runner.run(["sh", "-c", #"mkdir -p -m 700 "$HOME/.hangar/run" && rm -f "$1""#, "sh", remote], "")
             guard prep?.status == 0 else { return false }
@@ -104,8 +104,8 @@ public final class SSHMaster: @unchecked Sendable {
     }
 }
 
-/// Runs `op`, cancelling it after `seconds` (cancel kills its ssh); a cancelled `op` is expected to return false.
-private func withTimeout(_ seconds: Double, _ op: @escaping @Sendable () async -> Bool) async -> Bool {
+/// Runs `op`, cancelling it after `seconds` (cancel kills its ssh); a cancelled `op` is expected to return false or nil.
+public func withTimeout<T: Sendable>(_ seconds: Double, _ op: @escaping @Sendable () async -> T) async -> T {
     let run = Task { await op() }
     let timer = Task {
         try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))

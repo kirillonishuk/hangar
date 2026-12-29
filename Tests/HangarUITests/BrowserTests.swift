@@ -163,13 +163,9 @@ private final class TinyServer: @unchecked Sendable {
 
     /// The pane alone in an offscreen window.
     private func pane(_ app: AppState, _ target: PageTarget) -> (view: BrowserView, window: NSWindow, external: Opened) {
-        let window = NSWindow(contentRect: NSRect(x: -3000, y: 0, width: 600, height: 400), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false  // ARC owns it; the default releases it twice on close
         let view = BrowserView(app: app, leafId: UUID(), target: target), external = Opened()
         view.openExternal = { external.urls.append($0) }
-        view.frame = window.contentView!.bounds
-        window.contentView!.addSubview(view)
-        window.orderBack(nil)
+        let window = OpenWindow(showing: view)
         view.setVisible(true)
         return (view, window, external)
     }
@@ -179,11 +175,7 @@ private final class TinyServer: @unchecked Sendable {
         ((try? await view.debugWebView.evaluateJavaScript("String(\(source))")) as? String) ?? "-"
     }
     private func until(_ view: BrowserView, _ source: String, _ value: String = "true") async -> Bool {
-        for _ in 0..<250 {
-            if await js(view, source) == value { return true }
-            try? await Task.sleep(for: .milliseconds(40))
-        }
-        return false
+        await waitUntil { await js(view, source) == value }
     }
 
     @Test func pageRunsButReadsNoOtherFile() async throws {
@@ -271,7 +263,9 @@ private final class TinyServer: @unchecked Sendable {
         let get = pane(app, .server(URL(string: "http://127.0.0.1:\(server.port)/get")!))  // a download: said, not a blank pane
         defer { get.view.tearDown(); get.window.close() }
         #expect(await waitUntil { get.view.debugState.contains("notice=true") })
-        #expect(out.external.urls.isEmpty && out.view.debugWebView.url?.host != "example.com")
+        // WebKit names the refused address until it has dropped that load, a moment after the notice.
+        #expect(await waitUntil { out.view.debugWebView.url?.host != "example.com" })
+        #expect(out.external.urls.isEmpty && !out.view.status.address.contains("example.com"))
     }
 
     @Test func missingFileComesBackAndHiddenPageIsDetached() async throws {
@@ -423,8 +417,7 @@ private final class TinyServer: @unchecked Sendable {
             for tab in s.tasks[0].tabs { s.closeTab(taskId: s.tasks[0].id, tabId: tab.id) }
             for _ in 0..<3 { s.addTab(taskId: s.tasks[0].id, kind: .choose) }
         }
-        let window = HangarWindow(contentRect: NSRect(x: -3000, y: 0, width: 900, height: 600), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
+        let window = OpenWindow(width: 900, height: 600)
         let area = TerminalArea(app: app)
         area.frame = window.contentView!.bounds
         window.contentView!.addSubview(area)

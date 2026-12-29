@@ -78,13 +78,13 @@ public enum ControlMethod: String, CaseIterable, Sendable {
         switch self {
         case .projectsList: "List the projects registered in Hangar."
         case .projectsAdd: "Register a folder as a Hangar project (idempotent). With host: a folder on that ssh server; Hangar connects and checks the server (up to ~1 min), installs nothing and returns warnings for missing tools."
-        case .tasksList: "List sessions with their tabs, TERMINAL drawer shell and agent statuses, optionally for one project. With git: true also changes against the base (+added −removed lines, files), dirty and ahead/behind the base (runs git per session)."
+        case .tasksList: "List sessions with their tabs, TERMINAL drawer shell and agent statuses (unknown: the connection to its server was lost or Hangar restarted, and the agent has not been heard since), optionally for one project. With git: true also changes against the base (+added −removed lines, files), dirty and ahead/behind the base (runs git per session)."
         case .tasksCreate: "Create a session in a project, in the main folder or in a new git worktree, optionally starting an agent with a prompt."
         case .tabsOpen: "Open a new tab (claude, codex, editor or shell) in a session, optionally with an initial prompt for agents."
         case .tabsSend: "Type text into a tab's terminal (pasted) and then press keys. Works on a tab waiting for permission. Result status: sent, queued (claude was already working; it runs after the current turn), started / not-started-yet (with wait). Enter into a working codex is refused (busy): wait for it or send keys [interrupt] first."
         case .tabsRead: "Read the last lines of a tab's terminal screen. The text may contain secrets."
         case .doctor: "Read-only health report: app and socket, CLI/app versions, claude/codex, agent hooks, Ghostty resources, ssh hosts, keep-awake, disk space. Each check is ok, warn or fail with a fix hint."
-        case .tasksArchive: "Archive a session. A worktree session's folder is removed and its branch kept (restoring re-creates the worktree); a worktree with uncommitted changes or ignored files (.env) is refused unless force: true. Requires yes: true."
+        case .tasksArchive: "Archive a session and its open sub-sessions. A worktree session's folder stays whole for 2 minutes (sessions_restore brings all of it back), then it is removed and its branch kept; anything that changes in it meanwhile keeps it. Refused, with the full list, when it would lose or stop something (uncommitted or ignored files, commits on no branch, a working agent, a program running in a terminal, …) unless force: true; unsaved editor text and a git worktree lock are refused even then. Requires yes: true."
         case .tasksRestore: "Restore an archived session. A worktree session's folder is re-created from its kept branch; fails if that branch is gone."
         case .sshOpen: "Open a plain ssh shell tab on a host (no project, no tmux, no server check) in that host's terminal and show it. The shell ends when the connection drops."
         case .tasksSpawn: "Start a sub-session of the calling chat (or of parent) to do something in parallel: a full chat with its own terminal and agent, shown under the parent in Hangar's sidebar, started with prompt (Hangar asks it to end with a concise final result). By default it works in the parent's own folder (the same worktree or main folder); worktree: true gives it a new git worktree instead. Returns its id and hangar:// link. Nothing is ever typed into the parent: when it has fully finished (agent stopped and no background tasks left), needs input or failed, the user gets a notification. To get its result, call sessions_wait."
@@ -92,7 +92,7 @@ public enum ControlMethod: String, CaseIterable, Sendable {
         case .actionsList: "List a session's project actions (named commands like Dev server or Test, from the project's settings and the repository's .hangar/actions.json in the session's folder), with whether each is running and in which tab. The repository file's problems are reported in error."
         case .actionsRun: "Run a project action in a session's folder in its own tab (like the Run button). With restart on (the default), a running copy is interrupted (Ctrl-C) and started again in the same tab; else another tab opens. An action from .hangar/actions.json whose command the user has not approved in Hangar is refused: they run it once from the app first."
         case .tasksNote: "Set a short progress note on the calling chat (or session), e.g. \"Task 3/7 · review round 2\": shown in Hangar's sidebar tooltip and toolbar, and as note in sessions_list / sessions_wait. One line, up to \(Self.maxNoteChars) characters; an empty note clears it. It stays until replaced or cleared."
-        case .tabsWait: "Wait until a tab's agent has finished its turn (idle), asks for input (waiting), or either (any, default); or until timeout. Event-driven. Returns status (idle, done, waiting, failed, limit, exited, closed, or still-running when the timeout passed: call again) and the agent's last message when known (capped at ~1500 characters). After tabs_send, pass next: true so the state before your message does not count. Full output: tabs_read."
+        case .tabsWait: "Wait until a tab's agent has finished its turn (idle), asks for input (waiting), or either (any, default); or until timeout. Event-driven. Returns status (idle, done, waiting, failed, limit, exited, closed, or still-running when the timeout passed: call again; a tab whose server lost its connection is waited for) and the agent's last message when known (capped at ~1500 characters). After tabs_send, pass next: true so the state before your message does not count. Full output: tabs_read."
         case .pagesOpen: "Show an HTML file of the calling chat's folder, or a page of a server on this Mac, in a tab next to the caller's."
         case .linksCreate: "Get a hangar:// link to a session, a tab, a project, an SSH host or a project's Sessions view. Clicking it in Hangar only selects and shows it; nothing runs."
         }
@@ -120,6 +120,8 @@ public enum ControlMethod: String, CaseIterable, Sendable {
                 ParamSpec(name: "name", type: .string(maxBytes: Self.maxNameChars * 4), required: true, summary: "Session name, 1-200 characters."),
                 ParamSpec(name: "worktree", type: .bool, required: false, summary: "Create a git worktree instead of using the main folder."),
                 ParamSpec(name: "base", type: .string(maxBytes: 255), required: false, summary: "Base branch for the worktree (only with worktree)."),
+                ParamSpec(name: "branch", type: .string(maxBytes: 255), required: false,
+                          summary: "Branch of the worktree (only with worktree): a new name, or an existing branch to check out as it is. Default: a new worktree-N."),
                 ParamSpec(name: "prompt", type: .string(maxBytes: Self.maxPrompt), required: false, summary: "Start the default agent's tab with this prompt."),
             ]
         case .tabsOpen:
@@ -147,7 +149,9 @@ public enum ControlMethod: String, CaseIterable, Sendable {
                 ParamSpec(name: "task", type: ref, required: true, summary: "Session id (or unique prefix) or name."),
                 ParamSpec(name: "yes", type: .bool, required: true, summary: "Must be true to confirm."),
                 ParamSpec(name: "force", type: .bool, required: false,
-                          summary: "Remove the worktree even with uncommitted changes or ignored files; they are deleted."),
+                          summary: "Archive even so: the listed files are deleted after 2 minutes, working agents and programs in terminals stop. Does not cover unsaved editor text or a git worktree lock."),
+                ParamSpec(name: "caller", type: ref, required: false,
+                          summary: "Tab id of the calling chat, filled in by Hangar: its own agent does not count as working."),
             ]
         case .tasksRestore:
             return [ParamSpec(name: "task", type: ref, required: true, summary: "Archived session id (or unique prefix) or name.")]
@@ -161,6 +165,8 @@ public enum ControlMethod: String, CaseIterable, Sendable {
                 ParamSpec(name: "worktree", type: .bool, required: false,
                           summary: "Work in a new git worktree of the parent's project instead of the parent's own folder (default: the same worktree or main folder as the parent)."),
                 ParamSpec(name: "base", type: .string(maxBytes: 255), required: false, summary: "Base branch for the worktree (only with worktree)."),
+                ParamSpec(name: "branch", type: .string(maxBytes: 255), required: false,
+                          summary: "Branch of the worktree (only with worktree): a new name, or an existing branch to check out as it is. Default: a new worktree-N."),
                 ParamSpec(name: "parent", type: ref, required: false,
                           summary: "Parent session id/prefix/name or a tab/leaf id; default: the calling chat (HANGAR_LEAF_ID)."),
             ]
@@ -218,18 +224,19 @@ public enum ControlCall: Equatable, Sendable {
     /// `host`: checked with `validSSHHost` by the app (Exec is not linked into the CLI).
     case projectsAdd(path: String, host: String? = nil)
     case tasksList(project: String?, git: Bool = false)
-    case tasksCreate(project: String, name: String, worktree: Bool, base: String?, prompt: String?)
+    case tasksCreate(project: String, name: String, worktree: Bool, base: String?, branch: String? = nil, prompt: String?)
     case tabsOpen(task: String, kind: TabKind, prompt: String?)
     case tabsSend(tab: String, text: String?, keys: [SendKey], wait: Bool = false)
     case tabsRead(tab: String, lines: Int)
-    case tasksArchive(task: String, force: Bool = false)
+    /// `caller`: the calling tab (`HANGAR_LEAF_ID`); its agent is at work because it runs this very call.
+    case tasksArchive(task: String, force: Bool = false, caller: String? = nil)
     case doctor
     case tasksRestore(task: String)
     /// `host`: checked with `validSSHHost` by the app.
     case sshOpen(host: String)
     case linksCreate(kind: LinkKind, ref: String)
     /// `parent`: a session ref or a tab/leaf id (the CLI/MCP fill in `HANGAR_LEAF_ID`).
-    case tasksSpawn(parent: String?, name: String, prompt: String, agent: TabKind?, worktree: Bool, base: String?)
+    case tasksSpawn(parent: String?, name: String, prompt: String, agent: TabKind?, worktree: Bool, base: String?, branch: String? = nil)
     case tasksWait(sessions: [String], parent: String?, timeout: Int)
     /// `task`: a session ref or a tab/leaf id (the CLI/MCP fill in `HANGAR_LEAF_ID`).
     case actionsList(task: String)
@@ -277,9 +284,10 @@ public enum ControlCall: Equatable, Sendable {
         case let .tasksList(project, git):
             p["project"] = project
             if git { p["git"] = true }
-        case let .tasksCreate(project, name, worktree, base, prompt):
+        case let .tasksCreate(project, name, worktree, base, branch, prompt):
             p = ["project": project, "name": name, "worktree": worktree]
             p["base"] = base
+            p["branch"] = branch
             p["prompt"] = prompt
         case let .tabsOpen(task, kind, prompt):
             p = ["task": task, "kind": kind.rawValue]
@@ -290,18 +298,20 @@ public enum ControlCall: Equatable, Sendable {
             if !keys.isEmpty { p["keys"] = keys.map(\.rawValue) }
             if wait { p["wait"] = true }
         case let .tabsRead(tab, lines): p = ["tab": tab, "lines": lines]
-        case let .tasksArchive(task, force):
+        case let .tasksArchive(task, force, caller):
             p = ["task": task, "yes": true]
+            p["caller"] = caller
             if force { p["force"] = true }
         case let .tasksRestore(task): p = ["task": task]
         case let .sshOpen(host): p = ["host": host]
         case let .linksCreate(kind, ref): p = ["kind": kind.rawValue, "ref": ref]
-        case let .tasksSpawn(parent, name, prompt, agent, worktree, base):
+        case let .tasksSpawn(parent, name, prompt, agent, worktree, base, branch):
             p = ["name": name, "prompt": prompt]
             p["parent"] = parent
             p["agent"] = agent?.rawValue
             if worktree { p["worktree"] = true }
             p["base"] = base
+            p["branch"] = branch
         case let .tasksWait(sessions, parent, timeout):
             p = ["timeout": timeout]
             if !sessions.isEmpty { p["sessions"] = sessions }
@@ -426,7 +436,8 @@ public enum ControlCall: Equatable, Sendable {
             let name = try validName(v.strings["name"]!)
             let worktree = v.bools["worktree"] ?? false
             if v.strings["base"] != nil, !worktree { throw bad("\"base\" requires worktree: true") }
-            return .tasksCreate(project: v.strings["project"]!, name: name, worktree: worktree, base: v.strings["base"], prompt: v.strings["prompt"])
+            if v.strings["branch"] != nil, !worktree { throw bad("\"branch\" requires worktree: true") }
+            return .tasksCreate(project: v.strings["project"]!, name: name, worktree: worktree, base: v.strings["base"], branch: v.strings["branch"], prompt: v.strings["prompt"])
         case .tabsOpen:
             let kind = TabKind(rawValue: v.strings["kind"]!)!
             if v.strings["prompt"] != nil, kind != .claude, kind != .codex { throw bad("\"prompt\" is only for claude and codex tabs") }
@@ -442,7 +453,7 @@ public enum ControlCall: Equatable, Sendable {
         case .tabsRead: return .tabsRead(tab: v.strings["tab"]!, lines: v.ints["lines"] ?? defaultLines)
         case .tasksArchive:
             guard v.bools["yes"] == true else { throw ControlError(code: .confirmRequired, message: "confirmation required: pass yes: true") }
-            return .tasksArchive(task: v.strings["task"]!, force: v.bools["force"] ?? false)
+            return .tasksArchive(task: v.strings["task"]!, force: v.bools["force"] ?? false, caller: v.strings["caller"])
         case .tasksRestore: return .tasksRestore(task: v.strings["task"]!)
         case .sshOpen: return .sshOpen(host: v.strings["host"]!)
         case .linksCreate: return .linksCreate(kind: LinkKind(rawValue: v.strings["kind"]!)!, ref: v.strings["ref"]!)
@@ -450,10 +461,11 @@ public enum ControlCall: Equatable, Sendable {
             let name = try validName(v.strings["name"]!)
             let worktree = v.bools["worktree"] ?? false
             if v.strings["base"] != nil, !worktree { throw bad("\"base\" requires worktree: true") }
+            if v.strings["branch"] != nil, !worktree { throw bad("\"branch\" requires worktree: true") }
             let prompt = v.strings["prompt"]!
             guard !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw bad("\"prompt\" must not be blank") }
             return .tasksSpawn(parent: v.strings["parent"], name: name, prompt: prompt, agent: v.strings["agent"].flatMap(TabKind.init(rawValue:)),
-                               worktree: worktree, base: v.strings["base"])
+                               worktree: worktree, base: v.strings["base"], branch: v.strings["branch"])
         case .tasksWait:
             return .tasksWait(sessions: v.lists["sessions"] ?? [], parent: v.strings["parent"], timeout: v.ints["timeout"] ?? ControlMethod.waitDefaultSeconds)
         case .actionsList:

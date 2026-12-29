@@ -1,0 +1,516 @@
+import AgentStatus
+import AppKit
+import ControlServer
+import Exec
+import Foundation
+import Testing
+import TestSupport
+@testable import HangarUI
+import SwiftUI
+import Workspace
+
+/// The tab rule through the app: every way to a chat brings its project's tab back; CLI/MCP never change the selection.
+@MainActor @Suite struct ProjectTabsTests {
+    private let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-tabs-\(UUID().uuidString)")
+    private func cleanup() { try? FileManager.default.removeItem(at: dir) }
+
+    private func folder(_ name: String) throws -> String {
+        let url = dir.appendingPathComponent(name)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url.path
+    }
+
+    /// Projects «shown» (a chat, selected) and «hidden» (a chat with a claude tab, its tab closed).
+    private func makeApp() throws -> (AppState, shown: UUID, hidden: UUID, chat: UUID, leaf: UUID) {
+        var s = WorkspaceState()
+        let shown = s.addProject(name: "shown", path: try folder("shown")), hidden = s.addProject(name: "hidden", path: try folder("hidden"))
+        let chat = s.addTask(projectId: hidden, name: "h")
+        _ = s.addTab(taskId: chat, kind: .claude)
+        s.select(taskId: s.addTask(projectId: shown, name: "s"))
+        s.hideTab(hidden)
+        let app = AppState(state: s, store: StateStore(directory: dir.appendingPathComponent("state")),
+                           config: HangarConfig(), configURL: dir.appendingPathComponent("config.toml"))
+        app.keepAwake = .inert()
+        return (app, shown, hidden, chat, s.tasks[0].tabs[0].root.leaves[0].id)
+    }
+
+    @Test(arguments: ["row", "notification", "link", "history", "created"]) func everyWayToAChatBringsItsTabBack(_ way: String) async throws {
+        let (app, _, hidden, chat, leaf) = try makeApp()
+        defer { cleanup() }
+        switch way {
+        case "row": app.select(taskId: chat)
+        case "notification": app.reveal(leafId: leaf)
+        case "link": _ = app.openLink(HangarLink(kind: .task, ref: chat.uuidString).url)
+        case "history": app.perform { $0.select(taskId: $0.addTask(projectId: hidden, name: "resumed")) }
+        default: app.createTask(projectId: hidden, name: "new", firstMessage: "", mode: .mainFolder)
+        }
+        #expect(app.state.selectedProjectId == hidden && app.project(hidden)?.tabHidden == false)
+        #expect(app.selectedTask?.projectId == hidden)
+    }
+
+    @Test func cliWorksInAHiddenProjectWithoutShowingIt() async throws {
+        let (app, shown, hidden, chat, _) = try makeApp()
+        defer { cleanup() }
+        let before = app.state.selectedTaskId
+        for call in [ControlCall.tasksCreate(project: "hidden", name: "n", worktree: false, base: nil, prompt: nil),
+                     .tasksSpawn(parent: chat.uuidString, name: "sub", prompt: "p", agent: nil, worktree: false, base: nil)] {
+            guard case .success = await app.respond(1, call).body else { Issue.record("\(call)"); return }
+        }
+        #expect(app.state.tasks.count == 4)
+        #expect(app.project(hidden)?.tabHidden == true && app.state.selectedProjectId == shown && app.state.selectedTaskId == before)
+    }
+
+    /// The same folder again, through a symlink too: the same project with its tab back; only the window goes to it.
+    @Test func knownFolderIsNotAddedTwice() async throws {
+        let (app, shown, hidden, _, _) = try makeApp()
+        defer { cleanup() }
+        let link = dir.path + "/link"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: dir.path + "/hidden")
+        guard case .success(let data) = await app.respond(1, .projectsAdd(path: link)).body else { Issue.record("not answered"); return }
+        let result = try JSONDecoder().decode(ProjectAddResult.self, from: data)
+        #expect(!result.added && result.project.id == hidden)
+        #expect(app.state.projects.count == 2 && app.project(hidden)?.tabHidden == false && app.state.selectedProjectId == shown)
+
+        app.perform { $0.hideTab(hidden) }
+        #expect(app.addProject(path: link + "/", select: true) == hidden)
+        #expect(app.state.projects.count == 2 && app.state.selectedProjectId == hidden && app.project(hidden)?.tabHidden == false)
+        // A new folder: the window goes to its tab, the CLI does not.
+        let new = app.addProject(path: try folder("new"), select: true)
+        #expect(app.state.selectedProjectId == new && app.selectedTask == nil)
+        _ = await app.respond(2, .projectsAdd(path: try folder("cli")))
+        #expect(app.state.projects.count == 4 && app.state.selectedProjectId == new)
+        // With a chat open: the same tab, the same chat, for a known folder and for a new one.
+        let chat = try #require(app.state.tasks.first { $0.projectId == shown }).id
+        app.select(taskId: chat)
+        for (i, path) in [link, try folder("cli2")].enumerated() {
+            _ = await app.respond(3 + i, .projectsAdd(path: path))
+            #expect(app.selectedTask?.id == chat && app.state.selectedProjectId == shown)
+        }
+    }
+
+    @Test func knownServerFolderIsNotAddedTwice() throws {
+        let (app, shown, _, _, _) = try makeApp()
+        defer { cleanup() }
+        let id = app.addRemoteProject(host: "dev", path: "/srv/app")
+        app.perform { $0.hideTab(id) }
+        #expect(app.addRemoteProject(host: "dev", path: "/srv/app") == id)
+        #expect(app.project(id)?.tabHidden == false && app.state.selectedProjectId == shown)
+        #expect(app.addRemoteProject(host: "dev", path: "/srv/app", select: true) == id && app.state.selectedProjectId == id)
+        #expect(app.addRemoteProject(host: "other", path: "/srv/app") != id)
+    }
+
+    // MARK: What a tab shows
+
+    @Test func theMostUrgentChatIsTheTabsStatus() {
+        let order: [(AgentState, Bool)] = [(.waiting, false), (.limit, false), (.failed, false), (.done, false), (.working, false), (.unknown, false), (.done, true)]
+        for i in order.indices {
+            // Whatever follows it in the order, in any place of the list.
+            let rest = Array(order[i...]).map { (state: $0.0, seen: $0.1) } + [(state: AgentState.idle, seen: false)]
+            #expect(projectBadge(rest.reversed()) == ProjectBadge(state: order[i].0, seen: order[i].1), "\(i)")
+        }
+        #expect(projectBadge([]) == nil && projectBadge([(.idle, true)]) == nil)
+        #expect(AgentState.allCases.filter(needsAction) == [.waiting, .failed, .limit])
+    }
+
+    /// A chat that waits in a closed tab counts on «⌄» also when every other tab fits, and leads the menu.
+    @Test func closedTabThatWaitsIsCountedAndListed() throws {
+        L10n.language = .ru
+        defer { L10n.language = .system }
+        let (app, shown, hidden, _, leaf) = try makeApp()
+        defer { cleanup() }
+        let tab = app.state.tasks[0].tabs[0].id
+        #expect(app.unseenProjects(visible: [shown]) == nil)
+        #expect(app.projectMenu("").compactMap(\.item?.title) == ["shown", "hidden"])
+        app.handle(.event(EventMessage(tab: tab, leaf: leaf, kind: .stopFailure, error: "boom")))
+        #expect(app.tabBadge(.project(hidden))?.state == .failed && app.tabBadge(.project(shown)) == nil)
+        let failed = app.unseenProjects(visible: [shown])
+        #expect(failed?.count == 1 && failed?.state == .failed)
+        app.handle(.event(EventMessage(tab: tab, leaf: leaf, kind: .notification, notificationType: "permission_prompt", message: "p")))
+        let waiting = app.unseenProjects(visible: [shown])
+        #expect(waiting?.count == 1 && waiting?.state == .waiting)
+        let menu = app.projectMenu("")
+        #expect(menu.first == .header(L10n.projectsUrgent) && menu[1].item?.title == "hidden" && menu[1].item?.note == "ждёт")
+        #expect(menu[2] == .header(L10n.projectsRest) && menu[3].item?.note == "открыт")
+        #expect(app.projectMenu("HID").compactMap(\.item?.title) == ["hidden"])
+        #expect(app.projectMenu("zzz") == [.header(L10n.shortcutsNothing)])
+        // A pick brings the tab back and shows no other chat's agent.
+        menu[1].item?.action()
+        #expect(app.state.selectedProjectId == hidden && app.unseenProjects(visible: [shown, hidden]) == nil)
+    }
+
+    /// Out of sight on its limit: the hourglass, not «?» — nobody asks anything.
+    @Test func closedTabOnItsLimitShowsTheLimit() throws {
+        let (app, shown, _, _, leaf) = try makeApp()
+        defer { cleanup() }
+        app.handle(.event(EventMessage(tab: app.state.tasks[0].tabs[0].id, leaf: leaf, kind: .stopFailure, error: "rate_limit")))
+        let unseen = app.unseenProjects(visible: [shown])
+        #expect(unseen?.count == 1 && unseen?.state == .limit)
+    }
+
+    @Test func keysWalkTheShownTabs() throws {
+        let (app, shown, hidden, _, _) = try makeApp()
+        defer { cleanup() }
+        let third = app.addProject(path: try folder("third"))
+        app.selectProject(number: 2)
+        #expect(app.state.selectedProjectId == third)  // the closed one has no number
+        app.selectProject(number: 3)
+        #expect(app.state.selectedProjectId == third)
+        app.selectProject(number: 1)
+        #expect(app.state.selectedProjectId == shown)
+        app.selectProject(number: 9)
+        #expect(app.state.selectedProjectId == third)
+        var seen: [UUID?] = []
+        for _ in 0..<4 { app.cycleProject(1); seen.append(app.state.selectedProjectId) }
+        #expect(seen == [nil, shown, third, nil])
+        app.cycleProject(-1)
+        #expect(app.state.selectedProjectId == third && app.project(hidden)?.tabHidden == true)
+        // With a server its tab is between «Чаты» and the projects.
+        app.configHostList = ["dev"]
+        app.cycleProject(1)
+        app.cycleProject(1)
+        #expect(app.state.selectedTab == .servers)
+        app.cycleProject(1)
+        #expect(app.state.selectedProjectId == shown)
+    }
+
+    /// «Серверы» is there only while there is a server; when the last one goes with the tab open, «Чаты» take its place.
+    @Test func theServersTabComesAndGoesWithTheServers() throws {
+        let (app, shown, _, _, _) = try makeApp()
+        defer { cleanup() }
+        #expect(!app.windowTabs.contains(.servers))
+        app.openHostShell("dev")
+        #expect(app.windowTabs == [.chats, .servers, .project(shown)] && app.state.selectedTab == .servers)
+        app.perform { $0.closeHostShell(host: "dev") }
+        #expect(app.state.selectedTab == .chats && !app.windowTabs.contains(.servers))
+        // The server of a removed project too.
+        let remote = app.addRemoteProject(host: "box", path: "/srv", select: false)
+        app.selectTab(.servers)
+        #expect(app.state.selectedTab == .servers)
+        app.perform { $0.removeProject(id: remote) }
+        #expect(app.state.selectedTab == .chats)
+        // ⌘N on «Серверы» makes a chat without a project and shows it on «Чаты».
+        app.openHostShell("dev")
+        app.newChat()
+        #expect(app.state.selectedTab == .chats && app.selectedTask.map(app.state.isFreeChatTask) == true)
+    }
+
+    /// Showing a server's terminal that does not run would log in there: only its own row does that.
+    @Test func theServersTabStartsNoLogin() throws {
+        let (first, _, _, _, _) = try makeApp()
+        defer { cleanup() }
+        first.openHostShell("alpha")
+        first.openHostShell("beta")
+        first.selectTab(.chats)
+        let app = AppState(state: first.state, store: StateStore(directory: dir.appendingPathComponent("state")),
+                           config: HangarConfig(), configURL: dir.appendingPathComponent("config.toml"))
+        app.keepAwake = .inert()
+        let alpha = try #require(app.state.hostShellTask(host: "alpha")), beta = try #require(app.state.hostShellTask(host: "beta"))
+        func leaf(_ t: HangarTask) -> UUID { t.tabs[0].root.leaves[0].id }
+        let ways: [(AppState) -> Void] = [{ $0.selectTab(.servers) }, { $0.cycleProject(1) }, { _ = $0.openLink(URL(string: "hangar://host/alpha")!) },
+                                          { _ = $0.openLink(URL(string: "hangar://host/beta")!) }]
+        for way in ways {
+            app.selectTab(.chats)
+            way(app)
+            #expect(app.state.selectedTab == .servers && app.state.selectedTaskId == nil)
+        }
+        // A click on its row starts it; from then on the tab, the keys and its link show it. Another server's link does not.
+        app.select(taskId: beta.id)
+        _ = app.launchContext(for: leaf(beta))
+        for (i, way) in ways.enumerated() {
+            app.selectTab(.chats)
+            way(app)
+            #expect(app.state.selectedTab == .servers && app.state.selectedTaskId == (i == 2 ? nil : beta.id))
+        }
+        // The login ended: Enter there or the row starts a new one. On screen it stays.
+        app.exited(leafId: leaf(beta), code: 255)
+        app.selectTab(.servers)
+        #expect(app.state.selectedTaskId == beta.id)
+        app.selectTab(.chats)
+        app.selectTab(.servers)
+        #expect(app.state.selectedTaskId == nil)
+        app.select(taskId: beta.id)
+        app.relaunched(leafId: leaf(beta))
+        app.selectTab(.chats)
+        app.selectTab(.servers)
+        #expect(app.state.selectedTaskId == beta.id && alpha.id != beta.id)
+    }
+
+    /// Servers from the ssh config alone: «Серверы» speaks of servers, and its button connects to one.
+    @Test func theEmptyServersTabSpeaksOfServers() throws {
+        let app = AppState(state: WorkspaceState(), store: StateStore(directory: dir.appendingPathComponent("state")),
+                           config: HangarConfig(), configURL: dir.appendingPathComponent("config.toml"))
+        defer { cleanup() }
+        app.keepAwake = .inert()
+        app.configHostList = ["box"]
+        #expect(app.showsFirstStart)
+        app.selectTab(.servers)
+        #expect(app.state.selectedTab == .servers && !app.showsFirstStart)
+        var asked = 0
+        app.emptyAreaButton { asked += 1 }
+        #expect(asked == 1 && app.state.tasks.isEmpty)
+        app.selectTab(.chats)
+        app.emptyAreaButton { asked += 1 }
+        #expect(asked == 1 && app.state.tasks.count == 1)
+    }
+
+    /// ⇧⌘[ and ⇧⌘] on «Серверы» change nothing: they would log in to a server.
+    @Test func chatKeysDoNothingOnTheServersTab() throws {
+        let (app, _, _, _, _) = try makeApp()
+        defer { cleanup() }
+        app.newFreeChat()  // what the keys would walk to without the rule
+        app.openHostShell("alpha")
+        let beta = try #require(app.openHostShell("beta")).task
+        for offset in [1, -1] {
+            app.selectTask(offset: offset)
+            #expect(app.state.selectedTaskId == beta)
+        }
+        app.perform { $0.select(taskId: nil) }
+        app.selectTask(offset: 1)
+        #expect(app.state.selectedTab == .servers && app.state.selectedTaskId == nil)
+    }
+
+    /// Settings and removal of the project in front are in the palette's commands, found by its name too.
+    @Test func thePaletteReachesTheProject() throws {
+        let (app, shown, _, _, _) = try makeApp()
+        defer { cleanup() }
+        let items = paletteProjectCommands(app)
+        #expect(items.map(\.target) == [.project(shown, .projectSettings), .project(shown, .removeProject)])
+        #expect(items.allSatisfy { $0.kind == .command && $0.subtitle == "shown" } && Set(items.map(\.id)).count == 2)
+        app.selectTab(.chats)
+        #expect(paletteProjectCommands(app).isEmpty)
+    }
+
+    @Test func aServersProblemMarksItsTab() {
+        var info = HostInfo()
+        for state in [HostState.disconnected, .connecting, .reconnecting(attempt: 2)] { info.state = state; #expect(!info.hasProblem) }
+        info.state = .unreachable("refused")
+        #expect(info.hasProblem)
+        info.state = .connected
+        info.report = nil
+        #expect(!info.hasProblem)
+        // Connected, but no statuses arrive: something to check.
+        info.report = parseServerReport("HANGAR home /home/u\nHANGAR end\n")
+        #expect(info.hasProblem)
+    }
+
+    /// History covers the window: a click on any tab, the selected one too, leaves it.
+    @Test func aTabLeavesHistory() throws {
+        let (app, shown, _, _, _) = try makeApp()
+        defer { cleanup() }
+        let chat = app.state.selectedTaskId
+        for tab in [.project(shown), .chats, .servers] as [WindowTab] {
+            app.showSessionsView()
+            #expect(app.sessionsViewVisible)
+            app.selectTab(tab)
+            #expect(!app.sessionsViewVisible)
+        }
+        app.selectProject(shown)
+        #expect(app.state.selectedTaskId == chat)
+    }
+
+    #if DEBUG
+    /// The selected tab scrolled out of sight comes back when it is chosen again, and when a drag of it ends.
+    @Test func theBarScrollsBackToTheChosenTab() async throws {
+        let (app, shown, _, _, _) = try makeApp()
+        defer { cleanup() }
+        for n in 0..<12 { app.addProject(path: try folder("project-\(n)"), select: false) }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: ProjectTabsView(app: app, ctx: ActionContext(app: app)))
+        defer { window.contentView = nil; window.close() }
+        func settle() async throws {
+            for _ in 0..<4 { window.contentView?.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(30)) }
+        }
+        /// The bar scrolls by itself some turns after the choice, later under load.
+        func scrolls(to x: CGFloat) async -> Bool {
+            await waitUntil { window.contentView?.layoutSubtreeIfNeeded(); return app.debugProjectScroll?(nil) == x }
+        }
+        #expect(await scrolls(to: 0))
+        try await settle()
+        let scroll = try #require(app.debugProjectScroll), drag = try #require(app.debugProjectDrag)
+        #expect(app.state.selectedProjectId == shown && scroll(nil) == 0)
+        _ = scroll(400)
+        try await settle()
+        #expect(scroll(nil) == 400)  // nothing chosen: it stays where it was scrolled
+        app.selectProject(shown)
+        #expect(await scrolls(to: 0), "\(scroll(nil))")
+        _ = scroll(400)
+        drag(shown, 1)
+        try await settle()
+        #expect(scroll(nil) == 400)
+        drag(shown, nil)
+        #expect(await scrolls(to: 0), "\(scroll(nil))")
+    }
+    #endif
+
+    /// «×» only hides; the project's name is edited on its tab, in the rail too, and in the sidebar while the tab is closed.
+    @Test func closeAndRenameFromTheMenu() throws {
+        let (app, shown, hidden, _, _) = try makeApp()
+        defer { cleanup() }
+        let ctx = ActionContext(app: app)
+        #expect(Action.list(for: .project(shown), app: app).contains(.closeProjectTab) && !Action.list(for: .project(hidden), app: app).contains(.closeProjectTab))
+        #expect(addProjectMenu(ctx).compactMap(\.item?.title).last == "hidden")
+        app.autoRailsSidebar = true
+        #expect(Action.rename.isEnabled(for: .project(shown), app: app) && !Action.rename.isEnabled(for: .project(hidden), app: app))
+        Action.closeProjectTab.perform(.project(shown), ctx)
+        #expect(app.project(shown)?.tabHidden == true && app.state.selectedTab == .chats && app.state.tasks(in: shown).count == 1)
+    }
+
+    // MARK: Geometry
+
+    /// 1, 8 and 30 projects at 1280 and 640: the selected tab is always whole, a full bar scrolls, one long name fits.
+    @Test func theSelectedTabIsAlwaysWhole() {
+        for bar in [107, 225, 393, 900] as [CGFloat] {
+            let room = ProjectStrip.room(width: bar, fixed: 2)
+            #expect(room >= 0 && room <= bar)
+            for count in [1, 8, 30] {
+                let widths = ProjectStrip.widths(natural: (0..<count).map { 90 + CGFloat($0 * 37 % 160) }, room: room)
+                let content = TabStrip.content(widths), port = min(content, room)
+                #expect(widths.allSatisfy { $0 <= Theme.ProjectTabs.maxWidth })
+                guard room >= Theme.ProjectTabs.iconWidth else { continue }
+                var offset: CGFloat = 0
+                for i in widths.indices.reversed() {
+                    offset = TabStrip.reveal(index: i, widths: widths, offset: offset, viewport: port, margin: 0)
+                    #expect(TabStrip.whole(widths: widths, offset: offset, viewport: port)[i], "bar \(bar), \(count) tabs, \(i)")
+                }
+            }
+        }
+        // The empty place for dragging the window is there unless one tab needs it.
+        let fixed = 2 * Theme.ProjectTabs.iconWidth + Theme.ProjectTabs.moreWidth + Theme.Height.controlRegular + 4 * Theme.tabGap
+        #expect(ProjectStrip.room(width: fixed + 300, fixed: 2) == 300 - Theme.ProjectTabs.dragGap)
+        #expect(ProjectStrip.room(width: fixed + 120, fixed: 2) == Theme.ProjectTabs.minWidth)
+    }
+
+    /// Renames and other tabs' «×» or additions: the selected tab stays in sight if it was, and a bar scrolled away
+    /// from it stays where it is. A choice, of the selected tab too, always brings it into sight.
+    @Test func theStripFollowsTheSelectedTabOnlyWhenItWasInSight() {
+        let ids = (0..<8).map { _ in UUID() }
+        let laid = { (ids: [UUID], widths: [CGFloat]) in ProjectStrip.Laid(ids: ids, widths: widths, room: 400) }
+        let old = laid(ids, Array(repeating: 120, count: 8)), step = 120 + Theme.tabGap
+        let end = old.clamp(.infinity)
+        func scroll(_ from: CGFloat, _ new: ProjectStrip.Laid, _ i: Int, chosen: Bool = false) -> CGFloat {
+            ProjectStrip.scroll(from, from: old, to: new, tab: ids[i], chosen: chosen)
+        }
+        #expect(old.shows(ids[2], at: 0) && !old.shows(ids[3], at: 0))
+        // Its own name, or one to its left, grows.
+        for renamed in [2, 0] {
+            var w = old.widths
+            w[renamed] = 200
+            #expect(!laid(ids, w).shows(ids[2], at: 0))
+            #expect(laid(ids, w).shows(ids[2], at: scroll(0, laid(ids, w), 2)))
+        }
+        // Scrolled to the far end from a selected first tab: others are closed one by one, one is added.
+        let closed = laid(ids.filter { $0 != ids[6] }, Array(repeating: 120, count: 7))
+        #expect(scroll(end, closed, 0) == closed.clamp(.infinity) && !closed.shows(ids[0], at: closed.clamp(.infinity)))
+        let added = laid(ids + [UUID()], Array(repeating: 120, count: 9))
+        #expect(scroll(step, added, 0) == step)
+        // Chosen again, and the first layout of the window.
+        #expect(scroll(end, old, 0, chosen: true) == 0)
+        #expect(ProjectStrip.scroll(0, from: .init(ids: ids, widths: old.widths, room: 0), to: old, tab: ids[7], chosen: false) == end)
+        // «Чаты» have no place in the strip.
+        #expect(ProjectStrip.scroll(end + 500, from: old, to: old, tab: nil, chosen: true) == end)
+    }
+
+    /// The same project again is a choice too: its tab may be scrolled away.
+    @Test func everyChoiceOfAProjectCounts() throws {
+        let (app, shown, _, _, _) = try makeApp()
+        defer { cleanup() }
+        let before = app.projectChoice
+        app.selectProject(shown)
+        app.selectProject(number: 1)
+        app.projectMenu("shown").compactMap(\.item).first?.action()
+        app.addProject(path: try #require(app.project(shown)?.path), select: true)
+        #expect(app.projectChoice == before + 4 && app.state.selectedProjectId == shown)
+        app.addProject(path: try folder("cli"))
+        #expect(app.projectChoice == before + 4)
+    }
+
+    /// Slots count the shown tabs, the list also has closed ones: the tab lands right before the shown one it was dropped at.
+    @Test func aDropLandsBetweenTheShownNeighbours() throws {
+        let ids = (0..<5).map { _ in UUID() }  // 1 and 3 are closed
+        let shown = [ids[0], ids[2], ids[4]]
+        for (moved, slot, want) in [(0, 1, [1, 2, 3, 0, 4]), (0, 2, [1, 2, 3, 4, 0]), (4, 0, [4, 0, 1, 2, 3]), (4, 1, [0, 1, 4, 2, 3]), (2, 2, [0, 1, 3, 4, 2])] {
+            var all = ids.filter { $0 != ids[moved] }
+            all.insert(ids[moved], at: ProjectStrip.modelIndex(of: ids[moved], slot: slot, shown: shown, all: ids))
+            #expect(all == want.map { ids[$0] }, "\(moved) → \(slot)")
+        }
+        let (app, a, b, _, _) = try makeApp()
+        defer { cleanup() }
+        let c = app.addProject(path: try folder("c"))
+        app.moveProjectTab(a, to: 1)
+        #expect(app.state.projects.map(\.id) == [b, c, a])
+    }
+
+    // MARK: The bar in the window
+
+    /// The bar lies in the titlebar: a press on a tab goes to the tab, only the empty places move the window (`DragView`).
+    @Test func onlyEmptyPlacesMoveTheWindow() async throws {
+        let (app, _, _, _, _) = try makeApp()
+        defer { cleanup() }
+        _ = app.addRemoteProject(host: "dev", path: "/srv/app")
+        let split = NSSplitViewController()
+        split.addSplitViewItem(NSSplitViewItem(viewController: NSHostingController(rootView: EmptyView())))
+        let root = WindowRootController(app: app, split: split)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 400), styleMask: [.titled, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.titlebarAppearsTransparent = true
+        window.contentViewController = root
+        window.setContentSize(NSSize(width: 900, height: 400))
+        root.view.layoutSubtreeIfNeeded()
+        let bar = root.titleBar
+        let moves = { (x: CGFloat) in bar.hitTest(NSPoint(x: x, y: bar.frame.midY)) is WindowDragArea.DragView }
+        func places() -> (tabs: [CGFloat], empty: [CGFloat]) {
+            let toggle = root.metrics.leading, common = toggle + Theme.Height.controlRegular + Theme.Space.s2
+            let first = common + Theme.ProjectTabs.iconWidth + Theme.tabGap
+            return ([toggle + 14, common + 4, common + 28, first + 4, first + 40, first + 70, 802, 830, 880], [toggle - 6, 600, 700, 780, 896])
+        }
+        // SwiftUI lays the bar out some turns later.
+        _ = await waitUntil { root.view.layoutSubtreeIfNeeded(); return !places().tabs.contains(where: moves) && places().empty.allSatisfy(moves) }
+        for x in places().tabs { #expect(!moves(x), "\(x)") }
+        for x in places().empty { #expect(moves(x), "\(x)") }
+        window.contentViewController = nil
+        window.close()
+    }
+}
+
+/// `TabStrip.bar` counts on these: a button wider than its number would push the tabs out of the bar.
+@MainActor @Suite struct ChatBarButtonTests {
+    @Test func buttonsAreAsWideAsCounted() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-bar-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        var s = WorkspaceState()
+        let task = s.addTask(projectId: s.addProject(name: "p", path: "/tmp"), name: "t")
+        let app = AppState(state: s, store: StateStore(directory: dir), config: .init(), configURL: dir.appendingPathComponent("c.toml"), socketPath: "/tmp/hg-test/hangar.sock")
+        let chat = try #require(app.state.tasks.first { $0.id == task })
+        for name in ["main", "feature/a-really-long-branch-name-that-never-ends"] {
+            for w in [nil, 47, BranchButton.nameWidth(name)] as [CGFloat?] {
+                #expect(NSHostingView(rootView: BranchButton(app: app, task: chat, branch: name, name: w)).fittingSize.width == BranchButton.width(name: w))
+            }
+            let action = ResolvedAction(ProjectAction(name: name, command: "true"), source: .repo)
+            for shows in [true, false] {
+                #expect(NSHostingView(rootView: RunActionButton(app: app, task: chat, action: action, showsName: shows)).fittingSize.width
+                    == RunActionButton.width(name: shows ? RunActionButton.nameWidth(name) : nil))
+            }
+        }
+    }
+
+    /// «Обновить до X» gives up its words before the selected tab goes under its least or the drag place goes, with the
+    /// traffic lights and without them (full screen).
+    @Test func theUpdateOfferGivesWayBeforeTheTab() {
+        #expect(!ProjectStrip.namesUpdate(width: 640, leading: 90, offer: 130, icons: 3, fixed: 2))
+        #expect(ProjectStrip.namesUpdate(width: 900, leading: 90, offer: 130, icons: 3, fixed: 2))
+        #expect(ProjectStrip.namesUpdate(width: 1440, leading: 90, offer: 130, icons: 3, fixed: 2))
+        for leading in [Theme.Space.s2, 90] {
+            for width in stride(from: CGFloat(640), through: 1440, by: 10) {
+                let button = Theme.Height.controlRegular + Theme.Space.s2
+                let named = ProjectStrip.namesUpdate(width: width, leading: leading, offer: 130, icons: 3, fixed: 2)
+                let offer = named ? 130 : Theme.Icon.row + 2 * Theme.Space.s2
+                let strip = width - leading - Theme.Space.s3 - 4 * button - offer - Theme.Space.s2
+                let room = ProjectStrip.room(width: strip, fixed: 2)
+                #expect(room >= Theme.ProjectTabs.minWidth)
+                #expect(strip - ProjectStrip.controls(2) - room >= Theme.ProjectTabs.dragGap, "\(width)")
+            }
+        }
+    }
+}

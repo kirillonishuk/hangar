@@ -12,7 +12,7 @@ extension AppState {
                       toolCheck("codex", cmds[1], probe[cmds[1]], missing: .warn)]
         let paths = await doctorAgentPaths()
         let cli = hangarCLIPath(bundle: .main) ?? ""
-        checks.append(hookCheck("claude hooks", claudeState(try? readUserFile(paths.claude) ?? nil, cli: cli), file: paths.claude))
+        checks.append(hookCheck("claude hooks", claudeState(try? readUserFile(paths.claude) ?? nil, cli: cli, version: probe[cmds[0]].flatMap { claudeVersion($0.version) }), file: paths.claude))
         if probe[cmds[1]] != nil {
             checks.append(hookCheck("codex hooks", codexState(try? readUserFile(paths.codex) ?? nil, cli: cli), file: paths.codex))
         }
@@ -29,7 +29,7 @@ extension AppState {
     /// As Settings: the agent dirs from the login shell, unless DEBUG pinned the files (`findAgentDirs` nil).
     func doctorAgentPaths() async -> (claude: URL, codex: URL) {
         guard let find = findAgentDirs else { return (claudeSettingsURL, codexConfigURL) }
-        let dirs = await find()
+        guard let dirs = await find() else { return (claudeSettingsURL, codexConfigURL) }
         return integrationPaths(home: FileManager.default.homeDirectoryForCurrentUser, claudeConfigDir: dirs.claude, codexHome: dirs.codex)
     }
 

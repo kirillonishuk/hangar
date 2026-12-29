@@ -56,13 +56,14 @@ extension AppState {
         return state.projects.compactMap(\.host).filter { seen.insert($0).inserted }
     }
 
-    /// Where the project's conversations were recorded: its folder and every session worktree (closed ones too).
+    /// Where the project's conversations were recorded: its folder and every session worktree (closed and deleted ones too).
     func sessionFolders(_ projectId: UUID) -> [String] {
         guard let project = project(projectId) else { return [] }
         var out = [project.path]
         for t in state.tasks where t.projectId == projectId {
             if case .worktree(let path, _, _) = t.mode, !out.contains(path) { out.append(path) }
         }
+        for path in project.formerFolders ?? [] where !out.contains(path) { out.append(path) }
         return out
     }
 
@@ -333,6 +334,7 @@ let chatsGroupId = UUID(uuidString: "00000000-0000-0000-0000-00000000C4A7")!
     /// Everything the rows depend on; reading it also registers the view's observation of each part.
     private struct ListKey: Equatable {
         var found: Int
+        var language: Language
         var state: WorkspaceState
         var agents: Set<HistoryAgent>
         var states: Set<SessionsRowState>
@@ -350,7 +352,7 @@ let chatsGroupId = UUID(uuidString: "00000000-0000-0000-0000-00000000C4A7")!
     }
 
     private var list: List {
-        let key = ListKey(found: foundVersion, state: app.state, agents: agents, states: states, query: query,
+        let key = ListKey(found: foundVersion, language: L10n.language, state: app.state, agents: agents, states: states, query: query,
                           projects: projects.map(\.id), scope: scope, textQuery: textQuery, textMatches: textMatches, offline: offlineHosts, connecting: connectingHosts, pending: pendingHosts,
                           failures: failures)
         _ = found.count  // observed: a rescan's rows redraw the list
@@ -645,10 +647,6 @@ let chatsGroupId = UUID(uuidString: "00000000-0000-0000-0000-00000000C4A7")!
         }
     }
 
-    /// «Удалить навсегда»: the sidebar's flow with its confirmations.
-    func delete(_ id: UUID, ctx: ActionContext) {
-        (app.isFreeChatTask(id) ? Action.removeFreeChat : .deletePermanently).perform(.task(id), ctx)
-    }
 
     /// «Чаты»: matches by conversation text, 250 ms after the last keystroke; a newer query cancels this one.
     func searchText() async {

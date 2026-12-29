@@ -112,6 +112,7 @@ import Workspace
         let spec = try launchSpec(for: leaf(app, 0), tabId: app.state.tasks[0].tabs[0].id, config: app.config,
                                   socketPath: app.socketPath, userShell: "/bin/zsh", restoring: true, initialPrompt: nil)
         #expect(spec.command.contains("--resume s1"))
+        event(app, tab: 0, .prompt, session: "s1", pid: 42)  // the first one puts the conversation on the chat's list (HD-192)
         let after = changes
         event(app, tab: 0, .prompt, session: "s1", pid: 42)
         #expect(changes == after)
@@ -343,15 +344,37 @@ import Workspace
         #expect(alerts.count == before + 1)
     }
 
-    /// The rows show what the agents do: agents on a full limit are «на лимите», neither working nor errors.
-    @Test func limitedAgentsShowTheLimit() {
-        let app = makeApp([.claude, .claude, .codex])
-        app.perform { $0.selectedTaskId = $0.tasks[0].id }
-        for n in 0...2 { event(app, tab: n, .prompt) }
+    /// The account's limit is reached (HD-196): what a chat knows of itself stays — waiting, failed, working, an unread answer —
+    /// and only one with nothing to say is «на лимите».
+    @Test func theAccountsLimitHidesNoStateOfTheChatItself() throws {
+        let app = makeApp([.claude, .claude, .claude, .claude, .claude, .codex])
+        event(app, tab: 0, .permissionRequest)
+        event(app, tab: 1, .prompt)
+        app.signal(.exited(code: 1), leaf: leaf(app, 2).id)
+        event(app, tab: 3, .prompt)
+        event(app, tab: 3, .stop)
         app.handle(.usage(UsageMessage(agent: "claude", windows: [WireWindow(name: "five_hour", usedPercent: 100, resetsAt: nil)])))
         #expect(app.usage.level(.claude, now: app.usageClock) == .full)
-        #expect(app.displayState(ofLeaf: leaf(app, 1).id, kind: .claude) == .limit)
-        #expect(app.displayState(ofLeaf: leaf(app, 2).id, kind: .codex) == .working)
+        func shown(_ n: Int) -> AgentState { app.displayState(of: app.state.tasks[0].tabs[n]) }
+        #expect([0, 1, 2, 3, 4, 5].map(shown) == [.waiting, .working, .failed, .done, .limit, .idle])
+        #expect(app.displayState(of: app.state.tasks[0]) == .waiting)
+        var board = app.statuses
+        board.markSeen(leaf(app, 3).id)
+        app.statuses = board
+        #expect(shown(3) == .limit)  // read: what matters now is that a new prompt can't run
+    }
+
+    /// Nobody waits because of the account's limit: a tab and «Ждут в других вкладках» name only the chat that stopped on it.
+    @Test func theAccountsLimitMarksNoTab() throws {
+        let app = makeApp([.claude])
+        let tab = app.state.tab(of: app.state.tasks[0])
+        app.handle(.usage(UsageMessage(agent: "claude", windows: [WireWindow(name: "five_hour", usedPercent: 100, resetsAt: nil)])))
+        #expect(app.displayState(of: app.state.tasks[0]) == .limit)
+        #expect(app.tabBadge(tab) == nil && app.attentionGroups().isEmpty)
+        event(app, tab: 0, .prompt)
+        #expect(app.tabBadge(tab)?.state == .working)
+        event(app, tab: 0, .stopFailure)
+        #expect(app.tabBadge(tab)?.state == .limit && app.attentionGroups().count == 1)
     }
 
     /// StopFailure (rate_limit) is «лимит»; a crashed agent stays an error.
@@ -408,14 +431,13 @@ import Workspace
         #expect(app.state(ofLeaf: leaf(app, 0).id) == .done)
     }
 
-    @Test func limitReachedTurnsAgentDotsRed() {
+    @Test func limitReachedMarksItsOwnAgentOnly() {
         let app = makeApp([.claude, .codex, .shell])
-        for n in 0...2 { event(app, tab: n, .prompt) }
         _ = app.usage.markLimitReached(.claude, now: Date())
         #expect(app.displayState(ofLeaf: leaf(app, 0).id, kind: .claude) == .limit)
         #expect(app.displayState(of: app.state.tasks[0].tabs[0]) == .limit)
-        #expect(app.displayState(ofLeaf: leaf(app, 1).id, kind: .codex) == .working)
-        #expect(app.displayState(ofLeaf: leaf(app, 2).id, kind: .shell) == .working)
+        #expect(app.displayState(ofLeaf: leaf(app, 1).id, kind: .codex) == .idle)
+        #expect(app.displayState(ofLeaf: leaf(app, 2).id, kind: .shell) == .idle)
         #expect(app.displayState(of: app.state.tasks[0]) == .limit)
     }
 
@@ -430,13 +452,12 @@ import Workspace
         let app = makeApp([.claude])
         let t = Date(timeIntervalSince1970: 1_000_000)
         _ = app.usage.update(.claude, windows: [UsageWindow(kind: .session, usedPercent: 50, resetsAt: t.addingTimeInterval(60), updatedAt: t)], plan: nil, now: t)
-        event(app, tab: 0, .prompt)
         _ = app.usage.markLimitReached(.claude, now: t)
         let tab = app.state.tasks[0].tabs[0]
         app.usageClock = t
         #expect(app.displayState(of: tab) == .limit)
         app.usageClock = t.addingTimeInterval(120)
-        #expect(app.displayState(of: tab) == .working)
+        #expect(app.displayState(of: tab) == .idle)
     }
 
     @MainActor @Test func statusLabelsLocalized() {
@@ -447,7 +468,7 @@ import Workspace
         #expect(L10n.rowWithStatus("fix-auth", .working) == "fix-auth, working")
         L10n.language = .ru
         #expect(L10n.rowWithStatus("fix-auth", .waiting) == "fix-auth, ждёт ответа")
-        #expect(Set(AgentState.allCases.map { L10n.statusLabel($0) }).count == 6)
+        #expect(Set(AgentState.allCases.map { L10n.statusLabel($0) }).count == AgentState.allCases.count)
     }
 
     @Test func showsDotRules() {
@@ -460,39 +481,38 @@ import Workspace
 
     @Test func quitConfirmationText() {
         defer { L10n.language = .system }
-        #expect(quitConfirmation(working: 0) == nil)
+        #expect(quitConfirmation(QuitWork(agents: 0)) == nil)
         L10n.language = .ru
-        #expect(quitConfirmation(working: 2)?.message == "Работают агенты: 2. Выйти?")
-        #expect(quitConfirmation(working: 2)?.info == "Их процессы будут завершены.")
+        #expect(quitConfirmation(QuitWork(agents: 2))?.message == "Работают агенты: 2. Выйти?")
+        #expect(quitConfirmation(QuitWork(agents: 2))?.info == "Их процессы будут завершены.")
+        #expect(quitConfirmation(QuitWork(agents: 0), programs: ["npm run dev", "vim"])?.message == "Ещё работает: npm run dev, vim. Выйти?")
+        #expect(quitConfirmation(QuitWork(agents: 2), programs: ["vim"])?.message == "Работают агенты: 2. Выйти?")
+        #expect(quitConfirmation(QuitWork(agents: 2), programs: ["vim"])?.info == "Их процессы будут завершены.\n\nВ терминале остановится: vim")
         L10n.language = .en
-        #expect(quitConfirmation(working: 2)?.message == "Agents working: 2. Quit?")
-        #expect(quitConfirmation(working: 2)?.info == "Their processes will be terminated.")
+        #expect(quitConfirmation(QuitWork(agents: 2))?.message == "Agents: 2 still running. Quit?")
+        #expect(quitConfirmation(QuitWork(agents: 2))?.info == "Their processes will be terminated.")
     }
 
     @Test func quitDecisionOrder() {
-        #expect(quitDecision(creating: false, working: 0, confirmed: false, asking: false, forced: false) == .terminateNow)
-        #expect(quitDecision(creating: false, working: 3, confirmed: false, asking: false, forced: false) == .ask(3))
-        #expect(quitDecision(creating: false, working: 3, confirmed: true, asking: false, forced: false) == .terminateNow)
-        #expect(quitDecision(creating: true, working: 3, confirmed: false, asking: false, forced: false) == .cancelCreating)
-        #expect(quitDecision(creating: true, working: 0, confirmed: true, asking: false, forced: false) == .cancelCreating)
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 0)), confirmed: false, asking: false, forced: false) == .terminateNow)
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: false, forced: false) == .ask(QuitRisks(work: QuitWork(agents: 3))))
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: true, asking: false, forced: false) == .terminateNow)
+        #expect(quitDecision(creating: true, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: false, forced: false) == .cancelCreating)
+        #expect(quitDecision(creating: true, risks: QuitRisks(work: QuitWork(agents: 0)), confirmed: true, asking: false, forced: false) == .cancelCreating)
     }
 
     /// A second ⌘Q / close while the confirm sheet is up is refused, never a second sheet or a pending reply.
     @Test func quitWhileAskingIsRefused() {
-        #expect(quitDecision(creating: false, working: 3, confirmed: false, asking: true, forced: false) == .alreadyAsking)
-        #expect(quitDecision(creating: true, working: 3, confirmed: false, asking: true, forced: false) == .cancelCreating)
-        #expect(quitDecision(creating: false, working: 3, confirmed: false, asking: true, forced: true) == .terminateNow)
-        #expect(quitDecision(creating: false, working: 0, confirmed: false, asking: true, forced: false) == .terminateNow)
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: true, forced: false) == .alreadyAsking)
+        #expect(quitDecision(creating: true, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: true, forced: false) == .cancelCreating)
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: true, forced: true) == .terminateNow)
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 0)), confirmed: false, asking: true, forced: false) == .terminateNow)
     }
 
-    /// Logout/shutdown and SIGTERM quit at once: no confirm sheet, not even for a worktree being created.
+    /// SIGTERM, and logout/shutdown with nothing to lose, quit at once: no confirm sheet, not even for a worktree being created.
     @Test func forcedQuitNeverAsks() {
-        #expect(quitDecision(creating: false, working: 3, confirmed: false, asking: false, forced: true) == .terminateNow)
-        #expect(quitDecision(creating: true, working: 3, confirmed: false, asking: true, forced: true) == .terminateNow)
-        #expect(isForcedQuit(sigterm: true, reason: nil))
-        #expect(isForcedQuit(sigterm: false, reason: OSType(kAEShutDown)))
-        #expect(!isForcedQuit(sigterm: false, reason: OSType(kAEQuitAll)))
-        #expect(!isForcedQuit(sigterm: false, reason: nil))
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: false, forced: true) == .terminateNow)
+        #expect(quitDecision(creating: true, risks: QuitRisks(work: QuitWork(agents: 3)), confirmed: false, asking: true, forced: true) == .terminateNow)
         #expect(isSystemShutdown(reason: OSType(kAELogOut)))
         #expect(isSystemShutdown(reason: OSType(kAEReallyLogOut)))
         #expect(isSystemShutdown(reason: OSType(kAERestart)))
@@ -501,6 +521,39 @@ import Workspace
         #expect(isSystemShutdown(reason: OSType(kAEShowShutdownDialog)))
         #expect(!isSystemShutdown(reason: OSType(kAEQuitAll)))
         #expect(!isSystemShutdown(reason: nil))
+    }
+
+    /// The Mac goes down (HD-194): every combination of unsaved text, a copy being made, a move and a question on screen.
+    @Test func theMacWaitsForWhatWouldBeLost() {
+        let table: [(unsaved: Bool, creating: Bool, moving: Bool, up: Bool, answer: QuitRequestAnswer)] = [
+            (false, false, false, false, .force), (false, false, false, true, .force),
+            (true, false, false, false, .ask), (true, false, false, true, .keepQuestion),
+            (false, true, false, false, .ask), (false, true, false, true, .keepQuestion),
+            (true, true, false, false, .ask), (true, true, false, true, .keepQuestion),
+            (false, false, true, false, .waitForMove), (false, false, true, true, .keepQuestion),
+            (true, false, true, false, .ask), (true, false, true, true, .keepQuestion),
+            (false, true, true, false, .ask), (false, true, true, true, .keepQuestion),
+            (true, true, true, false, .ask), (true, true, true, true, .keepQuestion),
+        ]
+        for row in table {
+            func answer(_ reason: OSType?) -> QuitRequestAnswer {
+                quitRequestAnswer(reason: reason, unsaved: row.unsaved, creating: row.creating, moving: row.moving, questionUp: row.up)
+            }
+            for reason in [kAELogOut, kAEReallyLogOut, kAERestart, kAEShutDown] { #expect(answer(OSType(reason)) == row.answer, "\(row)") }
+            #expect(answer(nil) == .ordinary && answer(OSType(kAEQuitAll)) == .ordinary)
+            #expect(row.answer.refusesTheMac == (row.unsaved || row.creating || row.moving))
+        }
+        #expect(!QuitRequestAnswer.ordinary.refusesTheMac)
+    }
+
+    /// Who takes `terminate`: AppKit loses it behind a sheet, and quits at once when asked again during the wait for a move.
+    @Test func aQuitBehindASheetIsTakenFromAppKit() {
+        #expect(terminateRoute(waitsForMove: false, confirmed: false, sheetOpen: false) == .appKit)
+        #expect(terminateRoute(waitsForMove: false, confirmed: false, sheetOpen: true) == .pastSheets)
+        #expect(terminateRoute(waitsForMove: false, confirmed: true, sheetOpen: true) == .appKit)
+        for confirmed in [false, true] {
+            for sheet in [false, true] { #expect(terminateRoute(waitsForMove: true, confirmed: confirmed, sheetOpen: sheet) == .alreadyQuitting) }
+        }
     }
 
     /// Dock badge = leaves needing the user (permission, question, failed), set only when the number changes;
@@ -547,11 +600,16 @@ import Workspace
         final class Log: @unchecked Sendable { var created: [String] = []; var released: [UInt32] = []; var delays: [Duration] = [] }
         let log = Log()
         app.keepAwake = KeepAwake(
-            assertions: PowerAssertions(create: { log.created.append($0); return 7 }, rename: { _, _ in true },
+            assertions: PowerAssertions(create: { log.created.append($1); return 7 }, rename: { _, _ in true },
                                         release: { log.released.append($0) }),
             schedule: { d, _ in log.delays.append(d); return {} })
         event(app, tab: 0, .prompt)
         #expect(log.created == ["Hangar: 1 agent working"] && app.keepAwake.held)
+        // An approved long command still shows «ждёт»: the Mac stays awake, ⌘Q asks (HD-181).
+        event(app, tab: 0, .permissionRequest)
+        #expect(app.state(ofLeaf: leaf(app, 0).id) == .waiting && app.keepAwake.held && log.delays.isEmpty)
+        #expect(app.workingLeafCount == 1 && app.quitWork.count == 1)
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: app.quitWork), confirmed: false, asking: false, forced: false) == .ask(QuitRisks(work: QuitWork(agents: 1))))
         event(app, tab: 0, .stop)
         #expect(log.delays == [.seconds(120)] && log.released.isEmpty)
         try app.setConfig("keep_awake", flag: false) { $0.keepAwake = false }

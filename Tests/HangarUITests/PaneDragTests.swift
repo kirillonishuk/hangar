@@ -174,7 +174,7 @@ import Testing
         let t = s.addTask(projectId: p, name: "t")
         s.addTab(taskId: t, kind: .choose)
         let b = s.addTab(taskId: t, kind: .choose)
-        s.selectedTaskId = t
+        s.select(taskId: t)
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("pane-drag-\(UUID().uuidString)")
         let app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(),
                            configURL: dir.appendingPathComponent("c.toml"), socketPath: "/tmp/hg-test/hangar.sock")

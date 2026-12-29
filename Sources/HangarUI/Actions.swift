@@ -24,7 +24,7 @@ enum ActionTarget: Equatable {
     var connectHost: () -> Void = {}
     /// «Сервер <host>» sheet.
     var checkServer: (String) -> Void = { _ in }
-    var newTask: (UUID?) -> Void = { _ in }  // project id; nil = selected/last project
+    var newTask: (UUID?) -> Void = { _ in }  // the sheet; project id, nil = `newChatProjectId`
     /// «Новый подчат…» of this chat (HD-128).
     var newSubSession: (UUID) -> Void = { _ in }
     /// The read-only viewer of a chat's subagent (leaf, subagent id).
@@ -36,19 +36,26 @@ enum ActionTarget: Equatable {
     var toggleDrawer: ((UUID) -> Void)?
     /// message, informative text, destructive button title, called on confirm.
     var confirm: (String, String, String, @escaping () -> Void) -> Void = { _, _, _, _ in }
-    /// message, informative text, destructive button title, checkbox title (unchecked); `then(checked)` only on confirm.
-    var confirmWithCheckbox: (String, String, String, String, @escaping (Bool) -> Void) -> Void = { _, _, _, _, _ in }
+    /// The same over an open sheet; false also when it is refused.
+    var ask: (String, String, String) async -> Bool = { _, _, _ in false }
+    /// «Удалить навсегда»: the sheet of a closed chat (HD-192).
+    var deleteChat: (UUID) -> Void = { _ in }
+    var toast: (String) -> Void = { _ in }
     /// message, details.
     var showError: (String, String) -> Void = { _, _ in }
     /// A task was archived from a menu or ⇧⌘W: the undo toast.
-    var didArchive: (UUID) -> Void = { _ in }
+    var didArchive: (ArchivedChats) -> Void = { _ in }
+    /// The chats are gone from the list, their copies are still being checked (HD-178): «Отменить» is there already.
+    var archiving: (ArchivedChats) -> Void = { _ in }
+    /// It did not happen after all (HD-178): the toast shown meanwhile goes.
+    var didNotArchive: (ArchivedChats) -> Void = { _ in }
 }
 
 /// Every action on projects, tasks and tabs, defined once: context menus, the `…` menu, shortcuts and the ⇧⌘P palette read it here.
 enum Action: CaseIterable {
     case newTask, rename, togglePin, projectSettings, revealInFinder, copyPath, openInEditor
     case archive, restore, deletePermanently, removeProject, splitRight, splitDown, closeTab, toggleDrawer, reconnect
-    case toggleMute, projectNotifications, projectSessions, removeFreeChat, newSubSession, markUnread
+    case toggleMute, projectNotifications, projectSessions, removeFreeChat, newSubSession, markUnread, closeProjectTab
     // After `closeTab`: ⌘W looks its action up by shortcut and must find the tab's (MainWindow routes it to panes).
     case detachPane, closePane
 
@@ -67,11 +74,13 @@ enum Action: CaseIterable {
             if app.isFreeChatTask(id) {
                 let open = app.state.tasks.first(where: { $0.id == id })?.archived == false
                 return unread + (open ? [.newSubSession] : []) + [.rename, .togglePin] + (open ? [.toggleMute] : []) + [.removeFreeChat]
+                    + (open ? [] : [.deletePermanently])
             }
             if app.state.tasks.first(where: { $0.id == id })?.archived == true { return [.restore, .deletePermanently] }
             return reconnect + unread + [.newSubSession, .rename, .togglePin, .toggleMute, .revealInFinder, .copyPath] + editor + [.archive]
-        case .project:
-            return reconnect + [.newTask, .projectSessions, .rename, .projectSettings, .projectNotifications, .revealInFinder, .copyPath] + editor + [.removeProject]
+        case .project(let id):
+            let close: [Action] = app.project(id)?.tabHidden == false ? [.closeProjectTab] : []
+            return reconnect + [.newTask, .projectSessions, .rename, .projectSettings, .projectNotifications, .revealInFinder, .copyPath] + editor + close + [.removeProject]
         case .tab:
             return (app.renameable(target) ? [.rename] : []) + [.splitRight, .splitDown, .closeTab]
         case .leaf:
@@ -80,7 +89,7 @@ enum Action: CaseIterable {
     }
 
     /// A divider goes before these (unless first in the menu).
-    var startsGroup: Bool { [.revealInFinder, .archive, .deletePermanently, .removeProject, .removeFreeChat, .splitRight, .closeTab, .detachPane, .closePane].contains(self) }
+    var startsGroup: Bool { [.revealInFinder, .archive, .deletePermanently, .closeProjectTab, .removeProject, .removeFreeChat, .splitRight, .closeTab, .detachPane, .closePane].contains(self) }
 
     var shortcut: Shortcut? {
         switch self {
@@ -125,7 +134,7 @@ enum Action: CaseIterable {
         case .removeProject, .removeFreeChat: .remove
         case .splitRight: .splitRight
         case .splitDown: .splitDown
-        case .closeTab, .closePane: .close
+        case .closeTab, .closePane, .closeProjectTab: .close
         case .detachPane: .popOut
         case .toggleDrawer: .shell
         case .reconnect: .reconnect
@@ -137,7 +146,7 @@ enum Action: CaseIterable {
 
     @MainActor func title(for target: ActionTarget, app: AppState) -> String {
         switch self {
-        case .newTask: L10n.newTask
+        case .newTask: L10n.newTaskSheet  // the menu opens the sheet; «+» makes a chat at once
         case .newSubSession: L10n.newSubChat
         case .rename: L10n.rename
         case .togglePin:
@@ -154,6 +163,7 @@ enum Action: CaseIterable {
         case .splitRight: L10n.splitRight
         case .splitDown: L10n.splitDown
         case .closeTab: L10n.closeTab
+        case .closeProjectTab: L10n.closeProjectTab
         case .closePane: L10n.closePane
         case .detachPane: L10n.detachPane
         case .toggleDrawer: L10n.drawerToggle
@@ -178,8 +188,13 @@ enum Action: CaseIterable {
             return true
         }
         return switch self {
-        // Sidebar rows can't host a text field in rail mode.
-        case .rename: if case .tab = target { app.renameable(target) } else { !app.sidebarRail }
+        // Sidebar rows can't host a text field in rail mode; a project's field is on its tab.
+        case .rename:
+            switch target {
+            case .tab: app.renameable(target)
+            case .project(let id): app.project(id)?.tabHidden == false
+            default: !app.sidebarRail
+            }
         case .newTask: app.isAvailable(target)
         case .newSubSession: if case .task(let id) = target { app.state.tasks.contains { $0.id == id && !$0.archived } } else { false }
         // Finder and the external editor see only this Mac's disk.
@@ -220,30 +235,20 @@ enum Action: CaseIterable {
                 ctx.showError(L10n.openFailed(editorName(editor)), details)
             }
         case (.archive, .task(let id)):
-            // Asleep, not archived: the row stays in «Чаты», no undo toast.
-            if app.isFreeChatTask(id) { app.sleepFreeChat(id) } else { Task { await archiveTask(id, ctx: ctx) } }
+            Task { await archiveTask(id, ctx: ctx) }
         case (.removeFreeChat, .task(let id)):
             guard let task = app.state.tasks.first(where: { $0.id == id }) else { return }
-            ctx.confirm(L10n.removeFreeChatConfirm(task.name), L10n.removeFreeChatInfo, L10n.removeFreeChatButton) { app.removeFreeChat(id) }
+            ctx.confirm(L10n.removeFreeChatConfirm(task.name), L10n.removeFreeChatInfo + app.workStops(of: [task]), L10n.removeFreeChatButton) { app.removeFreeChat(id) }
         case (.restore, .task(let id)): Task { await restoreArchivedTask(id, ctx: ctx) }
-        case (.deletePermanently, .task(let id)):
-            guard let task = app.state.tasks.first(where: { $0.id == id }) else { return }
-            // A worktree another session works in (a sub-chat in its parent's, HD-131) is not this one's to delete.
-            guard case .worktree = task.mode, app.state.worktreeSharers(of: task, openOnly: false).isEmpty,
-                  let project = app.project(task.projectId) else {
-                ctx.confirm(L10n.deleteTaskConfirm(task.name), L10n.deleteTaskInfo, L10n.delete) {
-                    app.perform { $0.deleteTask(id: id) }
-                }
-                return
-            }
-            ctx.confirmWithCheckbox(L10n.deleteTaskConfirm(task.name), L10n.deleteTaskInfo, L10n.delete, L10n.alsoDeleteWorktree) { alsoWorktree in
-                Task {
-                    await deleteTaskPermanently(id, alsoWorktree: alsoWorktree, ctx: ctx, git: app.git(for: project), runner: app.runner(for: project))
-                }
-            }
+        case (.deletePermanently, .task(let id)): ctx.deleteChat(id)
+        case (.closeProjectTab, .project(let id)): app.perform { $0.hideTab(id) }
         case (.removeProject, .project(let id)):
             guard let project = app.project(id) else { return }
-            ctx.confirm(L10n.removeProjectConfirm(project.name), L10n.removeProjectInfo, L10n.remove) {
+            // Copies waiting to be wiped are not Hangar's business any more (HD-178): they stay, and nothing else names them later.
+            let copies = app.state.pendingRemovals.filter { $0.projectId == id && $0.stage == .waiting }.map(\.folder)
+            let info = L10n.removeProjectInfo + (copies.isEmpty ? "" : "\n\n" + L10n.removeProjectCopies + "\n" + copies.joined(separator: "\n"))
+                + app.workStops(of: app.state.tasks.filter { $0.projectId == id })
+            ctx.confirm(L10n.removeProjectConfirm(project.name), info, L10n.remove) {
                 app.revertProjectStatuslines(projectId: id)  // queued before the project's folders are forgotten
                 app.perform { $0.removeProject(id: id) }
             }
@@ -256,12 +261,12 @@ enum Action: CaseIterable {
         case (.detachPane, .leaf(_, _, let leaf)): app.detachLeaf(leaf, toIndex: nil)
         case (.closeTab, .tab(let task, let tab)):
             let leaves = app.state.tasks.first { $0.id == task }?.tabs.first { $0.id == tab }?.root.leaves ?? []
-            askBeforeClosing(leaves, ctx, agentInfo: L10n.tabAgentWorkingInfo, button: L10n.closeTab) {
+            askBeforeClosing(leaves, ctx, agentInfo: L10n.tabAgentWorkingInfo, programInfo: L10n.tabProgramInfo, button: L10n.closeTab) {
                 app.perform { $0.closeTab(taskId: task, tabId: tab) }
             }
         case (.closePane, .leaf(_, _, let id)):
             guard let leaf = app.leaf(id: id) else { return }
-            askBeforeClosing([leaf], ctx, agentInfo: L10n.paneAgentWorkingInfo, button: L10n.closePane) { app.closeLeaf(id) }
+            askBeforeClosing([leaf], ctx, agentInfo: L10n.paneAgentWorkingInfo, programInfo: L10n.paneProgramInfo, button: L10n.closePane) { app.closeLeaf(id) }
         case (.reconnect, _): if let host = app.project(of: target)?.host { app.reconnect(host: host) }
         case (.toggleDrawer, .task(let id)):
             if let toggle = ctx.toggleDrawer { toggle(id) } else { app.perform { $0.toggleDrawer(taskId: id) } }
@@ -269,17 +274,24 @@ enum Action: CaseIterable {
         }
     }
 
-    /// Closing these panes loses unsaved editor files or stops an agent mid-task: one question first (unsaved wins, it
-    /// loses data); otherwise `close` at once.
-    @MainActor private func askBeforeClosing(_ leaves: [Leaf], _ ctx: ActionContext, agentInfo: String, button: String,
+    /// Closing these panes loses unsaved editor files, stops an agent mid-task or a program in a shell (HD-194): one question
+    /// first (unsaved wins, it loses data; the programs are named in any of them); otherwise `close` at once.
+    @MainActor private func askBeforeClosing(_ leaves: [Leaf], _ ctx: ActionContext, agentInfo: String, programInfo: String, button: String,
                                              close: @escaping () -> Void) {
         let app = ctx.app
         let unsaved = leaves.filter { $0.kind == .editor }.flatMap { app.editorUnsaved?($0.id) ?? [] }
+        let programs = app.runningPrograms(in: leaves)
         if !unsaved.isEmpty {
-            let names = unsaved.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
-            ctx.confirm(L10n.editorUnsavedTitle(names), L10n.editorUnsavedInfo, L10n.editorDontSave, close)
-        } else if leaves.contains(where: { [.working, .waiting].contains(app.state(ofLeaf: $0.id)) }) {  // waiting: mid-task (R5)
-            ctx.confirm(L10n.paneAgentWorking, agentInfo, button, close)
+            let names = unsaved.map { ($0 as NSString).lastPathComponent }
+            let all = names.count > titleNames ? "\n\n" + names.joined(separator: ", ") : ""
+            ctx.confirm(L10n.editorUnsavedTitle(riskNames(names, limit: titleNames)), L10n.editorUnsavedInfo + all + app.programsStop(programs), L10n.editorDontSave, close)
+        } else if leaves.contains(where: { [.working, .waiting, .unknown].contains(app.state(ofLeaf: $0.id)) }) {  // waiting: mid-task (R5)
+            ctx.confirm(L10n.paneAgentWorking, agentInfo + app.programsStop(programs), button, close)
+        } else if programs.contains(unknownProgram) {
+            ctx.confirm(L10n.programUnknown, L10n.programUnknownInfo, button, close)
+        } else if !programs.isEmpty {
+            let question = programsQuestion(programs, title: L10n.programRunning, info: programInfo)
+            ctx.confirm(question.message, question.info, button, close)
         } else {
             close()
         }

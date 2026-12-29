@@ -111,6 +111,12 @@ import Workspace
         let m = await model(w, scope: .all)
         #expect(m.groups.map(\.name) == [L10n.freeChatsScope, "home"])
         #expect(m.groups[1].items.map(\.id) == ["claude:" + idProject])
+        // The rows are cached: another language names the group anew.
+        defer { L10n.language = .system }
+        L10n.language = .ru
+        #expect(m.groups.first?.name == "Чаты")
+        L10n.language = .en
+        #expect(m.groups.first?.name == "Chats")
         // Asleep chats are never «в архиве» (HD-126): the archived chip leaves them out, history keeps them.
         m.toggle(SessionsRowState.archived)
         #expect(!m.groups.contains { $0.id == chatsGroupId })

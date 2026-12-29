@@ -1,4 +1,5 @@
 import Foundation
+import Workspace
 
 /// ⌘P quick open / ⇧⌘P command palette logic (decision HD-065): fuzzy matching and ranking, no UI.
 
@@ -63,6 +64,8 @@ struct PaletteItem: Equatable, Identifiable {
         case path(String, isDir: Bool)
         /// «Запустить: Dev server» — a project action of the selected chat (HD-133).
         case action(String)
+        /// A command of the selected tab's project from its menu: settings, removal.
+        case project(UUID, Action)
     }
 
     let target: Target
@@ -82,6 +85,11 @@ struct PaletteItem: Equatable, Identifiable {
     }
     init(command: Shortcut, title: String) { target = .command(command); self.title = title }
     init(action name: String, title: String) { target = .action(name); self.title = title }
+    @MainActor init(_ action: Action, of project: Project, app: AppState) {
+        target = .project(project.id, action)
+        title = action.title(for: .project(project.id), app: app)
+        subtitle = project.name
+    }
     init(path: String, isDir: Bool) {
         target = .path(path, isDir: isDir)
         title = (path as NSString).lastPathComponent + (isDir ? "/" : "")
@@ -91,7 +99,7 @@ struct PaletteItem: Equatable, Identifiable {
         switch target {
         case .task: .task
         case .file: .file
-        case .command, .action: .command
+        case .command, .action, .project: .command
         case .path: .path
         }
     }
@@ -102,6 +110,7 @@ struct PaletteItem: Equatable, Identifiable {
         case .file(let path): "f:" + path
         case .command(let sc): "c:\(sc)"
         case .action(let name): "a:" + name
+        case .project(let id, let action): "p:\(id.uuidString):\(action)"
         case .path(let path, _): "p:" + path
         }
     }
@@ -119,9 +128,15 @@ let paletteFileCap = 5000
 
 /// Commands: every menu action of the shortcut table (tabs 1…9 and split focus are not commands, the palette not itself).
 var paletteCommands: [Shortcut] {
-    [.newTask, .newFreeChat, .newSubSession, .addProject, .newTab, .closeTab, .splitRight, .splitDown, .archiveTask, .rename,
-     .prevTask, .nextTask, .prevTab, .nextTab, .toggleSidebar, .toggleInspector, .chatOnly, .inspectorFiles, .inspectorChanges, .inspectorGit, .findInFiles,
-     .toggleDrawer, .limits, .revealInFinder, .copyPath, .attentionFilter, .nextAttention, .nextWorking, .sessions, .settings, .shortcuts]
+    [.newTask, .newTaskSheet, .newFreeChat, .newSubSession, .addProject, .newTab, .closeTab, .splitRight, .splitDown, .archiveTask, .rename,
+     .prevTask, .nextTask, .prevTab, .nextTab, .prevProject, .nextProject, .chatsTab, .allProjects, .toggleSidebar, .toggleInspector, .chatOnly, .inspectorFiles, .inspectorChanges, .inspectorGit, .findInFiles,
+     .toggleDrawer, .limits, .revealInFinder, .copyPath, .attentionFilter, .nextAttention, .nextWorking, .sessions, .keepScreenOn, .settings, .shortcuts]
+}
+
+/// The selected project's own commands: with its tab's menu out of the sidebar, the keyboard reaches them here.
+@MainActor func paletteProjectCommands(_ app: AppState) -> [PaletteItem] {
+    guard let project = app.selectedProject else { return [] }
+    return [Action.projectSettings, .removeProject].map { PaletteItem($0, of: project, app: app) }
 }
 
 /// Files of the inspector's already loaded tree, shallow first, at most `cap` (no disk access).

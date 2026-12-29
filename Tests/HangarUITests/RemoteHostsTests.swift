@@ -7,6 +7,25 @@ import Testing
 import Workspace
 import TestSupport
 
+/// The harness's folders, `/tmp/hr-<pid>-…`. `cleanup()` removes one at once, but a debounced state save or a connect still
+/// in flight may make it anew, and a failed `init` or a killed run never gets there: the rest goes when the process ends,
+/// a killed run's at the start of the next one.
+private enum ShortRoots {
+    static let prefix: String = {
+        for (path, pid) in all() where kill(pid, 0) != 0 && errno == ESRCH { try? FileManager.default.removeItem(atPath: path) }
+        atexit { for (path, pid) in ShortRoots.all() where pid == getpid() { try? FileManager.default.removeItem(atPath: path) } }
+        return "/tmp/hr-\(getpid())-"
+    }()
+
+    private static func all() -> [(path: String, pid: pid_t)] {
+        ((try? FileManager.default.contentsOfDirectory(atPath: "/tmp")) ?? []).compactMap { name in
+            let parts = name.split(separator: "-")
+            guard parts.count == 3, parts[0] == "hr", parts[2].count == 6, parts[2].allSatisfy(\.isHexDigit), let pid = pid_t(parts[1]), pid > 0 else { return nil }
+            return ("/tmp/" + name, pid)
+        }
+    }
+}
+
 /// RemoteHosts against the fake ssh only (never a real host); `schedule` stores bodies, the test runs them.
 @MainActor @Suite struct RemoteHostsTests {
     /// Blocking work (spawning, `waitUntilExit`) on its own thread: a blocked main actor stalls every other suite, and
@@ -49,7 +68,7 @@ import TestSupport
 
         init() async throws {
             // Short root: the master and host sockets must fit sun_path without the shared /tmp/hangar-<uid> fallback.
-            let root = "/tmp/hr-" + UUID().uuidString.prefix(8)
+            let root = ShortRoots.prefix + UUID().uuidString.prefix(6)
             self.root = root
             fakeDir = root + "/fake"
             bin = root + "/bin"
@@ -101,8 +120,13 @@ import TestSupport
                 }
                 wiredChange?(host)
             }
-            // Under parallel load the check (a dozen processes) can take far longer than in the app.
-            app.remote.checkTimeout = 120
+            // Under parallel load, or while the Mac naps with its lid closed, connecting and the check (a dozen processes)
+            // take far longer than in the app. A forward given up on is a host that can't hear: its agents would never be unknown.
+            app.remote.connectTimeout = 600
+            app.remote.checkTimeout = 600
+            app.remote.forwardTimeout = 600
+            app.survivorsTimeout = 600
+            app.heldHooksWait = .seconds(600)
             let wired = app.remote.onUnreachable
             app.remote.onUnreachable = { [weak self] in self?.unreachable.append($0); wired?($0) }
         }
@@ -213,21 +237,21 @@ import TestSupport
         #expect(await waitUntil { h.app.usage.view(.claude, now: Date()) != nil })
     }
 
-    @Test func lossKeepsStatusesThenReconnects() async throws {
+    @Test func lossMakesStatusesUnknownThenReconnects() async throws {
         let h = try await Harness(); defer { h.cleanup() }
         #expect(await h.remote.connect("dev") == .connected)
         let dev = h.leaf("dev")
         h.app.handle(.event(EventMessage(tab: dev.tab, leaf: dev.leaf, kind: .prompt)))
         h.killMaster()
         #expect(await waitUntil { h.lost == ["dev"] })
-        #expect(h.app.state(ofLeaf: dev.leaf) == .working)
+        #expect(h.app.state(ofLeaf: dev.leaf) == .unknown)  // HD-191
         #expect(h.state() == .reconnecting(attempt: 1))
         #expect(h.scheduled.map(\.delay) == [.seconds(2)])
         guard h.scheduled.count == 1 else { return }
         h.scheduled[0].body()
         #expect(await waitUntil { h.state() == .connected })
         #expect(h.connected == ["dev", "dev"])
-        #expect(h.app.state(ofLeaf: dev.leaf) == .working)
+        #expect(h.app.state(ofLeaf: dev.leaf) == .unknown)
     }
 
     @Test func noBackoffWhileInactiveIdle() async throws {
@@ -261,7 +285,7 @@ import TestSupport
         #expect(await waitUntil { if case .unreachable = h.state() { true } else { false } })
         #expect(h.scheduled.map(\.delay) == [2, 4, 8, 16, 32, 60, 60, 60, 60, 60].map { Duration.seconds($0) })
         #expect(h.masterCalls() == 11)
-        #expect(h.app.state(ofLeaf: dev.leaf) == .idle)
+        #expect(h.app.state(ofLeaf: dev.leaf) == .unknown)  // it lives on in tmux
     }
 
     @Test func authFailureNoRetry() async throws {

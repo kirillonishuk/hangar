@@ -1,4 +1,5 @@
 import AgentStatus
+import Exec
 import Foundation
 import GhosttyBridge
 import Observation
@@ -77,15 +78,15 @@ import Workspace
         case remoteFilesReplace, remoteFilesMerge, remoteFilesCancel, remoteFilesDismiss, remoteFilesLogIn, remoteFilesUnknownFolder
         case remoteFilesNoAccess, remoteFilesMissing, remoteFilesFailed, uploadUnreadable, uploadOffline, uploadNoAccess
         case uploadKindClash, uploadNoTar, uploadIncomplete, uploadFailed, uploadNameTooLong
-        case sectionPinned, sectionProjects, sectionArchived, sectionSSHHosts, newTask, newTaskHelp
-        case newTaskIn, addProject, addProjectEllipsis, restore, rename
+        case sectionPinned, sectionArchived, sectionSSHHosts, newTask, newTaskHelp
+        case newTaskIn, newTaskSheet, newChatNoFolder, folderBusy, newChatInCopy, newChatInCopyHelp, addProject, addProjectEllipsis, restore, rename
         case pin, unpin, archive, folderMissing
         case statusWorking, statusWaiting, statusDone, statusFailed, statusIdle, statusLimit, limitUntil, rowWithStatus
         case statusDoneSeen, statusDoneNew, markUnread, rowWaitingMin, rowWaitingHour, waitingFor
         case folderMissingPath, more, settings, settingsHelp, settingsEllipsis
         case collapseSidebarHelp, expandSidebarHelp, inspectorHelp, diffUnavailable, newTabHelp, closeTabHelp, allTabsHelp
         case taskNamePlaceholder, escCancel, cancel, create, configNotApplied
-        case usingDefaults, launchFailed, terminalCreateFailed, exited, exitedWithCode, relaunchHint, hostNotConnected, hostOffline, remoteNoGit, sessionDetached, conversationNotLinked
+        case usingDefaults, launchFailed, terminalCreateFailed, exited, exitedWithCode, relaunchHint, hostNotConnected, hostRefused, hostOffline, remoteNoGit, sessionDetached, conversationNotLinked, conversationLost, conversationLostUnknown, conversationLostUnreadable, conversationLostNotResumed, conversationNotResumed, conversationsUnreadable, conversationMoving, removalFolder, removalNoteFile, removalNoteText
         case emptyNoTask, emptyNoTabs, terminalTab, ghosttyFailed, retry, quit, menuHide
         case menuQuit, menuEdit, undo, redo, cut, copy
         case paste, selectAll, languageTitle, languageSystem, languageRu, languageEn
@@ -93,7 +94,7 @@ import Workspace
         case appearance, themeTitle, themeGraphite, saveFailed, integrationSaveFailed
         case settingsGeneral, settingsNotifications, settingsIntegrations, settingsAdvanced, configFile, showInFinder
         case pillInstalled, pillMissing, pillOutdated, pillUnavailable, pillChecking, pillError, sectionProjectTitle, sectionToolsTitle
-        case notificationsTitle, limitNotificationsTitle, toggleOn, toggleOff, projectExpanded, projectCollapsed, agentPermission, agentQuestion, agentDone, agentFailed, agentLimit
+        case notificationsTitle, limitNotificationsTitle, toggleOn, toggleOff, agentPermission, agentQuestion, agentDone, agentFailed, agentLimit
         case noticeOpen, noticeAllow, noticeReply, noticeOpenLimits, noticeRelaunch, agentExited, agentExitedCode
         case notifyPermissionTitle, notifyQuestionTitle, notifyDoneTitle, notifyFailedTitle, soundTitle, soundNone, soundDefault
         case allowFromNotificationTitle, allowFromNotificationHelp, notifyWhenActiveTitle, notifyWhenActiveHelp, sshTerminalBellTitle, sshTerminalBellHelp
@@ -101,15 +102,15 @@ import Workspace
         case urgentNotice, muteSession, unmuteSession, projectNotificationsAll, projectNotificationsUrgent, projectNotificationsOff
         case projectNotificationsTitle, notifySegmentAll, notifySegmentUrgent, notifySegmentOff, mutedSessionHelp
         case revealInFinder, copyPath, openIn, openFailed, deletePermanently, deleteTaskConfirm, deleteTaskInfo, delete
-        case linkNotFound, terminalLinkMissing, attentionOnly, nobodyWaiting, inbox, inboxRecentDone, inboxDismiss, inboxClear, cmdNextAttention
-        case alsoDeleteWorktree, worktreeDirty, worktreeDirtyInfo, worktreeIgnored, worktreeIgnoredInfo, deleteAnyway, worktreeRemoveFailed, branchKept
+        case linkNotFound, terminalLinkMissing, allWaiting, allWaitingClose, waitingElsewhere, waitingMore, nobodyWaiting, inbox, inboxRecentDone, inboxDismiss, inboxClear, cmdNextAttention
+        case alsoDeleteWorktree, deleteAnyway, worktreeRemoveFailed, branchKept
         case projectSettingsEllipsis, projectSettings, removeFromHangar, removeProjectConfirm, removeProjectInfo, remove, splitRight, splitDown
         case drawerTitle, drawerToggle, drawerHelp
         case closeTab, projectName, projectPath, chooseEllipsis, defaultBranch, worktreeFolder, creatingWorktreeWait, worktreeRootInsideProject, worktreesInsideNotice, keepWorktreesBeside, keepWorktreesBesideHelp, pathMustBeAbsolute, branchAuto, save
-        case ok, exitStatus, stateCorrupt, stateUnreadable
+        case ok, exitStatus, stateCorrupt, stateUnreadable, stateNewer, stateNewerInfo
         case clipboardRead, clipboardPasteUnsafe, allow
-        case branchRequired, branchInvalid, branchExists, fetchFailed, createWithoutFetch, fetchCancelled, noCommits
-        case branchDirty, branchDirtyHint, branchDirtyNewHint, branchCheckedOutInChat, branchCheckedOutAt, branchIgnoredOverwrite, branchOperationInProgress
+        case branchInvalid, branchExists, fetchFailed, createWithoutFetch, fetchCancelled, noCommits
+        case branchDirty, branchDirtyHint, branchDirtyNewHint, branchCheckedOutInChat, branchInArchivedCopy, branchCheckedOutAt, branchIgnoredOverwrite, branchOperationInProgress
         case worktreeLabel, newBranch, refreshHelp
         case whereToWork, whereFolder, whereFolderBranch, whereFolderCommit, whereFolderShared, whereCopy, whereCopyHint
         case copyNeedsCommit, branchFrom, taskFor, taskLater, chatNumbered, createHelp
@@ -119,9 +120,9 @@ import Workspace
         case branchNamePrompt, branchFromCurrent, branchSwitching, branchCreating, branchesLoading, branchSwitchHint
         case branchDirtyRepo, branchSwitched, branchCreated
         case updatedAgo, justNow, minutesAgo, hoursAgo, daysAgo
-        case agentsWorking, agentsWorkingInfo
+        case quitWork, quitWorkStops, quitAgents, quitSubagents, quitCommands, quitProcesses, quitScheduled, agentsWorkingInfo
         case keepAwakeTitle
-        case keepAwakeOffHelp, keepAwakeIdleHelp, keepAwakeActiveHelp, keepAwakeGraceHelp
+        case keepAwakeOffHelp, keepAwakeActiveHelp, keepAwakeGraceHelp, keepAwakeScreenHelp, keepScreenOn, cmdKeepScreenOn
         case limitSession, limitSessionShort, limitWeekShort, limitNoData, limitWeekAll, limitWeek, limitWeekModel, resetIn, durationMin, durationHourMin, durationDayHour, durationUnderMin, durationHour
         case limitAlmost, limitReached, limitBadgeAlmost, limitBadgeFull, limitsShortcutHint, refresh, limitsHelp
         case integrationClaude, integrationCodex, integrationInstalled, integrationStatuslineByUser, integrationOutdated
@@ -132,9 +133,14 @@ import Workspace
         case fileCountOne, fileCountFew, fileCountMany, statusShowChanges
         case segmentFiles, segmentChanges, segmentChangesTitle, changesWholeBranch, changesHintToBase, changesHintUncommitted, changesHintToUncommitted
         case openInEditorTab, copyRelativePath, taskArchived, undoArchive, keepAwakeShort
-        case archiveAnyway, archiveFailed, restoreFailed, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
+        case chatsArchivedMany, undoIncomplete, chatBack, removeProjectCopies, archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
+        case riskHidden, riskSubmodules, riskUnchecked, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
+        case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreOtherRepoHere, restoreNoProject, restoreNoProjectInfo, restoreHeldDetached, restoreHeldByRemovalDetached, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
+        case keepAwakeHint, limitNotificationsHelp, dockBadgeHelpQuiet, sshTerminalBellHelpQuiet, intCodexLater
+        case terminalFont, terminalFontHint, terminalFontNoFile, openFile
+        case riskProgram, programRunning, programUnknown, programUnknownInfo, tabProgramInfo, paneProgramInfo, programsQuit, programsQuitInfo
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
-        case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, removeCopyChanged, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
+        case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptForgotten, restoreFolderLost, keptDeclined, restoredLeaving, restoredLeavingInfo, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
         case agentInCopy, agentInCopyDetached, adoptCopy, adoptCopyHelp, adoptCopyDetached, hideAgentBar, worktreesNotIgnoredNotice, excludeWillAdd, hideFromGitButtonLong
         case diffBinary, diffImageBefore, diffImageAfter, diffTooLarge, diffModeChange, diffRenamedFrom, diffNotChanged, diffNotAFile, diffTabHelp, diffNoChanges, diffChangeCounter, diffPrevChange, diffNextChange
         case terminalFindPlaceholder, terminalFindCounter, terminalFindNone, terminalFindUp, terminalFindDown, terminalFindClose
@@ -150,7 +156,7 @@ import Workspace
         case pageTitle, pageBack, pageReload, pageOpenInBrowser, pagePreviewHelp, pageUnreachable, pageWaiting, pageExternal, pageDownload, pageCrashed
         case editorLargeReadOnly, editorTooLarge, editorBinary, editorMediaUnplayable, editorDocumentUnshowable, editorOpenInApp, editorSpecialFile, editorMissing, editorReadFailed, editorSaveFailed
         case editorConflict, editorGone, editorReload, editorKeepMine, editorUnsavedTitle, editorUnsavedInfo, editorDontSave
-        case diffInline, diffSideBySide, editorMinimap, editorUnsavedQuit
+        case diffInline, diffSideBySide, editorMinimap, editorUnsavedQuit, sheetOpenQuit, sheetOpenQuitInfo
         case diffWrap, diffNewFile, diffDeletedFile, diffOneSide, diffInlineNarrow, diffNarrow
         case revertFile, revertTitle, revertInfoCounts, revertInfoEdits, revertInfoNew, revertInfoDeleted, revertInfoRenamed, revertButton, revertDone, revertUndo, revertRemote, revertUnsavedTitle, revertUnsavedInfo, revertFailed, revertUndoFailed, revertNotAFile, revertNothing, revertDiffHelp, revertUndoChanged, revertSnapshotKept, revertChangedMeanwhile
         case explorerNewFile, explorerNewFolder, explorerCollapseAll, explorerTerminal, explorerDuplicate, explorerDelete, explorerItemsOne
@@ -164,15 +170,22 @@ import Workspace
         case editorRenameOtherFiles, editorRenameRefused, editorRainbowTitle, editorTodoTitle, editorDependencyReadOnly, tsReady, tsLoading, tsStopped, tsNoTypeScript, tsNoNode, tsNotConnected, tsTooltip, tsUnavailableTip, lspLoading, lspStopped, lspMissing, lspMissingTip, lspTooltip, lspSection, lspInstalledFrom, lspNotInstalled, lspFromProject, lspSourceProject, lspTsDetail, lspNeedsXcode, lspXcodeTip, lspNeedsNode, lspNeedsGo, lspDownload, lspDownloadTip, lspRemove, lspRetry, lspDownloading, lspInstalling, lspToolFailed, lspNoAsset, lspDownloadFailed, lspNotOwned, lspNoExecutable, lspNotExecutable, downloadTooLarge
         case paletteSearch, paletteTasks, paletteFiles, paletteCommands, paletteEmpty, paletteLoading, paletteNoCommand, paletteNoFolder, palettePathNoSession, palettePathRemote, paletteModeQuick, paletteModeCommands, paletteModePath, paletteHintQuick, paletteHintCommands, paletteHintPath, cmdQuickOpen, cmdCommandPalette
         case cmdArchiveTask, cmdPrevTask, cmdNextTask, cmdPrevTab, cmdNextTab, cmdToggleSidebar, cmdToggleInspector, cmdChatOnly
-        case cmdNewTab, cmdCloseTab, cmdShowFiles, cmdShowChanges, cmdLimits, cmdAttentionOnly
+        case cmdNewTab, cmdCloseTab, cmdShowFiles, cmdShowChanges, cmdLimits
         case thisMac, notifySectionEvents, notifySectionSystem, cmdNextWorking
         case updateTo, updateAvailableHelp, updateSheetTitle, updateCurrent, updateNoNotes, updateInstall, updateRestart
         case updateLater, updateSkip, updateDownloading, updateDownloadingPlain, updatePreparing, updateReady, updateQuitHint
         case updateManual, updateFailed, updateInstallFailed, updateChecksumMismatch, updateWrongApp, updateOpenPage
         case checkUpdatesTitle, versionTitle, checkNow, updateChecking, updateUpToDate, updateCheckFailed, updateDevBuild
         case updateOtherInstance, updateUntrusted, updateBadSignature
+        case chatDeleted, chatDeletedWithConversations, deletionInterrupted, checkAgain, oneConversation, conversationCountOne, conversationCountFew, conversationCountMany, moreCount, deleteConversations, deleteConversationsSize, deleteResumed, deleteResumedSize, deleteOthers, deleteOthersSize, deleteFreesSpace, deleteCloseOthers, deleteConversationsStay, deleteMemoryStays, deletePartial, deleteSharedCopy, deleteStays, deleteChanged, deletingCopy, movingConversations, checkingConversations, askingClaude, deleteRefused, deleteCopyWaits, deleteCopyKept, deleteFailed, deleteAllBack, deleteSomeLeft, deleteCopyGone, failChanged, failPermission, failFile, failState, failTrash, failTaken, stayOtherChat, stayRecent, stayRecentFull, stayUsedSince, stayRunning, stayRunningFull, stayUnknown, stayUnknownFull, stayCopying, stayCopyingFull, stayLink, stayUnreadable, stayUnchecked, stayNotFound, stayLooked, stayLookedFull, stayOddId, stayOddIdFull, stayCodex, stayServer, stayFolderUnknown, stayFolderUnknownFull, stayNotAllowed
+        case deleteCopyAway, deleteCopyKeptAway, cleanupShortOne, cleanupShortUpToOne, cleanupShortUpTo, cleanupShortMinuteOne, cleanupShortMinuteUpToOne, cleanupShortMinuteUpTo, cleanupTitle, cleanupPeriodNever, cleanupPeriodDays, cleanupOffHint, cleanupOnHint, cleanupNotOn, cleanupTurnOnAsk, cleanupTurnOn, cleanupConversations, cleanupConversationsHint, cleanupAsk, cleanupCounting, cleanupNowNone, cleanupNowOne, cleanupNowUpToOne, cleanupNowUpTo, cleanupMove, cleanupMoveSize, cleanupOld, cleanupNever, cleanupWarnsFirst, cleanupAfterOne, cleanupAfterUpToOne, cleanupAfterUpTo, cleanupMinuteOne, cleanupMinuteUpToOne, cleanupMinuteUpTo, cleanupShow, cleanupKeep, cleanupKeepNote, cleanupHide, cleanupMovesNote, cleanupDoneOne, cleanupDoneFew, cleanupDoneMany, cleanupNotDone, cleanupStayed, cleanupBranchLeft, cleanupConversationsLeft, cleanupStayOpen, cleanupStayEarly, cleanupStayPinned, cleanupStayKept, cleanupStayResting, cleanupStayServer, cleanupStayCodex, cleanupStayShared, cleanupStayBusy, cleanupStayCopy, cleanupStayCopyWaits, cleanupStayFamily, cleanupStayInUse, cleanupStayUnanswered, cleanupStayUnclear, cleanupStayFailed, deleteSubChatsOne, deleteSubChatsFew, deleteSubChatsMany
         case agentCountOne, agentCountFew, agentCountMany, subagentCountOne, subagentCountFew, subagentCountMany
         case subagentsWorkingOne, subagentsWorkingFew, subagentsWorkingMany
+        case statusUnknown, unknownNoConnection, unknownWasLost, unknownRelaunched, unknownLast, inboxNoConnection, inboxWasLost
+        case lastWorking, lastPermission, lastQuestion, lastDone, lastFailed, lastLimit, lastIdle
+        case backgroundLine, backgroundShort, backgroundHelp, backgroundCommandOne, backgroundCommandFew, backgroundCommandMany
+        case backgroundProcessOne, backgroundProcessFew, backgroundProcessMany, backgroundScheduled
+        case subagentProgress, subagentRemove, subagentRemoveAll, subagentRemoveHelp
         case tabCountOne, tabCountFew, tabCountMany, noAgents, rowWaiting, sessionsViewHelp
         case segmentGit, showGit, gitBranch, gitBranches, gitLocal, gitRemote, gitFetchHelp, gitSearch, gitAllBranches, gitAuthor, gitAllAuthors
         case gitFindAuthor, gitDate, gitAnyDate, gitToday, gitWeek, gitMonth, gitPath, gitPathPlaceholder, gitAnyPath, gitCommit
@@ -194,19 +207,21 @@ import Workspace
         case statuslineSegModel, statuslineSegContext, statuslineSegFiveHour, statuslineSegWeek, statuslineSegBranch, statuslineSegEffort
         case statuslineProjects, statuslineProjectsHelp, statuslineOverridden, statuslineNotIgnored, statuslineFailed, fileReadOnly
         // Integrations by function (HD-111)
-        case intOtherCopy, intForeignChanged, intRemoteMissing, intHooksTitle, intHooksClaudeSub, intHooksCodexSub, intLimitsTitle, intLimitsSub, intStatuslineTitle, intStatuslineSub, intStatuslineSheetTitle, intStatuslineSheetSub, intMCPSub, intMCPSheetSub, intThisMacTag, intThisMacTagHelp, intWhereInstalled, intWhereTo, intThisMac, intOffline, intOnConnect, intConnectEllipsis, intNoAgentOnHost, intSkipped, intFailed, intTipUpdated, intTipCurrent, intTipBackup, intTipOffline, intTipUndecided, intTipSkipped, intTipFailed, intTipNoAgent, intNotFound, intAgentNotFound, intMCPForeign, intMCPOtherCopy, intMCPFailed, intMCPUnreadable, intMCPMissing, intSheetTitle, intSheetSubtitle, intWhatChanges, intHideChanges, intNoChanges, intNotNow, intConnect, intHostTitle, intHostSubtitle, intHostSkip, intHostRemote, intPartHooks, intPartLimits, intPartStatusline, intNothingOn, intAgentOffHelp, intMCPNote, intSkillTitle, intSkillSub, intSkillForeign, intSkillHelp, awaitingIntegrationAnswer
+        case intOtherCopy, intForeignChanged, intRemoteMissing, intHooksTitle, intHooksClaudeSub, intHooksClaudeHelp, intHooksCodexSub, intLimitsTitle, intLimitsSub, intStatuslineTitle, intStatuslineSub, intStatuslineSheetTitle, intStatuslineSheetSub, intMCPSub, intMCPSheetSub, intThisMacTag, intThisMacTagHelp, intWhereInstalled, intWhereTo, intThisMac, intOffline, intOnConnect, intConnectEllipsis, intNoAgentOnHost, intSkipped, intFailed, intTipUpdated, intTipCurrent, intTipBackup, intTipOffline, intTipUndecided, intTipSkipped, intTipFailed, intTipNoAgent, intNotFound, intAgentNotFound, intMCPForeign, intMCPOtherCopy, intMCPFailed, intMCPUnreadable, intMCPMissing, intSheetTitle, intSheetSubtitle, intWhatChanges, intHideChanges, intNoChanges, intNotNow, intConnect, intHostTitle, intHostSubtitle, intHostSkip, intHostRemote, intPartHooks, intPartLimits, intPartStatusline, intNothingOn, intAgentOffHelp, intMCPNote, intSkillTitle, intSkillSub, intSkillForeign, intSkillHelp, awaitingIntegrationAnswer
         // Chats without a project
         case sectionChats, newFreeChat, allFreeChats, noProject, removeFromList, removeFreeChatConfirm, removeFreeChatInfo
         case freeChatsScope, freeChatsSearch, freeChatsEmpty, today, freeTimeNow, freeTimeMinutes, freeTimeHours, removeFreeChatButton
-        case subChatsOne, subChatsFew, subChatsMany, subChatsWorking, subChatsShow, subChatsHide
+        case subChatsOne, subChatsFew, subChatsMany, subChatsWorking, subChatsWaitingOne, subChatsWaitingFew, subChatsWaitingMany, subChatLimit, subChatError, subChatsShow, subChatsHide
         case subagentsShow, subagentsHide, subagentRunning, subagentDone, subagentFailed, subagentUnderMinute, subagentMinutes
-        case subagentHours, subagentPrompt, subagentReport, subagentRemoteNote, subagentPendingNote, subagentRow
+        case subagentHours, subagentPrompt, subagentReport, subagentRemoteNote, subagentPendingNote, subagentUnavailableNote, subagentRow
         case subagentPanelTitle, subagentPanelClose
         case subChatDone, newSubChat, newSubChatTitle, subChatTask, subChatTaskPlaceholder, subChatAgent, subChatWhereSame, subChatHint, subChatStart, subChatFailed
         case subChatWhereSameHint, newTaskProjectHelp, remoteFoldersHelp, remoteFoldersNeedConnect, remoteFoldersNone, remoteFoldersFailed
         case existingBranchesHelp, existingBranch, existingLocalBranch, existingBranchTracksHelp
         case actionNotRunning, actionRunHint, actionFinished, actionStopped, actionRun, actionsMenuHelp, actionStop, actionsEdit, actionRunningNote, actionPalette, cmdRunAction, actionConfirmTitle, actionConfirmInfo, actionConfirmButton, sectionActions, actionName, actionCommand, actionRestart, actionRestartHelp, actionRemove, actionAdd, actionFromRepo, actionFromRepoHelp, actionsHint, actionIncomplete, actionDuplicate, actionNotStarted, actionFolderMissing, actionFolder, actionFolderPlaceholder, actionFolderHelp, actionFolderInvalid, actionMoveUp, actionMoveDown, actionEditOwn, actionHide, actionShow, actionHiddenNote, actionBlank, actionSearch, actionDiscovering, actionNoSuggestions, actionRootGroup, actionRowMenu
         case menuChat, menuTab, menuView, menuWindow, menuHelp, menuMinimize, menuZoom, menuFullScreen, menuBringAllToFront, menuGoToTab, menuTabNumber, menuFocusPane, paneLeft, paneRight, paneAbove, paneBelow, cmdShortcuts, shortcutsSearch, shortcutsNothing, shortcutsTabs, shortcutsDone
+        case chatsTabHelp, serversTabHelp, freeChatsHint, emptyServers, closeProjectTab, closeProjectTabHelp, allProjects, projectsUnseen, findProject
+        case projectsUrgent, projectsRest, projectsClosed, projectIsOpen, cmdPrevProject, cmdNextProject, menuGoToProject, menuProjectNumber, shortcutsProjects
     }
 
 
@@ -216,6 +231,7 @@ import Workspace
     static var intRemoteMissing: String { s(.intRemoteMissing) }
     static var intHooksTitle: String { s(.intHooksTitle) }
     static var intHooksClaudeSub: String { s(.intHooksClaudeSub) }
+    static var intHooksClaudeHelp: String { s(.intHooksClaudeHelp) }
     static var intHooksCodexSub: String { s(.intHooksCodexSub) }
     static var intLimitsTitle: String { s(.intLimitsTitle) }
     static var intLimitsSub: String { s(.intLimitsSub) }
@@ -355,14 +371,19 @@ import Workspace
 
     // Sidebar
     static var sectionPinned: String { s(.sectionPinned) }
-    static var sectionProjects: String { s(.sectionProjects) }
     static var sectionArchived: String { s(.sectionArchived) }
     static var sectionSSHHosts: String { s(.sectionSSHHosts) }
     static var newTask: String { s(.newTask) }
+    /// The sheet (⇧⌘N), where plain «Новый чат» makes one at once.
+    static var newTaskSheet: String { s(.newTaskSheet) }
     static var newTaskHelp: String { s(.newTaskHelp) }
     static var archiveToggleHelp: String { s(.archiveToggleHelp) }
     static var hostsMenuHelp: String { s(.hostsMenuHelp) }
     static func newTaskIn(_ project: String) -> String { f(.newTaskIn, project) }
+    static func newChatNoFolder(_ path: String) -> String { f(.newChatNoFolder, path) }
+    static var folderBusy: String { s(.folderBusy) }
+    static var newChatInCopy: String { s(.newChatInCopy) }
+    static var newChatInCopyHelp: String { s(.newChatInCopyHelp) }
     static var addProject: String { s(.addProject) }
     static var addProjectEllipsis: String { s(.addProjectEllipsis) }
     static var restore: String { s(.restore) }
@@ -379,8 +400,27 @@ import Workspace
         case .failed: s(.statusFailed)
         case .idle: s(.statusIdle)
         case .limit: s(.statusLimit)
+        case .unknown: s(.statusUnknown)
         }
     }
+    // Out of sight (HD-191).
+    static var unknownNoConnection: String { s(.unknownNoConnection) }
+    static var unknownWasLost: String { s(.unknownWasLost) }
+    static var unknownRelaunched: String { s(.unknownRelaunched) }
+    /// «Последнее: ждал разрешения, 14:02».
+    static func unknownLast(_ state: AgentState, permission: Bool, at clock: String) -> String {
+        let word: Key = switch state {
+        case .working: .lastWorking
+        case .waiting: permission ? .lastPermission : .lastQuestion
+        case .done: .lastDone
+        case .failed: .lastFailed
+        case .limit: .lastLimit
+        case .idle, .unknown: .lastIdle
+        }
+        return f(.unknownLast, s(word), clock)
+    }
+    static var inboxNoConnection: String { s(.inboxNoConnection) }
+    static var inboxWasLost: String { s(.inboxWasLost) }
     /// «лимит · до 20:20»: the state word with the reset time.
     static func limitUntil(_ clock: String) -> String { f(.limitUntil, clock) }
     static func rowWithStatus(_ name: String, _ state: AgentState) -> String { f(.rowWithStatus, name, statusLabel(state)) }
@@ -397,10 +437,28 @@ import Workspace
     static func waitingFor(_ duration: String) -> String { f(.waitingFor, duration) }
     static func folderMissing(_ path: String) -> String { f(.folderMissingPath, path) }
     static func hostNotConnected(_ host: String) -> String { f(.hostNotConnected, host) }
+    static func hostRefused(_ host: String, _ reason: String) -> String { f(.hostRefused, host, reason) }
     static func hostOffline(_ host: String) -> String { f(.hostOffline, host) }
     static var remoteNoGit: String { s(.remoteNoGit) }
     static var sessionDetached: String { s(.sessionDetached) }
     static var conversationNotLinked: String { s(.conversationNotLinked) }
+    static func conversationLost(_ lost: LostConversation) -> String {
+        switch lost {
+        case .spoken: s(.conversationLost)
+        case .unknown: s(.conversationLostUnknown)
+        case .unreadable(let folder): f(.conversationLostUnreadable, tildePath(folder))
+        case .notResumed: s(.conversationLostNotResumed)
+        }
+    }
+    static func conversationsUnreadable(_ folder: String) -> String { f(.conversationsUnreadable, tildePath(folder)) }
+    static var conversationNotResumed: String { s(.conversationNotResumed) }
+    static var conversationMoving: String { s(.conversationMoving) }
+    /// The folder of a deleted chat's conversations in the Trash, and the note in it (HD-192).
+    static func removalFolder(_ chat: String, _ date: Date) -> String {
+        f(.removalFolder, chat, date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day()))
+    }
+    static var removalNoteFile: String { s(.removalNoteFile) }
+    static func removalNoteText(_ chat: String, _ date: String, _ list: String) -> String { f(.removalNoteText, chat, date, list) }
     static var more: String { s(.more) }
     static var settings: String { s(.settings) }
     static var settingsHelp: String { s(.settingsHelp) }
@@ -421,7 +479,6 @@ import Workspace
     static var escCancel: String { s(.escCancel) }
     static var cancel: String { s(.cancel) }
     static var create: String { s(.create) }
-    static var branchRequired: String { s(.branchRequired) }
     static var branchInvalid: String { s(.branchInvalid) }
     static func branchExists(_ name: String) -> String { f(.branchExists, name) }
     // Branch switcher (HD-114): «Есть незакоммиченные изменения (3 файла).»
@@ -429,6 +486,7 @@ import Workspace
     static var branchDirtyHint: String { s(.branchDirtyHint) }
     static var branchDirtyNewHint: String { s(.branchDirtyNewHint) }
     static func branchCheckedOutInChat(_ branch: String, _ chat: String) -> String { f(.branchCheckedOutInChat, branch, chat) }
+    static func branchInArchivedCopy(_ branch: String, _ chat: String) -> String { f(.branchInArchivedCopy, branch, chat) }
     static func branchCheckedOutAt(_ branch: String, _ path: String) -> String { f(.branchCheckedOutAt, branch, path) }
     static func branchIgnoredOverwrite(_ files: String) -> String { f(.branchIgnoredOverwrite, files) }
     /// `op` is git's own word: merge, rebase, am, cherry-pick, revert, bisect.
@@ -496,6 +554,8 @@ import Workspace
     static var terminalTab: String { s(.terminalTab) }
     public static func stateCorrupt(_ path: String) -> String { f(.stateCorrupt, path) }
     public static func stateUnreadable(_ path: String) -> String { f(.stateUnreadable, path) }
+    static var stateNewer: String { s(.stateNewer) }
+    static func stateNewerInfo(_ path: String) -> String { f(.stateNewerInfo, path) }
 
     /// Installed into GhosttyBridge (`TerminalSurfaceView.clipboardPromptText`) by the main window.
     static func clipboardPromptText() -> ClipboardPromptText {
@@ -557,10 +617,9 @@ import Workspace
     static var integrationSaveFailed: String { s(.integrationSaveFailed) }
     static var notificationsTitle: String { s(.notificationsTitle) }
     static var limitNotificationsTitle: String { s(.limitNotificationsTitle) }
+    static var limitNotificationsHelp: String { f(.limitNotificationsHelp, intLimitsTitle, s(.settingsIntegrations)) }
     static var toggleOn: String { s(.toggleOn) }
     static var toggleOff: String { s(.toggleOff) }
-    static var projectExpanded: String { s(.projectExpanded) }
-    static var projectCollapsed: String { s(.projectCollapsed) }
     static func agentPermission(_ agent: String) -> String { f(.agentPermission, agent) }
     static func agentQuestion(_ agent: String) -> String { f(.agentQuestion, agent) }
     static func agentDone(_ agent: String) -> String { f(.agentDone, agent) }
@@ -578,7 +637,7 @@ import Workspace
     static var notifyWhenActiveTitle: String { s(.notifyWhenActiveTitle) }
     static var notifyWhenActiveHelp: String { s(.notifyWhenActiveHelp) }
     static var sshTerminalBellTitle: String { s(.sshTerminalBellTitle) }
-    static var sshTerminalBellHelp: String { s(.sshTerminalBellHelp) }
+    static func sshTerminalBellHelp(banners: Bool) -> String { s(banners ? .sshTerminalBellHelp : .sshTerminalBellHelpQuiet) }
     static var notificationPermissionTitle: String { s(.notificationPermissionTitle) }
     static var notificationsAllowedInSystem: String { s(.notificationsAllowedInSystem) }
     static var notificationsNotAsked: String { s(.notificationsNotAsked) }
@@ -612,17 +671,32 @@ import Workspace
     static var noticeReply: String { s(.noticeReply) }
     static var noticeSend: String { s(.noticeSend) }
     static var noticeOpenLimits: String { s(.noticeOpenLimits) }
-    static func agentsWorking(_ n: Int) -> String { f(.agentsWorking, n) }
+    /// «Работают агенты: 1, субагенты: 2, фоновые команды: 1. Выйти?»
+    static func quitWork(_ w: QuitWork) -> String { quitWork(.quitWork, w) }
+    /// «Остановятся агенты: 1, фоновые команды: 1» below a question about unsaved text.
+    static func quitWorkStops(_ w: QuitWork) -> String { quitWork(.quitWorkStops, w) }
+    private static func quitWork(_ key: Key, _ w: QuitWork) -> String {
+        let parts = [(w.agents, Key.quitAgents), (w.subagents, .quitSubagents), (w.commands, .quitCommands), (w.others, .quitProcesses), (w.scheduled, .quitScheduled)]
+            .filter { $0.0 > 0 }.map { f($0.1, $0.0) }.joined(separator: ", ")
+        let text = f(key, parts)
+        return text.prefix(1).uppercased() + text.dropFirst()
+    }
 
     // Keep awake
     static var keepAwakeTitle: String { s(.keepAwakeTitle) }
+    static var keepAwakeHint: String { f(.keepAwakeHint, keepScreenOn) }
     static var keepAwakeOffHelp: String { s(.keepAwakeOffHelp) }
-    static var keepAwakeIdleHelp: String { s(.keepAwakeIdleHelp) }
     static func keepAwakeActiveHelp(_ n: Int) -> String { f(.keepAwakeActiveHelp, n) }
     static var keepAwakeGraceHelp: String { s(.keepAwakeGraceHelp) }
-    /// ☕ tooltip: off / waiting for agents / how many work / the 2-min grace.
-    static func keepAwakeHelp(enabled: Bool, held: Bool, working: Int) -> String {
-        !enabled ? keepAwakeOffHelp : !held ? keepAwakeIdleHelp : working > 0 ? keepAwakeActiveHelp(working) : keepAwakeGraceHelp
+    static var keepAwakeScreenHelp: String { s(.keepAwakeScreenHelp) }
+    static var keepScreenOn: String { s(.keepScreenOn) }
+    /// The cup's tooltip: the state (for agents — how many work, or the 2-min grace) and what a click does.
+    static func keepAwakeHelp(_ look: KeepAwakeLook, working: Int) -> String {
+        switch look {
+        case .idle: keepAwakeOffHelp
+        case .agents: working > 0 ? keepAwakeActiveHelp(working) : keepAwakeGraceHelp
+        case .screen: keepAwakeScreenHelp
+        }
     }
     static var agentsWorkingInfo: String { s(.agentsWorkingInfo) }
 
@@ -671,7 +745,7 @@ import Workspace
     static var commandCopied: String { s(.commandCopied) }
     static var mcpHint: String { s(.mcpHint) }
     static var dockBadgeTitle: String { s(.dockBadgeTitle) }
-    static var dockBadgeHelp: String { s(.dockBadgeHelp) }
+    static func dockBadgeHelp(banners: Bool) -> String { s(banners ? .dockBadgeHelp : .dockBadgeHelpQuiet) }
     static func settingsInvalidJSON(_ line: Int) -> String { f(.settingsInvalidJSON, line) }
     static var settingsUnsupported: String { s(.settingsUnsupported) }
     static var fileChanged: String { s(.fileChanged) }
@@ -716,7 +790,10 @@ import Workspace
     static var copyPath: String { s(.copyPath) }
     static var linkNotFound: String { s(.linkNotFound) }
     static func terminalLinkMissing(_ a: String) -> String { f(.terminalLinkMissing, a) }
-    static var attentionOnly: String { s(.attentionOnly) }
+    static var allWaiting: String { s(.allWaiting) }
+    static var waitingElsewhere: String { s(.waitingElsewhere) }
+    static func waitingMore(_ n: Int) -> String { f(.waitingMore, n) }
+    static var allWaitingClose: String { s(.allWaitingClose) }
     static var nobodyWaiting: String { s(.nobodyWaiting) }
     static var inbox: String { s(.inbox) }
     static var inboxRecentDone: String { s(.inboxRecentDone) }
@@ -728,10 +805,6 @@ import Workspace
     static func deleteTaskConfirm(_ arg: String) -> String { f(.deleteTaskConfirm, arg) }
     static var deleteTaskInfo: String { s(.deleteTaskInfo) }
     static var alsoDeleteWorktree: String { s(.alsoDeleteWorktree) }
-    static var worktreeDirty: String { s(.worktreeDirty) }
-    static var worktreeDirtyInfo: String { s(.worktreeDirtyInfo) }
-    static var worktreeIgnored: String { s(.worktreeIgnored) }
-    static func worktreeIgnoredInfo(_ files: String) -> String { f(.worktreeIgnoredInfo, files) }
     static var deleteAnyway: String { s(.deleteAnyway) }
     static var worktreeRemoveFailed: String { s(.worktreeRemoveFailed) }
     static func branchKept(_ name: String) -> String { f(.branchKept, name) }
@@ -783,7 +856,7 @@ import Workspace
     static var notifySectionEvents: String { s(.notifySectionEvents) }
     static var notifySectionSystem: String { s(.notifySectionSystem) }
     // Session rows (redesign v1): «ждёт · 1 агент», «работает · 2 субагента», «нет агентов · 1 вкладка»
-    private static func count(_ n: Int, _ one: Key, _ few: Key, _ many: Key) -> String {
+    static func count(_ n: Int, _ one: Key, _ few: Key, _ many: Key) -> String {
         // Russian has three forms by the last digits; English only «1» vs the rest (21 results, not 21 result).
         let form = resolve(language) == .ru ? pluralForm(n) : abs(n) == 1 ? .one : .many
         let key: Key = switch form {
@@ -810,9 +883,52 @@ import Workspace
     static var sendToChatRefusedInfo: String { s(.sendToChatRefusedInfo) }
     static var taskArchived: String { s(.taskArchived) }
     static var undoArchive: String { s(.undoArchive) }
+    static func chatsArchived(_ n: Int) -> String { n == 1 ? taskArchived : f(.chatsArchivedMany, Int32(clamping: n)) }
+    static var undoIncomplete: String { s(.undoIncomplete) }
+    static func chatBack(_ chat: String, in place: String) -> String { f(.chatBack, chat, place) }
+    static var removeProjectCopies: String { s(.removeProjectCopies) }
+    static func archiveRiskTitle(_ chat: String) -> String { f(.archiveRiskTitle, chat) }
+    static func deleteRiskTitle(_ chat: String) -> String { f(.deleteRiskTitle, chat) }
+    static var archiveChanged: String { s(.archiveChanged) }
+    static func riskUnsaved(_ files: String) -> String { f(.riskUnsaved, files) }
+    static func riskAgent(_ chats: String) -> String { f(.riskAgent, chats) }
+    static func riskProgram(_ names: String) -> String { f(.riskProgram, names) }
+    static var programUnknown: String { s(.programUnknown) }
+    static var programUnknownInfo: String { s(.programUnknownInfo) }
+    static func programRunning(_ names: String) -> String { f(.programRunning, names) }
+    static var tabProgramInfo: String { s(.tabProgramInfo) }
+    static var paneProgramInfo: String { s(.paneProgramInfo) }
+    static func programsQuit(_ names: String) -> String { f(.programsQuit, names) }
+    static var programsQuitInfo: String { s(.programsQuitInfo) }
+    static var riskGoesLater: String { s(.riskGoesLater) }
+    static func riskGoesLaterIn(_ chat: String) -> String { f(.riskGoesLaterIn, chat) }
+    static var riskGoesNow: String { s(.riskGoesNow) }
+    static func riskMore(_ n: Int) -> String { f(.riskMore, Int32(clamping: n)) }
+    static func riskUncommitted(_ files: String) -> String { f(.riskUncommitted, files) }
+    static func riskIgnored(_ files: String) -> String { f(.riskIgnored, files) }
+    static func riskHidden(_ files: String) -> String { f(.riskHidden, files) }
+    static func riskSubmodules(_ names: String) -> String { f(.riskSubmodules, names) }
+    static func riskUnchecked(_ names: String) -> String { f(.riskUnchecked, names) }
+    static func riskNested(_ paths: String) -> String { f(.riskNested, paths) }
+    static func riskOperation(_ name: String) -> String { f(.riskOperation, name) }
+    static func riskSaved(_ branch: String) -> String { f(.riskSaved, branch) }
+    static func riskLocked(_ reason: String) -> String { f(.riskLocked, reason) }
+    static var riskLockedNoReason: String { s(.riskLockedNoReason) }
     static var archiveAnyway: String { s(.archiveAnyway) }
     static var archiveFailed: String { s(.archiveFailed) }
     static var restoreFailed: String { s(.restoreFailed) }
+    static var restoreOtherRepo: String { s(.restoreOtherRepo) }
+    static func restoreOtherRepoInfo(_ path: String, _ repo: String) -> String { f(.restoreOtherRepoInfo, path, repo) }
+    static func restoreHeld(_ chat: String) -> String { f(.restoreHeld, chat) }
+    static func restoreHeldInfo(_ branch: String?) -> String { branch.map { f(.restoreHeldInfo, $0) } ?? s(.restoreHeldDetached) }
+    static func restoreHeldByRemoval(_ branch: String?) -> String { branch.map { f(.restoreHeldByRemoval, $0) } ?? s(.restoreHeldByRemovalDetached) }
+    static func restoreOtherRepoHere(_ path: String) -> String { f(.restoreOtherRepoHere, path) }
+    static var restoreNoProject: String { s(.restoreNoProject) }
+    static func restoreNoProjectInfo(_ path: String) -> String { f(.restoreNoProjectInfo, path) }
+    static var restoredTooLate: String { s(.restoredTooLate) }
+    static func restoredTooLateInfo(_ branch: String) -> String { f(.restoredTooLateInfo, branch) }
+    static var restoredLeaving: String { s(.restoredLeaving) }
+    static func restoredLeavingInfo(_ folder: String) -> String { f(.restoredLeavingInfo, folder) }
     static var orphanKept: String { s(.orphanKept) }
     static func branchGone(_ name: String) -> String { f(.branchGone, name) }
     static var branchGoneInfo: String { s(.branchGoneInfo) }
@@ -835,7 +951,15 @@ import Workspace
     static func worktreeMovedTo(_ path: String) -> String { f(.worktreeMovedTo, path) }
     static func removingCopy(_ name: String) -> String { f(.removingCopy, name) }
     static func removeCopyFailed(_ name: String) -> String { f(.removeCopyFailed, name) }
-    static var removeCopyChanged: String { s(.removeCopyChanged) }
+    static func copyKept(_ name: String, _ why: String) -> String { f(.copyKept, name, why) }
+    static var keptNotACopy: String { s(.keptNotACopy) }
+    static var keptNoMark: String { s(.keptNoMark) }
+    static func restoreFolderLost(_ branch: String, _ path: String) -> String { f(.restoreFolderLost, branch, path, shellQuote(path)) }
+    static var keptDeclined: String { s(.keptDeclined) }
+    static func keptForgotten(_ folder: String) -> String { f(.keptForgotten, folder) }
+    static var keptChanged: String { s(.keptChanged) }
+    static func keptChangedFile(_ file: String) -> String { f(.keptChangedFile, file) }
+    static var keptRestoreFailed: String { s(.keptRestoreFailed) }
     static func worktreeNotFound(_ path: String) -> String { f(.worktreeNotFound, path) }
     static var relinkWorktree: String { s(.relinkWorktree) }
     static var relinkWorktreeHelp: String { s(.relinkWorktreeHelp) }
@@ -974,6 +1098,8 @@ import Workspace
          "copy": s(.editorMenuCopy), "paste": s(.editorMenuPaste), "renameRefused": s(.editorRenameRefused),
          "sendLines": s(.editorMenuSendLines)]
     }
+    static var sheetOpenQuit: String { s(.sheetOpenQuit) }
+    static var sheetOpenQuitInfo: String { s(.sheetOpenQuitInfo) }
     static func editorUnsavedQuit(_ n: Int) -> String { f(.editorUnsavedQuit, Int32(clamping: n)) }
     static var editorDependencyReadOnly: String { s(.editorDependencyReadOnly) }
     static var editorRenameOtherFiles: String { s(.editorRenameOtherFiles) }
@@ -1133,6 +1259,7 @@ import Workspace
     static func command(_ sc: Shortcut) -> String {
         switch sc {
         case .newTask: newTask
+        case .newTaskSheet: newTaskSheet
         case .newFreeChat: newFreeChat
         case .newSubSession: newSubChat
         case .addProject: addProject
@@ -1159,14 +1286,19 @@ import Workspace
         case .settings: settings
         case .quickOpen: s(.cmdQuickOpen)
         case .commandPalette: s(.cmdCommandPalette)
-        case .attentionFilter: s(.cmdAttentionOnly)
+        case .attentionFilter: s(.allWaiting)
         case .nextAttention: s(.cmdNextAttention)
         case .nextWorking: s(.cmdNextWorking)
+        case .keepScreenOn: s(.cmdKeepScreenOn)
         case .runAction: s(.cmdRunAction)
         case .sessions: sessionsTitle
         case .findInFiles: s(.cmdFindInFiles)
         case .shortcuts: s(.cmdShortcuts)
-        case .tab(let n): "\(n)"
+        case .chatsTab: s(.sectionChats)
+        case .prevProject: s(.cmdPrevProject)
+        case .nextProject: s(.cmdNextProject)
+        case .allProjects: allProjects
+        case .tab(let n), .projectTab(let n): "\(n)"
         case .focusSplit: ""
         }
     }
@@ -1199,6 +1331,7 @@ extension L10n {
     static func shortcutSubmenu(_ section: [Shortcut]) -> String? {
         switch section.first {
         case .tab: s(.menuGoToTab)
+        case .projectTab: s(.menuGoToProject)
         case .focusSplit: s(.menuFocusPane)
         default: nil
         }
@@ -1208,6 +1341,7 @@ extension L10n {
     static func shortcutMenuTitle(_ sc: Shortcut, inCheatsheet: Bool = false) -> String {
         switch sc {
         case .tab(let n): return f(.menuTabNumber, Int32(n))
+        case .projectTab(let n): return f(.menuProjectNumber, Int32(n))
         case .focusSplit(let d):
             let side = switch d {
             case .left: s(.paneLeft)
@@ -1221,6 +1355,24 @@ extension L10n {
     }
 }
 
+/// Project tabs of the window bar (HD-184).
+extension L10n {
+    static var chatsTabHelp: String { s(.chatsTabHelp) }
+    static var serversTabHelp: String { s(.serversTabHelp) }
+    static var freeChatsHint: String { s(.freeChatsHint) }
+    static var emptyServers: String { s(.emptyServers) }
+    static var closeProjectTab: String { s(.closeProjectTab) }
+    static var closeProjectTabHelp: String { s(.closeProjectTabHelp) }
+    static var allProjects: String { s(.allProjects) }
+    static func projectsUnseen(_ n: Int) -> String { f(.projectsUnseen, Int32(clamping: n)) }
+    static var findProject: String { s(.findProject) }
+    static var projectsUrgent: String { s(.projectsUrgent) }
+    static var projectsRest: String { s(.projectsRest) }
+    static var projectsClosed: String { s(.projectsClosed) }
+    static var projectIsOpen: String { s(.projectIsOpen) }
+    static var shortcutsProjects: String { s(.shortcutsProjects) }
+}
+
 /// Chats without a project.
 extension L10n {
     static var sectionChats: String { s(.sectionChats) }
@@ -1232,11 +1384,31 @@ extension L10n {
     static func subChatsCounter(_ n: Int, working: Int) -> String {
         count(n, .subChatsOne, .subChatsFew, .subChatsMany) + (working > 0 ? " · " + f(.subChatsWorking, Int32(clamping: working)) : "")
     }
+    /// «1 подчат ждёт», «2 подчата ждут» at a folded parent's end.
+    static func subChatsWaiting(_ n: Int) -> String { count(n, .subChatsWaitingOne, .subChatsWaitingFew, .subChatsWaitingMany) }
+    static var subChatLimit: String { s(.subChatLimit) }
+    static var subChatError: String { s(.subChatError) }
     static var subChatsShow: String { s(.subChatsShow) }
     /// «2 субагента работают» under a chat: the running ones only (spec agent-subagents §4, HD-149).
     static func subagentsCounter(_ running: Int) -> String {
         count(running, .subagentsWorkingOne, .subagentsWorkingFew, .subagentsWorkingMany)
     }
+    /// «в фоне: 2 субагента, 1 команда, 1 по расписанию» under a chat whose agent answered (HD-190).
+    static func backgroundLine(subagents: Int, _ w: BackgroundWork) -> String {
+        var parts: [String] = []
+        if subagents > 0 { parts.append(subagentCount(subagents)) }
+        if w.commands > 0 { parts.append(count(w.commands, .backgroundCommandOne, .backgroundCommandFew, .backgroundCommandMany)) }
+        if w.others > 0 { parts.append(count(w.others, .backgroundProcessOne, .backgroundProcessFew, .backgroundProcessMany)) }
+        if w.scheduled > 0 { parts.append(f(.backgroundScheduled, w.scheduled)) }
+        return f(.backgroundLine, parts.joined(separator: ", "))
+    }
+    /// Before the icons when the words don't fit and there are no subagents to name.
+    static var backgroundShort: String { s(.backgroundShort) }
+    static var backgroundHelp: String { s(.backgroundHelp) }
+    static var subagentProgress: String { s(.subagentProgress) }
+    static var subagentRemove: String { s(.subagentRemove) }
+    static var subagentRemoveAll: String { s(.subagentRemoveAll) }
+    static var subagentRemoveHelp: String { s(.subagentRemoveHelp) }
     static var subagentsShow: String { s(.subagentsShow) }
     static var subagentsHide: String { s(.subagentsHide) }
     static func subagentState(_ state: Subagent.State) -> String {
@@ -1256,6 +1428,7 @@ extension L10n {
     static var subagentReport: String { s(.subagentReport) }
     static var subagentRemoteNote: String { s(.subagentRemoteNote) }
     static var subagentPendingNote: String { s(.subagentPendingNote) }
+    static var subagentUnavailableNote: String { s(.subagentUnavailableNote) }
     static var subagentPanelTitle: String { s(.subagentPanelTitle) }
     static var subagentPanelClose: String { s(.subagentPanelClose) }
     /// Accessibility / tooltip: «Implement Task 2.2, Explore, работает, 3 мин».

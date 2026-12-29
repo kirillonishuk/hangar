@@ -3,7 +3,7 @@ import Foundation
 import Git
 import Workspace
 
-/// The toolbar's branch switcher (spec design-system §3.2, decision HD-114) for one chat: its lists, the new-branch
+/// The tab bar's branch switcher (spec design-system §3.2, decision HD-114) for one chat: its lists, the new-branch
 /// step, the action running, the last refusal. The menu closes after a switch or a new branch; a refusal stays in it.
 /// One per chat (`BranchModel.switchers`): an action outlives its menu — reopening shows it running, and a result that
 /// lands with the menu closed is a toast (a refusal also waits in the menu for the next open).
@@ -135,6 +135,7 @@ import Workspace
     content.note = { switcher.note }
     content.checkColumn = false  // the check and «+» share the icon slot (mockup)
     content.onClose = onClose
+    content.insideWindow = true
     let before = PopoverMenu.panel
     PopoverMenu.show(content, below: view)
     // A click on the open switcher's button only closes it.

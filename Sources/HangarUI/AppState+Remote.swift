@@ -22,11 +22,15 @@ extension AppState {
             Task { await self.sweepTombstones(host: host) }
             // An older `hangar-remote` is replaced before the host's tabs start: their hooks need its pids (HD-119).
             guard autoUpgradeRemote, remote.hosts[host]?.report?.remoteOutdated(current: hangarRemoteVersion) == true else {
-                onHostConnected?(host)
-                Task { await self.integrateHost(host) }
+                Task {
+                    await self.findSurvivors(host: host)  // before the tabs start: a session made now is no survivor
+                    self.onHostConnected?(host)
+                    await self.integrateHost(host)
+                }
                 return
             }
             Task {
+                await self.findSurvivors(host: host)
                 await self.upgradeRemoteScript(host)
                 self.onHostConnected?(host)
                 await self.integrateHost(host)
@@ -37,9 +41,48 @@ extension AppState {
         hosts.onChange = { [weak self] host in self?.onHostChange?(host) }
         hosts.onUnreachable = { [weak self] host in
             guard let self else { return }
-            for id in liveLeafIds where remoteLeafHost(id) == host { signal(.relaunched, leaf: id) }
+            for id in liveLeafIds where remoteLeafHost(id) == host {
+                // Without hooks nothing would ever end «неизвестно»; what is unknown already is no idle for all that.
+                let unknown = statuses.status(id).lost != nil || leaf(id: id).map { self.hooksTell($0, host: host) } == true
+                signal(unknown ? .lost(.connection) : .relaunched, leaf: id)
+            }
+        }
+        hosts.onLost = { [weak self] host in
+            guard let self else { return }
+            for id in liveLeafIds where remoteLeafHost(id) == host && leaf(id: id).map({ self.hooksTell($0, host: host) }) == true {
+                signal(.lost(.connection), leaf: id)
+            }
         }
         return hosts
+    }
+
+    /// The agent of a server's leaf reports to Hangar (HD-191): its hooks can reach it, and they did or are installed there.
+    private func hooksTell(_ leaf: Leaf, host: String) -> Bool {
+        guard remote.hosts[host]?.hears == true else { return false }
+        if leaf.kind != .codex, statuses.status(leaf.id).claudeHooks { return true }
+        guard let agent = leaf.kind.integrationAgent, hostDecision(host) == true, integrationOn(agent) == true,
+              agent == .claude ? config.claudeHooks : config.codexNotify else { return false }
+        switch integrations.marks[agent]?[host] {
+        case .failed?, .noAgent?: return false
+        default: return true
+        }
+    }
+
+    /// After a relaunch of Hangar: agents that lived on in the server's tmux are «неизвестно» until heard. Restored tabs not
+    /// heard of in this run only, one command per connect while there are any.
+    func findSurvivors(host: String) async {
+        func unheard() -> [UUID] {
+            liveLeafIds.filter { id in
+                restoredLeaves.contains(id) && statuses.leaves[id] == nil && remoteLeafHost(id) == host
+                    && leaf(id: id).map { hooksTell($0, host: host) } == true
+            }
+        }
+        guard remote.hosts[host]?.report?.tmux == true, !unheard().isEmpty else { return }
+        let runner = remote.runner(host)
+        // The tabs wait for it. Unread, `handleRemote` finds the survivors by their hooks.
+        guard let r = await withTimeout(survivorsTimeout, { try? await runner.run(listSessionsArgs, "") }), r.status == 0 else { return }
+        let alive = Set(r.stdout.split(separator: "\n").map(String.init))
+        for id in unheard() where alive.contains(remoteSessionName(id)) { signal(.lost(.relaunch), leaf: id) }
     }
 
     /// Where the project's commands run: this Mac, or its host (failing fast while not connected).
@@ -80,7 +123,12 @@ extension AppState {
     /// must name a leaf of this host's own projects (`handle` then checks the tab).
     func handleRemote(host: String, _ m: ControlMessage) {
         switch m {
-        case let .event(e): if remoteLeafHost(e.leaf) == host { handle(m) }
+        case let .event(e):
+            guard remoteLeafHost(e.leaf) == host else { return }
+            // The first word of a restored tab is not a start: its agent lived on in tmux, and a dialog may be open (HD-191).
+            if restoredLeaves.contains(e.leaf), statuses.leaves[e.leaf] == nil,
+               e.kind != .sessionStart || ["compact", "clear"].contains(e.source) { signal(.lost(.relaunch), leaf: e.leaf) }
+            handle(m)
         case .usage: handle(m)
         case .request: break
         }
@@ -186,23 +234,36 @@ extension AppState {
         if !state.projects.contains(where: { $0.host == host }) { remote.remove(host) }
     }
 
-    @discardableResult func addRemoteProject(host: String, path: String) -> UUID {
+    @discardableResult func addRemoteProject(host: String, path: String, select: Bool = false) -> UUID {
         var id = UUID()
-        perform { id = $0.addRemoteProject(name: (path as NSString).lastPathComponent, host: host, path: path) }
+        if select { projectChoice += 1 }
+        perform { s in
+            id = s.addRemoteProject(name: (path as NSString).lastPathComponent, host: host, path: path)
+            if select { s.selectProject(id) } else { s.showTab(id) }
+        }
         Task { await syncProjectStatuslines(host: host) }
         return id
     }
 
-    /// Working leaves ⌘Q asks about: a remote one in tmux keeps running on the server after quit.
-    var quitWorkingCount: Int {
-        statuses.leaves.filter { id, status in
-            guard status.state == .working else { return false }
-            guard let host = remoteLeafHost(id) else { return true }
-            return remote.hosts[host]?.report?.tmux != true
-        }.count
+    /// What ⌘Q asks about: agents in a turn (also behind an open request, HD-181), listed subagents, what the last answers left
+    /// in the background. Not on a server with tmux: there all of it runs on after quit.
+    var quitWork: QuitWork {
+        var w = QuitWork()
+        for id in Set(statuses.leaves.keys).union(subagents.keys) {
+            if let host = remoteLeafHost(id), remote.hosts[host]?.report?.tmux == true { continue }
+            let background = backgroundWork(ofLeaf: id)
+            w.agents += statuses.status(id).inTurn ? 1 : 0
+            w.subagents += subagents[id]?.shown.count ?? 0
+            w.commands += background.commands
+            w.others += background.others
+            w.scheduled += background.scheduled
+        }
+        return w
     }
 
+    /// As last known, out of sight too: such a host is reconnected in the background.
     func hasWorking(host: String) -> Bool {
-        statuses.leaves.contains { $0.value.state == .working && remoteLeafHost($0.key) == host }
+        statuses.leaves.contains { $0.value.turnOn && remoteLeafHost($0.key) == host }
+            || subagents.contains { $0.value.items.contains { $0.state == .running && !$0.hidden } && remoteLeafHost($0.key) == host }
     }
 }

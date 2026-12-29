@@ -72,13 +72,20 @@ import Workspace
         s.addTab(taskId: closed, kind: .shell)
         s.archiveTask(id: closed, at: date("2026-10-24T18:20:00Z"))
         s.setArchivedChanges(id: closed, LineChanges(added: 12, deleted: 3))
-        s.selectedTaskId = feature
+        s.select(taskId: feature)
         let fixture = Fixture()
         let app = AppState(state: s, store: StateStore(directory: fixture.root.appendingPathComponent("state")), config: HangarConfig(),
                            configURL: fixture.root.appendingPathComponent("c.toml"))
         app.claudeSettingsURL = fixture.claude.appendingPathComponent("settings.json")
         app.codexConfigURL = fixture.codex.appendingPathComponent("config.toml")
         return World(app: app, project: p, main: main, feature: feature, closed: closed, fixture: fixture)
+    }
+
+    /// The scan's 60 s run on while the main actor stalls or the Mac sleeps: a test about something else must not be cut.
+    private func patient(_ app: AppState) -> SessionsModel {
+        let m = SessionsModel(app: app)
+        m.localTimeout = .seconds(3600)
+        return m
     }
 
     private let idA = "11111111-1111-4111-8111-111111111111"
@@ -100,7 +107,7 @@ import Workspace
         try w.fixture.claudeConversation(id: "55555555-5555-4555-8555-555555555555", cwd: "/elsewhere", branch: nil,
                                          at: "2026-10-25T11:00:00Z", prompt: "чужой")
         w.app.showSessionsView()
-        let m = SessionsModel(app: w.app)
+        let m = patient(w.app)
         m.now = { self.date("2026-10-25T12:00:00Z") }
         m.calendar = Self.utc
         await m.reload()
@@ -137,7 +144,7 @@ import Workspace
                                              at: "2026-10-2\(i)T10:00:00Z", prompt: "задача \(i)")
         }
         w.app.showSessionsView()
-        let m = SessionsModel(app: w.app)
+        let m = patient(w.app)
         await m.reload()
         let g = try #require(m.groups.first)
         #expect(g.items.count == 8)  // 7 conversations and the archived session
@@ -357,7 +364,7 @@ import Workspace
         try w.fixture.claudeConversation(id: idB, cwd: "/work/shop", branch: "feat/JS-14485", at: "2026-10-25T09:00:00Z", prompt: "JS-14485")
         let launches = recordFirstLaunches(w.app)
         w.app.showSessionsView()
-        let m = SessionsModel(app: w.app)
+        let m = patient(w.app)
         await m.reload()
         func row(_ id: String) throws -> ConversationRow { try #require(m.conversationRows.first { $0.conversation.id == id }) }
         func firstCommand(_ id: String) throws -> String {
@@ -452,7 +459,7 @@ import Workspace
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-sessions-\(UUID())")
         let app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("c.toml"))
         app.showSessionsView(projectId: p)
-        let m = SessionsModel(app: app)
+        let m = patient(app)
         await m.perform(.restore(t), ctx: ActionContext(app: app))
         let task = try #require(app.selectedTask)
         #expect(task.id == t && !task.archived && task.tabs.count == 2)
@@ -518,7 +525,7 @@ import Workspace
     @Test func emptyHistoryLoadsEmpty() async {
         let w = world()
         w.app.showSessionsView()
-        let m = SessionsModel(app: w.app)
+        let m = patient(w.app)
         #expect(m.load == .idle)
         await m.reload()
         #expect(m.load == .loaded && m.conversationRows.isEmpty)
@@ -534,7 +541,7 @@ import Workspace
         app.claudeSettingsURL = dir.appendingPathComponent("claude/settings.json")
         app.codexConfigURL = dir.appendingPathComponent("codex/config.toml")
         app.showSessionsView()
-        let m = SessionsModel(app: app)
+        let m = patient(app)
         #expect(m.placeholder == .loading)
         await m.reload()
         #expect(m.placeholder == .empty)
@@ -551,7 +558,7 @@ import Workspace
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-sessions-\(UUID())")
         let app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("c.toml"))
         app.showSessionsView()
-        let m = SessionsModel(app: app)
+        let m = patient(app)
         await m.reload()
         #expect(m.load == .loaded && m.offlineHosts == ["devbox"] && m.conversationRows.isEmpty)
         #expect(m.groups.map(\.note) == [.offline] && m.placeholder == nil)  // «Все»: a note in the host's group
@@ -573,7 +580,7 @@ import Workspace
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-sessions-\(UUID())")
         let app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("c.toml"))
         app.showSessionsView(scope: .host("devbox"))
-        let m = SessionsModel(app: app)
+        let m = patient(app)
         await m.reload()
         let item = try #require(m.groups.first?.items.first)
         #expect(item == .session(ClosedSessionRow(id: t, name: "deploy-logs", project: s.projects[0].id, branch: nil,
@@ -591,7 +598,7 @@ import Workspace
         let remote = s.projects[1].id
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-sessions-\(UUID())")
         let app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("c.toml"))
-        let m = SessionsModel(app: app)
+        let m = patient(app)
         app.showSessionsView(scope: .local)
         #expect(m.scope == .local && m.projects.map(\.id) == [local])
         app.showSessionsView(scope: .host("devbox"))
@@ -618,7 +625,7 @@ import Workspace
         #expect(w.app.selectedTask?.id == shell)
         w.app.showSessionsView()
         #expect(w.app.sessionsScope == .all)
-        let m = SessionsModel(app: w.app)
+        let m = patient(w.app)
         await m.reload()
         #expect(m.load == .loaded && m.closedRows.map(\.project) == [w.project, other])
         #expect(m.conversationRows.map(\.project) == [w.project, other])
@@ -658,7 +665,7 @@ import Workspace
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-sessions-\(UUID())")
         let app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("c.toml"))
         app.showSessionsView(scope: .host("devbox"))
-        let m = SessionsModel(app: app)
+        let m = patient(app)
         m.hostLink = { _ in .connecting }
         await m.reload()
         #expect(m.offlineHosts.isEmpty && m.connectingHosts == ["devbox"])
@@ -704,20 +711,22 @@ import Workspace
     /// A source that never answers is cut at its timeout; rows already found show while it is pending.
     @Test func hangingSourceTimesOutAndEarlierRowsShowMeanwhile() async throws {
         let (w, _) = try await loaded()
-        let fresh = SessionsModel(app: w.app)
-        fresh.localTimeout = .seconds(600)
+        let fresh = patient(w.app)
+        // Read beforehand: only the root's hanging may meet the short timeout below, not a read slowed by parallel load.
+        var lists: [String: [Conversation]] = [:]
+        let project = try #require(w.app.state.projects.first)
+        for folder in w.app.sessionFolders(project.id) { lists[folder] = try await w.app.conversations(folder: folder, project: project) }
         // The root folder answers only when cancelled, with what it had read (as a local scan cut by its timeout does).
-        fresh.scan = { folder, project in
-            let list = try await w.app.conversations(folder: folder, project: project)
+        fresh.scan = { [lists] folder, _ in
             if folder == "/work/shop" { try? await Task.sleep(for: .seconds(3600)) }
-            return list
+            return lists[folder] ?? []
         }
         let run = Task { await fresh.reload() }
         #expect(await waitUntil { fresh.conversationRows.count == 2 })  // both worktrees' conversations, before the root answers
         #expect(fresh.load == .loading)
         run.cancel()
         _ = await run.value
-        fresh.localTimeout = .seconds(5)  // cuts the hanging root, not the worktrees' scans slowed by parallel load
+        fresh.localTimeout = .seconds(5)
         await fresh.reload()
         // Cut by the timeout: said so, and the root's rows read so far are kept.
         #expect(fresh.load == .loaded && fresh.failures.first?.timedOut == true && fresh.conversationRows.count == 4)
@@ -726,7 +735,7 @@ import Workspace
     /// A new scan (scope change, retry) cancels the one still running: it stops, the newer result stands.
     @Test func newReloadCancelsTheRunningOne() async throws {
         let (w, _) = try await loaded()
-        let m = SessionsModel(app: w.app)
+        let m = patient(w.app)
         final class Flag: @unchecked Sendable { var hang = true; var hanging = false; var stopped = false }
         let flag = Flag()
         m.scan = { folder, project in
@@ -790,21 +799,20 @@ import Workspace
         #expect(name.count <= 40 && name.hasPrefix("fix the"))
     }
 
-    /// Rows under an empty project (HD-125): «+ Новый чат» always, «Архив · N» only with archived chats; none while
-    /// it lists a chat.
-    @Test func emptyProjectRows() {
+    /// Under a project's chats: «+ Новый чат» while it has none, «Архив · N» while some are archived (HD-185).
+    @Test func projectEndRows() {
         let w = world()
-        #expect(w.app.emptyProjectRows(w.project).isEmpty)
+        #expect(w.app.projectEndRows(w.project) == [.archive(count: 1)])
         w.app.perform { $0.archiveTask(id: w.main, at: Date()) }
-        #expect(w.app.emptyProjectRows(w.project).isEmpty)  // one chat still listed
+        #expect(w.app.projectEndRows(w.project) == [.archive(count: 2)])  // one chat still listed
         w.app.perform { $0.archiveTask(id: w.feature, at: Date()) }
-        #expect(w.app.emptyProjectRows(w.project) == [.newChat, .archive(count: 3)])
+        #expect(w.app.projectEndRows(w.project) == [.newChat, .archive(count: 3)])
         var empty = UUID()
         w.app.perform { empty = $0.addProject(name: "new", path: "/work/new") }
-        #expect(w.app.emptyProjectRows(empty) == [.newChat])  // never had a chat: nothing archived to point at
+        #expect(w.app.projectEndRows(empty) == [.newChat])  // never had a chat: nothing archived to point at
         w.app.perform { $0.restoreTask(id: w.main) }
         w.app.setPinned(w.main, true)
-        #expect(w.app.emptyProjectRows(w.project) == [.newChat, .archive(count: 2)])  // pinned: listed above, not here
+        #expect(w.app.projectEndRows(w.project) == [.archive(count: 2)])  // a pinned chat is listed here too
     }
 
     @Test func nestedProjectOwnsItsConversations() async throws {
@@ -836,6 +844,17 @@ import Workspace
     @Test func foldersAreTheProjectAndItsWorktrees() {
         let w = world()
         #expect(w.app.sessionFolders(w.project) == ["/work/shop", "/work/wt/api-cache", "/work/wt/fix-ci"])
+    }
+
+    /// HD-192: a deleted chat's conversations stay in the list and the search, its copy gone or not.
+    @Test func deletedChatsConversationsStay() async throws {
+        let (w, m) = try await loaded()
+        w.app.perform { $0.deleteTask(id: w.closed) }
+        #expect(w.app.sessionFolders(w.project) == ["/work/shop", "/work/wt/api-cache", "/work/wt/fix-ci"])
+        await m.reload()
+        #expect(m.conversationRows.map(\.conversation.id) == [idA, idX, idB, idC])
+        m.query = "зависимостей"
+        #expect(m.conversationRows.map(\.conversation.id) == [idB])
     }
 
     @Test func sessionsIsACommandOnCommandY() {

@@ -169,21 +169,34 @@ private func toolResult(_ r: [String: Any]) -> (text: String?, isError: Bool?) {
     }
 
     /// Pre-rename `tasks_*` names and the `task` argument stay callable (HD-073); `session` is the listed name.
+    /// The archiving tab is told by the server's own environment, whatever the model passed.
+    @Test func archiveCarriesTheCallingTab() throws {
+        let app = FakeApp(), leaf = "ABCDEF12-0000-0000-0000-000000000001"
+        app.reply = .success(Data("{}".utf8))
+        for caller in [leaf, nil] {
+            var s = MCPSession(callerLeaf: caller) { app.calls.append($0); return app.reply }
+            _ = s.handle(call("sessions_archive", #"{"session":"t","yes":true,"caller":"someone"}"#))
+            #expect(app.calls.last == .tasksArchive(task: "t", caller: caller?.lowercased()))
+        }
+    }
+
     @Test func legacyTaskNamesStillWork() throws {
         let app = FakeApp()
         app.reply = .success(Data(#"{"tasks":[]}"#.utf8))
         var s = session(app)
         for (name, args) in [("tasks_list", "{}"), ("tasks_archive", #"{"task":"t","yes":true}"#), ("tasks_restore", #"{"task":"t"}"#),
                              ("sessions_restore", #"{"task":"t"}"#), ("tabs_open", #"{"session":"t","kind":"shell"}"#),
-                             ("tasks_create", #"{"project":"p","name":"N"}"#)] {
+                             ("tasks_create", #"{"project":"p","name":"N"}"#),
+                             ("sessions_create", #"{"project":"p","name":"N","worktree":true,"branch":"feat/x"}"#)] {
             #expect(toolResult(try object(s.handle(call(name, args)))).isError == false, "\(name)")
         }
         #expect(app.calls == [.tasksList(project: nil), .tasksArchive(task: "t"), .tasksRestore(task: "t"), .tasksRestore(task: "t"),
                               .tabsOpen(task: "t", kind: .shell, prompt: nil),
-                              .tasksCreate(project: "p", name: "N", worktree: false, base: nil, prompt: nil)])
+                              .tasksCreate(project: "p", name: "N", worktree: false, base: nil, prompt: nil),
+                              .tasksCreate(project: "p", name: "N", worktree: true, base: nil, branch: "feat/x", prompt: nil)])
         let both = toolResult(try object(s.handle(call("sessions_restore", #"{"session":"a","task":"b"}"#))))
         #expect(both.isError == true)
-        #expect(app.calls.count == 6)
+        #expect(app.calls.count == 7)
         #expect(ControlMethod.tasksList.toolName == "sessions_list" && ControlMethod.tasksList.legacyToolName == "tasks_list")
         #expect(ControlMethod.tabsOpen.toolName == ControlMethod.tabsOpen.legacyToolName)
     }

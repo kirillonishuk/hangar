@@ -13,7 +13,7 @@ func actionLaunches(_ context: LaunchContext, remote: Bool) -> Bool {
     case .created(let prompt): prompt != nil
     case .relaunch(_, let code): code == nil
     case .reattach: true
-    case .restored: remote
+    case .restored, .retryOrNew: remote
     }
 }
 

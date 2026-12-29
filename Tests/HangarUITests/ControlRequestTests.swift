@@ -158,24 +158,24 @@ import Workspace
         defer { cleanup() }
 
         let r = try await ok(app, .tasksCreate(project: "repo", name: "Fix login", worktree: true, base: "main", prompt: nil), TaskResult.self)
-        #expect(r.task.mode == "worktree" && r.task.branch == "fix-login" && r.task.base == "main")
+        #expect(r.task.mode == "worktree" && r.task.branch == "worktree-1" && r.task.base == "main")
         #expect(FileManager.default.fileExists(atPath: r.task.path))
-        let j = try await ok(app, .tasksCreate(project: "repo", name: "feat/JS-13333", worktree: true, base: "main", prompt: nil), TaskResult.self)
-        #expect(j.task.branch == "feat/JS-13333" && j.task.path == t.repo + ".worktrees/feat-js-13333")
+        let j = try await ok(app, .tasksCreate(project: "repo", name: "Login", worktree: true, base: "main", branch: "feat/JS-13333", prompt: nil), TaskResult.self)
+        #expect(j.task.branch == "feat/JS-13333" && j.task.path == t.repo + ".worktrees/worktree-2")
         #expect(app.controlCreating == 0)
         // The sheet's remembered choice is the user's, not the CLI's.
         let repoProject = try #require(app.state.projects.first { $0.name == "repo" })
         #expect(!repoProject.worktreeByDefault && repoProject.lastBaseBranch == nil)
 
-        // A name without letters still gives a branch (the slug falls back to "task").
-        let punct = try await ok(app, .tasksCreate(project: "repo", name: "!!!", worktree: true, base: nil, prompt: nil), TaskResult.self)
-        #expect(punct.task.branch == "task")
-        #expect(app.controlCreating == 0)
         // Wire messages are English, never L10n.
-        #expect(branchProblemMessage("", branches: []) == "session name gives an empty branch name")
-        #expect(branchProblemMessage("main", branches: [Branch(name: "main", isRemote: false, lastCommit: Date())]) == #"branch "main" already exists"#)
-        #expect(branchProblemMessage("a..b", branches: []) == #"invalid branch name "a..b""#)
+        let taken = await error(app, .tasksCreate(project: "repo", name: "Again", worktree: true, base: nil, branch: "feat/JS-13333", prompt: nil))
+        #expect(taken?.message.hasPrefix(#"branch "feat/JS-13333" is already checked out at /"#) == true)
+        let bad = await error(app, .tasksCreate(project: "repo", name: "Again", worktree: true, base: nil, branch: "a..b", prompt: nil))
+        #expect(bad?.message == #"invalid branch name "a..b""#)
+        #expect(app.controlCreating == 0)
 
+        let empty = await error(app, .tasksCreate(project: "repo", name: "Again", worktree: true, base: nil, branch: " ", prompt: nil))
+        #expect(empty?.code == .badParams && empty?.message == "branch is empty")
         let noBase = await error(app, .tasksCreate(project: "repo", name: "Other", worktree: true, base: "nope", prompt: nil))
         #expect(noBase?.code == .notFound)
         #expect(app.controlCreating == 0)
@@ -183,7 +183,42 @@ import Workspace
         let notGit = await error(app, .tasksCreate(project: "plain", name: "Other", worktree: true, base: nil, prompt: nil))
         #expect(notGit?.code == .failed && notGit?.message == "not a git repository")
         #expect(app.controlCreating == 0)
-        #expect(app.state.tasks.count == 3)
+        #expect(app.state.tasks.count == 2)
+    }
+
+    /// The suggested name, given explicitly, is a given name: the second of two gets an error, never worktree-2.
+    @Test func explicitBranchIsNeverReplaced() async throws {
+        let t = try await repoWithCommit()
+        defer { t.cleanup() }
+        let app = try makeApp { $0.addProject(name: "repo", path: t.repo) }
+        defer { cleanup() }
+        let call = ControlCall.tasksCreate(project: "repo", name: "n", worktree: true, base: "main", branch: "worktree-1", prompt: nil)
+        async let one = app.respond(1, call)
+        async let two = app.respond(2, call)
+        let made = await [one, two].filter { if case .success = $0.body { true } else { false } }
+        #expect(made.count == 1 && app.state.tasks.filter { $0.branch?.hasPrefix("worktree-") == true }.map(\.branch) == ["worktree-1"])
+    }
+
+    /// Two at once (another agent, the sheet): different copies. An archived chat's number stays taken without its folder
+    /// and branch, for every project with this copies folder (HD-182).
+    @Test func copiesAreNumberedAcrossChats() async throws {
+        let t = try await repoWithCommit()
+        defer { t.cleanup() }
+        let app = try makeApp { s in s.addProject(name: "repo", path: t.repo) }
+        defer { cleanup() }
+        func create(_ name: String) async throws -> String {
+            try await ok(app, .tasksCreate(project: "repo", name: name, worktree: true, base: nil, prompt: nil), TaskResult.self).task.path
+        }
+        async let a = create("a")
+        async let b = create("b")
+        let root = t.repo + ".worktrees/worktree-"
+        #expect(try await Set([a, b]) == [root + "1", root + "2"])
+        let first = try #require(app.state.tasks.first { app.path(of: .task($0.id)) == root + "1" })
+        try await t.git("worktree", "remove", "--force", root + "1", in: t.repo)
+        try await t.git("branch", "-D", "worktree-1", in: t.repo)
+        app.perform { $0.archiveTask(id: first.id) }
+        #expect(try await create("c") == root + "3")
+        #expect(app.copyPaths(host: nil).count == 3 && app.copyPaths(host: "dev").isEmpty)
     }
 
     /// CLI/MCP never run the lockfile's suggested command (no consent); a command saved to the project runs.
@@ -252,13 +287,44 @@ import Workspace
         let r = try await ok(app, .tasksArchive(task: wt.task.id.uuidString, force: true), ArchiveResult.self)
         #expect(r.task == wt.task.id && r.archived && r.worktreeRemoved)
         #expect(app.state.tasks.first { $0.id == wt.task.id }?.archived == true)
-        #expect(!FileManager.default.fileExists(atPath: wt.task.path))
-        #expect(try await t.git("branch", "--list", "x", in: t.repo) != "")
+        #expect(await app.wipeNow() && !FileManager.default.fileExists(atPath: wt.task.path))
+        #expect(try await t.git("branch", "--list", "worktree-1", in: t.repo) != "")
         #expect(await error(app, .tasksArchive(task: wt.task.id.uuidString))?.code == .notFound)
 
         // A main-folder task: just archived.
         let plain = try await ok(app, .tasksArchive(task: "x"), ArchiveResult.self)
         #expect(plain.archived && !plain.worktreeRemoved)
+    }
+
+    /// The refusal names everything; `force` covers files and agents, never unsaved text or a lock (HD-178). The calling tab's
+    /// own agent runs the command: it doesn't count, another one does.
+    @Test func forcedArchiveLimitsAndTheCaller() async throws {
+        let t = try await repoWithCommit()
+        defer { t.cleanup() }
+        let app = try makeApp { s in s.addProject(name: "repo", path: t.repo) }
+        defer { cleanup() }
+        let wt = try await ok(app, .tasksCreate(project: "repo", name: "y", worktree: true, base: nil, prompt: nil), TaskResult.self)
+        let id = wt.task.id.uuidString
+        app.perform { s in _ = s.addTab(taskId: wt.task.id, kind: .claude); _ = s.addTab(taskId: wt.task.id, kind: .editor) }
+        let leaves = try #require(app.state.tasks.first { $0.id == wt.task.id }).tabs.flatMap(\.root.leaves)
+        let agent = try #require(leaves.last { $0.kind == .claude }).id
+        app.signal(.hook(.prompt, session: nil, notificationType: nil), leaf: agent)
+        let other = await error(app, .tasksArchive(task: id, caller: UUID().uuidString))
+        #expect(other?.code == .confirmRequired && other?.message.contains("a working agent (y)") == true)
+
+        app.editorUnsaved = { _ in ["/a/draft.txt"] }
+        let text = await error(app, .tasksArchive(task: id, force: true, caller: agent.uuidString))
+        #expect(text?.code == .confirmRequired && text?.message.contains("draft.txt") == true && text?.message.contains("does not cover") == true)
+        app.editorUnsaved = nil
+        _ = try await t.git("worktree", "lock", "--reason", "usb", wt.task.path, in: t.repo)
+        let lock = await error(app, .tasksArchive(task: id, force: true))
+        #expect(lock?.code == .confirmRequired && lock?.message.contains("a lock (usb)") == true && lock?.message.contains("does not cover") == true)
+        #expect(app.state.tasks.first { $0.id == wt.task.id }?.archived == false && app.state.pendingRemovals.isEmpty)
+        _ = try await t.git("worktree", "unlock", wt.task.path, in: t.repo)
+        // Its own agent only: nothing to confirm.
+        let r = try await ok(app, .tasksArchive(task: id, caller: agent.uuidString), ArchiveResult.self)
+        #expect(r.archived && r.worktreeRemoved)
+        _ = try await ok(app, .tasksRestore(task: id), TaskResult.self)
     }
 
     /// tasks.restore finds only archived tasks and re-creates the worktree from its kept branch.
@@ -270,16 +336,17 @@ import Workspace
         let wt = try await ok(app, .tasksCreate(project: "repo", name: "y", worktree: true, base: nil, prompt: nil), TaskResult.self)
         #expect(await error(app, .tasksRestore(task: "y"))?.code == .notFound)  // not archived
         _ = try await ok(app, .tasksArchive(task: "y"), ArchiveResult.self)
-        #expect(!FileManager.default.fileExists(atPath: wt.task.path))
+        #expect(await app.wipeNow() && !FileManager.default.fileExists(atPath: wt.task.path))
 
         let r = try await ok(app, .tasksRestore(task: "y"), TaskResult.self)
-        #expect(r.task.id == wt.task.id && r.task.branch == "y")
+        #expect(r.task.id == wt.task.id && r.task.branch == "worktree-1")
         #expect(app.state.tasks.first { $0.id == wt.task.id }?.archived == false)
         #expect(FileManager.default.fileExists(atPath: wt.task.path))
 
         // Branch gone: nothing changes, the error says why.
         _ = try await ok(app, .tasksArchive(task: "y"), ArchiveResult.self)
-        _ = try await t.git("branch", "-D", "y", in: t.repo)
+        #expect(await app.wipeNow())
+        _ = try await t.git("branch", "-D", "worktree-1", in: t.repo)
         let gone = await error(app, .tasksRestore(task: "y"))
         #expect(gone?.code == .failed && gone?.message.contains("branch") == true)
         #expect(app.state.tasks.first { $0.id == wt.task.id }?.archived == true)

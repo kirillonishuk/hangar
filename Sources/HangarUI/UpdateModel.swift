@@ -48,7 +48,8 @@ import Update
     @ObservationIgnored lazy var quit: () -> Void = { [weak self] in
         self?.closeSheet?()
         // After the button's action unwinds; the usual quit path (confirmation when agents work, state saved).
-        DispatchQueue.main.async { NSApp.terminate(nil) }
+        // Not from the main queue: a chat on its way to the Trash (HD-192) could not finish under `terminate`'s loop.
+        quitAfterSheet { NSApp.terminate(nil) }
     }
     @ObservationIgnored var now: () -> Date = Date.init
     @ObservationIgnored var fetch: (URL) async throws -> Data
@@ -110,7 +111,7 @@ import Update
         }
     }
 
-    /// The toolbar pill: an offer that wasn't skipped, while checks are on.
+    /// The window bar's pill: an offer that wasn't skipped, while checks are on.
     var pill: UpdateOffer? {
         guard feed != nil, enabled(), let offer, offer.version != record.skipped else { return nil }
         return offer

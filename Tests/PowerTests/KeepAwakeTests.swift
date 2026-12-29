@@ -1,3 +1,5 @@
+import Foundation
+import IOKit.pwr_mgt
 import Testing
 @testable import Power
 import TestSupport
@@ -5,6 +7,7 @@ import TestSupport
 /// Records every IOPM call; `create` hands out ids 1, 2, … unless `failCreate`.
 @MainActor final class FakeAssertions {
     var created: [String] = []
+    var kinds: [PowerAssertions.Kind] = []
     var renamed: [(UInt32, String)] = []
     var released: [UInt32] = []
     var failCreate = false
@@ -13,7 +16,8 @@ import TestSupport
 
     var assertions: PowerAssertions {
         PowerAssertions(
-            create: { name in MainActor.assumeIsolated {
+            create: { kind, name in MainActor.assumeIsolated {
+                self.kinds.append(kind)
                 self.created.append(name)
                 if self.failCreate { return nil }
                 self.next += 1
@@ -155,6 +159,62 @@ import TestSupport
         #expect(k.held)
         k.stop()
         #expect(fake.released == [1, 2])
+    }
+
+    /// The user's switch works without agents and with their setting off; agents come and go without touching it.
+    @Test func screenIsIndependentOfAgents() {
+        let (k, fake, sched) = make()
+        #expect(!k.screenOn)  // a new launch starts off
+        k.update(working: 0, enabled: false)
+        #expect(k.setScreenOn(true) && k.screenOn && !k.held)
+        #expect(fake.kinds == [.display] && fake.created == ["Hangar: screen kept on by the user"])
+        #expect(k.setScreenOn(true) && fake.created.count == 1)
+        k.update(working: 1, enabled: true)
+        #expect(fake.kinds == [.display, .system] && k.held && k.screenOn)
+        k.update(working: 0, enabled: true)
+        sched.bodies[0]()
+        #expect(fake.released == [2] && !k.held && k.screenOn)
+        #expect(k.setScreenOn(false) && !k.screenOn && fake.released == [2, 1])
+        #expect(sched.delays.count == 1)
+    }
+
+    @Test func screenOffLeavesTheAgentsAssertion() {
+        let (k, fake, _) = make()
+        k.update(working: 1, enabled: true)
+        k.setScreenOn(true)
+        k.setScreenOn(false)
+        #expect(fake.released == [2] && k.held && !k.screenOn)
+    }
+
+    @Test func stopReleasesBoth() {
+        let (k, fake, _) = make()
+        k.update(working: 1, enabled: true)
+        k.setScreenOn(true)
+        k.stop()
+        #expect(Set(fake.released) == [1, 2] && !k.held && !k.screenOn)
+        #expect(!k.setScreenOn(true) && fake.created.count == 2)
+    }
+
+    @Test func failedScreenCreateIsNotOn() {
+        let (k, fake, _) = make()
+        fake.failCreate = true
+        #expect(!k.setScreenOn(true) && !k.screenOn)
+        fake.failCreate = false
+        #expect(k.setScreenOn(true) && k.screenOn && fake.created.count == 2)
+    }
+
+    /// The real IOPM calls, held for a moment: each kind is the type `pmset -g assertions` shows for this process.
+    @Test func systemKindsAreTheRightAssertions() throws {
+        for (kind, type) in [(PowerAssertions.Kind.system, "PreventUserIdleSystemSleep"), (.display, "PreventUserIdleDisplaySleep")] {
+            let name = "Hangar test \(UUID().uuidString)"
+            let id = try #require(PowerAssertions.system.create(kind, name))
+            defer { PowerAssertions.system.release(id) }
+            var all: Unmanaged<CFDictionary>?
+            #expect(IOPMCopyAssertionsByProcess(&all) == kIOReturnSuccess)
+            let byPid = try #require(all?.takeRetainedValue() as? [Int: [[String: Any]]])
+            let mine = byPid[Int(getpid())]?.first { $0[kIOPMAssertionNameKey] as? String == name }
+            #expect(mine?[kIOPMAssertionTypeKey] as? String == type)
+        }
     }
 
     @Test func taskScheduleRunsAndCancels() async {

@@ -3,6 +3,7 @@ import ControlServer
 import Foundation
 import Integration
 import Testing
+import TestSupport
 @testable import HangarUI
 import Workspace
 
@@ -47,15 +48,6 @@ import Workspace
         if case .failure(let e) = none.body { #expect(e.code == .badParams) } else { Issue.record("noted nobody") }
     }
 
-    @Test func noteFollowsTheProjectInTheToolbar() throws {
-        let (app, task, _, _) = try makeApp()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        app.select(taskId: task)
-        #expect(windowTitle(app.state)?.subtitle == "app")
-        app.perform { $0.setNote(taskId: task, "Раунд 2") }
-        #expect(windowTitle(app.state)?.subtitle == "app · Раунд 2")
-    }
-
     @Test func tabWaitEndsOnTheStatusItAsksFor() async throws {
         let (app, _, tab, leaf) = try makeApp()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -68,8 +60,8 @@ import Workspace
         let timedOut = await app.waitForTab((tab, leaf), for: .any, timeout: .milliseconds(50))
         #expect(timedOut.status == "still-running" && timedOut.message == nil)
         // A question ends `any` but not `idle`; the Stop ends `idle` with its message.
-        let idle = Task { await app.waitForTab((tab, leaf), for: .idle, timeout: .seconds(10)) }
-        let any = Task { await app.waitForTab((tab, leaf), for: .any, timeout: .seconds(10)) }
+        let idle = Task { await app.waitForTab((tab, leaf), for: .idle, timeout: .seconds(600)) }
+        let any = Task { await app.waitForTab((tab, leaf), for: .any, timeout: .seconds(600)) }
         try await Task.sleep(for: .milliseconds(30))
         hook(app, .notification, tab: tab, leaf: leaf, message: "Allow?")
         #expect(await any.value.status == "waiting")
@@ -90,13 +82,32 @@ import Workspace
         hook(app, .stop, tab: tab, leaf: leaf, message: "old")
         #expect(await app.waitForTab((tab, leaf), for: .any, timeout: .seconds(5)).message == "old")
         #expect(await app.waitForTab((tab, leaf), for: .any, next: true, timeout: .milliseconds(60)).status == "still-running")
-        let waiter = Task { await app.waitForTab((tab, leaf), for: .idle, next: true, timeout: .seconds(10)) }
+        let waiter = Task { await app.waitForTab((tab, leaf), for: .idle, next: true, timeout: .seconds(600)) }
         try await Task.sleep(for: .milliseconds(30))
         // Both before the waiter runs again.
         hook(app, .prompt, tab: tab, leaf: leaf, message: "two")
         hook(app, .stop, tab: tab, leaf: leaf, message: "new")
         let r = await waiter.value
         #expect(r.status == "done" && r.message == "new")
+    }
+
+    /// HD-181: a permission request is an end to report at once, with what is asked; its Notification later is not another one.
+    /// Esc ends the turn too.
+    @Test func tabWaitEndsOnARequestAndOnEsc() async throws {
+        let (app, _, tab, leaf) = try makeApp()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        hook(app, .prompt, tab: tab, leaf: leaf, message: "go")
+        app.handle(.event(EventMessage(tab: tab, leaf: leaf, kind: .permissionRequest, tool: "Bash", command: "make")))
+        let asked = await app.waitForTab((tab, leaf), for: .any, timeout: .seconds(5))
+        #expect(asked.status == "waiting" && asked.message == "Bash: make")
+        #expect(app.turnEnds[leaf] == 1)
+        app.handle(.event(EventMessage(tab: tab, leaf: leaf, kind: .notification, notificationType: "permission_prompt", message: "Allow?")))
+        #expect(app.turnEnds[leaf] == 1)
+        hook(app, .interrupt, tab: tab, leaf: leaf)
+        #expect(app.turnEnds[leaf] == 2 && app.state(ofLeaf: leaf) == .idle)
+        hook(app, .interrupt, tab: tab, leaf: leaf)
+        #expect(app.turnEnds[leaf] == 2)
+        #expect(await app.waitForTab((tab, leaf), for: .idle, timeout: .seconds(5)).status == "idle")
     }
 
     @Test func closingOrExitingWakesAtOnce() async throws {
@@ -106,21 +117,23 @@ import Workspace
         let box = Box()
         app.terminals = TerminalAccess(start: { _ in }, state: { _ in box.state }, send: { _, _, _ in }, read: { _ in nil })
         hook(app, .prompt, tab: tab, leaf: leaf, message: "go")
-        let start = ContinuousClock.now
+        /// The waiter is parked; the signal must wake it itself, in the same turn (its own timeout is minutes away).
+        func parked() async -> Bool { await waitUntil { app.tabWaiters.count == 1 } }
         let exited = Task { await app.waitForTab((tab, leaf), for: .idle, timeout: .seconds(600)) }
-        try await Task.sleep(for: .milliseconds(30))
+        try #require(await parked())
         box.state = .exited
         app.signal(.exited(code: 0), leaf: leaf)
+        #expect(app.tabWaiters.isEmpty)
         #expect(await exited.value.status == "exited")
         box.state = .running
         app.signal(.relaunched, leaf: leaf)
         hook(app, .prompt, tab: tab, leaf: leaf, message: "again")
         let closed = Task { await app.waitForTab((tab, leaf), for: .idle, timeout: .seconds(600)) }
-        try await Task.sleep(for: .milliseconds(30))
+        try #require(await parked())
         app.perform { $0.closeTab(taskId: task, tabId: tab) }
+        #expect(app.tabWaiters.isEmpty)
         #expect(await closed.value.status == "closed")
-        // Before the deadline = woken by the signal; not a tight bound: under parallel load the main actor stalls for seconds.
-        #expect(ContinuousClock.now - start < .seconds(120) && app.tabWaiters.isEmpty)
+        #expect(app.tabWaiters.isEmpty)
     }
 
     @Test func tabWaitStates() {

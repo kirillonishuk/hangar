@@ -50,8 +50,6 @@ import TestSupport
         #expect(r.items.count == 1 && r.visible.isEmpty)
         shows[1].perform()
         #expect(r.visible.map(\.id) == [slow] && r.visible[0].failure == nil)
-        r.moved(slow, to: "/w/slow.hangar-removing")
-        #expect(r.items[0].path == "/w/slow.hangar-removing")
         r.dismiss(slow)  // «×» only on a failure
         #expect(r.items.count == 1)
 
@@ -98,9 +96,9 @@ import TestSupport
         _ = try await Runner.local.run(["sh", "-c", fill, "sh", wt], "/")
         #expect(FileManager.default.subpaths(atPath: wt + "/node_modules")?.count ?? 0 >= 20_000)
         #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
         #expect(try await !registered(t))
-        #expect(await waitUntil { app.worktreeRemovals.items.isEmpty && !exists(wt + ".hangar-removing") })
     }
 
     /// The folder was deleted by hand and the worktree is locked: archive still clears the registration (prune skips
@@ -110,7 +108,10 @@ import TestSupport
         defer { t.cleanup() }
         _ = try await t.git("worktree", "lock", wt, in: t.repo)
         try FileManager.default.removeItem(atPath: wt)
-        #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
+        // A disk not plugged in? Asked about, not taken for gone.
+        guard case .atRisk(let risks) = await app.archiveRemovingWorktree(id, force: false) else { Issue.record("not asked"); return }
+        #expect(risks.copies[wt]?.missing == true && risks.copies[wt]?.own.lock == "")
+        #expect(await app.archiveRemovingWorktree(id, force: true, shown: risks) == .archived(worktreeRemoved: true))
         #expect(try await !registered(t))
         #expect(app.worktreeRemovals.items.isEmpty)
         #expect(await app.restoreFromArchive(id) == .restored)
@@ -122,7 +123,9 @@ import TestSupport
         let (t, app, id, wt) = try await make()
         defer { t.cleanup() }
         _ = try await t.git("worktree", "lock", "--reason", "agent", wt, in: t.repo)
-        #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
+        guard case .atRisk(let risks) = await app.archiveRemovingWorktree(id, force: true) else { Issue.record("not asked"); return }
+        #expect(await app.archiveRemovingWorktree(id, force: true, shown: risks) == .archived(worktreeRemoved: true))
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
         #expect(try await !registered(t))
         #expect(await app.restoreFromArchive(id) == .restored)
@@ -137,44 +140,49 @@ import TestSupport
         p.executableURL = URL(fileURLWithPath: "/bin/sleep")
         p.arguments = ["600"]  // outlives the archive even under parallel load (terminated below)
         p.currentDirectoryURL = URL(fileURLWithPath: wt)
+        p.detachOutput()
         try p.run()
         defer { p.terminate() }
         #expect(await waitUntil { await processesWorking(in: wt).contains(p.processIdentifier) })
-        let clock = ContinuousClock(), start = clock.now
+        let clock = SuspendingClock(), start = clock.now  // blind to a system sleep mid-run
         #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
         #expect(clock.now - start >= .seconds(2.5))
+        #expect(await app.wipeNow())
         #expect(!exists(wt) && p.isRunning)
         #expect(await processesWorking(in: t.root + "/nope").isEmpty)
     }
 
-    /// The rename aside fails (the worktrees folder is read-only): archived, the folder stays, the row shows the reason
-    /// at once; «Повторить» once the folder is writable removes it.
+    /// The rename aside fails (the worktrees folder is read-only): the folder stays, the row shows the reason at once;
+    /// «Повторить» once the folder is writable removes it.
     @Test func failedRemovalShowsAndRetries() async throws {
         let (t, app, id, wt) = try await make()
         defer { try? chmod(0o755, t.worktrees); t.cleanup() }
+        #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
         try chmod(0o555, t.worktrees)
-        guard case .worktreeKept = await app.archiveRemovingWorktree(id, force: false) else { Issue.record("not kept"); return }
+        #expect(await !app.wipeNow())
         #expect(exists(wt + "/a.txt"))
+        #expect(try await registered(t))
         let item = try #require(app.worktreeRemovals.visible.first)
-        #expect(item.failure != nil && item.name == "x" && item.local)
+        #expect(item.failure != nil && item.canRetry && item.name == "x" && item.local)
         try chmod(0o755, t.worktrees)
         app.worktreeRemovals.retry(item.id)
-        #expect(await waitUntil { app.worktreeRemovals.items.isEmpty && !exists(wt) && !exists(wt + ".hangar-removing") })
+        #expect(await waitUntil { app.state.pendingRemovals.isEmpty && app.worktreeRemovals.items.isEmpty && !exists(wt) })
         #expect(try await !registered(t))
     }
 
-    /// New changes since the archive's check: «Повторить» checks again and keeps the folder (the row says why).
+    /// New changes since: «Повторить» checks again and keeps the folder (the row says why, and offers no retry).
     @Test func retryAfterNewChangesKeepsTheFolder() async throws {
         let (t, app, id, wt) = try await make()
         defer { try? chmod(0o755, t.worktrees); t.cleanup() }
-        try chmod(0o555, t.worktrees)
         _ = await app.archiveRemovingWorktree(id, force: false)
+        try chmod(0o555, t.worktrees)
+        #expect(await !app.wipeNow())
         let item = try #require(app.worktreeRemovals.items.first)
         try "new".write(toFile: wt + "/new.txt", atomically: true, encoding: .utf8)
         try chmod(0o755, t.worktrees)
         app.worktreeRemovals.retry(item.id)
-        #expect(await waitUntil { app.worktreeRemovals.items.first?.failure == L10n.removeCopyChanged })
-        #expect(exists(wt + "/new.txt"))
+        #expect(await waitUntil { app.worktreeRemovals.items.first?.failure == L10n.keptChangedFile("new.txt") })
+        #expect(exists(wt + "/new.txt") && app.worktreeRemovals.items.first?.canRetry == false)
     }
 
     /// The background delete fails (its parent is read-only): the row shows it; «Повторить» deletes it.
@@ -206,5 +214,31 @@ import TestSupport
         try await deleteTombstone(tomb, runner: .local)  // gone already: fine
         await #expect(throws: (any Error).self) { try await deleteTombstone(t.repo, runner: .local) }
         #expect(exists(t.repo + "/a.txt"))
+    }
+
+    /// «First the copy, then the chat» (HD-192): the chat may go once its folder is given up, though the wipe still runs or
+    /// fails; while the folder may yet stay, waits or was kept, its record holds the chat.
+    @Test func chatGoesOnceItsFolderIsGivenUp() async throws {
+        let (t, app, id, wt) = try await make()
+        defer { t.cleanup() }
+        app.findAgentDirs = nil
+        app.removalTimer = { _, _ in }
+        app.perform { $0.archiveTask(id: id) }
+        let task = try #require(app.state.tasks.first { $0.id == id })
+        guard case .ready(let removal) = try await app.prepareRemoval(task, path: wt, leaving: [id], accepted: nil, delay: 0, git: Git(repo: t.repo), runner: .local)
+        else { Issue.record("not prepared"); return }
+        try app.addRemovals([removal])
+        #expect(await app.removeChat(id, moving: [], shown: []) == .skipped(.copyWaits))
+        app.keepFailed(removal.id, CocoaError(.fileWriteNoPermission))
+        #expect(await app.removeChat(id, moving: [], shown: []) == .skipped(.copyWaits))
+        // Being moved aside: it may still come back.
+        app.perform { $0.pendingRemovals[0].failure = nil; $0.pendingRemovals[0].stage = .removing }
+        #expect(await app.removeChat(id, moving: [], shown: []) == .skipped(.copyWaits))
+        app.perform { $0.pendingRemovals[0].stage = .waiting }
+        #expect(await app.runRemoval(removal.id))
+        #expect(await app.removeChat(id, moving: [], shown: []) == .removed && !app.state.tasks.contains { $0.id == id })
+        // The wipe itself goes on without the chat.
+        #expect(await waitUntil { app.state.pendingRemovals.isEmpty })
+        #expect(!FileManager.default.fileExists(atPath: wt) && !FileManager.default.fileExists(atPath: removal.movedAside))
     }
 }

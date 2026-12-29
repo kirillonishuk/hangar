@@ -155,6 +155,15 @@ public enum GhosttyError: Error { case initFailed, appCreateFailed }
         return [xdg.appendingPathComponent("ghostty"), support].flatMap { [$0.appendingPathComponent("config"), $0.appendingPathComponent("config.ghostty")] }
     }
 
+    /// The user's Ghostty file to open for the terminal's font (HD-195): the one that sets it, else the first there is;
+    /// none — where Ghostty would look first.
+    public static func userConfigFile(_ userFiles: [URL]? = nil) -> (url: URL, exists: Bool) {
+        let files = userFiles ?? defaultUserFiles()
+        let there = files.filter { FileManager.default.fileExists(atPath: $0.path) }
+        guard let first = there.first else { return (files[0], false) }
+        return (there.first { userSetsFont([$0]) } ?? first, true)
+    }
+
     private static func loadUserFiles(_ cfg: ghostty_config_t?, _ files: [URL]?) {
         guard let files else {
             ghostty_config_load_default_files(cfg)

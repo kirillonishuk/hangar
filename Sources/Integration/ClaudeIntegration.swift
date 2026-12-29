@@ -7,18 +7,49 @@ public enum IntegrationState: Equatable, Sendable {
     case installedStatuslineByUser  // hooks are current; a statusLine we cannot wrap (not an object / no string command) stays the user's
 }
 
+public struct ClaudeHook: Sendable {
+    public var event: String
+    public var matcher: String?
+    public var kind: String
+    /// The first claude that knows the event: an older one shows a settings warning at every start (HD-181).
+    public var since: String?
+    /// Seconds.
+    public var timeout = 5
+
+    init(_ event: String, _ matcher: String?, _ kind: String, since: String? = nil, timeout: Int = 5) {
+        (self.event, self.matcher, self.kind, self.since, self.timeout) = (event, matcher, kind, since, timeout)
+    }
+
+    /// nil — the version (or the hook's need of one) is unknown.
+    func known(to version: String?) -> Bool? {
+        guard let since else { return true }
+        return version.map { $0.compare(since, options: .numeric) != .orderedAscending }
+    }
+}
+
+/// `2.1.358 (Claude Code)` → `2.1.358`; nil when there is no such version in the output.
+public func claudeVersion(_ output: String) -> String? {
+    output.firstMatch(of: /\b\d{1,4}\.\d{1,5}\.\d{1,6}\b/).map { String($0.output) }
+}
+
 /// Hook kinds are `HookKind.rawValue` literals: Integration must not depend on AgentStatus.
-public let claudeHooks: [(event: String, matcher: String?, kind: String)] = [
-    ("SessionStart", nil, "session-start"),
-    ("UserPromptSubmit", nil, "prompt"),
-    ("PreToolUse", "Task|Agent", "subagent-start"),
-    ("PostToolUse", "*", "tool"),
-    ("Notification", nil, "notification"),
-    ("Stop", nil, "stop"),
-    ("SubagentStop", nil, "subagent-stop"),
-    ("StopFailure", nil, "stop-failure"),
-    ("PermissionRequest", nil, "permission-request"),
-    ("SubagentStart", nil, "subagent-run"),
+public let claudeHooks: [ClaudeHook] = [
+    ClaudeHook("SessionStart", nil, "session-start"),
+    ClaudeHook("UserPromptSubmit", nil, "prompt"),
+    ClaudeHook("PreToolUse", "Task|Agent", "subagent-start"),
+    ClaudeHook("PostToolUse", "*", "tool"),
+    ClaudeHook("Notification", nil, "notification"),
+    ClaudeHook("Stop", nil, "stop"),
+    ClaudeHook("SubagentStop", nil, "subagent-stop"),
+    ClaudeHook("StopFailure", nil, "stop-failure"),
+    ClaudeHook("PermissionRequest", nil, "permission-request"),
+    ClaudeHook("SubagentStart", nil, "subagent-run"),
+    ClaudeHook("PostToolUseFailure", "*", "tool-failure", since: "2.1.119"),
+    ClaudeHook("ElicitationResult", nil, "elicitation-result", since: "2.1.76"),
+    // Late, it is ignored anyway: the next prompt is already on.
+    ClaudeHook("Interrupt", nil, "interrupt", since: "2.1.335", timeout: 2),
+    // Claude's exit waits for it: within its own default budget of 1.5 s.
+    ClaudeHook("SessionEnd", nil, "session-end", since: "1.0.85", timeout: 1),
 ]
 
 /// POSIX-sh word splitting for the subset settings files use: '…', "…", backslash. Unclosed quote → nil.
@@ -128,18 +159,19 @@ private func removeHangarHooks(_ root: inout [JSONMember], keepHooksKey: Bool = 
     root["hooks"] = events.isEmpty && !keepHooksKey ? nil : .object(events)
 }
 
-private func hookGroup(_ h: (event: String, matcher: String?, kind: String), cli: String) -> JSONValue {
+private func hookGroup(_ h: ClaudeHook, cli: String) -> JSONValue {
     var group: [JSONMember] = []
     if let m = h.matcher { group["matcher"] = .string(m) }
     group["hooks"] = .array([.object([
         JSONMember(key: "type", value: .string("command")),
         JSONMember(key: "command", value: .string(hookCommand(cli, h.kind))),
-        JSONMember(key: "timeout", value: .number("5")),
+        JSONMember(key: "timeout", value: .number(String(h.timeout))),
     ])])
     return .object(group)
 }
 
-public func claudeInstall(_ text: String?, cli: String) throws(IntegrationError) -> String {
+/// Without a `version` only the hooks every claude knows.
+public func claudeInstall(_ text: String?, cli: String, version: String? = nil) throws(IntegrationError) -> String {
     var root = try rootObject(text)
     removeHangarHooks(&root, keepHooksKey: true)
 
@@ -148,7 +180,7 @@ public func claudeInstall(_ text: String?, cli: String) throws(IntegrationError)
         guard case .object(let e) = hooks else { throw .notAnObject }
         events = e
     }
-    for h in claudeHooks {
+    for h in claudeHooks where h.known(to: version) == true {
         var groups: [JSONValue] = []
         if let existing = events[h.event] {
             guard case .array(let a) = existing else { throw .notAnObject }
@@ -177,8 +209,8 @@ public func claudeInstall(_ text: String?, cli: String) throws(IntegrationError)
 }
 
 /// Entries an older Hangar installed: only these exact ones are removed as obsolete by `claudeApply`.
-let claudeHooksRetired: [(event: String, matcher: String?, kind: String)] = [
-    ("StopFailure", "rate_limit", "stop-failure"),
+let claudeHooksRetired: [ClaudeHook] = [
+    ClaudeHook("StopFailure", "rate_limit", "stop-failure"),
 ]
 
 /// The one install the app's own updater and the DMG point at: it wins over any other copy.
@@ -215,13 +247,15 @@ private func hangarCLI(of c: String) -> String? {
 /// handlers stay (HD-096). Missing hooks are appended to their events; the obsolete ones (`claudeHooksRetired`) go; an
 /// unwanted function's entries are removed (the wrapped status line is restored). An entry of another Hangar copy
 /// (a CLI `ours` refuses) leaves the whole file alone (`.otherCopy`). nil = nothing to write.
-public func claudeApply(_ text: String?, cli: String, hooks: Bool, statusline: Bool,
+/// `version`: the claude that reads the file (HD-181). A hook it doesn't know is not added and an own one goes; with the
+/// version unknown such hooks are neither added nor removed.
+public func claudeApply(_ text: String?, cli: String, version: String? = nil, hooks: Bool, statusline: Bool,
                         ours: (String) -> Bool) throws(IntegrationError) -> String? {
-    try claudeApply(text, cli: cli, hooks: hooks, statusline: statusline, ours: ours, broken: { _ in })
+    try claudeApply(text, cli: cli, version: version, hooks: hooks, statusline: statusline, ours: ours, broken: { _ in })
 }
 
 // `broken` is a test seam: no real input makes the edit touch a foreign key, so a test breaks it to reach the guard.
-func claudeApply(_ text: String?, cli: String, hooks: Bool, statusline: Bool, ours: (String) -> Bool,
+func claudeApply(_ text: String?, cli: String, version: String? = nil, hooks: Bool, statusline: Bool, ours: (String) -> Bool,
                  broken: (inout [JSONMember]) -> Void) throws(IntegrationError) -> String? {
     let original = try rootObject(text)
     var root = original
@@ -246,8 +280,8 @@ func claudeApply(_ text: String?, cli: String, hooks: Bool, statusline: Bool, ou
     if foreign { throw .otherCopy }
 
     func matcher(_ g: [JSONMember]) -> String { if case .string(let m)? = g["matcher"] { m } else { "" } }
-    let current = Set(claudeHooks.map { "\($0.event)|\($0.matcher ?? "")|\($0.kind)" })
-    let retired = Set(claudeHooksRetired.map { "\($0.event)|\($0.matcher ?? "")|\($0.kind)" }).subtracting(current)
+    let current = Set(claudeHooks.filter { $0.known(to: version) != false }.map { "\($0.event)|\($0.matcher ?? "")|\($0.kind)" })
+    let retired = Set((claudeHooksRetired + claudeHooks).map { "\($0.event)|\($0.matcher ?? "")|\($0.kind)" }).subtracting(current)
     var emptied: Set<String> = []
     for ei in events.indices {
         guard case .array(var groups) = events[ei].value else { continue }
@@ -271,7 +305,7 @@ func claudeApply(_ text: String?, cli: String, hooks: Bool, statusline: Bool, ou
         if groups.isEmpty { emptied.insert(events[ei].key) }
     }
 
-    func present(_ h: (event: String, matcher: String?, kind: String)) -> Bool {
+    func present(_ h: ClaudeHook) -> Bool {
         guard case .array(let groups)? = events[h.event] else { return false }
         for case .object(let g) in groups {
             guard case .array(let handlers)? = g["hooks"] else { continue }
@@ -282,7 +316,7 @@ func claudeApply(_ text: String?, cli: String, hooks: Bool, statusline: Bool, ou
         return false
     }
     if hooks {
-        for h in claudeHooks where !present(h) {
+        for h in claudeHooks where h.known(to: version) == true && !present(h) {
             var groups: [JSONValue] = []
             if let existing = events[h.event] {
                 guard case .array(let a) = existing else { throw .notAnObject }
@@ -394,8 +428,8 @@ func printKeepingForeign(_ before: [JSONMember], _ after: [JSONMember],
 
 /// `claudeApply` on a file: backup next to it, atomic write that refuses if the file changed meanwhile.
 /// nil = nothing written. Throws (file untouched) on an unreadable or unparsable file or a failed write.
-public func claudeApplyFile(_ url: URL, cli: String, hooks: Bool, statusline: Bool, ours: (String) -> Bool, now: Date) throws -> FileWrite? {
-    try applyUserFile(url, now: now) { try claudeApply($0, cli: cli, hooks: hooks, statusline: statusline, ours: ours) }
+public func claudeApplyFile(_ url: URL, cli: String, version: String? = nil, hooks: Bool, statusline: Bool, ours: (String) -> Bool, now: Date) throws -> FileWrite? {
+    try applyUserFile(url, now: now) { try claudeApply($0, cli: cli, version: version, hooks: hooks, statusline: statusline, ours: ours) }
 }
 
 public func claudeUninstall(_ text: String) throws(IntegrationError) -> String {
@@ -412,7 +446,8 @@ public func claudeUninstall(_ text: String) throws(IntegrationError) -> String {
     return printJSON(.object(root))
 }
 
-public func claudeState(_ text: String?, cli: String) -> IntegrationState {
+/// With an unknown `version` a hook that needs one may be there or not.
+public func claudeState(_ text: String?, cli: String, version: String? = nil) -> IntegrationState {
     guard let root = try? rootObject(text) else { return .notInstalled }
     var found: [String] = []  // "event|matcher|command" of every Hangar handler
     if case .object(let events)? = root["hooks"] {
@@ -433,7 +468,10 @@ public func claudeState(_ text: String?, cli: String) -> IntegrationState {
         statusCurrent = shellWords(c)?.first == cli
     }
     if found.isEmpty && !statusOurs { return .notInstalled }
-    let expected = claudeHooks.map { "\($0.event)|\($0.matcher ?? "")|\(hookCommand(cli, $0.kind))" }
+    let expected = claudeHooks.compactMap { h -> String? in
+        let entry = "\(h.event)|\(h.matcher ?? "")|\(hookCommand(cli, h.kind))"
+        return h.known(to: version) ?? found.contains(entry) ? entry : nil
+    }
     guard found.sorted() == expected.sorted() else { return .outdated }
     if statusCurrent { return .installed }
     // shortcut: install leaves such a statusLine alone, so reporting .outdated would never clear.

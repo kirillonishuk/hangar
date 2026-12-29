@@ -12,7 +12,12 @@ extension SettingsView {
                     .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
             }
             agentCard(.claude)
-            agentCard(.codex)
+            if app.offersCodex {
+                agentCard(.codex)
+            } else {
+                Text(verbatim: L10n.s(.intCodexLater)).font(Theme.Typography.secondary.font()).foregroundStyle(Theme.ui.text3)
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
+            }
         }
     }
 
@@ -38,8 +43,11 @@ extension SettingsView {
                             if agent == .claude { $0.claudeIntegration = v } else { $0.codexIntegration = v }
                         }
                     }
-                    .help(L10n.intAgentOffHelp)
                 }
+            }
+            if found != .some(nil) {
+                Text(verbatim: L10n.intAgentOffHelp).font(Theme.Typography.secondary.font()).foregroundStyle(Theme.ui.text3)
+                    .lineLimit(nil).fixedSize(horizontal: false, vertical: true)
             }
             VStack(spacing: 0) {
                 if found == .some(nil) {
@@ -64,6 +72,7 @@ extension SettingsView {
             FunctionRow(title: L10n.intHooksTitle, subtitle: L10n.intHooksClaudeSub, first: true) {
                 flag(.claude, "claude_hooks", app.config.claudeHooks) { c, v in c.claudeHooks = v }
             }
+            .help(L10n.intHooksClaudeHelp)
             FunctionRow(title: L10n.intLimitsTitle, subtitle: L10n.intLimitsSub) {
                 flag(.claude, "claude_limits", app.config.claudeLimits) { c, v in c.claudeLimits = v }
             }

@@ -41,11 +41,9 @@ extension AppState {
                 return fail(ControlError(code: .notFound, message: "no such directory"))
             }
             // A remote project with the same path is another folder.
-            if let existing = state.projects.first(where: { $0.host == nil && ($0.path as NSString).standardizingPath == path }) {
-                return .ok(id, ProjectAddResult(project: projectInfo(existing), added: false))
-            }
-            let added = addProject(path: path)
-            return .ok(id, ProjectAddResult(project: projectInfo(project(added)!), added: true))
+            let known = localProject(at: path) != nil
+            let project = project(addProject(path: path))!
+            return .ok(id, ProjectAddResult(project: projectInfo(project), added: !known))
 
         case let .tasksList(ref, withGit):
             var projects = state.projects
@@ -67,19 +65,35 @@ extension AppState {
             }
             let outcome = await restoreFromArchive(taskId)
             switch outcome {
-            case .restored, .restoredKeeping:
+            case .restored, .restoredKeeping, .restoredLeaving, .restoredTooLate:
                 guard let task = state.tasks.first(where: { $0.id == taskId && !$0.archived }) else {
                     return fail(ControlError(code: .notFound, message: "session \"\(ref)\" is gone"))
                 }
-                let note = if case .restoredKeeping(let orphan) = outcome { "the folder without .git was kept as \(orphan)" } else { String?.none }
+                let note: String? = switch outcome {
+                case .restoredKeeping(let orphan): "the folder without .git was kept as \(orphan)"
+                case let .restoredLeaving(folder, orphan): "this is a new worktree of the branch; the uncommitted changes stayed in the old one, moved to \(folder)"
+                    + (orphan.map { "; the folder without .git was kept as \($0)" } ?? "")
+                case .restoredTooLate(let branch): "the old worktree was already deleted: this is a new one on branch \(branch), without the uncommitted changes"
+                default: nil
+                }
                 return .ok(id, TaskResult(task: taskInfo(task), note: note))
             case .branchMissing(let branch):
                 return fail(ControlError(code: .failed, message: "branch \"\(branch)\" is gone, the worktree cannot be re-created; "
                                          + "restore it in Hangar to keep the session in the project folder"))
+            case let .otherRepository(path, repo):
+                return fail(ControlError(code: .failed, message: "\(path) is \(path == repo ? "another repository" : "a checkout of another repository (\(repo))"); move it away and restore again"))
+            case .projectMissing(let path):
+                return fail(ControlError(code: .failed, message: "the project's folder is not at \(path); correct the project's path in Hangar and restore again"))
+            case let .heldBySession(name, branch):
+                return fail(ControlError(code: .failed, message: "the open session \"\(name)\" works in this session's folder \(branch.map { "on branch \"\($0)\"" } ?? "on a detached HEAD"); "
+                                         + "archive that session and restore again"))
+            case let .heldByRemoval(name, branch):
+                return fail(ControlError(code: .busy, message: "this session's folder is the worktree of the archived session \"\(name)\" (\(branch.map { "branch \"\($0)\"" } ?? "detached HEAD")) "
+                                         + "and is not deleted yet; restore again once it is gone"))
             case .failed(let details): return fail(ControlError(code: .failed, message: details))
             }
 
-        case let .tasksCreate(ref, name, worktree, base, prompt):
+        case let .tasksCreate(ref, name, worktree, base, branch, prompt):
             let projectId: UUID
             switch resolveProject(ref) {
             case .success(let p): projectId = p
@@ -87,7 +101,7 @@ extension AppState {
             }
             var mode = TaskMode.mainFolder, setup: String?
             if worktree, let project = project(projectId) {
-                switch await countingCreation({ await worktreeMode(project, name: name, base: base) }) {
+                switch await countingCreation({ await worktreeMode(project, base: base, branch: branch) }) {
                 case .success(let m): (mode, setup) = m
                 case .failure(let e): return fail(e)
                 }
@@ -109,21 +123,20 @@ extension AppState {
                 + "the user answers that in the tab (check with tabs read). The prompt is a launch argument, not typed in, so the dialog does not eat it" : nil
             return .ok(id, TaskResult(task: taskInfo(task), note: note))
 
-        case let .tasksArchive(ref, force):
+        case let .tasksArchive(ref, force, caller):
             let taskId: UUID
             switch resolveTask(ref) {
             case .success(let t): taskId = t
             case .failure(let e): return fail(e)
             }
-            switch await archiveRemovingWorktree(taskId, force: force) {
+            switch await archiveRemovingWorktree(taskId, force: force, caller: caller.flatMap(UUID.init(uuidString:))) {
             case .archived(let removed): return .ok(id, ArchiveResult(task: taskId, archived: true, worktreeRemoved: removed))
             case .worktreeKept(let details):
                 return fail(ControlError(code: .failed, message: "session archived, but the worktree was not removed: \(details)"))
-            case let .atRisk(dirty, ignored, _):
-                let shown = ignored.prefix(5).joined(separator: ", ") + (ignored.count > 5 ? ", …" : "")
-                let what = [dirty ? "uncommitted changes" : nil, ignored.isEmpty ? nil : "ignored files (\(shown))"].compactMap { $0 }
-                return fail(ControlError(code: .confirmRequired, message: "worktree has \(what.joined(separator: " and ")) that archiving would delete; "
-                                         + "pass --force (MCP: force: true) to archive anyway"))
+            case .atRisk(let risks):
+                let hint = !risks.beyondForce ? "pass --force (MCP: force: true) to archive anyway"
+                    : "--force does not cover unsaved text or a locked worktree: the user saves the text, or unlocks it with git worktree unlock"
+                return fail(ControlError(code: .confirmRequired, message: "archiving would lose or stop: \(risks.summary); \(hint)"))
             case .failed(let details): return fail(ControlError(code: .failed, message: details))
             case .undone: return fail(ControlError(code: .failed, message: "the session was restored before its worktree was removed"))
             case .inProgress: return fail(ControlError(code: .busy, message: "the session is already being archived"))
@@ -153,7 +166,7 @@ extension AppState {
             return .ok(id, TabResult(task: taskId, tab: tabInfo(tab)))
 
         case let .sshOpen(host):
-            // Shown: the user asked for a shell to work in (no project, so no `select: false` as for tasks).
+            // Shown, unlike every other command: the user asked for a shell to work in (HD-064, HD-183).
             guard let opened = openHostShell(host) else { return fail(ControlError(code: .badParams, message: "invalid host")) }
             terminals?.start(opened.tab)
             guard let tab = state.tasks.first(where: { $0.id == opened.task })?.tabs.first(where: { $0.id == opened.tab }) else {
@@ -188,8 +201,8 @@ extension AppState {
             let tail = screenTail(screen, lines: lines)
             return .ok(id, ScreenResult(tab: target.tab, leaf: target.leaf, text: tail.text, lines: tail.lines, truncated: tail.truncated))
 
-        case let .tasksSpawn(parentRef, name, prompt, agent, worktree, base):
-            return await spawn(id, parentRef: parentRef, name: name, prompt: prompt, agent: agent, worktree: worktree, base: base)
+        case let .tasksSpawn(parentRef, name, prompt, agent, worktree, base, branch):
+            return await spawn(id, parentRef: parentRef, name: name, prompt: prompt, agent: agent, worktree: worktree, base: base, branch: branch)
 
         case let .tasksWait(refs, parentRef, timeout):
             var ids: [UUID] = []
@@ -284,7 +297,7 @@ extension AppState {
 
     /// `sessions_spawn` (spec sub-sessions §5): a chat under the parent, its agent started at once with the prompt.
     private func spawn(_ id: Int, parentRef: String?, name: String, prompt: String, agent: TabKind?, worktree: Bool,
-                       base: String?) async -> ControlResponse {
+                       base: String?, branch: String?) async -> ControlResponse {
         func fail(_ e: ControlError) -> ControlResponse { ControlResponse(id: id, body: .failure(e)) }
         guard let parentRef else { return fail(ControlError(code: .badParams, message: "not inside a Hangar chat: pass parent")) }
         let parentId: UUID
@@ -294,7 +307,7 @@ extension AppState {
         }
         let kind: LeafKind = agent == .codex ? .codex : agent == .claude ? .claude : config.defaultAgent
         let text = prompt.trimmingCharacters(in: .whitespacesAndNewlines) + Self.subSessionPromptSuffix
-        switch await spawnSubSession(parent: parentId, name: name, prompt: text, kind: kind, worktree: worktree, base: base) {
+        switch await spawnSubSession(parent: parentId, name: name, prompt: text, kind: kind, worktree: worktree, base: base, branch: branch) {
         case .failure(let e): return fail(e)
         case .success(let taskId):
             guard let task = state.tasks.first(where: { $0.id == taskId }) else { return fail(ControlError(code: .failed, message: "sub-session is gone")) }
@@ -486,10 +499,14 @@ extension AppState {
     }
 
     /// The new-task sheet's path without the sheet (decision HD-045): fetch, branch check, worktree path, copy; a failed fetch fails.
-    func worktreeMode(_ project: Project, name: String, base: String?) async -> Result<(TaskMode, setup: String?), ControlError> {
+    func worktreeMode(_ project: Project, base: String?, branch: String?) async -> Result<(TaskMode, setup: String?), ControlError> {
         typealias R = Result<(TaskMode, setup: String?), ControlError>
         let failed = { (message: String) in R.failure(ControlError(code: .failed, message: message)) }
-        let model = NewTaskModel(project: project, git: git(for: project), taskBranches: taskBranches(project.id))
+        if let branch, branch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .failure(ControlError(code: .badParams, message: "branch is empty"))
+        }
+        let model = NewTaskModel(project: project, git: git(for: project), taskBranches: taskBranches(project.id),
+                                 copyPaths: { [weak self] in self?.copyPaths(host: project.host) ?? [] }, copyQueue: copyQueue)
         await model.load()
         switch model.availability {
         case .notRepository: return failed("not a git repository")
@@ -505,12 +522,12 @@ extension AppState {
         }
         guard model.base != nil else { return failed("no default branch; pass base") }
         model.worktree = true
-        model.name = name
+        if let branch { model.nameBranch(branch) }
         if let mode = await model.create(skipFetch: false) { return .success((mode, model.setupScript)) }
         var fetchError: String?
         if case .failed(let message) = model.fetch { fetchError = message }
         // branchError is L10n text for the sheet; the wire gets fixed English.
-        let branchError = model.branchError.map { _ in branchProblemMessage(model.branch, branches: model.branches) }
+        let branchError = model.branchError.map { _ in branchProblemMessage(model.copyBranch) }
         return failed(model.createError ?? branchError ?? fetchError ?? "worktree was not created")
     }
 }
@@ -547,10 +564,9 @@ func remoteAddWarnings(_ info: HostInfo) -> [String] {
 }
 
 /// English counterpart of `NewTaskModel`'s branch problems (empty, already exists, else invalid).
-func branchProblemMessage(_ branch: String, branches: [Branch]) -> String {
-    if branch.isEmpty { return "session name gives an empty branch name" }
-    if branches.contains(where: { !$0.isRemote && $0.name == branch }) { return "branch \"\(branch)\" already exists" }
-    return "invalid branch name \"\(branch)\""
+func branchProblemMessage(_ branch: CopyBranch) -> String {
+    if case .checkedOut(let name, let path) = branch { return "branch \"\(name)\" is already checked out at \(path)" }
+    return "invalid branch name \"\(branch.name)\""
 }
 
 /// Codex has no turn-start event (decision HD-043), so its working state is read off the screen.

@@ -242,6 +242,16 @@ import Testing
             == "notifications = false  # mine")
     }
 
+    @Test func deleteClosedChats() throws {
+        #expect(try HangarConfig.parse("").deleteClosedChats == nil)
+        #expect(try HangarConfig.parse("delete_closed_chats = 14  # days").deleteClosedChats == .twoWeeks)
+        // Not a period: nothing is deleted, the rest of the file holds.
+        for bad in ["1", "0", "-7", "\"week\"", "7.5", ""] {
+            let c = try HangarConfig.parse("delete_closed_chats = \(bad)\nkeep_awake = false")
+            #expect(c.deleteClosedChats == nil && !c.keepAwake, "\(bad)")
+        }
+    }
+
     @Test func keepAwakeFlag() throws {
         #expect(try HangarConfig.parse("").keepAwake)
         #expect(try HangarConfig.parse("keep_awake = false").keepAwake == false)

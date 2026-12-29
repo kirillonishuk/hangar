@@ -6,39 +6,66 @@ import Workspace
 
 /// Claude subagents of a chat's agent tabs (spec agent-subagents): rows from hooks, the transcript only while its panel is on screen.
 extension AppState {
-    /// An accepted hook of a claude leaf; any other hook leaves the lists (and the sidebar) alone.
-    func subagentHook(leaf: UUID, _ e: EventMessage) {
-        let event: SubagentEvent
+    /// An accepted claude hook (a tab's, or of one run by hand in a shell); any other leaves the lists (and the sidebar) alone.
+    /// `before`: the status it found; `interrupted`: it ended the turn (Esc).
+    func subagentHook(leaf: UUID, _ e: EventMessage, before: LeafStatus, interrupted: Bool) {
+        if let event = subagentEvent(e, before: before, interrupted: interrupted) { updateSubagents(leaf, event) }
+        // Its transcript may be written after SubagentStart: the shown subagent's own next event looks again.
+        if let panel = subagentPanel, panel.leaf == leaf, panel.url == nil, let id = panel.item?.agentId, e.fromAgent == id || e.agentId == id {
+            panel.itemChanged(own: true)
+        }
+    }
+
+    /// Its transcript says it was interrupted: no SubagentStop will come, so its request ends here too.
+    func subagentInterrupted(leaf: UUID, agentId: String) {
+        updateSubagents(leaf, .interrupted(agentId: agentId))
+        signal(.hook(.subagentStop, session: nil, notificationType: nil, detail: HookDetail(agentId: agentId)), leaf: leaf)
+    }
+
+    /// Which subagents an end or a start of the turn, or `/clear`, leaves running and which it ends: their requests follow the rows (HD-181).
+    func subagentFates(leaf: UUID, _ e: EventMessage, before: LeafStatus) -> (alive: Set<String>, ended: Set<String>) {
+        guard [.prompt, .stop, .stopFailure, .interrupt, .sessionStart].contains(e.kind), var list = subagents[leaf],
+              let event = subagentEvent(e, before: before, interrupted: true) else { return ([], []) }
+        let was = list.runningAgents
+        list.apply(event, now: clock())
+        return (list.runningAgents, was.subtracting(list.runningAgents))
+    }
+
+    private func subagentEvent(_ e: EventMessage, before: LeafStatus, interrupted: Bool) -> SubagentEvent? {
         switch e.kind {
         case .subagentStart:
-            guard let id = e.toolUseId else { return }
-            event = .launch(toolUseId: id, type: e.agentType, title: e.title, prompt: e.message)
+            guard let id = e.toolUseId else { return nil }
+            return .launch(toolUseId: id, type: e.agentType, title: e.title, prompt: e.message, parent: e.fromAgent)
         case .subagentRun:
-            guard let id = e.agentId else { return }
-            event = .started(agentId: id, type: e.agentType)
+            guard let id = e.agentId else { return nil }
+            return .started(agentId: id, type: e.agentType)
         case .subagentStop:
-            guard let id = e.agentId else { return }
-            event = .stopped(agentId: id, result: e.message)
+            guard let id = e.agentId else { return nil }
+            return .stopped(agentId: id, result: e.message)
         case .tool:
-            guard let id = e.toolUseId else { return }
-            event = .returned(toolUseId: id, agentId: e.agentId, background: e.backgrounded == true)
-        case .prompt: event = .turnStart
-        case .stop: event = .turnEnd(going: e.backgroundIds.map(Set.init))
-        case .stopFailure where e.inSubagent != true: event = .turnEnd(going: nil)  // a subagent's error ends no turn (HD-166)
+            guard let id = e.toolUseId else { return nil }
+            return .returned(toolUseId: id, agentId: e.agentId, background: e.backgrounded == true)
+        case .toolFailure:
+            guard let id = e.toolUseId else { return nil }
+            return .launchFailed(toolUseId: id)
+        // The tab's own hook (HD-119) tells of the same prompt first: the rows wait for the installed one, as the status does.
+        case .prompt where e.inSubagent != true && e.agentPid == nil: return .turnStart
+        case .stop: return .turnEnd(tasks: e.backgroundTasks)
+        case .stopFailure where e.inSubagent != true: return .turnEnd(tasks: nil)  // a subagent's error ends no turn (HD-166)
+        case .interrupt where interrupted: return .turnInterrupted
         case .sessionStart:
             // compact keeps the conversation and its subagents.
-            guard e.source != "compact" else { return }
-            event = .reset
-        default: return
+            guard e.source != "compact" else { return nil }
+            return e.source == nil || e.source == "startup" ? .reset : .cleared(session: before.sessionId ?? before.shellSession)
+        case .sessionEnd where !["clear", "resume"].contains(e.source): return .exited
+        default: return nil
         }
-        updateSubagents(leaf, event)
     }
 
     func updateSubagents(_ leaf: UUID, _ event: SubagentEvent) {
-        guard subagents[leaf] != nil || { if case .launch = event { true } else { false } }() else { return }
         var list = subagents[leaf] ?? SubagentList()
         // Writing the dictionary redraws its readers: only on a real change.
-        guard list.apply(event, now: clock()) else { return }
+        guard list.apply(event, now: clock()), subagents[leaf] != nil || !list.items.isEmpty else { return }
         subagents[leaf] = list.items.isEmpty ? nil : list
         // The shown subagent got its agent id or finished: look for its transcript again. Gone from the list — the view stays.
         guard let panel = subagentPanel, panel.leaf == leaf else { return }
@@ -84,10 +111,44 @@ extension AppState {
     /// The chat's running subagents (all its agent tabs, the bottom terminal too), oldest first: a finished one leaves the
     /// sidebar at once (HD-149); the list keeps it for its open view.
     func subagentRows(of task: HangarTask) -> [(leaf: UUID, item: Subagent)] {
-        let leaves = task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 }
-        return leaves.flatMap { leaf in (subagents[leaf.id]?.items ?? []).filter { $0.state == .running }.map { (leaf.id, $0) } }
+        agentLeaves(of: task).flatMap { leaf in (subagents[leaf.id]?.shown ?? []).map { (leaf.id, $0) } }
             .sorted { $0.item.started < $1.item.started }
     }
+
+    /// «Убрать из списка» / «Убрать все»: for a row no hook will ever end. The subagent itself is not stopped; what it asked is settled.
+    func hideSubagents(_ rows: [(leaf: UUID, item: Subagent)]) {
+        for row in rows {
+            updateSubagents(row.leaf, .hidden(id: row.item.id))
+            if let agentId = row.item.agentId { signal(.subagentHidden(agentId: agentId), leaf: row.leaf) }
+        }
+    }
+
+    /// What runs on behind the leaf's answer besides its subagents. Nothing while the next turn goes on (the list is the last
+    /// one's, and what it named may be over) or when the last turn told nothing: no number rather than an old one.
+    func backgroundWork(ofLeaf id: UUID) -> BackgroundWork {
+        let s = statuses.status(id)
+        return s.turnOn || s.backgroundStale ? BackgroundWork() : s.background
+    }
+
+    func backgroundWork(of task: HangarTask) -> BackgroundWork {
+        agentLeaves(of: task).map { backgroundWork(ofLeaf: $0.id) }.reduce(BackgroundWork(), +)
+    }
+
+    /// The line under the chat (HD-190): «2 субагента работают» while an agent of it works, else «в фоне: 2 субагента, 1 команда».
+    func backgroundLine(of task: HangarTask) -> String? {
+        let subagents = subagentRows(of: task).count, work = backgroundWork(of: task)
+        guard subagents > 0 || !work.isEmpty else { return nil }
+        if work.isEmpty, agentLeaves(of: task).contains(where: { statuses.status($0.id).inTurn }) { return L10n.subagentsCounter(subagents) }
+        return L10n.backgroundLine(subagents: subagents, work)
+    }
+
+    /// How many lines stand under the chat: that one, plus each subagent while unfolded.
+    func backgroundLines(of task: HangarTask) -> Int {
+        guard backgroundLine(of: task) != nil else { return 0 }
+        return 1 + (subagentsExpanded.contains(task.id) ? subagentRows(of: task).count : 0)
+    }
+
+    private func agentLeaves(of task: HangarTask) -> [Leaf] { task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 } }
 
     func subagent(leaf: UUID, id: String) -> Subagent? { subagents[leaf]?.items.first { $0.id == id } }
 
@@ -99,7 +160,8 @@ extension AppState {
     func subagentTranscriptURL(leaf leafId: UUID, agentId: String) -> URL? {
         let leaves = state.tasks.lazy.flatMap { t in t.tabs.flatMap(\.root.leaves) + [t.drawer.leaf].compactMap { $0 } }
         guard remoteLeafHost(leafId) == nil, let leaf = leaves.first(where: { $0.id == leafId }),
-              let session = validSessionId(statuses.status(leafId).sessionId ?? leaf.agentSessionId) else { return nil }
+              let session = validSessionId(subagents[leafId]?.items.first { $0.agentId == agentId }?.session ?? statuses.status(leafId).sessionId
+                                            ?? statuses.status(leafId).shellSession ?? leaf.agentSessionId) else { return nil }
         return subagentTranscript(configDir: claudeConfigDir, cwd: leaf.cwd, session: session, agentId: agentId)
     }
 }

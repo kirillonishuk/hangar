@@ -178,7 +178,7 @@ import Workspace
             #expect(!dest.hasPrefix("/"))  // still relative: resolves inside the clone, not into the main checkout
             #expect(try String(contentsOfFile: wt + link + "/index.js", encoding: .utf8) == "module.exports = 'pkg'")
             let resolved = URL(fileURLWithPath: wt + link + "/index.js").resolvingSymlinksInPath().path
-            #expect(resolved.hasSuffix("/npm/node_modules/.pnpm/pkg@1.0.0/node_modules/pkg/index.js"))
+            #expect(resolved.hasSuffix("/worktree-1/node_modules/.pnpm/pkg@1.0.0/node_modules/pkg/index.js"))
         }
     }
 

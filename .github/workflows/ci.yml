@@ -36,8 +36,22 @@ jobs:
       - name: Decisions (docs/decisions/HD-NNN-*.md and index)
         run: scripts/check-decisions.sh
 
+  ghosttykit-cached:
+    name: GhosttyKit (cache)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      hit: ${{ steps.ghosttykit.outputs.hit }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: ghosttykit
+        uses: ./.github/actions/ghosttykit-cached
+
+  # Only on a cache miss (or when the job above failed): macos-15 machines can be unavailable for hours.
   ghosttykit:
     name: GhosttyKit
+    needs: ghosttykit-cached
+    if: ${{ !cancelled() && (needs.ghosttykit-cached.result != 'success' || needs.ghosttykit-cached.outputs.hit != 'true') }}
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -46,10 +60,16 @@ jobs:
 
   build-test:
     name: Build & test
-    needs: ghosttykit
-    runs-on: macos-26
+    needs: [ghosttykit-cached, ghosttykit]
+    # A required check that is skipped counts as passed. So without GhosttyKit this job still runs, on Linux, and fails.
+    if: ${{ !cancelled() }}
+    runs-on: ${{ ((needs.ghosttykit-cached.result == 'success' && needs.ghosttykit-cached.outputs.hit == 'true') || needs.ghosttykit.result == 'success') && 'macos-26' || 'ubuntu-latest' }}
     timeout-minutes: 90
     steps:
+      - name: GhosttyKit is available
+        if: runner.os != 'macOS'
+        run: echo "::error::no GhosttyKit from the cache or the macos-15 job, nothing was built or tested"; exit 1
+
       - uses: actions/checkout@v7
 
       - uses: ./.github/actions/setup
@@ -119,7 +139,7 @@ jobs:
         if: github.event_name != 'push'
         run: defaults write -g AppleLanguages -array ru en
 
-      # Parallel (swift-testing's default) instead of --no-parallel: a fraction of the time. One test target per process:
+      # Parallel (twice the cores, scripts/test.sh) instead of --no-parallel: a fraction of the time. One test target per process:
       # all targets in one process share a 3-thread cooperative pool on this runner, and the UI suites' blocking waits
       # starved the rest for over a minute. SERIAL suites hold production deadlines a loaded runner blows (language
       # servers' 3 s stop, the doctor's 15 s login-shell probe) or wait for the one keyboard focus (the file tree's): they run alone at the end. One retry per target absorbs
@@ -130,13 +150,13 @@ jobs:
           SERIAL='TsLifecycleTests|LspLifecycleTests|DoctorChecksTests|ExplorerFlowTests'
           for target in $(ls Tests | grep 'Tests$'); do
             echo "::group::$target"
-            swift test --skip-build --disable-xctest --filter "^$target\." --skip "$SERIAL" || {
+            scripts/test.sh --skip-build --filter "^$target\." --skip "$SERIAL" || {
               echo "::warning::$target failed; retrying once"
-              swift test --skip-build --disable-xctest --filter "^$target\." --skip "$SERIAL"
+              scripts/test.sh --skip-build --filter "^$target\." --skip "$SERIAL"
             }
             echo "::endgroup::"
           done
-          swift test --skip-build --disable-xctest --no-parallel --filter "$SERIAL"
+          scripts/test.sh --skip-build --no-parallel --filter "$SERIAL"
 
       # The release path must produce a working app: bundle it and smoke-check the result (resources, zsh integration).
       # Ad-hoc: PRs (forks too) get no signing secrets; only the Release workflow signs. On main this only warms the

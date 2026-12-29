@@ -96,13 +96,13 @@ extension AppState {
         refreshHead(taskId: task.id)
     }
 
-    /// Back to the window, at most every `focusInterval`: the worktree list of every expanded project (copies removed
-    /// or moved outside — HD-122; nested copies — HD-134) and the selected chat's HEAD; remote ones only while connected.
+    /// Back to the window, at most every `focusInterval`: the worktree list of the selected project (copies removed
+    /// or moved outside — HD-122; nested copies — HD-134) and the selected chat's HEAD; a remote one only while connected.
+    /// Another project's copies are checked when one of its chats is selected.
     func refreshHeadsOnFocus(now: Date = Date()) {
         if let last = branchModel.lastFocusRefresh, now.timeIntervalSince(last) < BranchModel.focusInterval { return }
         branchModel.lastFocusRefresh = now
-        for project in state.projects where !project.collapsed && isAvailable(project) {
-            if let host = project.host, remote.hosts[host]?.state != .connected { continue }
+        if let project = selectedProject, isAvailable(project), project.host.map({ remote.hosts[$0]?.state == .connected }) ?? true {
             checkWorktrees(projectId: project.id)
         }
         let ids: Set<UUID> = state.selectedTaskId.map { [$0] } ?? []
@@ -204,7 +204,7 @@ extension AppState {
         switch e {
         case .dirty(let n): L10n.branchDirty(L10n.fileCount(n)) + " " + L10n.branchDirtyHint
         case .checkedOutElsewhere(let branch, let path):
-            folderChatName(at: path, projectId: projectId).map { L10n.branchCheckedOutInChat(branch, $0) } ?? L10n.branchCheckedOutAt(branch, path)
+            branchHolder(branch, at: path, projectId: projectId) ?? L10n.branchCheckedOutAt(branch, path)
         case .wouldOverwriteIgnored(let paths):
             L10n.branchIgnoredOverwrite(paths.prefix(3).joined(separator: ", ") + (paths.count > 3 ? ", …" : ""))
         case .operationInProgress(let op): L10n.branchOperationInProgress(op)
@@ -214,6 +214,12 @@ extension AppState {
     }
 
     /// The open chat of this project whose folder is `path` (git prints real paths; a local chat may keep a symlinked one).
+    /// Which chat keeps `branch` busy in the folder at `path`: an open one, or an archived one whose copy still waits (HD-178).
+    func branchHolder(_ branch: String, at path: String, projectId: UUID) -> String? {
+        folderChatName(at: path, projectId: projectId).map { L10n.branchCheckedOutInChat(branch, $0) }
+            ?? pendingRemoval(host: project(projectId)?.host, path: path).map { L10n.branchInArchivedCopy(branch, $0.name) }
+    }
+
     func folderChatName(at path: String, projectId: UUID) -> String? {
         let local = project(projectId)?.host == nil
         let canonical: (String) -> String = { local ? realPath($0) : $0 }

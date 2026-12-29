@@ -13,8 +13,8 @@ import Testing
         let table: [([String], CLIParse)] = [
             (["sessions", "spawn", "--name", "Release", "--prompt", "ship 1.2"],
              .call(.tasksSpawn(parent: me, name: "Release", prompt: "ship 1.2", agent: nil, worktree: false, base: nil), json: false)),
-            (["sessions", "spawn", "--name", "R", "--prompt", "p", "--agent", "codex", "--worktree", "--base", "main", "--parent", "chat", "--json"],
-             .call(.tasksSpawn(parent: "chat", name: "R", prompt: "p", agent: .codex, worktree: true, base: "main"), json: true)),
+            (["sessions", "spawn", "--name", "R", "--prompt", "p", "--agent", "codex", "--worktree", "--base", "main", "--branch", "b", "--parent", "chat", "--json"],
+             .call(.tasksSpawn(parent: "chat", name: "R", prompt: "p", agent: .codex, worktree: true, base: "main", branch: "b"), json: true)),
             (["sessions", "wait"], .call(.tasksWait(sessions: [], parent: me, timeout: ControlMethod.waitDefaultSeconds), json: false)),
             (["sessions", "wait", "a1", "b2", "--timeout", "30"], .call(.tasksWait(sessions: ["a1", "b2"], parent: me, timeout: 30), json: false)),
         ]
@@ -23,6 +23,7 @@ import Testing
             ["sessions", "spawn", "--name", "R"],
             ["sessions", "spawn", "--name", "R", "--prompt", "p", "--agent", "shell"],
             ["sessions", "spawn", "--name", "R", "--prompt", "p", "--base", "main"],
+            ["sessions", "spawn", "--name", "R", "--prompt", "p", "--branch", "b"],
             ["sessions", "spawn", "--name", "R", "--prompt", "p", "--notify-only"],  // gone (HD-131): nothing reaches the parent anyway
             ["sessions", "wait", "--timeout", "0"],
         ]
@@ -43,7 +44,7 @@ import Testing
         #expect(decode("tasks.spawn", #"{"name":" R ","prompt":"go","parent":"p"}"#)
                 == .success(.tasksSpawn(parent: "p", name: "R", prompt: "go", agent: nil, worktree: false, base: nil)))
         for bad in [#"{"name":"R"}"#, #"{"name":"R","prompt":"   "}"#, #"{"name":"R","prompt":"p","agent":"shell"}"#,
-                    #"{"name":"R","prompt":"p","base":"main"}"#, #"{"name":"a\u0007","prompt":"p"}"#] {
+                    #"{"name":"R","prompt":"p","base":"main"}"#, #"{"name":"R","prompt":"p","branch":"b"}"#, #"{"name":"a\u0007","prompt":"p"}"#] {
             guard case .failure(let e) = decode("tasks.spawn", bad) else { Issue.record("accepted \(bad)"); continue }
             #expect(e.code == .badParams)
         }

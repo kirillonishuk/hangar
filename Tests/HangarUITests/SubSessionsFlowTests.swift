@@ -58,6 +58,19 @@ import Workspace
         }
     }
 
+    /// Esc in a sub-chat: it did not finish, its caller has to say what next (HD-181).
+    @Test func interruptedSubSessionNeedsInput() async throws {
+        let f = try Fixture(dir: dir)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let sub = try await f.spawn()
+        f.hook(.prompt, tab: sub.tab, leaf: sub.leaf, message: "ship it")
+        f.hook(.interrupt, tab: sub.tab, leaf: sub.leaf)
+        func status() -> SubSessionStatus { f.app.subSessionStatus(of: f.app.state.tasks.first { $0.id == sub.task }!) }
+        #expect(status() == .needsInput)
+        f.hook(.prompt, tab: sub.tab, leaf: sub.leaf, message: "go on")
+        #expect(status() == .running)
+    }
+
     @Test func spawnCreatesAChildOfTheCaller() async throws {
         let f = try Fixture(dir: dir)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -68,7 +81,7 @@ import Workspace
         #expect(sub.result.link == "hangar://task/\(sub.task.uuidString.lowercased())")
         #expect(f.app.pendingPrompts[sub.leaf] == "ship it" + AppState.subSessionPromptSuffix)
         #expect(f.app.state.selectedTaskId != sub.task)
-        #expect(f.app.groupRows(task.projectId).map(\.depth) == [0, 1])
+        #expect(f.app.projectRows(task.projectId).rest.map(\.depth) == [0, 1])
         // By session name too; an unknown caller is refused.
         let other = await f.app.respond(2, .tasksSpawn(parent: UUID().uuidString, name: "x", prompt: "p", agent: nil, worktree: false, base: nil))
         if case .failure(let e) = other.body { #expect(e.code == .notFound) } else { Issue.record("spawned under nobody") }
@@ -270,5 +283,45 @@ import Workspace
         _ = await f.app.respond(5, .tasksArchive(task: f.parent.uuidString))
         #expect(f.app.state.tasks.first { $0.id == sub.task }?.archived == true)
         #expect(f.app.state.tasks.first { $0.id == f.parent }?.archived == true)
+    }
+
+    /// A folded parent names what its sub-chats need, the most urgent first, else counts them.
+    @Test func foldedParentSaysWhatItsSubChatsNeed() async throws {
+        let f = try Fixture(dir: dir)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = try await f.spawn("a"), b = try await f.spawn("b")
+        func folded() -> (text: String, state: AgentState?)? { f.app.foldedSubChats(of: f.app.state.tasks.first { $0.id == f.parent }!) }
+        #expect(folded() == nil)  // their own rows say it
+        func rail() -> AgentState { f.app.railState(of: f.app.state.tasks.first { $0.id == f.parent }!) }
+        let own = rail()
+        f.app.toggleSubsCollapsed(f.parent)
+        #expect(rail() == own && !needsAction(own))
+        #expect(folded()?.state == nil && folded()?.text.hasPrefix(L10n.subChatsCounter(2, working: 0)) == true)
+        f.app.handle(.event(EventMessage(tab: a.tab, leaf: a.leaf, kind: .stopFailure, error: "boom")))
+        #expect(folded()?.text == L10n.subChatError && folded()?.state == .failed && rail() == .failed)
+        f.app.handle(.event(EventMessage(tab: b.tab, leaf: b.leaf, kind: .permissionRequest, tool: "Bash", command: "make")))
+        #expect(folded()?.text == L10n.subChatsWaiting(1) && folded()?.state == .waiting && rail() == .waiting)
+        f.app.toggleSubsCollapsed(f.parent)
+        #expect(rail() == own)  // unfolded: the sub-chat has a tile of its own
+        f.app.toggleSubsCollapsed(f.parent)
+        // The account's limit is reached: every row says so, but only those whose agent stopped are called out.
+        f.app.handle(.event(EventMessage(tab: b.tab, leaf: b.leaf, kind: .stopFailure, error: "rate_limit")))
+        #expect(folded()?.text == L10n.subChatLimit && folded()?.state == .limit)
+        #expect(f.app.attentionGroups().flatMap(\.tasks).map(\.id) == [a.task, b.task])
+        #expect(f.app.displayState(of: f.app.state.tasks.first { $0.id == f.parent }!) == .limit)
+        f.app.handle(.event(EventMessage(tab: b.tab, leaf: b.leaf, kind: .permissionRequest, tool: "Bash", command: "make")))
+        #expect(rail() == .waiting)  // the account's limit on the parent does not hide who waits under it
+        f.app.archive(taskId: a.task)
+        f.app.archive(taskId: b.task)
+        #expect(folded() == nil)
+    }
+
+    /// The row's one word: the chat's own need comes first, the account's limit alone gives way to a folded sub-chat's (HD-196).
+    @Test func theAccountsLimitGivesWayToASubChat() {
+        #expect(ChatRow.showsOwnWord(.limit, own: .idle, folded: nil))
+        #expect(!ChatRow.showsOwnWord(.limit, own: .idle, folded: .waiting))
+        #expect(ChatRow.showsOwnWord(.limit, own: .limit, folded: .waiting))
+        #expect(ChatRow.showsOwnWord(.waiting, own: .waiting, folded: .failed))
+        #expect(!ChatRow.showsOwnWord(.working, own: .working, folded: nil))
     }
 }

@@ -174,7 +174,7 @@ import Workspace
             ConfirmSheet(message: L10n.editorUnsavedTitle((path as NSString).lastPathComponent), info: L10n.editorUnsavedInfo,
                          button: L10n.save, destructive: false, other: L10n.editorDontSave,
                          onOther: { end(.alertSecondButtonReturn) },
-                         onConfirm: { _ in end(.alertFirstButtonReturn) }, onCancel: { end(.cancel) })
+                         onConfirm: { end(.alertFirstButtonReturn) }, onCancel: { end(.cancel) })
         }, done: { [weak self] response in
             guard let self else { return }
             switch response {

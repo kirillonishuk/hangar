@@ -122,6 +122,91 @@ import Exec
         #expect(FileManager.default.fileExists(atPath: path + "/keep.txt"))
     }
 
+    /// A failing `post-checkout` hook: git leaves the copy and the branch behind; the failed add takes both away again.
+    @Test(arguments: [false, true]) func failedHookLeavesNothing(existing: Bool) async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        let g = Git(repo: t.repo), path = t.worktrees + "/worktree-1"
+        if existing { try t.git("branch", "mine", in: t.repo) }
+        try t.failingPostCheckoutHook()
+        await #expect(throws: GitError.self) {
+            if existing { try await g.addWorktree(path: path, existingBranch: "mine", undoing: true) } else {
+                try await g.addWorktree(path: path, newBranch: "worktree-1", base: "origin/main")
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: path))
+        #expect(try await g.worktrees().count == 1)
+        #expect(try t.git("branch", "--list", "worktree-1", in: t.repo).isEmpty)
+        #expect(try t.git("branch", "--list", "mine", in: t.repo).isEmpty == !existing)
+    }
+
+    /// The copy was there before the call, with edits: the failed add is not its maker and leaves it alone.
+    @Test func copyFromBeforeSurvivesAFailedAdd() async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        let g = Git(repo: t.repo), path = t.worktrees + "/worktree-1"
+        try await g.addWorktree(path: path, newBranch: "mine", base: "origin/main")
+        try "edit".write(toFile: path + "/edit.txt", atomically: true, encoding: .utf8)
+        await #expect(throws: GitError.self) { try await g.addWorktree(path: path, existingBranch: "mine", undoing: true) }
+        #expect(FileManager.default.fileExists(atPath: path + "/edit.txt"))
+        #expect(try await g.worktrees().contains { $0.branch == "mine" })
+    }
+
+    /// The config is locked: no upstream can be written, and the branch made a moment before goes with the failure.
+    @Test func failedUpstreamLeavesNoBranch() async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        try t.git("checkout", "-q", "-b", "theirs", in: t.repo)
+        try t.commit(file: "theirs.txt", on: "theirs")
+        try t.git("push", "-q", "origin", "theirs", in: t.repo)
+        try t.git("checkout", "-q", "main", in: t.repo)
+        try t.git("branch", "-D", "theirs", in: t.repo)
+        let lock = t.repo + "/.git/config.lock"
+        try "".write(toFile: lock, atomically: true, encoding: .utf8)
+        let g = Git(repo: t.repo), path = t.worktrees + "/worktree-1"
+        await #expect(throws: GitError.self) { try await g.addWorktree(path: path, newBranch: "theirs", base: "origin/theirs", track: true) }
+        #expect(try t.git("branch", "--list", "theirs", in: t.repo).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: path))
+        try FileManager.default.removeItem(atPath: lock)
+        try await g.addWorktree(path: path, newBranch: "theirs", base: "origin/theirs", track: true)
+        #expect(try t.git("rev-parse", "--abbrev-ref", "theirs@{upstream}", in: t.repo).trimmingCharacters(in: .whitespacesAndNewlines) == "origin/theirs")
+    }
+
+    /// Someone makes the branch, with a commit, just before our `git branch`: it refuses and their branch stays.
+    @Test func foreignBranchInTheLastMomentStays() async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        let racing = Runner(isLocal: true) { args, cwd in
+            if args.starts(with: ["git", "branch", "--no-track"]) {
+                try t.git("branch", "worktree-1", in: t.repo)
+                try t.git("checkout", "-q", "worktree-1", in: t.repo)
+                try t.commit(file: "theirs.txt", on: "worktree-1")
+                try t.git("checkout", "-q", "main", in: t.repo)
+            }
+            return try await Runner.local.run(args, cwd)
+        }
+        do {
+            try await Git(repo: t.repo, runner: racing).addWorktree(path: t.worktrees + "/worktree-1", newBranch: "worktree-1", base: "origin/main")
+            Issue.record("expected GitError")
+        } catch let e as GitError { #expect(e.args.first == "branch") }
+        #expect(try t.git("ls-tree", "--name-only", "worktree-1", in: t.repo).contains("theirs.txt"))
+        #expect(!FileManager.default.fileExists(atPath: t.worktrees + "/worktree-1"))
+    }
+
+    /// The failed copy's branch got a commit meanwhile: not ours to delete any more.
+    @Test func newBranchWithACommitSurvivesAFailedCopy() async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        let racing = Runner(isLocal: true) { args, cwd in
+            if args.starts(with: ["git", "worktree", "add"]) {
+                try t.git("checkout", "-q", "worktree-1", in: t.repo)
+                try t.commit(file: "theirs.txt", on: "worktree-1")
+                try t.git("checkout", "-q", "main", in: t.repo)
+                return RunResult(status: 128, stdout: "", stderr: "fatal: no space")
+            }
+            return try await Runner.local.run(args, cwd)
+        }
+        await #expect(throws: GitError.self) {
+            try await Git(repo: t.repo, runner: racing).addWorktree(path: t.worktrees + "/worktree-1", newBranch: "worktree-1", base: "origin/main")
+        }
+        #expect(try t.git("ls-tree", "--name-only", "worktree-1", in: t.repo).contains("theirs.txt"))
+    }
+
     @Test func branchNameValidation() async throws {
         let t = try TempRepo(); defer { t.cleanup() }
         let g = Git(repo: t.repo)
@@ -186,13 +271,13 @@ import Exec
         #expect(try await g.listBranches().map(\.name).contains("merged") == false)
     }
 
-    @Test func pruneForgetsDeletedFolder() async throws {
+    @Test func forgetsDeletedFolder() async throws {
         let t = try TempRepo(); defer { t.cleanup() }
         let g = Git(repo: t.repo)
         let path = t.worktrees + "/gone"
         try await g.addWorktree(path: path, newBranch: "gone", base: "origin/main")
         try FileManager.default.removeItem(atPath: path)
-        try await g.pruneWorktrees()
+        try await g.forgetWorktree(path: path, unlock: false)
         let list = try t.git("worktree", "list", "--porcelain", in: t.repo)
         #expect(!list.contains("gone"))
     }

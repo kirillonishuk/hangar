@@ -129,6 +129,20 @@ import TestSupport
         #expect(kills(h, local.leaf) == 0)
     }
 
+    /// Codex only on a server: still offered in Settings while that server is connected (HD-195).
+    @Test func codexOnAServerIsOffered() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let codex = h.bin + "/codex"
+        try writeScript("#!/bin/sh\necho 'codex 1.0'\n", to: codex)
+        try await RemoteHostsTests.run(codex, ["-V"])
+        h.app.integrations.agentCLI[.codex] = .some(nil)
+        #expect(!h.app.offersCodex)
+        #expect(await h.remote.connect("dev") == .connected)
+        #expect(h.app.offersCodex)
+        h.remote.stopAll()
+        #expect(await waitUntil { !h.app.offersCodex })
+    }
+
     @Test func quitIgnoresTmuxLeaves() async throws {
         let h = try await Harness(); defer { h.cleanup() }
         let tmux = h.bin + "/tmux"
@@ -139,10 +153,13 @@ import TestSupport
         let dev = h.leaf("dev"), local = h.leaf("local")
         h.app.handle(.event(EventMessage(tab: dev.tab, leaf: dev.leaf, kind: .prompt)))
         #expect(h.app.workingLeafCount == 1)
-        #expect(h.app.quitWorkingCount == 0)
+        #expect(h.app.quitWork.count == 0)
+        // Behind an open request it still works: the connection is kept (HD-181).
+        h.app.handle(.event(EventMessage(tab: dev.tab, leaf: dev.leaf, kind: .permissionRequest, tool: "Bash", command: "make")))
+        #expect(h.app.state(ofLeaf: dev.leaf) == .waiting && h.app.hasWorking(host: "dev") && h.app.workingLeafCount == 1)
         h.app.handle(.event(EventMessage(tab: local.tab, leaf: local.leaf, kind: .prompt)))
-        #expect(h.app.quitWorkingCount == 1)
-        #expect(quitDecision(creating: false, working: h.app.quitWorkingCount, confirmed: false, asking: false, forced: false) == .ask(1))
+        #expect(h.app.quitWork.count == 1)
+        #expect(quitDecision(creating: false, risks: QuitRisks(work: h.app.quitWork), confirmed: false, asking: false, forced: false) == .ask(QuitRisks(work: QuitWork(agents: 1))))
     }
 
     @Test func killsWaitForTheHost() async throws {

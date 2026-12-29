@@ -43,7 +43,8 @@ import TestSupport
         // A multi-line argument spans several log lines: one call = all its lines.
         let calls = FakeSSH.calls(h.log).map { $0.joined(separator: "\n") }
         #expect(calls.filter { $0.contains("HANGAR_CHECK") }.count == 1)
-        #expect(calls.allSatisfy { $0.contains("HANGAR_CHECK") || $0.contains("exec cat -- ") })
+        // The connect's own search for leftovers of removed copies (HD-178) may still be running: it only lists.
+        #expect(calls.allSatisfy { $0.contains("HANGAR_CHECK") || $0.contains("exec cat -- ") || $0.contains("/*.hangar-removing") })
         #expect(runs.steps.isEmpty)
     }
 
@@ -205,6 +206,29 @@ import TestSupport
         #expect(await m.applyAgent(.claude, hooks: true, statusline: true) == .done(changed: nil, backup: nil))
         #expect(backups(dir).count == 1)
         #expect(!FileManager.default.fileExists(atPath: h.root + "/.claude"))
+    }
+
+    /// HD-181: the server's own claude decides which hooks it gets, asked at every write (it updates itself); never while the
+    /// script there is older than this Hangar's.
+    @Test func newHooksFollowTheServersClaude() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        try await stub(h, "claude", version: "2.1.335")
+        #expect(await h.remote.connect("dev") == .connected)
+        let settings = h.home + "/.claude/settings.json"
+        func text() -> String { (try? String(contentsOfFile: settings, encoding: .utf8)) ?? "" }
+        let write = ServerCheckModel.sshRun(remote: h.remote, host: "dev")
+        let m = ServerCheckModel(host: "dev", remote: h.remote, run: write)
+        m.versionTimeout = .seconds(600)  // no answer in time = a claude without the new hooks
+        #expect(await m.applyAgent(.claude, hooks: true, statusline: true) != .noAgent)
+        #expect(text().contains("event stop") && !text().contains("event interrupt"))
+        #expect(await m.ensureRemoteScript())
+        let plan = await m.preview(.claude, hooks: true, statusline: true)
+        #expect(plan?.diff.contains { if case let .added(l) = $0 { l.contains("event interrupt") } else { false } } == true)
+        #expect(await m.applyAgent(.claude, hooks: true, statusline: true) != .noAgent)
+        #expect(text().contains("event interrupt"))
+        try await stub(h, "claude", version: "2.1.300")
+        #expect(await m.applyAgent(.claude, hooks: true, statusline: true) != .noAgent)
+        #expect(!text().contains("event interrupt") && text().contains("event session-end"))
     }
 
     @Test func brokenFileIsLeftAlone() async throws {

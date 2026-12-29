@@ -21,31 +21,48 @@ import TestSupport
     private func repo() async throws -> TempRepo { try await TempRepo.offMain() }
     private func emptyRepo() async throws -> TempRepo { try await TempRepo.offMain { try TempRepo(emptyWithBranch: "main") } }
 
+    /// Restarting the Mac asks about it (HD-194).
+    @Test func typedTextCountsAsUnsaved() async throws {
+        let m = model(try await repo())
+        #expect(!m.hasTypedText)
+        m.name = " \n"
+        #expect(!m.hasTypedText)
+        m.message = "fix it"
+        #expect(m.hasTypedText)
+        m.message = ""
+        m.name = "login"
+        #expect(m.hasTypedText)
+    }
+
+    private func copy(_ t: TempRepo, _ n: Int) -> TaskMode {
+        .worktree(path: t.repo + ".worktrees/worktree-\(n)", branch: "worktree-\(n)", base: "origin/main")
+    }
+
     private func wait(polls: Int = 3000, until condition: () -> Bool) async throws {
         try #require(await waitUntil(polls: polls, condition))
     }
 
-    @Test func branchFollowsNameUntilEdited() async throws {
+    /// The branch is the next `worktree-N`, whatever the chat is called (HD-182); a typed one stays until cleared.
+    @Test func branchIsTheNumberUntilEdited() async throws {
         let t = try await repo()
         defer { t.cleanup() }
         let m = model(t)
+        await m.load()
         m.name = "Починить логин"
-        #expect(m.branch == "pochinit-login")
+        #expect(m.branch == "worktree-1" && m.suggestedBranch == "worktree-1")
         // The field writing its unchanged text back (on focus) is not an edit.
         m.branch = m.branch
-        #expect(m.branchFollowsName)
-        m.name = "Другое"
-        #expect(m.branch == "drugoe")
+        #expect(m.branchIsSuggested)
         m.branch = "feat/login"
         m.name = "x"
-        #expect(m.branch == "feat/login")
+        await m.refresh()
+        #expect(m.branch == "feat/login" && !m.branchIsSuggested)
         m.branch = ""
-        m.name = "y"
-        #expect(m.branch == "y")
+        #expect(m.branchIsSuggested && m.suggestedBranch == "worktree-1")
     }
 
-    /// Empty «Название» (decision HD-116): creatable; the branch follows the message, else «Чат N».
-    @Test func emptyNameNamesTheChatAndItsBranch() async throws {
+    /// Empty «Название» (decision HD-116): creatable; the chat is named by the message, else «Чат N»; the branch by neither.
+    @Test func emptyNameNamesTheChatOnly() async throws {
         let t = try await repo()
         defer { t.cleanup() }
         L10n.language = .ru
@@ -56,18 +73,12 @@ import TestSupport
         await m.load()
         #expect(m.head == .branch("main"))
         #expect(m.chatName == "Чат 2")
-        #expect(m.branch == "chat-2")
         #expect(m.canCreate == true)
         names.withLock { $0.append("Чат 2") }  // another window created one meanwhile
         #expect(m.chatName == "Чат 3")
         m.message = "Почини логин"
         #expect(m.chatName == "Почини логин")
-        #expect(m.branch == "pochini-login")
-        m.name = "fix"
-        #expect(m.branch == "fix")
-        m.name = ""
-        #expect(await m.create(skipFetch: false) == .worktree(path: t.repo + ".worktrees/pochini-login",
-                                                              branch: "pochini-login", base: "origin/main"))
+        #expect(await m.create(skipFetch: false) == copy(t, 1))
     }
 
     @Test func defaultsFromProject() async throws {
@@ -139,39 +150,144 @@ import TestSupport
         m.branch = "bad..x"
         await m.validateBranch()
         #expect(m.branchError == L10n.branchInvalid)
-        m.branch = ""
+        m.branch = ""  // the suggested one again
         await m.validateBranch()
-        #expect(m.branchError == L10n.branchRequired)
+        #expect(m.branchError == nil)
         m.branch = "fresh"
         await m.validateBranch()
         #expect(m.branchError == nil)
         #expect(m.canCreate == true)
     }
 
-    @Test func suggestedBranchSkipsTakenNamesAndFolders() async throws {
+    /// Each source takes its number on its own (HD-182): a local branch, a remote one, a branch under the name, a folder, a
+    /// folder being deleted, a chat's copy (archived: neither folder nor branch is left) here, not one of another folder.
+    @Test func takenNumbersAreSkipped() async throws {
         let t = try await repo()
         defer { t.cleanup() }
-        try await t.git("branch", "pochinit-login", in: t.repo)                // local
-        try await t.git("branch", "pochinit-login-2", in: t.repo)
-        try await t.pushBranch("pochinit-login-2")
-        try await t.git("branch", "-D", "pochinit-login-2", in: t.repo)          // remote only
-        try FileManager.default.createDirectory(atPath: t.repo + ".worktrees/pochinit-login-3",
-                                                withIntermediateDirectories: true)   // folder only
+        try await t.git("branch", "worktree-1", in: t.repo)
+        try await t.git("branch", "worktree-2", in: t.repo)
+        try await t.pushBranch("worktree-2")
+        try await t.git("branch", "-D", "worktree-2", in: t.repo)                // remote only
+        try await t.git("branch", "worktree-3/x", in: t.repo)
+        for folder in ["worktree-4", "worktree-5.8f0c.hangar-removing"] {
+            try FileManager.default.createDirectory(atPath: t.repo + ".worktrees/" + folder, withIntermediateDirectories: true)
+        }
+        let chats = [t.repo + ".worktrees/worktree-6", t.root + "/elsewhere/worktree-7"]
+        let project = Project(name: "p", location: .local(path: t.repo), worktreeByDefault: true)
+        let m = NewTaskModel(project: project, git: Git(repo: t.repo), taskBranches: [], copyPaths: { chats })
+        await m.load()
+        #expect(m.branch == "worktree-7")
+        #expect(m.copyBranch == .new("worktree-7"))
+        #expect(await m.create(skipFetch: false) == copy(t, 7))
+
+        // A user-typed name that exists is that branch (HD-169); the folder still has the next number.
+        let m2 = NewTaskModel(project: project, git: Git(repo: t.repo), taskBranches: [], copyPaths: { chats })
+        await m2.load()
+        m2.branch = "worktree-1"
+        #expect(await m2.create(skipFetch: false) == .worktree(path: t.repo + ".worktrees/worktree-8", branch: "worktree-1", base: "origin/main"))
+    }
+
+    /// Copies deleted by hand stay registered in git, which refuses their paths: on another branch or on none, their numbers
+    /// are taken, also when the whole folder is gone or the project's copies folder is written through a link.
+    @Test(arguments: [false, true]) func registeredCopiesWithoutAFolderKeepTheirNumbers(linked: Bool) async throws {
+        let t = try await repo()
+        defer { t.cleanup() }
+        let folder = t.root + "/copies", root = linked ? t.root + "/link/copies" : folder
+        if linked { try FileManager.default.createSymbolicLink(atPath: t.root + "/link", withDestinationPath: t.root) }
+        try await t.git("worktree", "add", "-q", "-b", "feat/x", folder + "/worktree-1", "main", in: t.repo)
+        try await t.git("worktree", "add", "-q", "--detach", folder + "/worktree-2", "main", in: t.repo)
+        try await t.git("worktree", "add", "-q", "--detach", t.root + "/other/worktree-3", "main", in: t.repo)
+        try FileManager.default.removeItem(atPath: folder)
+        let project = Project(name: "p", location: .local(path: t.repo), worktreeByDefault: true, worktreeRoot: root)
+        let m = NewTaskModel(project: project, git: Git(repo: t.repo), taskBranches: [])
+        await m.load()
+        #expect(m.branch == "worktree-3")
+        #expect(await m.create(skipFetch: false) == .worktree(path: root + "/worktree-3", branch: "worktree-3", base: "origin/main"))
+        // Nothing was pruned to get there.
+        #expect(try await Git(repo: t.repo).worktrees().filter(\.prunable).count == 2)
+    }
+
+    /// Taken after the sheet opened: the number is counted again before the copy is made.
+    @Test func numberIsRecountedBeforeCreate() async throws {
+        let t = try await repo()
+        defer { t.cleanup() }
         let m = model(t, worktreeByDefault: true)
         await m.load()
-        m.name = "Починить логин"
-        #expect(m.branch == "pochinit-login-4")
-        let mode = await m.create(skipFetch: false)
-        #expect(mode == .worktree(path: t.repo + ".worktrees/pochinit-login-4", branch: "pochinit-login-4",
-                                  base: "origin/main"))
+        #expect(m.branch == "worktree-1")
+        try await t.git("branch", "worktree-1", in: t.repo)
+        #expect(await m.create(skipFetch: false) == copy(t, 2))
+    }
 
-        // A user-typed name that exists is that branch (HD-169), not a suffixed new one.
-        let m2 = model(t, worktreeByDefault: true)
+    /// `racing` makes the branch right before our `git branch`, as another program could; `every`: each time.
+    private func racing(_ t: TempRepo, every: Bool, tries: OSAllocatedUnfairLock<Int>) -> Git {
+        Git(repo: t.repo, runner: Runner(isLocal: true) { args, cwd in
+            if args.starts(with: ["git", "branch", "--no-track"]) {
+                let n = tries.withLock { $0 += 1; return $0 }
+                if every || n == 1 { _ = try await Runner.local.run(["git", "branch", args[4]], cwd) }
+            }
+            return try await Runner.local.run(args, cwd)
+        })
+    }
+
+    @Test func numberTakenInTheLastMomentGivesTheNext() async throws {
+        let t = try await repo()
+        defer { t.cleanup() }
+        let project = Project(name: "p", location: .local(path: t.repo), worktreeByDefault: true)
+        let tries = OSAllocatedUnfairLock(initialState: 0)
+        let m = NewTaskModel(project: project, git: racing(t, every: false, tries: tries), taskBranches: [])
+        await m.load()
+        #expect(await m.create(skipFetch: false) == copy(t, 2))
+        #expect(try await t.git("branch", "--list", "worktree-1", in: t.repo) != "")  // theirs
+
+        tries.withLock { $0 = 0 }
+        let m2 = NewTaskModel(project: project, git: racing(t, every: true, tries: tries), taskBranches: [])
         await m2.load()
-        m2.name = "x"
-        m2.branch = "pochinit-login"
-        #expect(await m2.create(skipFetch: false) == .worktree(path: t.repo + ".worktrees/pochinit-login",
-                                                                branch: "pochinit-login", base: "origin/main"))
+        #expect(await m2.create(skipFetch: false) == nil)
+        #expect(m2.createError != nil && tries.withLock { $0 } == 5)
+
+        // A typed branch is never replaced.
+        tries.withLock { $0 = 0 }
+        let m3 = NewTaskModel(project: project, git: racing(t, every: true, tries: tries), taskBranches: [])
+        await m3.load()
+        m3.branch = "mine"
+        #expect(await m3.create(skipFetch: false) == nil)
+        #expect(m3.createError != nil && tries.withLock { $0 } == 1)
+    }
+
+    /// A failing `post-checkout` hook: its error is shown, nothing is left and no other number is tried.
+    @Test func failedCopyIsNotRetried() async throws {
+        let t = try await repo()
+        defer { t.cleanup() }
+        try t.failingPostCheckoutHook()
+        let m = model(t, worktreeByDefault: true)
+        await m.load()
+        #expect(await m.create(skipFetch: false) == nil)
+        #expect(m.createError?.contains("hook says no") == true)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: t.repo + ".worktrees").isEmpty)
+        #expect(try await t.git("branch", "--list", "worktree-*", in: t.repo).isEmpty)
+        #expect(!m.creating)
+    }
+
+    /// Two repositories with one copies folder, created at once through one queue: different numbers, both whole.
+    @Test func sharedCopiesFolderAtOnce() async throws {
+        let a = try await repo(), b = try await repo()
+        defer { a.cleanup(); b.cleanup() }
+        let root = a.root + "/shared", queue = CopyQueue()
+        func model(_ t: TempRepo) async -> NewTaskModel {
+            let m = NewTaskModel(project: Project(name: "p", location: .local(path: t.repo), worktreeByDefault: true, worktreeRoot: root),
+                                 git: Git(repo: t.repo), taskBranches: [], copyQueue: queue)
+            await m.load()
+            return m
+        }
+        let models = [await model(a), await model(b), await model(a)]
+        #expect(models.allSatisfy { $0.branch == "worktree-1" })
+        async let one = models[0].create(skipFetch: false)
+        async let two = models[1].create(skipFetch: false)
+        async let three = models[2].create(skipFetch: false)
+        let made = await [one, two, three]
+        let paths = made.compactMap { mode -> String? in if case .worktree(let path, _, _)? = mode { path } else { nil } }
+        #expect(Set(paths) == Set((1...3).map { root + "/worktree-\($0)" }))
+        #expect(paths.allSatisfy { FileManager.default.fileExists(atPath: $0 + "/a.txt") })
     }
 
     /// A colleague's branch only on the remote: the copy gets a local branch of that name tracking it (HD-169).
@@ -189,7 +305,7 @@ import TestSupport
         m.pickBranch("origin/JS-14914")
         #expect(m.branch == "JS-14914")
         #expect(m.copyBranch == .remote(local: "JS-14914", upstream: "origin/JS-14914"))
-        let path = t.repo + ".worktrees/js-14914"
+        let path = t.repo + ".worktrees/worktree-1"
         #expect(await m.create(skipFetch: false) == .worktree(path: path, branch: "JS-14914", base: "origin/main"))
         #expect(m.createError == nil && m.branchError == nil)
         #expect(FileManager.default.fileExists(atPath: path + "/c.txt"))
@@ -204,34 +320,13 @@ import TestSupport
         try await t.git("worktree", "add", "-q", "-b", "busy", t.repo + ".worktrees/busy", "main", in: t.repo)
         let project = Project(name: "p", location: .local(path: t.repo), worktreeByDefault: true)
         let m = NewTaskModel(project: project, git: Git(repo: t.repo), taskBranches: [],
-                             chatAt: { $0.hasSuffix(".worktrees/busy") ? "Чужой чат" : nil })
+                             branchHolder: { $1.hasSuffix(".worktrees/busy") ? L10n.branchCheckedOutInChat($0, "Чужой чат") : nil })
         await m.load()
         m.name = "n"
         m.pickBranch("busy")
         await m.validateBranch()
         #expect(m.branchError == L10n.branchCheckedOutInChat("busy", "Чужой чат"))
         #expect(await m.create(skipFetch: false) == nil)
-    }
-
-    /// git can't have both `release` and `release/1.2` (a ref is a file or a folder): such a verbatim name → slug.
-    @Test func verbatimNameClashingWithAPrefixFallsBackToSlug() async throws {
-        let t = try await TempRepo.offMain {
-            let t = try TempRepo()
-            try t.git("branch", "Release", in: t.repo)
-            try t.git("branch", "hotfix/x/y", in: t.repo)
-            return t
-        }
-        defer { t.cleanup() }
-        let m = model(t, worktreeByDefault: true)
-        await m.load()
-        m.name = "release/1.2"  // an existing branch is a `/`-prefix of it (case-insensitive, as on disk)
-        #expect(m.branch == "release-1.2")
-        m.name = "hotfix/x"  // it is a `/`-prefix of an existing branch
-        #expect(m.branch == "hotfix-x")
-        m.name = "hotfix/z"
-        #expect(m.branch == "hotfix/z")
-        m.name = "release/1.2"
-        #expect(await m.create(skipFetch: false) == .worktree(path: t.repo + ".worktrees/release-1.2", branch: "release-1.2", base: "origin/main"))
     }
 
     /// A host that isn't connected is «not connected», not «not a repository».
@@ -244,42 +339,14 @@ import TestSupport
         #expect(!m.worktree)
     }
 
-    @Test func branchLikeNameIsSuggestedVerbatim() async throws {
-        let t = try await repo()
-        defer { t.cleanup() }
-        let m = model(t, worktreeByDefault: true)
-        await m.load()
-        m.name = "  feat/JS-13333 "
-        #expect(m.branch == "feat/JS-13333")
-        m.name = "Fix login"
-        #expect(m.branch == "fix-login")
-        m.name = "feat//x"
-        #expect(m.branch == "feat-x")
-        m.name = "Refactor"  // no `/`: a single word keeps the slug
-        #expect(m.branch == "refactor")
-        m.name = "origin/feature-x"  // starts with a remote: verbatim would shadow origin/feature-x
-        #expect(m.branch == "origin-feature-x")
-        m.name = "feat/JS-13333"
-        let mode = await m.create(skipFetch: false)
-        #expect(mode == .worktree(path: t.repo + ".worktrees/feat-js-13333", branch: "feat/JS-13333", base: "origin/main"))
-
-        // Differs only in case: same folder (and same ref file on a case-insensitive disk) → suffix, not a clash.
-        let m2 = model(t, worktreeByDefault: true)
-        await m2.load()
-        m2.name = "feat/js-13333"
-        #expect(m2.branch == "feat/js-13333-2")
-        let mode2 = await m2.create(skipFetch: false)
-        #expect(mode2 == .worktree(path: t.repo + ".worktrees/feat-js-13333-2", branch: "feat/js-13333-2", base: "origin/main"))
-    }
-
     @Test func createMakesWorktreeFromBase() async throws {
         let t = try await repo()
         defer { t.cleanup() }
         let m = model(t, worktreeByDefault: true)
         await m.load()
         m.name = "Починить логин"
-        let path = t.repo + ".worktrees/pochinit-login"
-        #expect(await m.create(skipFetch: false) == .worktree(path: path, branch: "pochinit-login", base: "origin/main"))
+        let path = t.repo + ".worktrees/worktree-1"
+        #expect(await m.create(skipFetch: false) == .worktree(path: path, branch: "worktree-1", base: "origin/main"))
         #expect(FileManager.default.fileExists(atPath: path + "/a.txt"))
         #expect(m.fetch == .done)
         #expect(m.creating == false)
@@ -292,8 +359,8 @@ import TestSupport
         let m = model(t, worktreeByDefault: true, root: root)
         await m.load()
         m.name = "a b"
-        #expect(await m.create(skipFetch: false) == .worktree(path: root + "/a-b", branch: "a-b", base: "origin/main"))
-        #expect(FileManager.default.fileExists(atPath: root + "/a-b/a.txt"))
+        #expect(await m.create(skipFetch: false) == .worktree(path: root + "/worktree-1", branch: "worktree-1", base: "origin/main"))
+        #expect(FileManager.default.fileExists(atPath: root + "/worktree-1/a.txt"))
     }
 
     @Test func fetchFailureBlocksUntilSkip() async throws {
@@ -306,27 +373,31 @@ import TestSupport
         #expect(await m.create(skipFetch: false) == nil)
         guard case .failed(let stderr) = m.fetch else { Issue.record("expected .failed, got \(m.fetch)"); return }
         #expect(!stderr.isEmpty)
-        let path = t.repo + ".worktrees/task"
+        let path = t.repo + ".worktrees/worktree-1"
         #expect(!FileManager.default.fileExists(atPath: path))
-        #expect(await m.create(skipFetch: true) == .worktree(path: path, branch: "task", base: "origin/main"))
+        #expect(await m.create(skipFetch: true) == .worktree(path: path, branch: "worktree-1", base: "origin/main"))
         #expect(FileManager.default.fileExists(atPath: path))
     }
 
-    @Test func existingFolderKeepsSheetOpen() async throws {
+    /// Someone's folder appears at the path in the last moment: untouched, no other number tried, the sheet stays usable.
+    @Test func foreignFolderKeepsSheetOpen() async throws {
         let t = try await repo()
         defer { t.cleanup() }
-        let path = t.repo + ".worktrees/busy"
-        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
-        try "x".write(toFile: path + "/keep.txt", atomically: true, encoding: .utf8)
-        let m = model(t, worktreeByDefault: true)
+        let path = t.repo + ".worktrees/worktree-1"
+        let git = Git(repo: t.repo, runner: Runner(isLocal: true) { args, cwd in
+            if args.starts(with: ["git", "worktree", "add"]) {
+                try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+                try "x".write(toFile: path + "/keep.txt", atomically: true, encoding: .utf8)
+            }
+            return try await Runner.local.run(args, cwd)
+        })
+        let m = NewTaskModel(project: Project(name: "p", location: .local(path: t.repo), worktreeByDefault: true), git: git, taskBranches: [])
         await m.load()
-        m.name = "busy"
-        m.branch = "busy"  // typed by the user: no auto-suffix around the existing folder
         #expect(await m.create(skipFetch: false) == nil)
         #expect(m.createError?.isEmpty == false)
         #expect(FileManager.default.fileExists(atPath: path + "/keep.txt"))
-        #expect(try await t.git("branch", "--list", "busy", in: t.repo).isEmpty)  // the failed add left no branch
-        #expect(!m.creating)  // the sheet is usable again: the user can fix the name and retry
+        #expect(try await t.git("branch", "--list", "worktree-*", in: t.repo).isEmpty)  // the failed add left no branch
+        #expect(!m.creating && m.canCreate)
     }
 
     @Test func noRemoteSkipsFetch() async throws {
@@ -338,7 +409,7 @@ import TestSupport
         #expect(m.fetch == .noRemote)
         #expect(m.base == "main")
         m.name = "t"
-        #expect(await m.create(skipFetch: false) == .worktree(path: t.repo + ".worktrees/t", branch: "t", base: "main"))
+        #expect(await m.create(skipFetch: false) == .worktree(path: t.repo + ".worktrees/worktree-1", branch: "worktree-1", base: "main"))
     }
 
     @Test func emptyRepoDisablesWorktree() async throws {
@@ -426,7 +497,7 @@ import TestSupport
         m.branch = "edited"
         await m.refresh()
         #expect(m.fetch == .cancelled)
-        #expect(await skipping.value == .worktree(path: t.repo + ".worktrees/t", branch: "t", base: "origin/main"))
+        #expect(await skipping.value == .worktree(path: t.repo + ".worktrees/worktree-1", branch: "worktree-1", base: "origin/main"))
     }
 
     @Test func staleBranchValidationIsDropped() async throws {
@@ -438,9 +509,9 @@ import TestSupport
         let first = Task { await m.validateBranch() }
         await Task.yield()  // runs it up to its first git await
         m.branch = ""
-        await m.validateBranch()  // answers at once: «required»
+        await m.validateBranch()  // answers at once: the suggested branch
         await first.value
-        #expect(m.branchError == L10n.branchRequired)
+        #expect(m.branchError == nil)
     }
 
     @Test func clearingBranchClearsItsError() async throws {
@@ -452,7 +523,7 @@ import TestSupport
         await m.validateBranch()
         #expect(m.branchError != nil)
         m.branch = ""
-        #expect(m.branchFollowsName)
+        #expect(m.branchIsSuggested)
         #expect(m.branchError == nil)
     }
 

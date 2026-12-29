@@ -17,26 +17,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var server: ControlServer?
     /// Claude's freshest limits: the local socket and every host's socket merge into it (HD-137).
     let usageSnapshot = UsageSnapshot()
-    /// `kill -TERM` (logout of a launchd job, a script): quit through `applicationWillTerminate`, never ask.
-    private var sigtermReceived = false
+    /// `kill -TERM` (logout of a launchd job, a script) or the system going down with nothing to lose: quit through `applicationWillTerminate`, never ask.
+    private var mustQuit = false
     private var sigterm: DispatchSourceSignal?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         signal(SIGTERM, SIG_IGN)  // the default action would kill the app before the state is saved
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         source.setEventHandler { [weak self] in
-            MainActor.assumeIsolated {
-                self?.sigtermReceived = true
-                // A sheet or `runModal` would hold `terminate` until Esc; quit once the modal loop has unwound.
-                dismissModalsForForcedQuit()
-                DispatchQueue.main.async { NSApp.terminate(nil) }
-            }
+            MainActor.assumeIsolated { self?.quitWithoutAsking() }
         }
         source.resume()
         sigterm = source
     }
 
+    private func quitWithoutAsking() {
+        mustQuit = true
+        // A sheet or `runModal` would hold `terminate` until Esc; quit once the modal loop has unwound.
+        dismissModalsForForcedQuit()
+        DispatchQueue.main.async { NSApp.terminate(nil) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(quitEvent(_:reply:)),
+                                                     forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEQuitApplication))
         let home = FileManager.default.homeDirectoryForCurrentUser
         let configURL: URL = {
             #if DEBUG
@@ -62,6 +66,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         let store = StateStore(directory: stateDir)
         let result = store.load()
+        // Without a way to save, anything done here would be lost: say why and quit, the file stays for the newer app (HD-179).
+        if case .newer(let url) = result {
+            if activateAllowed { NSApp.activate(ignoringOtherApps: true) }
+            stateNewerAlert(url).runModal()
+            NSApp.terminate(nil)
+            return
+        }
         let state: WorkspaceState
         if case .loaded(let loaded) = result { state = loaded } else { state = WorkspaceState() }
         let app = AppState(state: state, store: store, config: config, configURL: configURL, socketPath: socketPath,
@@ -69,6 +80,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         app.integrationCLI = hangarCLIPath(bundle: .main)
         app.tabHookCLI = app.integrationCLI
         app.openShim = OpenShim.install(in: stateDir, cli: app.tabHookCLI)
+        app.conversationRemovalAllowed = server != nil  // without the lock another Hangar may own this state
         app.holdIntegrationUntilLaunch()  // restored agent tabs wait for `integrateAtLaunch`'s migration
         Task { await app.sweepTombstones(host: nil) }  // an archive cut short by the last quit
         #if DEBUG
@@ -77,6 +89,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-debug")
         app.claudeSettingsURL = env["HANGAR_CLAUDE_SETTINGS"].map(URL.init(fileURLWithPath:)) ?? scratch.appendingPathComponent("claude/settings.json")
         app.codexConfigURL = env["HANGAR_CODEX_CONFIG"].map(URL.init(fileURLWithPath:)) ?? scratch.appendingPathComponent("codex/config.toml")
+        app.conversationRemovalAllowed = server != nil && env["HANGAR_CLAUDE_SETTINGS"] != nil
+        let debugTrash = stateDir.appendingPathComponent("DebugTrash")
+        app.chatTrash = { path in
+            try FileManager.default.createDirectory(at: debugTrash, withIntermediateDirectories: true)
+            try FileManager.default.moveItem(atPath: path, toPath: debugTrash.path + "/" + (path as NSString).lastPathComponent)
+        }
         app.findAgentDirs = nil  // CLAUDE_CONFIG_DIR / CODEX_HOME would lead back to real files
         app.claudeJSONURL = env["HANGAR_CLAUDE_JSON"].map(URL.init(fileURLWithPath:)) ?? scratch.appendingPathComponent("claude.json")
         // A stand-in helper path, so a verification run writes its (temp) agent files like an installed app.
@@ -88,12 +106,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         app.autoUpgradeRemote = env["HANGAR_SSH"] != nil  // a real server's files are never written by a debug run
         if let config = env["HANGAR_SSH_CONFIG"] { app.sshConfigPath = config }  // a fixture instead of ~/.ssh/config
         #endif
+        Task { await app.lookAfterChatsAtLaunch() }
         app.statuslineSync = true
         Task { await app.integrateAtLaunch() }  // after the DEBUG overrides: never the real files in a debug run
         let wc = MainWindowController(app: app, configWarning: warning)
         wc.showWindow(nil)
         wc.window?.makeKeyAndOrderFront(nil)
         windowController = wc
+        store.onNewer = { [weak self] in self?.stateBecameNewer($0) }
         wc.enableNotifications()
         appState = app
         app.updates.start()  // after the window: an offer found shows its pill
@@ -112,6 +132,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    /// A newer Hangar wrote state.json while this one runs: the same alert as at launch, then a quit with the usual
+    /// questions (`askAndQuit`); cancelled there, the next change brings the alert back.
+    private func stateBecameNewer(_ url: URL) {
+        if quitting {
+            // The last save, at quit: say it once, unless nobody would answer.
+            if !newerTold, !mustQuit { newerTold = true; stateNewerAlert(url).runModal() }
+            return
+        }
+        guard !newerAlertUp, let window = windowController?.window else { return }
+        newerAlertUp = true
+        newerTold = true
+        stateNewerAlert(url).beginSheetModal(for: window) { [weak self] response in
+            self?.newerAlertUp = false
+            guard response != .abort else { return }  // ended by a forced quit, already on its way
+            quitAfterSheet { self?.windowController?.askAndQuit() }
+        }
+    }
+    private var newerAlertUp = false
+    private var newerTold = false
+    private var quitting = false
+
     private var activateAllowed: Bool {
         #if DEBUG
         // Verification runs next to the user's work: don't steal focus.
@@ -121,23 +162,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
-    /// A worktree being created would be left half-done: refuse to quit until git finishes.
+    /// Every quit Apple event. AppKit's own handler drops it before `terminate` while a sheet is open, and lets the system take
+    /// unsaved text with it. Still here after `terminate`: refused, and the sender is told so, as AppKit does.
+    @objc func quitEvent(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        // 0x7768793F = keyAEQuitReason ('why?')
+        let reason = event.attributeDescriptor(forKeyword: AEKeyword(0x7768793F))?.enumCodeValue
+        let answer = windowController?.answerQuit(reason: reason) ?? (isSystemShutdown(reason: reason) ? .force : .ordinary)
+        if answer == .force { return quitWithoutAsking() }
+        if !answer.refusesTheMac {
+            if quitsByItself() { return }
+            NSApp.terminate(nil)
+        }
+        reply.setParam(NSAppleEventDescriptor(int32: Int32(userCanceledErr)), forKeyword: AEKeyword(keyErrorNumber))
+    }
+
+    func quitsByItself() -> Bool { !mustQuit && windowController?.quitsByItself() == true }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard let wc = windowController else { return .terminateNow }
-        // 0x7768793F = keyAEQuitReason ('why?')
-        let reason = NSAppleEventManager.shared().currentAppleEvent?
-            .attributeDescriptor(forKeyword: AEKeyword(0x7768793F))?.enumCodeValue
-        switch wc.currentQuitDecision(forced: isForcedQuit(sigterm: sigtermReceived, reason: reason)) {
-        case .terminateNow: return .terminateNow
-        case .cancelCreating:
-            wc.notifyCreatingTask()
-            return .terminateCancel
-        // A repeated ⌘Q while the sheet is up must not open a second one nor reply twice.
-        case .alreadyAsking: return .terminateCancel
-        case .ask:
-            wc.confirmQuit { NSApp.reply(toApplicationShouldTerminate: $0) }
-            return .terminateLater
-        }
+        return wc.shouldTerminate(forced: mustQuit) { NSApp.reply(toApplicationShouldTerminate: $0) }
     }
 
     /// `hangar://` links (HD-066). A cold launch may deliver them before the window exists: kept until it does.
@@ -153,12 +196,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        quitting = true
         appState?.stopLanguages()  // before the ssh masters: remote tsservers end on stdin EOF
         appState?.stopSearch()
         appState?.remote.stopAll()
-        server?.stop()
         appState?.keepAwake.stop()
         appState?.saveNow()
+        server?.stop()  // after the save: it is the single-instance lock, a new Hangar must read the saved state
         appState?.updates.launchPendingInstall()  // state is saved: the helper swaps the bundle once we exit
         GhosttyApp.removeConfigFiles()
         // ghostty_surface_free waits for the child with no timeout: one that ignores SIGHUP would hang quit. State is saved and the server stopped by now.
@@ -208,9 +252,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
+/// Every quit that a person asks for (the menu, ⌘Q, the Dock) comes through here.
+final class HangarApplication: NSApplication {
+    override func terminate(_ sender: Any?) {
+        if (delegate as? AppDelegate)?.quitsByItself() == true { return }
+        super.terminate(sender)
+    }
+}
+
 // A write to a dead child's pipe must not kill the app.
 signal(SIGPIPE, SIG_IGN)
-let app = NSApplication.shared
+let app = HangarApplication.shared
 let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
 app.setActivationPolicy(.regular)

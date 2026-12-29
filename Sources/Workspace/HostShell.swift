@@ -63,7 +63,7 @@ extension WorkspaceState {
     /// Forgets the host's terminal and its task (their surfaces close with them).
     public mutating func closeHostShell(host: String) {
         guard let shell = hostShells.first(where: { $0.host == host }) else { return }
-        if let selected = selectedTaskId, tasks.contains(where: { $0.id == selected && $0.projectId == shell.id }) { selectedTaskId = nil }
+        if let selected = selectedTaskId, tasks.contains(where: { $0.id == selected && $0.projectId == shell.id }) { select(taskId: nil) }
         tasks.removeAll { $0.projectId == shell.id }
         hostShells.removeAll { $0.id == shell.id }
     }

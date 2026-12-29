@@ -33,7 +33,7 @@ import Testing
         defer { t.cleanup() }
         for runner in try runners(t) {
             let git = Git(repo: t.repo, runner: runner)
-            await #expect(throws: (any Error).self) { try await moveWorktreeAside(wt + "/sub", git: git, runner: runner) }
+            await #expect(throws: (any Error).self) { try await moveWorktreeAside(wt + "/sub", to: wt + "/sub" + ".hangar-removing", git: git, runner: runner) }
             #expect(exists(wt + "/sub/s.txt") && !exists(wt + "/sub.hangar-removing"))
         }
     }
@@ -48,7 +48,7 @@ import Testing
         _ = try await t.git("worktree", "add", "-q", "-b", "y", otherWt, "main", in: other)
         for runner in try runners(t) {
             let git = Git(repo: t.repo, runner: runner)
-            await #expect(throws: (any Error).self) { try await moveWorktreeAside(otherWt, git: git, runner: runner) }
+            await #expect(throws: (any Error).self) { try await moveWorktreeAside(otherWt, to: otherWt + ".hangar-removing", git: git, runner: runner) }
             #expect(exists(otherWt + "/o.txt") && !exists(otherWt + ".hangar-removing"))
         }
     }
@@ -60,7 +60,7 @@ import Testing
         for runner in try runners(t) {
             for main in [t.root + "/missing", "~/repo"] {
                 let git = Git(repo: main, runner: runner)
-                await #expect(throws: (any Error).self) { try await moveWorktreeAside(wt, git: git, runner: runner) }
+                await #expect(throws: (any Error).self) { try await moveWorktreeAside(wt, to: wt + ".hangar-removing", git: git, runner: runner) }
                 #expect(exists(wt + "/sub/s.txt"))
             }
         }
@@ -77,12 +77,12 @@ import Testing
         try fm.createSymbolicLink(atPath: toSub, withDestinationPath: wt + "/sub")
         try fm.createSymbolicLink(atPath: toPlain, withDestinationPath: plain)
         let git = Git(repo: t.repo, runner: .local)
-        await #expect(throws: (any Error).self) { try await moveWorktreeAside(toSub, git: git, runner: .local) }
-        await #expect(throws: (any Error).self) { try await moveWorktreeAside(toPlain, git: git, runner: .local) }
+        await #expect(throws: (any Error).self) { try await moveWorktreeAside(toSub, to: toSub + ".hangar-removing", git: git, runner: .local) }
+        await #expect(throws: (any Error).self) { try await moveWorktreeAside(toPlain, to: toPlain + ".hangar-removing", git: git, runner: .local) }
         #expect(exists(wt + "/sub/s.txt") && exists(plain + "/p.txt"))
         let link = t.root + "/link"
         try fm.createSymbolicLink(atPath: link, withDestinationPath: wt)
-        try await deleteTombstone(try await moveWorktreeAside(link, git: git, runner: .local), runner: .local)
+        try await wipeAside(link, git: git, runner: .local)
         #expect(!exists(wt))
         #expect(!exists(wt + ".hangar-removing"))
     }
@@ -91,7 +91,7 @@ import Testing
     private func archived() async throws -> (TempRepo, String, Git) {
         let (t, wt) = try await make()
         let git = Git(repo: t.repo, runner: .local)
-        try await deleteTombstone(try await moveWorktreeAside(wt, git: git, runner: .local), runner: .local)
+        try await wipeAside(wt, git: git, runner: .local)
         return (t, wt, git)
     }
 
@@ -145,5 +145,21 @@ import Testing
         try FileManager.default.createDirectory(atPath: wt, withIntermediateDirectories: true)
         #expect(try await reviveWorktree(wt, branch: "x", git: git, runner: .local) == .restored)
         #expect(try await t.git("symbolic-ref", "--short", "HEAD", in: wt) == "x")
+    }
+
+    /// (e) `worktree-4` is a copy's folder whatever branch is in it (HD-182): gone or without `.git`, it comes back there.
+    @Test func restoreKnowsNumberedFolders() async throws {
+        let (t, wt, git) = try await archived()
+        defer { t.cleanup() }
+        let numbered = (wt as NSString).deletingLastPathComponent + "/worktree-4"
+        try FileManager.default.createDirectory(atPath: numbered, withIntermediateDirectories: true)
+        try "mine".write(toFile: numbered + "/notes.txt", atomically: true, encoding: .utf8)
+        guard case .restoredKeeping(let orphan) = try await reviveWorktree(numbered, branch: "x", git: git, runner: .local) else {
+            Issue.record("not restored"); return
+        }
+        #expect(exists(orphan + "/notes.txt") && exists(numbered + "/.git"))
+        _ = try await t.git("worktree", "remove", "--force", numbered, in: t.repo)
+        #expect(try await reviveWorktree(numbered, branch: "x", git: git, runner: .local) == .restored)
+        #expect(try await t.git("symbolic-ref", "--short", "HEAD", in: numbered) == "x")
     }
 }

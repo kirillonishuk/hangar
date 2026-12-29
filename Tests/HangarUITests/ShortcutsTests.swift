@@ -18,9 +18,18 @@ import Testing
         #expect(shortcut(keyCode: 34, modifiers: [.command, .option]) == .toggleInspector)
         #expect(shortcut(keyCode: 29, modifiers: .command) == .toggleSidebar)
         #expect(shortcut(keyCode: 43, modifiers: .command) == .settings)
-        #expect(shortcut(keyCode: 45, modifiers: [.command, .shift]) == .addProject)
+        #expect(shortcut(keyCode: 45, modifiers: [.command, .shift]) == .newTaskSheet)
+        #expect(shortcut(keyCode: 31, modifiers: .command) == .addProject)  // ⌘O, any layout
         #expect(shortcut(keyCode: 45, modifiers: [.command, .option]) == .newFreeChat)  // ⌥⌘N, any layout
         #expect(Shortcut.newFreeChat.label == "⌥⌘N")
+    }
+
+    /// A held key makes one chat, one sheet, one tab; stepping through tabs and chats goes on.
+    @Test func heldKeyActsOnce() {
+        for sc: Shortcut in [.newTask, .newTaskSheet, .newFreeChat, .addProject, .newTab, .closeTab, .splitRight, .splitDown, .allProjects] {
+            #expect(sc.firesOnce, "\(sc)")
+        }
+        for sc: Shortcut in [.nextTab, .prevTab, .nextTask, .prevTask] { #expect(!sc.firesOnce, "\(sc)") }
     }
 
     /// ⌘Q never reaches the menu while a terminal has focus (Ghostty's default super+q binding takes it first):
@@ -71,7 +80,7 @@ import Testing
     }
 
     @Test func allCasesListsEveryShortcut() {
-        #expect(Shortcut.allCases.count == 46)  // + chatOnly ⇧⌘0 (HD-162) + shortcuts ⌘/ (HD-161) + runAction ⌘R (HD-133), newSubSession (HD-128)  // + inspectorGit (C), sessions (D), findInFiles (HD-091), nextAttention (HD-096), newFreeChat
+        #expect(Shortcut.allCases.count == 60)  // + project tabs ⌃⌘ (HD-184) + chatOnly ⇧⌘0 (HD-162) + shortcuts ⌘/ (HD-161) + runAction ⌘R (HD-133), newSubSession (HD-128)  // + inspectorGit (C), sessions (D), findInFiles (HD-091), nextAttention (HD-096), newFreeChat
     }
 
     /// ⌥⌘1/2 inspector segments, ⌥⌘R reveal, ⌥⌘C copy path: by keyCode, so the Russian layout works too.
@@ -104,6 +113,25 @@ import Testing
         }
     }
 
+    /// Project tabs (HD-184): ⌃⌘ with digits, brackets and P by keyCode; nothing else has these keys, the ⌘ ones keep theirs.
+    @Test func projectTabKeys() {
+        let mods: NSEvent.ModifierFlags = [.command, .control]
+        for (i, code) in ([18, 19, 20, 21, 23, 22, 26, 28, 25] as [UInt16]).enumerated() {
+            #expect(shortcut(keyCode: code, modifiers: mods) == .projectTab(i + 1))
+            #expect(shortcut(keyCode: code, modifiers: .command) == .tab(i + 1))
+        }
+        #expect(shortcut(keyCode: 29, modifiers: mods) == .chatsTab && shortcut(keyCode: 29, modifiers: .command) == .toggleSidebar)
+        #expect(shortcut(keyCode: 33, modifiers: mods) == .prevProject && shortcut(keyCode: 30, modifiers: mods) == .nextProject)
+        #expect(shortcut(keyCode: 35, modifiers: mods) == .allProjects && shortcut(keyCode: 35, modifiers: .command) == .quickOpen)
+        #expect(shortcut(keyCode: 3, modifiers: mods) == nil)  // ⌃⌘F is the system's full screen
+        #expect(Shortcut.projectTab(9).label == "⌃⌘9" && Shortcut.allProjects.label == "⌃⌘P")
+        for focus in [WebFocus.editor, .diff, .none] {
+            for code: UInt16 in [18, 29, 30, 33, 35] { #expect(editorKeyRoute(keyCode: code, modifiers: mods, focus: focus) == nil) }
+        }
+        let keys = Shortcut.allCases.map { "\($0.key.mods.rawValue) \($0.key.code)" }
+        #expect(Set(keys).count == keys.count)
+    }
+
     /// ⌘B: the silent Pane-habit alias of ⌘0 (decision HD-039); labels show ⌘0 only.
     @Test func sidebarAlias() {
         #expect(shortcut(keyCode: 11, modifiers: .command) == .toggleSidebar)
@@ -113,7 +141,8 @@ import Testing
     @Test func labelsUseMacModifierOrder() {
         #expect(Shortcut.toggleInspector.label == "⌥⌘I")
         #expect(Shortcut.limits.label == "⇧⌘L")
-        #expect(Shortcut.addProject.label == "⇧⌘N")
+        #expect(Shortcut.addProject.label == "⌘O")
+        #expect(Shortcut.newTaskSheet.label == "⇧⌘N")
         #expect(Shortcut.tab(1).label == "⌘1")
         #expect(Shortcut.toggleDrawer.label == "⌘J")
         #expect(Shortcut.rename.label == "F2")
@@ -142,7 +171,7 @@ import Testing
         #expect(L10n.help("Инспектор", .toggleInspector) == "Инспектор — ⌥⌘I")
         #expect(L10n.help(L10n.inspectorHelp, .toggleInspector) == "Инспектор — ⌥⌘I")
         #expect(L10n.help(L10n.newTabHelp, .newTab) == "Новая вкладка — ⌘T")
-        #expect(L10n.help(L10n.addProject, .addProject) == "Добавить проект — ⇧⌘N")
+        #expect(L10n.help(L10n.addProject, .addProject) == "Добавить проект — ⌘O")
         #expect(L10n.help("Закрепить", nil) == "Закрепить")
         L10n.language = .en
         #expect(L10n.help(L10n.limitsHelp, .limits) == "Subscription limits — ⇧⌘L")

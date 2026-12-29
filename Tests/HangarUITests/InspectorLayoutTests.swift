@@ -1,6 +1,7 @@
 import Foundation
 import Git
 import Testing
+import Workspace
 @testable import HangarUI
 
 @MainActor @Suite struct InspectorLayoutTests {
@@ -43,6 +44,57 @@ import Testing
         // Shown by the user in a narrow window: the inspector stays, the sidebar gives way.
         #expect(layout(760, keepInspector: true) == PanelLayout(inspector: true, sidebarRail: true))
         #expect(layout(640, keepSidebar: true) == PanelLayout(inspector: false, sidebarRail: false))
+    }
+
+    /// Shown and hidden again in a window too narrow for it: the user's own choice for a wide window is the same as before (HD-162).
+    @Test func aPeekInANarrowWindowIsNoChoice() {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-peek-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for chosen in [false, true] {
+            var s = WorkspaceState()
+            s.sidebarCollapsed = chosen
+            s.inspectorVisible = !chosen
+            let app = AppState(state: s, store: StateStore(directory: dir), config: .init(), configURL: dir.appendingPathComponent("c.toml"), socketPath: "/tmp/hg-test/hangar.sock")
+            var width: CGFloat = 640
+            func fit() {  // the window's part
+                let free = layout(width, inspector: app.state.inspectorVisible, rail: app.state.sidebarCollapsed)
+                if free.inspector || !app.state.inspectorVisible { app.keepsInspector = false }
+                if !free.sidebarRail || app.state.sidebarCollapsed { app.keepsSidebar = false }
+                let shown = layout(width, inspector: app.state.inspectorVisible, rail: app.state.sidebarCollapsed, keepInspector: app.keepsInspector, keepSidebar: app.keepsSidebar)
+                app.autoHidesInspector = app.state.inspectorVisible && !shown.inspector
+                app.autoRailsSidebar = !app.state.sidebarCollapsed && shown.sidebarRail
+            }
+            app.didChange = fit
+            fit()
+            #expect(app.sidebarRail && !app.inspectorShown)
+            app.toggleSidebar()
+            #expect(!app.sidebarRail)
+            app.toggleSidebar()
+            #expect(app.sidebarRail && app.state.sidebarCollapsed == chosen)
+            app.toggleInspector()
+            #expect(app.inspectorShown)
+            app.toggleInspector()
+            #expect(!app.inspectorShown && app.state.inspectorVisible == !chosen)
+            width = 1440
+            fit()
+            #expect(app.sidebarRail == chosen && app.inspectorShown == !chosen)
+            // One panel pushes the other out, both ways round, also through «Только чат»; then each is hidden by hand.
+            let sidebar = app.toggleSidebar, inspector = app.toggleInspector, chatOnly = app.toggleChatOnly
+            for keys in [[inspector, sidebar, sidebar, inspector, inspector], [sidebar, inspector, inspector, sidebar, sidebar],
+                         [inspector, sidebar], [sidebar, inspector], [inspector, chatOnly, chatOnly], [sidebar, chatOnly, chatOnly]] {
+                width = 640
+                fit()
+                for key in keys { key() }
+                if app.inspectorShown { app.toggleInspector() }
+                if !app.sidebarRail { app.toggleSidebar() }
+                #expect(app.state.sidebarCollapsed == chosen && app.state.inspectorVisible == !chosen)
+                width = 1440
+                fit()
+                #expect(app.sidebarRail == chosen && app.inspectorShown == !chosen)
+            }
+            // With room for it the same key is a choice.
+            if !chosen { app.toggleSidebar(); #expect(app.state.sidebarCollapsed) }
+        }
     }
 
     @Test func diffNarrowBreakpoint() {

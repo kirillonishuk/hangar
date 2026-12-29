@@ -64,9 +64,7 @@ extension AppState {
                 select(taskId: task)
                 activate(tabId: tab)
             case .project(let id):
-                // A project has no selection of its own: expand it, and show its first task if another project's is shown.
-                setCollapsed(projectId: id, false)
-                if selectedTask?.projectId != id, let first = state.tasks(in: id).first { select(taskId: first.id) }
+                selectProject(id)
             case .sessions(let id): showSessionsView(projectId: id)
             case .host(let host): showHost(host)
             }
@@ -74,13 +72,12 @@ extension AppState {
         }
     }
 
-    /// A host link: its terminal, else its projects unfolded with one of their sessions shown. Never a new ssh shell
-    /// or a connect; a host from the ssh config with neither is just its sidebar row.
+    /// A host link: its running terminal, else the «Серверы» tab where its row is, with no other server's terminal. Never an ssh
+    /// login or a connect: a link may come from anywhere.
     private func showHost(_ host: String) {
-        if let task = state.hostShellTask(host: host) { select(taskId: task.id); return }
-        let projects = state.projects.filter { $0.host == host }
-        for p in projects where p.collapsed { setCollapsed(projectId: p.id, false) }
-        let shown = selectedTask.flatMap { t in projects.contains { $0.id == t.projectId } ? t.id : nil }
-        if let id = shown ?? projects.lazy.compactMap({ self.state.tasks(in: $0.id).first?.id }).first { select(taskId: id) }
+        let task = state.hostShellTask(host: host)
+        if let task, isRunning(task) { return select(taskId: task.id) }
+        selectTab(.servers)
+        if state.selectedTaskId != task?.id { perform { $0.select(taskId: nil) } }
     }
 }

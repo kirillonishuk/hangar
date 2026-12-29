@@ -13,8 +13,6 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
     public var name: String
     public var location: Location
     public var lastBaseBranch: String?
-    /// Sidebar group folded.
-    public var collapsed: Bool
     /// New-task sheet starts with the worktree toggle on.
     public var worktreeByDefault: Bool
     /// Parent folder for this project's worktrees; nil = the default location.
@@ -33,15 +31,20 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
     public var lastAction: String?
     /// `.hangar/actions.json` actions (by name) the user took off this project's list.
     public var hiddenActions: [String]?
+    /// Its window tab was closed: the project and its chats stay, a chat of it opening brings the tab back.
+    public internal(set) var tabHidden = false
+    /// The chat last shown in it; may be archived or gone by now.
+    public internal(set) var lastTaskId: UUID?
+    /// Copies of its deleted chats: History still lists the conversations recorded there (HD-192).
+    public var formerFolders: [String]?
 
-    public init(id: UUID = UUID(), name: String, location: Location, lastBaseBranch: String? = nil, collapsed: Bool = false,
+    public init(id: UUID = UUID(), name: String, location: Location, lastBaseBranch: String? = nil,
                 worktreeByDefault: Bool = false, worktreeRoot: String? = nil, worktreeCopy: [String]? = nil,
                 setupCommand: String? = nil) {
         self.id = id
         self.name = name
         self.location = location
         self.lastBaseBranch = lastBaseBranch
-        self.collapsed = collapsed
         self.worktreeByDefault = worktreeByDefault
         self.worktreeRoot = worktreeRoot
         self.worktreeCopy = worktreeCopy
@@ -49,17 +52,16 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, location, lastBaseBranch, collapsed, worktreeByDefault, worktreeRoot, worktreeCopy, setupCommand, notifications
-        case actions, approvedActions, lastAction, hiddenActions
+        case id, name, location, lastBaseBranch, worktreeByDefault, worktreeRoot, worktreeCopy, setupCommand, notifications
+        case actions, approvedActions, lastAction, hiddenActions, tabHidden, lastTaskId, formerFolders
     }
 
-    /// `collapsed` and the worktree fields were added later; older files decode with the default.
+    /// The worktree fields were added later; older files decode with the default. Files before the tabs also have `collapsed`: ignored.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(id: try c.decode(UUID.self, forKey: .id), name: try c.decode(String.self, forKey: .name),
                   location: try c.decode(Location.self, forKey: .location),
                   lastBaseBranch: try c.decodeIfPresent(String.self, forKey: .lastBaseBranch),
-                  collapsed: try c.decodeIfPresent(Bool.self, forKey: .collapsed) ?? false,
                   worktreeByDefault: try c.decodeIfPresent(Bool.self, forKey: .worktreeByDefault) ?? false,
                   worktreeRoot: try c.decodeIfPresent(String.self, forKey: .worktreeRoot),
                   worktreeCopy: try c.decodeIfPresent([String].self, forKey: .worktreeCopy),
@@ -69,8 +71,10 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
         approvedActions = try? c.decodeIfPresent([String].self, forKey: .approvedActions)
         lastAction = try? c.decodeIfPresent(String.self, forKey: .lastAction)
         hiddenActions = try? c.decodeIfPresent([String].self, forKey: .hiddenActions)
+        tabHidden = (try? c.decodeIfPresent(Bool.self, forKey: .tabHidden)) ?? false
+        lastTaskId = try? c.decodeIfPresent(UUID.self, forKey: .lastTaskId)
+        formerFolders = try? c.decodeIfPresent([String].self, forKey: .formerFolders)
     }
-
 
     public var path: String {
         switch location {
@@ -335,6 +339,10 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
     public var openFolders: [String]?
     /// Its agent's progress note (`sessions_note`, one sanitised line); kept until the agent replaces or clears it.
     public var note: String?
+    /// The conversations the user talked in here (HD-192); always saved, also empty: no key means a chat from before.
+    public internal(set) var conversations: [ChatConversation] = []
+    /// It was saved before HD-192: conversations of its tabs closed until then are unknown for good.
+    public internal(set) var conversationsPartial = false
 
     /// Branch of a worktree task; nil for main-folder tasks.
     public var branch: String? {
@@ -360,7 +368,7 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
 
     private enum CodingKeys: String, CodingKey {
         case id, projectId, name, mode, order, archived, tabs, activeTabId, pinned, drawer, port, archivedAt, archivedChanges, muted
-        case autoNamed, parentTaskId, subsCollapsed, note, openFolders
+        case autoNamed, parentTaskId, subsCollapsed, note, openFolders, conversations, conversationsPartial
     }
 
     /// `pinned`, `drawer`, `port` and the `archived…` details were added later; older files decode with the default.
@@ -382,6 +390,13 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
         subsCollapsed = try c.decodeIfPresent(Bool.self, forKey: .subsCollapsed) ?? false
         note = try c.decodeIfPresent(String.self, forKey: .note)
         openFolders = try c.decodeIfPresent([String].self, forKey: .openFolders)
+        if let list = try? c.decode([ChatConversation].self, forKey: .conversations) {
+            conversations = list
+            conversationsPartial = (try? c.decodeIfPresent(Bool.self, forKey: .conversationsPartial)) ?? false
+        } else {
+            conversations = tabConversations
+            conversationsPartial = true
+        }
     }
 }
 
@@ -396,7 +411,13 @@ public struct LineChanges: Codable, Equatable, Sendable {
 public struct WorkspaceState: Codable, Equatable, Sendable {
     public var projects: [Project]
     public var tasks: [HangarTask]
-    public var selectedTaskId: UUID?
+    /// Always a chat of the selected tab (`ProjectTabs.swift`), or none; changed only by `select` and the tab methods.
+    public internal(set) var selectedTaskId: UUID?
+    /// The tab in front.
+    public internal(set) var selectedTab = WindowTab.chats
+    /// The chat without a project and the server's terminal shown last.
+    public internal(set) var lastChatId: UUID?
+    public internal(set) var lastServerId: UUID?
     public var inspectorVisible: Bool
     /// Last expanded sidebar width; kept while collapsed so expanding restores it.
     public var sidebarWidth: Double
@@ -411,6 +432,10 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     public var freeChats: [FreeChat] = []
     /// Where chats without a project run (`<state dir>/Chats`); set by the app on load, not saved.
     public var chatsFolder: String = ""
+    /// Copies archived sessions left, waiting to be wiped (HD-178). Additive key: an older build drops it, and the folders stay.
+    public var pendingRemovals: [PendingRemoval] = []
+    /// The automatic deletion of closed chats (HD-192).
+    public var cleanup = CleanupState()
     /// Sidebar «Требуют внимания»: only waiting/failed tasks (HD-067).
     public var attentionOnly: Bool
     /// Diff tab: inline instead of side by side (HD-080).
@@ -441,11 +466,13 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         self.sidebarCollapsed = sidebarCollapsed
         self.inspectorWidth = inspectorWidth
         self.attentionOnly = attentionOnly
+        settleSelection()
     }
 
     private enum CodingKeys: String, CodingKey {
         case projects, tasks, selectedTaskId, inspectorVisible, sidebarWidth, sidebarCollapsed, inspectorWidth, hostShells
         case attentionOnly, diffInline, diffWrap, editorMinimap, renderPreview, richTextSource, htmlAsCode, freeChats, chatOnly, newChatPromptOpen
+        case pendingRemovals, cleanup, selectedTab, lastChatId, lastServerId
     }
 
     /// Keys added after the first release decode with defaults so older state.json files still load.
@@ -453,7 +480,6 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(projects: try c.decode([Project].self, forKey: .projects),
                   tasks: try c.decode([HangarTask].self, forKey: .tasks),
-                  selectedTaskId: try c.decodeIfPresent(UUID.self, forKey: .selectedTaskId),
                   inspectorVisible: try c.decode(Bool.self, forKey: .inspectorVisible),
                   sidebarWidth: try c.decodeIfPresent(Double.self, forKey: .sidebarWidth) ?? 256,
                   sidebarCollapsed: try c.decodeIfPresent(Bool.self, forKey: .sidebarCollapsed) ?? false,
@@ -469,8 +495,17 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         newChatPromptOpen = try c.decodeIfPresent(Bool.self, forKey: .newChatPromptOpen) ?? false
         freeChats = try c.decodeIfPresent([FreeChat].self, forKey: .freeChats) ?? []
         chatOnly = try c.decodeIfPresent(Bool.self, forKey: .chatOnly) ?? false
+        // Unreadable records only mean folders that stay: never a reason to lose the rest of the state.
+        pendingRemovals = (try? c.decodeIfPresent([PendingRemoval].self, forKey: .pendingRemovals)) ?? []
+        // Lost by an older version or not understood: off.
+        cleanup = (try? c.decodeIfPresent(CleanupState.self, forKey: .cleanup)) ?? CleanupState()
         assignMissingPorts()
         splitEditorTabs()
+        selectedTaskId = try c.decodeIfPresent(UUID.self, forKey: .selectedTaskId)
+        selectedTab = (try? c.decodeIfPresent(WindowTab.self, forKey: .selectedTab)) ?? .chats
+        lastChatId = try? c.decodeIfPresent(UUID.self, forKey: .lastChatId)
+        lastServerId = try? c.decodeIfPresent(UUID.self, forKey: .lastServerId)
+        settleSelection()
     }
 
     // MARK: Projects / tasks
@@ -502,14 +537,12 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         return task.id
     }
 
-    /// The project «Новый чат» (⌘N) opens for (HD-164): the selected chat's, else the most recently created chat's
-    /// (tasks are appended), else the last added project. Chats without a project and ssh logins don't count.
+    /// The project the «Новый чат» sheet (⇧⌘N) opens for: the selected tab's; from «Чаты» and «Серверы» the one of the latest chat
+    /// (tasks are appended) among the shown tabs, else the last shown tab, else the last project.
     public func newChatProjectId() -> UUID? {
-        let ids = Set(projects.map(\.id))
-        if let selected = selectedTaskId, let task = tasks.first(where: { $0.id == selected }), ids.contains(task.projectId) {
-            return task.projectId
-        }
-        return tasks.last(where: { ids.contains($0.projectId) })?.projectId ?? projects.last?.id
+        if let selectedProjectId { return selectedProjectId }
+        let shown = projects.filter { !$0.tabHidden }.map(\.id)
+        return tasks.last(where: { shown.contains($0.projectId) })?.projectId ?? shown.last ?? projects.last?.id
     }
 
     /// Active tasks of the project sorted by `order`.
@@ -532,8 +565,6 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         }
     }
 
-    public mutating func select(taskId: UUID?) { selectedTaskId = taskId }
-
     /// The closed worktree's `+N −M`, measured just before its folder went away.
     public mutating func setArchivedChanges(id: UUID, _ changes: LineChanges) {
         guard let i = tasks.firstIndex(where: { $0.id == id && $0.archived }) else { return }
@@ -546,7 +577,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         tasks[i].archivedAt = date
         tasks[i].archivedChanges = nil
         tasks[i].openFolders = nil
-        if selectedTaskId == id { selectedTaskId = nil }
+        if selectedTaskId == id { select(taskId: nil) }
     }
 
     /// Open folders of the live chats among `folders`; the rest keep theirs. At most `openFoldersLimit` each.
@@ -824,11 +855,6 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         projects[i].notifications = value
     }
 
-    public mutating func setProjectCollapsed(id: UUID, _ collapsed: Bool) {
-        guard let i = projects.firstIndex(where: { $0.id == id }) else { return }
-        projects[i].collapsed = collapsed
-    }
-
     public mutating func restoreTask(id: UUID) {
         guard let i = tasks.firstIndex(where: { $0.id == id }) else { return }
         tasks[i].archived = false
@@ -937,17 +963,18 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
 
     /// Only archived tasks can be deleted; removes it from the state (files on disk stay).
     public mutating func deleteTask(id: UUID) {
-        guard tasks.contains(where: { $0.id == id && $0.archived }) else { return }
+        guard let task = tasks.first(where: { $0.id == id && $0.archived }) else { return }
+        rememberFolder(of: task)
         tasks.removeAll { $0.id == id }
-        if selectedTaskId == id { selectedTaskId = nil }
+        forgetRemovals(of: id)
+        if selectedTaskId == id { select(taskId: nil) }
     }
 
     /// Removes the project and all its tasks from the state; the folder on disk is not touched.
     public mutating func removeProject(id: UUID) {
-        if let selected = selectedTaskId, tasks.contains(where: { $0.id == selected && $0.projectId == id }) {
-            selectedTaskId = nil
-        }
+        if selectedProjectId == id { hideTab(id) }  // the neighbour tab comes to the front, as after «×» (HD-184)
         tasks.removeAll { $0.projectId == id }
+        declineRemovals { $0.projectId == id }
         projects.removeAll { $0.id == id }
     }
 

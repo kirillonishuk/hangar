@@ -76,6 +76,7 @@ public struct MCPSession {
             }
             if m == .tasksSpawn || m == .tasksWait, arguments["parent"] == nil, let callerLeaf { arguments["parent"] = callerLeaf }
             if m == .actionsList || m == .actionsRun, arguments["task"] == nil, let callerLeaf { arguments["task"] = callerLeaf }
+            if m == .tasksArchive { arguments["caller"] = callerLeaf }  // never the model's word for it
             if m == .tasksNote, arguments["task"] == nil, let callerLeaf { arguments["task"] = callerLeaf }
             if m == .tasksWait || m == .tabsWait, arguments["timeout"] == nil {
                 arguments["timeout"] = clientName == "codex-mcp-client" ? ControlMethod.waitCodexSeconds : ControlMethod.waitDefaultSeconds

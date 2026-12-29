@@ -21,7 +21,7 @@ import Testing
         ])
         let a = try! #require(l.items.first)
         #expect(l.items.count == 1 && a.agentId == "a1" && a.state == .done && a.result == "Found 12" && a.title == "Find endpoints")
-        #expect(a.ended == at(90) && l.running == 0)
+        #expect(a.ended == at(90) && l.shown.count == 0)
     }
 
     @Test func defaultsWhenTheToolCallNamesNothing() {
@@ -61,7 +61,7 @@ import Testing
             (.launch(toolUseId: "t1", type: "Explore", title: "Bg", prompt: nil), 1),
             (.returned(toolUseId: "t1", agentId: "a1", background: true), 2),
             (.launch(toolUseId: "t2", type: "Explore", title: "Fg", prompt: nil), 3),
-            (.turnEnd(going: nil), 10),
+            (.turnEnd(tasks: nil), 10),
         ])
         // A foreground agent still running at Stop never returned: interrupted.
         #expect(l.items.map(\.state) == [.running, .failed])
@@ -69,7 +69,7 @@ import Testing
         // Claude's own turn after the background agent finished: the fresh result stays, the earlier failure goes.
         l.apply(.turnStart, now: at(61))
         #expect(l.items.map(\.title) == ["Bg"] && l.items.first?.state == .done)
-        l.apply(.turnEnd(going: nil), now: at(70))
+        l.apply(.turnEnd(tasks: nil), now: at(70))
         l.apply(.turnStart, now: at(100))
         #expect(l.items.isEmpty)
     }
@@ -96,13 +96,125 @@ import Testing
             (.returned(toolUseId: "t3", agentId: nil, background: true), 5),
         ])
         // No list (older Claude Code, StopFailure): nothing is told ended.
-        l.apply(.turnEnd(going: nil), now: at(9))
-        #expect(l.running == 3)
-        l.apply(.turnEnd(going: ["a2", "shell-1"]), now: at(10))
-        #expect(l.items.map(\.state) == [.failed, .running, .running] && l.running == 2)
+        l.apply(.turnEnd(tasks: nil), now: at(9))
+        #expect(l.shown.count == 3)
+        // The list is full: one whose id never came is not in it either.
+        l.apply(.turnEnd(tasks: [sub("a2"), BackgroundTask(id: "shell-1", kind: .command)]), now: at(10))
+        #expect(l.items.map(\.state) == [.failed, .running, .failed] && l.shown.map(\.title) == ["Task 6"])
         // A stop that raced the Stop: it finished, not interrupted.
         l.apply(.stopped(agentId: "a1", result: "ok"), now: at(11))
         #expect(l.items.first?.state == .done && l.items.first?.result == "ok" && l.items.first?.ended == at(10))
+    }
+
+    private func sub(_ id: String, _ title: String? = nil, _ type: String? = nil) -> BackgroundTask {
+        BackgroundTask(id: id, kind: .subagent, title: title, type: type)
+    }
+
+    @Test func aListedSubagentWithoutARowGetsOne() {
+        var l = SubagentList()
+        l.apply(.turnEnd(tasks: [sub("a1", "Audit", "Explore"), sub("a2"), BackgroundTask(id: "sh", kind: .command)]), now: at(5))
+        #expect(l.shown.map(\.title) == ["Audit", "general-purpose"] && l.shown.map(\.type) == ["Explore", "general-purpose"])
+        #expect(l.shown.allSatisfy { $0.background && !$0.startKnown } && l.shown.first?.agentId == "a1")
+        l.apply(.stopped(agentId: "a1", result: "ok"), now: at(9))
+        l.apply(.turnEnd(tasks: [sub("a2")]), now: at(10))
+        #expect(l.shown.map(\.agentId) == ["a2"])
+        // Its stop came first, the list was made earlier: it does not come back.
+        l.apply(.stopped(agentId: "a3", result: nil), now: at(11))
+        l.apply(.turnEnd(tasks: [sub("a3")]), now: at(12))
+        #expect(l.shown.isEmpty)
+    }
+
+    @Test func moreListedThanFitKeepTheRowsThereAre() {
+        var l = SubagentList()
+        let many = (0..<40).map { sub("a\($0)") }
+        l.apply(.turnEnd(tasks: many), now: at(1))
+        let first = l.shown.map(\.id)
+        l.apply(.turnEnd(tasks: many.reversed()), now: at(2))
+        #expect(first.count == SubagentList.cap && l.shown.map(\.id) == first)
+    }
+
+    /// SubagentStart and the tool's result were lost: the row that is there takes the id, no twin appears.
+    @Test func aListedSubagentTakesItsRowByTitle() {
+        var l = list([(.launch(toolUseId: "t1", type: nil, title: "Audit", prompt: nil), 0)])
+        l.apply(.turnEnd(tasks: [sub("a1", "Audit")]), now: at(5))
+        #expect(l.items.count == 1 && l.shown.first?.agentId == "a1" && l.shown.first?.background == true && l.shown.first?.startKnown == true)
+    }
+
+    /// A parent sends SubagentStop while it waits for its own subagent, and is not in the list meanwhile.
+    @Test func aParentWaitingForItsSubagentStays() {
+        let nested: [(SubagentEvent, TimeInterval)] = [
+            (.launch(toolUseId: "p", type: nil, title: "Parent", prompt: nil), 0), (.started(agentId: "P", type: nil), 0),
+            (.returned(toolUseId: "p", agentId: "P", background: true), 1),
+            (.launch(toolUseId: "c", type: nil, title: "Child", prompt: nil, parent: "P"), 2), (.started(agentId: "C", type: nil), 2),
+            (.returned(toolUseId: "c", agentId: "C", background: true), 3),
+            (.stopped(agentId: "P", result: nil), 4),
+        ]
+        var l = list(nested)
+        #expect(l.shown.map(\.title) == ["Parent", "Child"])
+        l.apply(.turnEnd(tasks: [sub("C")]), now: at(5))
+        #expect(l.shown.map(\.title) == ["Parent", "Child"])
+        var killed = l
+        killed.apply(.turnEnd(tasks: []), now: at(6))
+        #expect(killed.shown.isEmpty)
+        l.apply(.stopped(agentId: "C", result: "x"), now: at(6))
+        #expect(l.shown.map(\.title) == ["Parent"])
+        l.apply(.started(agentId: "P", type: nil), now: at(7))
+        l.apply(.stopped(agentId: "P", result: "done"), now: at(8))
+        #expect(l.shown.isEmpty && l.items.first?.result == "done")
+    }
+
+    /// A background subagent's own foreground one outlives the main agent's turn, prompt and Esc — but not its parent.
+    @Test func aForegroundSubagentOfABackgroundOneLivesWithIt() {
+        let l = list([
+            (.launch(toolUseId: "p", type: nil, title: "Parent", prompt: nil), 0), (.returned(toolUseId: "p", agentId: "P", background: true), 1),
+            (.launch(toolUseId: "c", type: nil, title: "Child", prompt: nil, parent: "P"), 2), (.started(agentId: "C", type: nil), 2),
+        ])
+        for e in [SubagentEvent.turnEnd(tasks: [sub("P")]), .turnEnd(tasks: nil), .turnStart, .turnInterrupted, .cleared(session: nil)] {
+            var next = l
+            next.apply(e, now: at(5))
+            #expect(next.shown.count == 2, "\(e)")
+        }
+        var ended = l
+        ended.apply(.turnEnd(tasks: []), now: at(5))
+        #expect(ended.shown.isEmpty)
+    }
+
+    @Test func escEndsTheForegroundAndAFailedLaunchItsRow() {
+        var l = list([
+            (.launch(toolUseId: "fg", type: nil, title: "Fg", prompt: nil), 0),
+            (.launch(toolUseId: "bg", type: nil, title: "Bg", prompt: nil), 0), (.returned(toolUseId: "bg", agentId: "b", background: true), 1),
+            (.launch(toolUseId: "no", type: nil, title: "No", prompt: nil), 2), (.launchFailed(toolUseId: "no"), 3),
+        ])
+        #expect(l.shown.map(\.title) == ["Fg", "Bg"])
+        l.apply(.turnInterrupted, now: at(5))
+        #expect(l.shown.map(\.title) == ["Bg"])
+    }
+
+    /// «Убрать из списка»: Stop's list does not bring it back, its own new start does.
+    @Test func aHiddenRowReturnsOnlyByItsStart() {
+        var l = list([(.launch(toolUseId: "t", type: nil, title: "X", prompt: nil), 0), (.returned(toolUseId: "t", agentId: "a", background: true), 1)])
+        #expect(l.apply(.hidden(id: "t"), now: at(2)) == true && l.shown.isEmpty)
+        l.apply(.turnEnd(tasks: [sub("a", "X")]), now: at(3))
+        l.apply(.turnStart, now: at(4))
+        #expect(l.shown.isEmpty)
+        l.apply(.cleared(session: "s1"), now: at(5))
+        l.apply(.turnEnd(tasks: [sub("a", "X")]), now: at(6))
+        #expect(l.shown.isEmpty)
+        l.apply(.started(agentId: "a", type: nil), now: at(7))
+        #expect(l.shown.map(\.title) == ["X"])
+    }
+
+    @Test func clearKeepsTheBackgroundAndItsConversation() {
+        var l = list([
+            (.launch(toolUseId: "fg", type: nil, title: "Fg", prompt: nil), 0),
+            (.launch(toolUseId: "bg", type: nil, title: "Bg", prompt: nil), 0), (.returned(toolUseId: "bg", agentId: "b", background: true), 1),
+        ])
+        l.apply(.cleared(session: "s1"), now: at(5))
+        #expect(l.items.map(\.title) == ["Bg"] && l.items.first?.session == "s1")
+        l.apply(.cleared(session: "s2"), now: at(6))
+        #expect(l.items.first?.session == "s1")
+        l.apply(.turnEnd(tasks: []), now: at(7))
+        #expect(l.shown.isEmpty)
     }
 
     @Test func anInterruptedTranscriptEndsItsRow() {

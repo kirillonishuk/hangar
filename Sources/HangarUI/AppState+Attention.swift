@@ -14,10 +14,15 @@ extension AppState {
                 guard let a = status.attention, a.reason != .done || status.unseen else { continue }
                 let agent = leaf.kind == .claude || leaf.kind == .codex ? leaf.kind.rawValue : title(of: leaf)
                 items.append(AttentionItem(leafId: leaf.id, taskId: task.id, projectId: task.projectId,
-                                           host: remoteLeafHost(leaf.id) ?? hostShellHost(ofLeaf: leaf.id), agent: agent, attention: a))
+                                           host: remoteLeafHost(leaf.id) ?? hostShellHost(ofLeaf: leaf.id), agent: agent, attention: a, uncertain: status.attentionUncertain))
             }
         }
         return sortedAttention(items)
+    }
+
+    /// On an entry whose agent is out of sight (HD-191): «нет связи, могло измениться».
+    func inboxLostMark(_ item: AttentionItem) -> String {
+        item.host.map { remote.hosts[$0]?.state == .connected } == true ? L10n.inboxWasLost : L10n.inboxNoConnection
     }
 
     /// «Убрать»: only a done record goes; the tab keeps its done dot.
@@ -31,7 +36,15 @@ extension AppState {
     func sendAnswer(leafId: UUID, requestKey: UUID?, text: String?, keys: [SendKey]) {
         terminals?.send(leafId, text, keys)
         guard let requestKey, statuses.clearAnswered(leafId, requestKey: requestKey) else { return }
-        onAttention?(leafId, nil)
+        // An older request or a «готово» it hid is on top now, and no hook will tell of it again.
+        onAttention?(leafId, statuses.status(leafId).attention)
+    }
+
+    /// Input went into the leaf's terminal: maybe an answer. The request stays, only «Разрешить» goes (HD-181).
+    func typed(leafId: UUID) {
+        guard statuses.leaves[leafId]?.requests.contains(where: \.sure) == true else { return }
+        // The delivered banner stays, for the request still waits; its «Разрешить» only opens the chat from now on.
+        statuses.typed(leafId)
     }
 
     func clearDone() {

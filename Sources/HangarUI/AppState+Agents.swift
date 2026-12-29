@@ -17,19 +17,33 @@ extension AppState {
         switch message {
         case let .event(e):
             guard let leaf = liveLeaf(e.leaf, tab: e.tab) else { return }
-            let status = statuses.status(leaf.id)
-            let detail = HookDetail(tool: e.tool, command: e.command, text: e.message, error: e.error, agentPid: e.agentPid,
-                                    tabAgent: e.tabAgent == true, subagent: e.inSubagent == true)
+            var status = statuses.status(leaf.id)
+            var detail = HookDetail(tool: e.tool, command: e.command, text: e.message, error: e.error, agentPid: e.agentPid,
+                                    tabAgent: e.tabAgent == true, subagent: e.inSubagent == true, owner: e.fromAgent,
+                                    agentId: e.agentId, backgrounded: e.backgrounded == true, promptId: e.promptId,
+                                    fingerprint: e.fingerprint, going: e.backgroundTasks?.filter { $0.kind != .command }.map(\.id),
+                                    claudePid: e.claudePid, background: e.backgroundTasks.map { BackgroundWork($0, scheduled: e.scheduled ?? 0) })
             guard acceptsHook(status, kind: e.kind, session: e.session, source: e.source, detail: detail,
-                              agent: sessionAgent(leaf.kind), known: leaf.agentSessionId) else { return }
+                              agent: sessionAgent(leaf.kind), known: leaf.agentSessionId),
+                  leadsShell(e, leaf: leaf, status: status) else { return }
+            status = statuses.status(leaf.id)  // a dead leader's status is gone by now
+            if leaf.kind != .codex { (detail.aliveRows, detail.endedRows) = subagentFates(leaf: leaf.id, e, before: status) }
             apply(.hook(e.kind, session: e.session, notificationType: e.notificationType, source: e.source, detail: detail), leaf: leaf)
+            let after = statuses.status(leaf.id)
+            let asked = after.requests.count > status.requests.count
+            let interrupted = e.kind == .interrupt && status.inTurn && !after.inTurn
+            // What a caller waiting for this agent reads: the command it wants to run, not the last answer.
+            let message = e.message ?? (e.kind == .permissionRequest ? e.tool.map { t in e.command.map { "\(t): \($0)" } ?? t } : nil)
             // The stored id (what restore resumes) moves only with the tab's own agent (HD-119); codex reports only its own turns.
             let agent: LeafKind = e.kind == .codexNotify ? .codex : .claude
             let legacyHost = remoteLeafHost(leaf.id).map { (remote.hosts[$0]?.report?.remoteVersion ?? 0) < firstPidRemoteVersion } ?? false
             let own = e.kind == .codexNotify || fromTabAgent(status, kind: e.kind, session: e.session, source: e.source, detail: detail)
                 || legacyHost && legacyTakesId(status, kind: e.kind, session: e.session, source: e.source, agentPid: e.agentPid)
-            if leaf.kind == agent, own, let id = validSessionId(e.session), leaf.agentSessionId != id {
-                perform { $0.setAgentSessionId(leafId: leaf.id, id) }
+            // Under `CLAUDE_CODE_SHELL_PREFIX` the tab's own prompt has a pid of its own: its mark and a known id tell it (HD-192).
+            let marked = e.kind == .prompt && e.tabAgent == true && [leaf.agentSessionId, conversationStarts[leaf.id]?.id].contains(e.session)
+            if leaf.kind == agent, own || marked, let id = validSessionId(e.session) {
+                if own, leaf.agentSessionId != id { perform { $0.setAgentSessionId(leafId: leaf.id, id) } }
+                noteConversation(id, before: leaf, kind: e.kind, source: e.source)
             }
             // Where the tab's agent works now (HD-134): its own hooks, or the installed ones of its conversation (Stop).
             // A subagent's hooks carry the same conversation id, but it may work in its own copy (HD-173).
@@ -38,14 +52,18 @@ extension AppState {
                 noteAgentCwd(leaf: leaf.id, cwd)
             }
             if e.kind == .prompt, leaf.kind == .claude, own { nameAutoNamedChat(of: leaf, prompt: e.message) }
+            if own, leaf.kind == agent, e.kind == .prompt || e.kind == .codexNotify, !freshChats.isEmpty,
+               let task = location(ofLeaf: leaf.id)?.task { freshChats[task] = nil }
             // A chat without a project moves up on its agent's own turn, never on a click.
             if own, leaf.kind == agent, e.kind == .prompt || e.kind == .codexNotify, let task = location(ofLeaf: leaf.id)?.task,
                isFreeChatTask(task) {
                 perform { $0.touchFreeChat(taskId: task) }
             }
-            subSessionHook(leaf: leaf.id, kind: e.kind, background: e.background, message: e.message)
-            if leaf.kind == .claude { subagentHook(leaf: leaf.id, e) }
-            if e.kind != .stopFailure || e.inSubagent != true { noteAgentTurn(leaf: leaf.id, kind: e.kind, message: e.message) }
+            subSessionHook(leaf: leaf.id, kind: e.kind, background: e.background, message: message, interrupted: interrupted)
+            if leaf.kind != .codex { subagentHook(leaf: leaf.id, e, before: status, interrupted: interrupted) }
+            if e.kind != .stopFailure || e.inSubagent != true {
+                noteAgentTurn(leaf: leaf.id, kind: e.kind, message: message, asked: asked, interrupted: interrupted)
+            }
             switch e.kind {
             case .stopFailure where e.error == nil || e.error == "rate_limit":
                 tickUsageClock()
@@ -98,6 +116,7 @@ extension AppState {
             updateSubagents(leaf.id, .reset)
             // The new process starts in the tab's folder; a server's agent may live on in tmux where it was.
             if remoteLeafHost(leaf.id) == nil { agentCwds[leaf.id] = nil }
+        case .lost: if statuses.status(leaf.id).lost != nil { updateSubagents(leaf.id, .lost) }
         default: break
         }
     }
@@ -119,13 +138,31 @@ extension AppState {
         return .idle
     }
 
-    /// Like `state`, but an agent leaf whose agent is out of limit (at `usageClock`) shows «лимит»;
-    /// one that stopped on a limit which has since reset is idle again.
-    func displayState(ofLeaf id: UUID, kind: LeafKind) -> AgentState {
-        let st = state(ofLeaf: id)
+    /// The account's limit of the leaf's agent is reached (at `usageClock`).
+    private func atLimit(_ kind: LeafKind) -> Bool {
         let agent: UsageAgent? = kind == .claude ? .claude : kind == .codex ? .codex : nil
-        if let agent, usage.level(agent, now: usageClock) == .full { return .limit }
-        return st == .limit ? .idle : st
+        return agent.map { usage.level($0, now: usageClock) == .full } ?? false
+    }
+
+    /// Like `state`, but a leaf that stopped on a limit which has since reset is idle again.
+    private func ownState(ofLeaf id: UUID, kind: LeafKind) -> AgentState {
+        let st = state(ofLeaf: id)
+        return st == .limit && !atLimit(kind) ? .idle : st
+    }
+
+    /// What the chat knows of itself, whatever the account's limit: tabs, «Все, кто ждёт» and folded parents call for it.
+    func ownState(of task: HangarTask) -> AgentState {
+        taskState(allLeaves(of: task).map { chatState(ownState(ofLeaf: $0.id, kind: $0.kind), leaf: $0) })
+    }
+
+    /// `own`, or «на лимите» when there is nothing more important to say and a new prompt could not run (HD-196).
+    private func withAccountLimit(_ own: AgentState, kinds: [LeafKind], seen: Bool) -> AgentState {
+        (own == .idle || own == .done && seen) && kinds.contains(where: atLimit) ? .limit : own
+    }
+
+    /// What a leaf shows: its own state, or the account's limit in its place (`withAccountLimit`).
+    func displayState(ofLeaf id: UUID, kind: LeafKind) -> AgentState {
+        withAccountLimit(ownState(ofLeaf: id, kind: kind), kinds: [kind], seen: !statuses.status(id).unseen)
     }
 
     /// When the reached limits of these leaves' agents reset (the latest), as «20:20» / «пн 20:20»; nil — unknown.
@@ -141,25 +178,43 @@ extension AppState {
 
     /// The state as a tooltip: «лимит · до 20:20» for a reached limit, else the state word.
     func statusText(_ state: AgentState, leaves: [Leaf]) -> String {
+        if state == .unknown { return unknownText(leaves) }
         guard state == .limit, let clock = limitClock(of: leaves) else { return L10n.statusLabel(state) }
         return L10n.limitUntil(clock)
     }
 
+    /// «неизвестно: нет связи», below «Последнее: ждал разрешения, 14:02» (after a relaunch nothing earlier is known).
+    func unknownText(_ leaves: [Leaf]) -> String {
+        guard let leaf = leaves.first(where: { state(ofLeaf: $0.id) == .unknown }) else { return L10n.statusLabel(.unknown) }
+        let s = statuses.status(leaf.id)
+        guard let lost = s.lost, lost.reason == .connection else { return L10n.unknownRelaunched }
+        let connected = remoteLeafHost(leaf.id).map { remote.hosts[$0]?.state == .connected } ?? true
+        return (connected ? L10n.unknownWasLost : L10n.unknownNoConnection) + "\n"
+            + L10n.unknownLast(s.lastKnown, permission: s.attention?.reason == .permission, at: resetClock(lost.at, now: clock(), calendar: .current))
+    }
+
     func displayState(of tab: Tab) -> AgentState {
-        taskState(tab.root.leaves.map { displayState(ofLeaf: $0.id, kind: $0.kind) })
+        let leaves = tab.root.leaves
+        return withAccountLimit(taskState(leaves.map { ownState(ofLeaf: $0.id, kind: $0.kind) }), kinds: leaves.map(\.kind), seen: doneSeen(leaves))
     }
 
     func displayState(of task: HangarTask) -> AgentState {
-        let leaves = task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 }
-        return taskState(leaves.map { chatState(displayState(ofLeaf: $0.id, kind: $0.kind), leaf: $0) })
+        withAccountLimit(ownState(of: task), kinds: allLeaves(of: task).map(\.kind), seen: doneSeen(task))
     }
+
+    private func allLeaves(of task: HangarTask) -> [Leaf] { task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 } }
 
     /// Agent tabs always show a dot; other tabs only when something is going on.
     func showsDot(_ tab: Tab, state: AgentState) -> Bool {
         state != .idle || tab.root.leaves.contains { $0.kind == .claude || $0.kind == .codex }
     }
 
-    var workingLeafCount: Int { statuses.workingCount }
+    /// Agents that keep the Mac awake: in a turn, or answered with listed subagents still running (HD-190). Background commands
+    /// and schedules do not: a dev server never ends. Nor do subagents of a turn that a limit or an error ended: they may have
+    /// died of the same, and nothing would tell.
+    var workingLeafCount: Int {
+        statuses.working.union(subagents.filter { !$0.value.shown.isEmpty && ![.limit, .failed].contains(statuses.status($0.key).turn) }.keys).count
+    }
 
     private func apply(_ signal: AgentSignal, leaf: Leaf) {
         var board = statuses
@@ -167,14 +222,14 @@ extension AppState {
         seenOnArrival(&board, leaf: leaf.id)
         // Writing `statuses` notifies observers even when nothing changed.
         guard board != statuses else { return }
-        let old = statuses.status(leaf.id).attention
+        let old = statuses.status(leaf.id)
         statuses = board
-        attentionChanged(leaf.id, from: old, to: board.status(leaf.id).attention)
+        attentionChanged(leaf.id, from: old.attention, to: board.status(leaf.id).attention)
         wakeTabWaiters(leaf.id)
+        if board.status(leaf.id).inTurn, !old.inTurn {
+            for (token, w) in workingWaiters where w.leaf == leaf.id { finishWaiter(token, started: true) }
+        }
         if let t {
-            if t.to == .working {
-                for (token, w) in workingWaiters where w.leaf == leaf.id { finishWaiter(token, started: true) }
-            }
             if t.to == .done {
                 onLeafDone?(t.leaf)
                 refreshHead(ofLeaf: t.leaf)
@@ -182,9 +237,9 @@ extension AppState {
         }
     }
 
-    /// `tabs send --wait`: true once the leaf turns `working`, false after `sendWaitTimeout` (no polling: `apply` wakes it).
+    /// `tabs send --wait`: true once the leaf's turn is on, false after `sendWaitTimeout` (no polling: `apply` wakes it).
     func waitForWorking(_ leaf: UUID) async -> Bool {
-        if state(ofLeaf: leaf) == .working { return true }
+        if statuses.status(leaf).inTurn { return true }
         let token = UUID(), timeout = sendWaitTimeout
         return await withCheckedContinuation { c in
             workingWaiters[token] = (leaf, c)
@@ -300,13 +355,21 @@ extension AppState {
     }
 }
 
-/// Alert texts for quitting while agents work; nil when none do.
-@MainActor func quitConfirmation(working: Int) -> (message: String, info: String)? {
-    working > 0 ? (L10n.agentsWorking(working), L10n.agentsWorkingInfo) : nil
+/// Alert texts for quitting while agents, their background work (HD-190) or programs in terminals (HD-194) run; nil when nothing does.
+@MainActor func quitConfirmation(_ work: QuitWork, programs: [String] = []) -> (message: String, info: String)? {
+    if work.count > 0 { return (L10n.quitWork(work), L10n.agentsWorkingInfo + (programs.isEmpty ? "" : "\n\n" + programsLine(programs))) }
+    if programs.contains(unknownProgram) { return (L10n.programUnknown, L10n.programUnknownInfo) }
+    return programs.isEmpty ? nil : programsQuestion(programs, title: L10n.programsQuit, info: L10n.programsQuitInfo)
+}
+
+/// What quitting stops, by kind (HD-190).
+struct QuitWork: Equatable, Sendable {
+    var agents = 0, subagents = 0, commands = 0, others = 0, scheduled = 0
+    var count: Int { agents + subagents + commands + others + scheduled }
 }
 
 public enum QuitDecision: Equatable, Sendable {
-    case terminateNow, ask(Int), cancelCreating, alreadyAsking
+    case terminateNow, ask(QuitRisks), cancelCreating, alreadyAsking
 }
 
 /// Logout / restart / shutdown quit reasons (`kAEQuitReason` of the quit Apple event).
@@ -316,17 +379,47 @@ public func isSystemShutdown(reason: OSType?) -> Bool {
         .contains { OSType($0) == reason }
 }
 
-/// Logout/restart/shutdown or SIGTERM: the quit must go through without a sheet nobody would answer.
-public func isForcedQuit(sigterm: Bool, reason: OSType?) -> Bool {
-    sigterm || isSystemShutdown(reason: reason)
+public enum QuitRequestAnswer: Equatable, Sendable {
+    /// A person's quit: the usual way.
+    case ordinary
+    /// The Mac goes down and nothing would be lost: quit without a question, whatever runs.
+    case force
+    /// The Mac is told no: the question comes up, the one that is up stays, or the quit comes after the move.
+    case ask, keepQuestion, waitForMove
+
+    public var refusesTheMac: Bool { self == .ask || self == .keepQuestion || self == .waitForMove }
 }
 
-/// A forced quit (`isForcedQuit`) never asks (state is saved anyway); otherwise a worktree being
+/// The answer to a quit event by its reason (HD-194). A Mac must be able to restart while agents work, but not at the price of
+/// `unsaved` text, a copy half made or a move cut short.
+func quitRequestAnswer(reason: OSType?, unsaved: Bool, creating: Bool, moving: Bool, questionUp: Bool) -> QuitRequestAnswer {
+    guard isSystemShutdown(reason: reason) else { return .ordinary }
+    guard unsaved || creating || moving else { return .force }
+    if questionUp { return .keepQuestion }
+    return unsaved || creating ? .ask : .waitForMove
+}
+
+/// Who takes `NSApp.terminate`.
+enum TerminateRoute: Equatable { case appKit, pastSheets, alreadyQuitting }
+
+/// With a sheet open AppKit drops the quit without a word; during the wait for a move one more makes it quit at once.
+func terminateRoute(waitsForMove: Bool, confirmed: Bool, sheetOpen: Bool) -> TerminateRoute {
+    if waitsForMove { return .alreadyQuitting }
+    return sheetOpen && !confirmed ? .pastSheets : .appKit
+}
+
+/// A forced quit (SIGTERM, or `QuitRequestAnswer.force`) never asks (state is saved anyway); otherwise a worktree being
 /// created wins (quitting would leave it half-made); then working agents, unless already confirmed.
 /// `asking`: the confirm sheet is already up, so a repeated ⌘Q/close is refused (no second sheet, no pending reply).
-public func quitDecision(creating: Bool, working: Int, confirmed: Bool, asking: Bool, forced: Bool) -> QuitDecision {
+public func quitDecision(creating: Bool, risks: QuitRisks, confirmed: Bool, asking: Bool, forced: Bool) -> QuitDecision {
     if forced { return .terminateNow }
     if creating { return .cancelCreating }
-    guard working > 0, !confirmed else { return .terminateNow }
-    return asking ? .alreadyAsking : .ask(working)
+    guard risks.count > 0, !confirmed else { return .terminateNow }
+    return asking ? .alreadyAsking : .ask(risks)
+}
+
+/// After `quitDecision` agreed to quit: conversations on their way to the Trash (HD-192) are waited for. While a deletion
+/// only checks there is nothing to lose. Cut short, it loses nothing either, but leaves files to be brought back by hand.
+public func quitWaitsForMove(moving: Bool, forced: Bool, waited: TimeInterval) -> Bool {
+    moving && !forced && waited < 10
 }

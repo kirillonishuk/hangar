@@ -4,6 +4,9 @@ import Testing
 import TestSupport
 
 @Suite struct SSHMasterTests {
+    /// For a connect that must succeed, or fail for a reason of its own: never cut by a busy machine or a Mac that slept.
+    private let patient: Double = 600
+
     private struct Fake {
         let dir: String, ssh: String, log: String, home: String, cp: String
         func flag(_ name: String, _ text: String = "") throws {
@@ -63,7 +66,7 @@ import TestSupport
         let (f, cleanup) = try await fake(); defer { cleanup() }
         let m = f.master()
         defer { m.exit() }
-        #expect(await m.connect(timeout: 5) == .success(f.home))
+        #expect(await m.connect(timeout: patient) == .success(f.home))
         let call = try #require(FakeSSH.calls(f.log).first)
         #expect(call.contains("-M"))
         #expect(call.contains("ControlPersist=no"))
@@ -104,7 +107,7 @@ import TestSupport
         let m = f.master()
         let lost = Counter()
         m.onExit = { lost.add($0) }
-        #expect(await m.connect(timeout: 5) == .success(f.home))
+        #expect(await m.connect(timeout: patient) == .success(f.home))
         let pid = try #require(f.masterPid())
         kill(pid, SIGKILL)
         #expect(await waitUntil { lost.count == 1 })
@@ -114,7 +117,7 @@ import TestSupport
         let m2 = f.master()
         let lost2 = Counter()
         m2.onExit = { lost2.add($0) }
-        #expect(await m2.connect(timeout: 5) == .success(f.home))
+        #expect(await m2.connect(timeout: patient) == .success(f.home))
         m2.exit()
         #expect(await waitUntil { FakeSSH.calls(f.log).contains { zip($0, $0.dropFirst()).contains { $0 == ("-O", "exit") } } })
         #expect(await waitUntil { await f.liveFakes() == 0 })
@@ -126,7 +129,7 @@ import TestSupport
         let (f, cleanup) = try await fake(); defer { cleanup() }
         let m = f.master()
         defer { m.exit() }
-        guard case .success(let home) = await m.connect(timeout: 5) else { Issue.record("connect"); return }
+        guard case .success(let home) = await m.connect(timeout: patient) else { Issue.record("connect"); return }
         let remote = home + "/.hangar/hangar.sock", local = f.dir + "/x.sock"
         try FileManager.default.createDirectory(atPath: home + "/.hangar", withIntermediateDirectories: true)
         try "stale".write(toFile: remote, atomically: true, encoding: .utf8)
@@ -145,7 +148,7 @@ import TestSupport
         let (f, cleanup) = try await fake(); defer { cleanup() }
         let m = f.master()
         defer { m.exit() }
-        #expect(await m.connect(timeout: 5) == .success(f.home))
+        #expect(await m.connect(timeout: patient) == .success(f.home))
         #expect(await m.probe(timeout: 30))  // returns at once; generous for a loaded run
         try f.flag("hang")
         let clock = SuspendingClock(), start = clock.now
@@ -164,8 +167,8 @@ import TestSupport
         i=0; while [ $i -lt 300 ]; do sleep 1; i=$((i + 1)); done
         """)
         defer { cleanup() }
-        #expect(await m.connect(timeout: 30) == .success("/h"))
-        let again = Task { await m.connect(timeout: 30) }
+        #expect(await m.connect(timeout: patient) == .success("/h"))
+        let again = Task { await m.connect(timeout: patient) }
         try await Task.sleep(nanoseconds: 500_000_000)  // inside the wait for the old master
         m.exit()
         guard case .failure = await again.value else { Issue.record("reconnect after exit() succeeded"); return }
@@ -198,7 +201,7 @@ import TestSupport
         printf 'HANGAR-REA'; sleep 0.2; printf 'DY /srv/u\\n'; exec cat >/dev/null
         """)
         defer { cleanup(); m.exit() }
-        #expect(await m.connect(timeout: 5) == .success("/srv/u"))
+        #expect(await m.connect(timeout: patient) == .success("/srv/u"))
     }
 
     @Test func preReadyStderrDoesNotClassifyLaterDrop() async throws {
@@ -211,7 +214,7 @@ import TestSupport
         defer { cleanup() }
         let lost = Counter()
         m.onExit = { lost.add($0) }
-        #expect(await m.connect(timeout: 5) == .success("/h"))
+        #expect(await m.connect(timeout: patient) == .success("/h"))
         #expect(await waitUntil { lost.count == 1 })
         #expect(lost.first == .unreachable("client_loop: send disconnect: Broken pipe"))
     }
@@ -224,7 +227,7 @@ import TestSupport
         printf 'HANGAR-READY /one\\n'; i=0; while [ $i -lt 3000 ]; do sleep 0.1; i=$((i + 1)); done
         """)
         defer { cleanup(); m.exit() }
-        #expect(await m.connect(timeout: 5) == .success("/one"))
+        #expect(await m.connect(timeout: patient) == .success("/one"))
         let old = try #require(pid_t((try String(contentsOfFile: root + "/old.pid", encoding: .utf8)).trimmingCharacters(in: .whitespacesAndNewlines)))
         try "".write(toFile: root + "/second", atomically: true, encoding: .utf8)
         let clock = SuspendingClock(), start = clock.now

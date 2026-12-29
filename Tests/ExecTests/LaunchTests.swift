@@ -30,9 +30,9 @@ import Workspace
     }
 
     func inner(_ s: LaunchSpec) throws -> String {
-        let full = try script(s)
-        #expect(full.hasSuffix(wrapper))
-        let line = String(full.dropLast(wrapper.count))
+        let full = try script(s), end = wrapper + leafMark(try #require(s.env["HANGAR_LEAF_ID"].flatMap(UUID.init)))
+        #expect(full.hasSuffix(end))
+        let line = String(full.dropLast(end.count))
         return line.hasPrefix(forgetPwd) ? String(line.dropFirst(forgetPwd.count)) : line
     }
 
@@ -50,9 +50,10 @@ import Workspace
     }
 
     @Test func launchUsesLoginShell() throws {
-        let s = try spec(leaf(.claude))
+        let claude = leaf(.claude)
+        let s = try spec(claude)
         // Backslashes sit outside the single quotes (shellQuote, fish-safe).
-        #expect(s.command == #"/bin/zsh -l -i -c 'printf "'\\'e]7;'\\'a"; claude; c=$?; printf "'\\'e]133;C'\\'a'\\'e]133;D;%d'\\'a" $c; exit $c'"#)
+        #expect(s.command == #"/bin/zsh -l -i -c 'printf "'\\'e]7;'\\'a"; claude; c=$?; printf "'\\'e]133;C'\\'a'\\'e]133;D;%d'\\'a" $c; exit $c; : "# + claude.id.uuidString + "'")
         #expect(s.cwd == cwd)
         #expect(try inner(spec(leaf(.shell))) == ghosttyZshIntegration + "/bin/zsh -l -i")
         #expect(try inner(s) == "claude")
@@ -80,7 +81,8 @@ import Workspace
 
     /// Ghostty injects its zsh integration into the outer `-c` shell only; the tab's interactive zsh gets it too.
     @Test func zshShellTabGetsGhosttyIntegration() throws {
-        #expect(try script(spec(leaf(.shell), shell: "/bin/bash"), shell: "/bin/bash") == "/bin/bash -l -i" + wrapper)
+        let bash = leaf(.shell)
+        #expect(try script(spec(bash, shell: "/bin/bash"), shell: "/bin/bash") == "/bin/bash -l -i" + wrapper + leafMark(bash.id))
         let fish = try spec(leaf(.shell), shell: "/opt/homebrew/bin/fish")
         #expect(!fish.command.contains("ZDOTDIR"))
         // A setup run, no shell after (HD-127).

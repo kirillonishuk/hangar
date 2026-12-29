@@ -18,6 +18,20 @@ class HangarSplitView: NSSplitView {
 
     override var dividerColor: NSColor { Theme.line }
 
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        observeTheme(#selector(recolorDividers))
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
+
+    /// AppKit reads `dividerColor` once per divider and a redraw doesn't ask again; setting the style anew does, panes stay put.
+    @objc private func recolorDividers() {
+        let style = dividerStyle
+        dividerStyle = style == .thick ? .thin : .thick
+        dividerStyle = style
+    }
+
     override func mouseDown(with event: NSEvent) {
         let p = convert(event.locationInWindow, from: nil)
         draggedDivider = (0..<max(0, arrangedSubviews.count - 1)).first { dividerHitRect($0).contains(p) }
@@ -191,6 +205,7 @@ final class PaneFrameView: NSView {
     var onFocus: (() -> Void)?
     /// Terminal bell / OSC 9·777 notification: the status fallback for agents without hooks.
     var onBell: (() -> Void)?
+    var onInput: (() -> Void)?
     /// The OSC text, «title — body» (nil when both are empty).
     var onNotification: ((String?) -> Void)?
     /// A chooser leaf holds its `ChooserView` (no process) until a kind is picked.
@@ -308,12 +323,21 @@ final class PaneFrameView: NSView {
             actionIdle = false
             let (spec, mode) = try make(context)
             self.mode = mode
-            setBar(mode.unlinked ? L10n.conversationNotLinked : nil)
+            setBar(mode.lost.map(L10n.conversationLost) ?? (mode.unlinked ? L10n.conversationNotLinked : nil))
             launch(spec)
             return true
         } catch LaunchError.missingCwd(let path) {
             missingFolder = context
             setBar("\(L10n.folderMissing(path)) · \(L10n.relaunchHint)")
+        } catch LaunchError.conversationsUnreadable(let folder) {
+            missingFolder = .retryOrNew
+            setBar(L10n.conversationsUnreadable(folder))
+        } catch LaunchError.conversationNotResumed {
+            missingFolder = .retryOrNew
+            setBar(L10n.conversationNotResumed)
+        } catch LaunchError.conversationMoving {
+            missingFolder = context
+            setBar("\(L10n.conversationMoving) · \(L10n.relaunchHint)")
         } catch LaunchError.actionNotStarted {
             actionIdle = true
             setBar("\(L10n.actionNotRunning) · \(L10n.actionRunHint)")
@@ -346,6 +370,7 @@ final class PaneFrameView: NSView {
         view.onPwd = { [weak self] path in self?.onPwd?(path) }
         view.onFocus = { [weak self] in self?.onFocus?() }
         view.onBell = { [weak self] in self?.onBell?() }
+        view.onInput = { [weak self] in self?.onInput?() }
         view.onDesktopNotification = { [weak self] title, body in self?.onNotification?(oscNotificationText(title: title, body: body)) }
         view.onSearch = { [weak self] event in self?.searchChanged(event) }
         view.onOpenURL = { [weak self] text in self?.onOpenURL?(text) }
@@ -360,6 +385,7 @@ final class PaneFrameView: NSView {
             old.removeFromSuperview()
         }
         surface = view
+        launchedAt = .now
         drewOutput = false
         addSubview(view, positioned: .below, relativeTo: header)
         needsLayout = true
@@ -428,6 +454,7 @@ final class PaneFrameView: NSView {
         }
         if code == 0 { onExit?(0); return }
         exitCode = code
+        mode?.used = surface?.hadInput ?? true || launchedAt.map { ContinuousClock.now - $0 > .seconds(60) } ?? false
         if onHookFailed?(code, surface?.hadInput ?? true) == true {
             relaunch()
             return
@@ -513,6 +540,7 @@ final class PaneFrameView: NSView {
         return drewOutput
     }
     private var drewOutput = false
+    private var launchedAt: ContinuousClock.Instant?
 
     /// Kept as a closure so a language switch can re-render the visible message (`refreshText`).
     private var barText: () -> String? = { nil }
@@ -652,6 +680,7 @@ final class PaneFrameView: NSView {
         }
         app.diffUnsaved = { [weak self] in self?.diffHosts.values.filter(\.editor.hasUnsaved).count ?? 0 }
         app.diffUnsavedPaths = { [weak self] in self?.diffHosts.values.compactMap(\.editor.unsavedPath) ?? [] }
+        app.diffUnsavedPath = { [weak self] task in self?.diffHosts[task]?.editor.unsavedPath }
         app.confirmLeaveDiff = { [weak self] then in
             if let id = self?.app.selectedTask?.id, let editor = self?.diffHosts[id]?.editor { editor.confirmLeave(then) } else { then() }
         }
@@ -787,7 +816,11 @@ final class PaneFrameView: NSView {
         applyDrawerFrames(animated: true)
         let liveTabs = state.tasks.filter { !$0.archived }.flatMap(\.tabs)
         let liveTabIds = Set(liveTabs.map(\.id))
-        let liveLeafIds = Set(liveTabs.flatMap { $0.root.leaves.map(\.id) })
+        // Of a chat whose archive may still fall through: parked, as a hidden tab's, terminals closed.
+        let waiting = state.tasks.filter { $0.archived && app.keepsBuffers($0) }.flatMap(\.tabs).flatMap(\.root.leaves)
+            .filter { leafViews[$0.id]?.editor?.unsaved.isEmpty == false }.map(\.id)
+        for id in waiting { leafViews[id]?.editor?.setVisible(false) }
+        let liveLeafIds = Set(liveTabs.flatMap { $0.root.leaves.map(\.id) } + waiting)
 
         // Closed tabs/leaves and archived tasks: these are real closes, the surfaces go away. A live leaf of a gone tab
         // (merged, moved, detached) is parked in `content` first, so it never leaves the window.
@@ -807,7 +840,7 @@ final class PaneFrameView: NSView {
             uiLog.info("surface closed leaf=\(id.uuidString.prefix(8), privacy: .public)")
         }
 
-        let liveTasks = Set(state.tasks.filter { !$0.archived }.map(\.id))
+        let liveTasks = Set(state.tasks.filter(app.keepsBuffers).map(\.id))
         for (id, d) in diffHosts where app.diffTabs[id] == nil || !liveTasks.contains(id) {
             if spareDiffPage == nil, !d.editor.page.isStale { spareDiffPage = d.editor.detachPage() } else { d.editor.tearDown() }
             d.host.removeFromSuperview()
@@ -866,7 +899,7 @@ final class PaneFrameView: NSView {
         }
 
         // A host's terminal (HD-064) needs no project.
-        let nothing = state.projects.isEmpty && state.hostShells.isEmpty && state.freeChats.isEmpty
+        let nothing = app.showsFirstStart
         emptyState.isHidden = !nothing
         placeholder.isHidden = app.selectedTask != nil || diffShown || nothing
         noTabs.isHidden = !app.showsNoTabs || diffShown || nothing
@@ -1001,9 +1034,11 @@ final class PaneFrameView: NSView {
             self?.app.signal(.focused, leaf: leaf.id)
         }
         view.onBell = { [weak self] in self?.app.signal(.bell, leaf: leaf.id) }
+        view.onInput = { [weak self] in self?.app.typed(leafId: leaf.id) }
         view.onNotification = { [weak self] in self?.app.signal(.desktopNotification(text: $0), leaf: leaf.id) }
         view.onRelaunch = { [weak self] keepsStatus in
-            if !keepsStatus { self?.app.relaunched(leafId: leaf.id) }
+            // Reattached (HD-181): nobody knows which dialog the session shows now.
+            if keepsStatus { self?.app.typed(leafId: leaf.id) } else { self?.app.relaunched(leafId: leaf.id) }
             self?.lastVisible[leaf.id] = nil  // the new surface needs its visibility applied
             self?.sync()
         }

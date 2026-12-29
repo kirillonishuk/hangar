@@ -19,11 +19,9 @@ extension WorkspaceState {
     public mutating func addSubSession(parent: UUID, name: String, kind: LeafKind, mode: TaskMode? = nil,
                                        at date: Date = Date()) -> (task: UUID, tab: UUID)? {
         guard let p = tasks.first(where: { $0.id == parent }) else { return nil }
-        let selected = selectedTaskId
         let task: UUID
         if isFreeChatTask(p) {
             task = addFreeChatTask(name: name, autoNamed: false, at: date)
-            selectedTaskId = selected
         } else {
             task = addTask(projectId: p.projectId, name: name, mode: mode ?? p.mode)
         }
@@ -46,6 +44,17 @@ extension WorkspaceState {
             case .mainFolder: return worktreeKey(project.path) == key
             }
         }
+    }
+
+    /// Parent, sub-session or sibling of one another (the same top-level session, deleted or not): they share a copy on
+    /// purpose (HD-131).
+    public func sameFamily(_ a: HangarTask, _ b: HangarTask) -> Bool {
+        func root(_ task: HangarTask) -> UUID {
+            var top = task, seen: Set<UUID> = [task.id]
+            while let up = top.parentTaskId, seen.insert(up).inserted, let parent = tasks.first(where: { $0.id == up }) { top = parent }
+            return top.parentTaskId ?? top.id
+        }
+        return root(a) == root(b)
     }
 
     /// Other sessions of `task`'s project keeping its worktree branch (open, or archived and waiting to check it out again).

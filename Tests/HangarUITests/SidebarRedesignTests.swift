@@ -11,9 +11,9 @@ import Workspace
 
     /// The row tooltip leads with the full name (the row may cut it), then the status and the note; empty parts drop.
     @Test func rowHelpStartsWithFullName() {
-        #expect(SidebarView.rowHelp(name: "очень длинное имя чата", status: "работает · 1 агент", note: "чинит тесты")
+        #expect(ChatRow.help(name: "очень длинное имя чата", status: "работает · 1 агент", note: "чинит тесты")
                 == "очень длинное имя чата\nработает · 1 агент\nчинит тесты")
-        #expect(SidebarView.rowHelp(name: "a", status: "", note: nil) == "a")
+        #expect(ChatRow.help(name: "a", status: "", note: nil) == "a")
     }
 
     // MARK: Plurals and status text
@@ -68,16 +68,6 @@ import Workspace
         #expect(SessionStatus(state: .limit, agents: 1, subagents: 0, tabs: 1, limitUntil: "20:20").text == "limit · until 20:20 · 1 agent")
     }
 
-    /// A folded project's row: the most urgent session state (waiting > limit > error > working) and how many sessions are in it.
-    @Test func foldedProjectShowsTheMostUrgentState() {
-        #expect(foldedProjectBadge([.waiting, .working, .waiting]) == FoldedProjectBadge(state: .waiting, count: 2))
-        #expect(foldedProjectBadge([.failed, .limit, .working]) == FoldedProjectBadge(state: .limit, count: 1))
-        #expect(foldedProjectBadge([.working, .failed, .failed]) == FoldedProjectBadge(state: .failed, count: 2))
-        #expect(foldedProjectBadge([.working, .done]) == FoldedProjectBadge(state: .working, count: 1))
-        #expect(foldedProjectBadge([.done, .idle]) == nil)
-        #expect(foldedProjectBadge([]) == nil)
-    }
-
     @Test func sessionStatusOfTaskCountsAgentsAndSubagents() throws {
         let h = try Harness()
         defer { h.cleanup() }
@@ -120,7 +110,7 @@ import Workspace
         let h = try Harness()
         defer { h.cleanup() }
         let items = actionMenu(for: .project(h.project), ctx: ActionContext(app: h.app)).compactMap(\.item)
-        #expect(items.first?.title == L10n.newTask)
+        #expect(items.first?.title == L10n.newTaskSheet)
         #expect(items.last?.title == L10n.removeFromHangar)
         #expect(items.last?.destructive == true)
         #expect(items.filter(\.destructive).count == 1)

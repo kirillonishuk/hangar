@@ -3,14 +3,13 @@ import SwiftUI
 
 /// Right column (decision HD-044): segment Files / Changes N / Git (git only) / Search (HD-091), the lazy file tree or the changes list;
 /// or a clicked subagent (spec agent-subagents §5).
-/// Top: under the window toolbar (§3.1), the segment in a tab-bar-high row, so its bottom line continues the tab bar's.
+/// Top: under the window bar (§3.1), the segment in a tab-bar-high row, so its bottom line continues the tab bar's.
 struct InspectorView: View {
     let app: AppState
     private var model: InspectorModel { app.inspector }
 
     var body: some View {
         VStack(spacing: 0) {
-            Color.clear.frame(height: Theme.Height.barToolbar)
             // No chat: nothing to inspect, and the centre already says what to do (§3.19, HD-106).
             if app.selectedTask == nil {
                 Spacer(minLength: 0)

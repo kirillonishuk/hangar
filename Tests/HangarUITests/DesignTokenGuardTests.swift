@@ -13,7 +13,7 @@ import Testing
         let allowed: Set<String>
     }
 
-    private static let themeFiles: Set<String> = [
+    private static let themeFiles: Set<String> = ["Theme+ProjectTabs.swift", 
         "Theme.swift", "Theme+Colors.swift", "Theme+EditorSettings.swift", "Theme+Git.swift", "Theme+Sessions.swift",
         "Theme+Sheets.swift", "Theme+Sidebar.swift", "Theme+Tabs.swift", "Theme+Tokens.swift", "Theme+Update.swift", "ThemePalette.swift",
     ]

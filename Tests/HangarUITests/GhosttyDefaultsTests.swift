@@ -27,6 +27,20 @@ import Testing
         #expect(GhosttyApp.configFileName("overrides", pid: 42) != GhosttyApp.configFileName("defaults", pid: 42))
     }
 
+    /// Settings open the file the terminal's font comes from (HD-195); nothing is created.
+    @Test func configFileToOpen() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-ghostty-file-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let files = ["a", "b", "c"].map { dir.appendingPathComponent($0) }
+        #expect(GhosttyApp.userConfigFile(files) == (files[0], false))
+        #expect(!FileManager.default.fileExists(atPath: files[0].path))
+        try "theme = x\n".write(to: files[1], atomically: true, encoding: .utf8)
+        #expect(GhosttyApp.userConfigFile(files) == (files[1], true))
+        try "font-family = Menlo\n".write(to: files[2], atomically: true, encoding: .utf8)
+        #expect(GhosttyApp.userConfigFile(files) == (files[2], true))
+    }
+
     @Test func cursorIsTheAccentTextAndTextTheThemes() {
         #expect(Theme.terminalColors().cursor == String(cssHex(Theme.accentText).dropFirst()))
         #expect(Theme.terminalColors(of: .of(.navy)).foreground == "e3e7ef")

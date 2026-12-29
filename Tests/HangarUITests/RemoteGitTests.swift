@@ -37,12 +37,12 @@ import TestSupport
     }
 
     /// Server: `main` with a.txt + .gitignore (`.env`), branch `old`; a.txt modified, new.txt untracked.
-    /// Mac decoy: another repo at the project path, plus `app.worktrees/fix-login` and `app.worktrees/old` folders.
+    /// Mac decoy: another repo at the project path, plus `app.worktrees/worktree-1` and `app.worktrees/old` folders.
     private func setUp(_ h: Harness, connect: Bool = true) async throws -> Setup {
         let mac = h.root + "/mac/app", server = h.root + "/server/app"
         try await RemoteHostsTests.offMain {
             let fm = FileManager.default
-            for d in [mac, server, mac + ".worktrees/fix-login", mac + ".worktrees/old"] {
+            for d in [mac, server, mac + ".worktrees/worktree-1", mac + ".worktrees/old"] {
                 try fm.createDirectory(atPath: d, withIntermediateDirectories: true)
             }
             try Self.git(["init", "-q", "-b", "main"], in: mac)
@@ -183,8 +183,8 @@ import TestSupport
         #expect(Self.snapshot(h.root + "/mac") == before)
     }
 
-    /// Window focus: one HEAD load for the selected chat (shared by its folder's twin) and one worktree list per
-    /// expanded project, selected or not (HD-134, HD-141); none for a collapsed one, all throttled; nothing with a lost host.
+    /// Window focus: one HEAD load for the selected chat (shared by its folder's twin) and the worktree
+    /// list of the selected project (HD-134, HD-185); none for the others, all throttled; nothing with a lost host.
     @Test func remoteHeadsOnFocus() async throws {
         let h = try await Harness(); defer { h.cleanup() }
         let s = try await setUp(h)
@@ -193,13 +193,13 @@ import TestSupport
             twin = s2.addTask(projectId: s.project, name: "twin")
             _ = s2.addRemoteProject(name: "open", host: "dev", path: h.root + "/mac/open")
             let shut = s2.addRemoteProject(name: "shut", host: "dev", path: h.root + "/mac/shut")
-            s2.setProjectCollapsed(id: shut, true)
+            s2.hideTab(shut)
         }
         let chats = h.app.state.tasks.filter { $0.projectId == s.project }
         for c in chats { h.app.selectedHead(c) }
         await h.app.branchModel.idle()
         #expect(h.app.head(of: chats.first { $0.id == twin }!) == .branch("main"))
-        h.app.perform { $0.selectedTaskId = s.task }
+        h.app.perform { $0.select(taskId: s.task) }
         await h.app.worktreeChecksIdle()
         let t0 = Date()
         func calls(_ kind: String, in path: String? = nil) -> Int {
@@ -218,16 +218,16 @@ import TestSupport
         var l = lists(), heads = calls("symbolic-ref")
         await focus(0)
         #expect(calls("symbolic-ref") == heads + 1)  // one folder, one `symbolic-ref`
-        #expect(lists() == [l[0] + 1, l[1] + 1, l[2]])
+        #expect(lists() == [l[0] + 1, l[1], l[2]])  // the selected project only
         var n = gitCalls(h)
         await focus(1)
         #expect(gitCalls(h) == n)
-        h.app.perform { $0.selectedTaskId = nil }
+        h.app.perform { $0.select(taskId: nil) }
         l = lists(); heads = calls("symbolic-ref")
         await focus(10)
         #expect(calls("symbolic-ref") == heads)
-        #expect(lists() == [l[0] + 1, l[1] + 1, l[2]])
-        h.app.perform { $0.selectedTaskId = s.task }
+        #expect(lists() == [l[0] + 1, l[1], l[2]])  // its tab is still selected, without a chat
+        h.app.perform { $0.select(taskId: s.task) }
         h.app.remote.disconnect("dev")
         n = gitCalls(h)
         await focus(20)
@@ -245,11 +245,22 @@ import TestSupport
         #expect(model.base == "main")
         model.worktree = true
         model.name = "Fix login"
-        // The decoy's `app.worktrees/fix-login` exists on this Mac only: the server's folder is free.
-        #expect(model.branch == "fix-login")
+        // The decoy's `app.worktrees/worktree-1` exists on this Mac only: the server's number is free.
+        #expect(model.branch == "worktree-1")
+        #expect(log(h).contains("ls -1A"))
         let mode = await model.create(skipFetch: false)
-        #expect(mode == .worktree(path: s.mac + ".worktrees/fix-login", branch: "fix-login", base: "main"))
-        #expect(FileManager.default.fileExists(atPath: s.server + ".worktrees/fix-login/a.txt"))
+        #expect(mode == .worktree(path: s.mac + ".worktrees/worktree-1", branch: "worktree-1", base: "main"))
+        #expect(FileManager.default.fileExists(atPath: s.server + ".worktrees/worktree-1/a.txt"))
+        // The server's own folders and the chats there count, this Mac's chats don't.
+        try FileManager.default.createDirectory(atPath: s.server + ".worktrees/worktree-2", withIntermediateDirectories: true)
+        h.app.perform { st in
+            _ = st.addTask(projectId: s.project, name: "c", mode: .worktree(path: s.mac + ".worktrees/worktree-3", branch: "gone", base: "main"))
+            let here = st.addProject(name: "here", path: s.mac)
+            _ = st.addTask(projectId: here, name: "d", mode: .worktree(path: s.mac + ".worktrees/worktree-4", branch: "gone", base: "main"))
+        }
+        let next = NewTaskModel(project: project, git: h.app.git(for: project), taskBranches: [], copyPaths: { h.app.copyPaths(host: "dev") })
+        await next.load()
+        #expect(next.branch == "worktree-4")
         #expect(log(h).contains(" worktree add "))
         #expect(log(h).contains("date -r"))
         #expect(Self.snapshot(h.root + "/mac") == before)
@@ -268,10 +279,153 @@ import TestSupport
         }
         let calls = Calls()
         var ctx = ActionContext(app: h.app)
-        ctx.confirmWithCheckbox = { _, _, _, _, then in then(true) }
         ctx.confirm = { m, _, _, then in calls.confirms.append(m); if answer { then() } }
         ctx.showError = { calls.errors.append($0 + ": " + $1) }
         return (id, calls, ctx)
+    }
+
+    /// A copy on the server with an ignored `.env`, its open chat, and nothing waiting by itself.
+    private func remoteCopy(_ h: Harness, _ s: Setup) async throws -> (UUID, String) {
+        h.app.removalTimer = { _, _ in }
+        let copy = s.server + ".worktrees/old"
+        try await RemoteHostsTests.offMain {
+            try Self.git(["worktree", "add", "-q", copy, "old"], in: s.server)
+            try "SECRET=1".write(toFile: copy + "/.env", atomically: true, encoding: .utf8)
+        }
+        var id = UUID()
+        h.app.perform { id = $0.addTask(projectId: s.project, name: "old", mode: .worktree(path: s.mac + ".worktrees/old", branch: "old", base: "main")) }
+        return (id, copy)
+    }
+
+    /// The connection drops while the chat is being archived: it is open again and its copy untouched.
+    @Test func connectionLostDuringArchive() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try await setUp(h)
+        let (id, copy) = try await remoteCopy(h, s)
+        var cut = false
+        h.app.didChange = {
+            if !cut, h.app.state.tasks.contains(where: { $0.id == id && $0.archived }) { cut = true; try? h.flag("fail", "refused") }
+        }
+        guard case .failed = await h.app.archiveRemovingWorktree(id, force: true) else { Issue.record("archived"); return }
+        #expect(cut && h.app.state.tasks.contains { $0.id == id && !$0.archived } && h.app.state.pendingRemovals.isEmpty)
+        #expect(try String(contentsOfFile: copy + "/.env", encoding: .utf8) == "SECRET=1")
+    }
+
+    /// The connection drops around the move: nothing is reported or lost, the next connect finishes the job.
+    @Test(arguments: [false, true]) func connectionLostDuringTheMove(moved: Bool) async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try await setUp(h)
+        let (id, copy) = try await remoteCopy(h, s)
+        #expect(await h.app.archiveRemovingWorktree(id, force: true) == .archived(worktreeRemoved: true))
+        let r = try #require(h.app.state.pendingRemovals.first)
+        // The answer to the rename never arrives; `moved`: the server had done it.
+        let inner = h.ssh + "-inner", real = h.ssh + "-real"
+        try FileManager.default.moveItem(atPath: inner, toPath: real)
+        try writeScript("""
+        #!/bin/sh
+        R=${0%/*}
+        case "$*" in *"mv --"*)
+          \(moved ? #""$R/ssh-wrapper-real" "$@""# : ":")
+          echo refused > "$R/fake/fail"; exit 255 ;;
+        esac
+        exec "$R/ssh-wrapper-real" "$@"
+        """, to: inner)
+        #expect(await !h.app.runRemoval(r.id))
+        #expect(FileManager.default.fileExists(atPath: (moved ? r.movedAside : copy) + "/.env"))
+        #expect(h.app.state.pendingRemovals.first?.stage == .removing && h.app.state.pendingRemovals.first?.keptReason == nil)
+        #expect(h.app.worktreeRemovals.visible.isEmpty)
+        try FileManager.default.removeItem(atPath: inner)
+        try FileManager.default.moveItem(atPath: real, toPath: inner)
+        try FileManager.default.removeItem(atPath: h.fakeDir + "/fail")
+        h.remote.disconnect("dev")
+        #expect(await h.remote.connect("dev") == .connected)
+        h.app.resumeRemovals(host: "dev")
+        #expect(await waitUntil { h.app.state.pendingRemovals.isEmpty })
+        #expect(!FileManager.default.fileExists(atPath: copy) && !FileManager.default.fileExists(atPath: r.movedAside))
+    }
+
+    /// The server drops during the last look, and the chat is asked back meanwhile: the next connect returns the folder.
+    @Test func askedBackWhileTheServerIsAway() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try await setUp(h)
+        let (id, copy) = try await remoteCopy(h, s)
+        #expect(await h.app.archiveRemovingWorktree(id, force: true) == .archived(worktreeRemoved: true))
+        let r = try #require(h.app.state.pendingRemovals.first)
+        h.app.perform { $0.pendingRemovals[0].stage = .removing }
+        try FileManager.default.moveItem(atPath: copy, toPath: r.movedAside)
+        try h.flag("fail", "refused")
+        guard case .failed = await h.app.restoreFromArchive(id) else { Issue.record("restored"); return }
+        try FileManager.default.removeItem(atPath: h.fakeDir + "/fail")
+        h.remote.disconnect("dev")
+        #expect(await h.remote.connect("dev") == .connected)
+        h.app.resumeRemovals(host: "dev")
+        #expect(await waitUntil { FileManager.default.fileExists(atPath: copy) || h.app.state.pendingRemovals.isEmpty })
+        #expect(await waitUntil { h.app.state.pendingRemovals.first?.stage == .waiting })
+        #expect(h.app.state.pendingRemovals.first?.keptReason == .restoreFailed)
+        #expect(await h.app.restoreFromArchive(id) == .restored)
+        #expect(FileManager.default.fileExists(atPath: copy + "/.env"))
+    }
+
+    /// The connection drops at the step that gives a folder up; `done`: the server had done it. Returns what mends it.
+    private func cutAtTheEnd(_ h: Harness, done: Bool) throws -> () throws -> Void {
+        let inner = h.ssh + "-inner", real = h.ssh + "-real"
+        try FileManager.default.moveItem(atPath: inner, toPath: real)
+        try writeScript("""
+        #!/bin/sh
+        R=${0%/*}
+        case "$*" in *"worktree remove"*)
+          \(done ? #""$R/ssh-wrapper-real" "$@""# : ":")
+          echo refused > "$R/fake/fail"; exit 255 ;;
+        esac
+        exec "$R/ssh-wrapper-real" "$@"
+        """, to: inner)
+        return {
+            try FileManager.default.removeItem(atPath: inner)
+            try FileManager.default.moveItem(atPath: real, toPath: inner)
+            try FileManager.default.removeItem(atPath: h.fakeDir + "/fail")
+            h.remote.disconnect("dev")
+        }
+    }
+
+    /// The server drops after the last look, before git forgets the copy; the chat is asked back meanwhile, in vain. The next
+    /// connect returns the folder and stops there.
+    @Test func askedBackBetweenTheLastLookAndTheEnd() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try await setUp(h)
+        let (id, copy) = try await remoteCopy(h, s)
+        #expect(await h.app.archiveRemovingWorktree(id, force: true) == .archived(worktreeRemoved: true))
+        let r = try #require(h.app.state.pendingRemovals.first)
+        let mend = try cutAtTheEnd(h, done: false)
+        #expect(await !h.app.runRemoval(r.id))
+        #expect(FileManager.default.fileExists(atPath: r.movedAside + "/.env"))
+        guard case .failed = await h.app.restoreFromArchive(id) else { Issue.record("restored"); return }
+        try mend()
+        #expect(await h.remote.connect("dev") == .connected)
+        h.app.resumeRemovals(host: "dev")
+        #expect(await waitUntil { h.app.state.pendingRemovals.first?.stage != .removing && !FileManager.default.fileExists(atPath: r.movedAside) })
+        #expect(h.app.state.pendingRemovals.first?.keptReason == .restoreFailed)
+        #expect(FileManager.default.fileExists(atPath: copy + "/.env"))
+        #expect(await h.app.restoreFromArchive(id) == .restored)
+    }
+
+    /// A real removal whose last answer is lost: only now the folder has the name that is deleted. Asked back, it is too late;
+    /// the next connect finishes.
+    @Test func connectionLostDuringTheDeletion() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try await setUp(h)
+        let (id, copy) = try await remoteCopy(h, s)
+        #expect(await h.app.archiveRemovingWorktree(id, force: true) == .archived(worktreeRemoved: true))
+        let r = try #require(h.app.state.pendingRemovals.first)
+        let mend = try cutAtTheEnd(h, done: true)
+        #expect(await !h.app.runRemoval(r.id))
+        #expect(FileManager.default.fileExists(atPath: r.tombstone + "/.env") && !FileManager.default.fileExists(atPath: r.movedAside))
+        #expect(h.app.state.pendingRemovals.first?.keptReason == nil && h.app.worktreeRemovals.visible.isEmpty)
+        guard case .failed = await h.app.restoreFromArchive(id) else { Issue.record("restored"); return }
+        try mend()
+        #expect(await h.remote.connect("dev") == .connected)
+        #expect(await h.app.restoreFromArchive(id) == .restoredTooLate(branch: "old"))
+        #expect(await waitUntil { h.app.state.pendingRemovals.isEmpty && !FileManager.default.fileExists(atPath: r.tombstone) })
+        #expect(FileManager.default.fileExists(atPath: copy + "/a.txt"))
     }
 
     @Test func remoteDeleteChecksServer() async throws {
@@ -280,11 +434,11 @@ import TestSupport
         let before = Self.snapshot(h.root + "/mac")
         // `old` has a folder on this Mac, none on the server: the server's answer counts (prune, branch -d).
         let (gone, calls, ctx) = deletion(h, s, branch: "old", answer: true)
-        Action.deletePermanently.perform(.task(gone), ctx)
+        await deleteTaskPermanently(gone, alsoWorktree: true, ctx: ctx)
         #expect(await waitUntil { !h.app.state.tasks.contains { $0.id == gone } })
         #expect(await waitUntil { log(h).contains(" branch -d ") })
         #expect(calls.confirms.isEmpty)
-        #expect(log(h).contains(" worktree prune"))
+        #expect(log(h).contains("git worktree remove "))
         #expect(Self.snapshot(h.root + "/mac") == before)
 
         // A server worktree holding only an ignored .env: asked first; declined keeps everything.
@@ -293,17 +447,17 @@ import TestSupport
             try "SECRET=1".write(toFile: s.server + ".worktrees/keep/.env", atomically: true, encoding: .utf8)
         }
         let (keep, kept, no) = deletion(h, s, branch: "keep", answer: false)
-        Action.deletePermanently.perform(.task(keep), no)
+        await deleteTaskPermanently(keep, alsoWorktree: true, ctx: no)
         #expect(await waitUntil { kept.confirms.count == 1 })
-        #expect(kept.confirms == [L10n.worktreeIgnored])
+        #expect(kept.confirms == [L10n.deleteRiskTitle("keep")])
         #expect(FileManager.default.fileExists(atPath: s.server + ".worktrees/keep/.env"))
         #expect(h.app.state.tasks.contains { $0.id == keep })
 
         h.app.perform { $0.deleteTask(id: keep) }
         let (again, yes, ok) = deletion(h, s, branch: "keep", answer: true)
-        Action.deletePermanently.perform(.task(again), ok)
+        await deleteTaskPermanently(again, alsoWorktree: true, ctx: ok)
         #expect(await waitUntil { !h.app.state.tasks.contains { $0.id == again } })
-        #expect(yes.confirms == [L10n.worktreeIgnored])
+        #expect(yes.confirms == [L10n.deleteRiskTitle("keep")])
         #expect(!FileManager.default.fileExists(atPath: s.server + ".worktrees/keep"))
     }
 
@@ -331,7 +485,16 @@ import TestSupport
         ctx.showError = { calls.errors.append($0 + ": " + $1) }
         Action.archive.perform(.task(id), ctx)
         #expect(await waitUntil { h.app.state.tasks.first { $0.id == id }?.archived == true })
-        #expect(await waitUntil { !FileManager.default.fileExists(atPath: s.server + ".worktrees/wip") })
+        #expect(await waitUntil { !h.app.state.pendingRemovals.isEmpty })
+        // The folder waits on the server; with the host away at its time it waits for the connection (HD-178).
+        #expect(FileManager.default.fileExists(atPath: s.server + ".worktrees/wip/.env"))
+        h.remote.disconnect("dev")
+        #expect(await !h.app.runRemoval(h.app.state.pendingRemovals[0].id))
+        #expect(h.app.state.pendingRemovals.first?.keptReason == nil && FileManager.default.fileExists(atPath: s.server + ".worktrees/wip/.env"))
+        h.app.perform { $0.pendingRemovals[0].deadline = .distantPast }
+        h.app.scheduledRemovals = []  // its timer has fired by then
+        #expect(await h.remote.connect("dev") == .connected)
+        #expect(await waitUntil { !FileManager.default.fileExists(atPath: s.server + ".worktrees/wip") && h.app.state.pendingRemovals.isEmpty })
         #expect(calls.confirms.isEmpty && calls.errors.isEmpty)
         #expect(await waitUntil { log(h).contains("kill-session") && log(h).contains("hangar-\(leaf.uuidString.lowercased())") })
         let lines = FakeSSH.calls(h.log).compactMap(\.last)
@@ -374,7 +537,7 @@ import TestSupport
         let s = try await setUp(h, connect: false)
         // Deleting with the host down: refused (the server's worktree can't be checked), the task stays.
         let (id, calls, ctx) = deletion(h, s, branch: "old", answer: true)
-        Action.deletePermanently.perform(.task(id), ctx)
+        await deleteTaskPermanently(id, alsoWorktree: true, ctx: ctx)
         #expect(await waitUntil { calls.errors.count == 1 })
         #expect(h.app.state.tasks.contains { $0.id == id })
         #expect(calls.confirms.isEmpty)

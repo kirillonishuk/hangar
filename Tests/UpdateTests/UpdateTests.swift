@@ -241,6 +241,7 @@ private func releaseJSON(tag: String = "v0.3.0", draft: Bool = false, prerelease
         let sleeper = Process()
         sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
         sleeper.arguments = ["0.5"]
+        sleeper.detachOutput()
         try sleeper.run()
         let status = try await runScript(Updater.scriptArguments(pid: sleeper.processIdentifier, source: source, target: target,
                                                                  mount: nil, errorFile: err, relaunch: .none), in: dir)
@@ -298,6 +299,7 @@ private func releaseJSON(tag: String = "v0.3.0", draft: Bool = false, prerelease
         let sleeper = Process()
         sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
         sleeper.arguments = ["30"]
+        sleeper.detachOutput()
         try sleeper.run()
         defer { sleeper.terminate() }
         let status = try await runScript(Updater.scriptArguments(pid: sleeper.processIdentifier, source: target, target: target,

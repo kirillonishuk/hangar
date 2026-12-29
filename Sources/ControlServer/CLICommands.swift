@@ -12,9 +12,10 @@ usage:
   hangar projects list [--json]
   hangar projects add <path> [--host H] [--json]   (with --host: a path on the server, quote ~ so the local shell keeps it)
   hangar sessions list [--project P] [--git] [--json]   (--git: +added −removed lines and files vs the base, dirty, ↑ahead ↓behind)
-  hangar sessions create --project P --name N [--worktree [--base B]] [--prompt TEXT] [--json]
-  hangar sessions archive --session S --yes [--force] [--json]   (removes a worktree, keeps its branch; --force: even with uncommitted or ignored files)
-  hangar sessions spawn --name N --prompt TEXT [--agent claude|codex] [--worktree [--base B]] [--parent S] [--json]
+  hangar sessions create --project P --name N [--worktree [--base B] [--branch NAME]] [--prompt TEXT] [--json]
+    (--worktree: a separate copy named worktree-N, on a new branch of that name; --branch: another new branch, or an existing one as it is)
+  hangar sessions archive --session S --yes [--force] [--json]   (a worktree is removed after 2 minutes, its branch stays; --force: even if files are lost, or an agent or a program in a terminal stops, but never unsaved text or a locked worktree)
+  hangar sessions spawn --name N --prompt TEXT [--agent claude|codex] [--worktree [--base B] [--branch NAME]] [--parent S] [--json]
     (a sub-session of the calling chat, from HANGAR_LEAF_ID, or of --parent, shown under it in the sidebar; works in the
     parent's folder, --worktree: in a new worktree; nothing reaches the parent, the user is notified when it finishes)
   hangar sessions wait [S…] [--timeout SECONDS] [--parent S] [--json]   (until sub-sessions are done / need input / failed;
@@ -55,9 +56,9 @@ private func grammar(_ command: String) -> Grammar? {
     case "projects add": Grammar(values: ["--host"], positionals: 1...1)
     case "sessions list": Grammar(values: ["--project"], flags: ["--git"])
     case "sessions restore": Grammar(values: ["--session"])
-    case "sessions create": Grammar(values: ["--project", "--name", "--base", "--prompt"], flags: ["--worktree"])
+    case "sessions create": Grammar(values: ["--project", "--name", "--base", "--branch", "--prompt"], flags: ["--worktree"])
     case "sessions archive": Grammar(values: ["--session"], flags: ["--yes", "--force"])
-    case "sessions spawn": Grammar(values: ["--name", "--prompt", "--agent", "--base", "--parent"], flags: ["--worktree"])
+    case "sessions spawn": Grammar(values: ["--name", "--prompt", "--agent", "--base", "--branch", "--parent"], flags: ["--worktree"])
     case "sessions wait": Grammar(values: ["--timeout", "--parent"], positionals: 0...16)
     case "sessions note": Grammar(values: ["--session"], positionals: 0...Int.max)
     case "tabs open": Grammar(values: ["--session", "--kind", "--prompt"])
@@ -138,7 +139,8 @@ public func parseCLI(_ args: [String], cwd: String, callerLeaf: String? = nil) -
         guard let name = required("name") else { return missing("name") }
         let worktree = flags.contains("--worktree")
         if values["--base"] != nil, !worktree { return .usage("--base requires --worktree") }
-        call = .tasksCreate(project: project, name: name, worktree: worktree, base: values["--base"], prompt: values["--prompt"])
+        if values["--branch"] != nil, !worktree { return .usage("--branch requires --worktree") }
+        call = .tasksCreate(project: project, name: name, worktree: worktree, base: values["--base"], branch: values["--branch"], prompt: values["--prompt"])
     case "sessions spawn":
         guard let name = required("name") else { return missing("name") }
         guard let prompt = required("prompt") else { return missing("prompt") }
@@ -149,8 +151,9 @@ public func parseCLI(_ args: [String], cwd: String, callerLeaf: String? = nil) -
         }
         let worktree = flags.contains("--worktree")
         if values["--base"] != nil, !worktree { return .usage("--base requires --worktree") }
+        if values["--branch"] != nil, !worktree { return .usage("--branch requires --worktree") }
         guard let parent = values["--parent"] ?? callerLeaf else { return .usage("not inside a Hangar chat: pass --parent") }
-        call = .tasksSpawn(parent: parent, name: name, prompt: prompt, agent: agent, worktree: worktree, base: values["--base"])
+        call = .tasksSpawn(parent: parent, name: name, prompt: prompt, agent: agent, worktree: worktree, base: values["--base"], branch: values["--branch"])
     case "sessions wait":
         var timeout = ControlMethod.waitDefaultSeconds
         if let raw = values["--timeout"] {
@@ -186,7 +189,7 @@ public func parseCLI(_ args: [String], cwd: String, callerLeaf: String? = nil) -
     case "sessions archive":
         guard let task = required("session") else { return missing("session") }
         guard flags.contains("--yes") else { return .confirmRequired("refusing to archive without --yes") }
-        call = .tasksArchive(task: task, force: flags.contains("--force"))
+        call = .tasksArchive(task: task, force: flags.contains("--force"), caller: callerLeaf)
     case "tabs open":
         guard let task = required("session") else { return missing("session") }
         guard let raw = required("kind") else { return missing("kind") }
@@ -295,7 +298,7 @@ public func formatHuman(_ call: ControlCall, result: Data) -> String {
     case .sshOpen:
         text = (try? d.decode(TabResult.self, from: result)).map { "tab \(id($0.tab.id))" }
     case .tasksArchive:
-        text = (try? d.decode(ArchiveResult.self, from: result)).map { "archived \(id($0.task))" + ($0.worktreeRemoved ? "; worktree removed, branch kept" : "") }
+        text = (try? d.decode(ArchiveResult.self, from: result)).map { "archived \(id($0.task))" + ($0.worktreeRemoved ? "; its worktree is removed in 2 minutes (restore before that keeps every file), branch kept" : "") }
     case .linksCreate:
         text = (try? d.decode(LinkResult.self, from: result))?.url
     case .tasksSpawn:

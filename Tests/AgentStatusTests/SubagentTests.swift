@@ -21,9 +21,9 @@ private func run(_ signals: [AgentSignal], from start: LeafStatus = LeafStatus()
     }
 
     @Test func subagentStartMarksWorking() {
-        var waiting = LeafStatus()
-        waiting.state = .waiting
-        #expect(fold(waiting, hook(.subagentStart), agent: .claude).state == .working)
+        var done = LeafStatus()
+        done.turn = .done
+        #expect(fold(done, hook(.subagentStart), agent: .claude).state == .working)
     }
 
     @Test func waitingKeepsTheCount() {

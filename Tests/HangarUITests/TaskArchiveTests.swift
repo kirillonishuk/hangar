@@ -1,3 +1,4 @@
+import ControlServer
 import Exec
 import Foundation
 import Testing
@@ -36,7 +37,7 @@ import TestSupport
         var ctx = ActionContext(app: app)
         ctx.confirm = { m, i, _, then in calls.confirms.append(m); calls.infos.append(i); if answer { then() } }
         ctx.showError = { calls.errors.append(($0, $1)) }
-        ctx.didArchive = { calls.archived.append($0) }
+        ctx.didArchive = { calls.archived += $0.ids }
         return (t, app, id, main, wt, calls, ctx)
     }
 
@@ -48,6 +49,7 @@ import TestSupport
         defer { t.cleanup() }
         await archiveTask(id, ctx: ctx)
         #expect(archived(app, id))
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
         #expect(try await t.git("branch", "--list", "x", in: t.repo) != "")
         #expect(calls.archived == [id] && calls.confirms.isEmpty && calls.errors.isEmpty)
@@ -62,6 +64,7 @@ import TestSupport
         let before = Date()
         await archiveTask(id, ctx: ctx)
         let task = try #require(app.state.tasks.first { $0.id == id })
+        #expect(await app.wipeNow())
         #expect(task.archived && !exists(wt))
         #expect(task.archivedChanges == LineChanges(added: 2, deleted: 0))
         #expect((task.archivedAt ?? .distantPast) >= before.addingTimeInterval(-1))
@@ -108,7 +111,7 @@ import TestSupport
         defer { t.cleanup() }
         try "u".write(toFile: wt + "/untracked.txt", atomically: true, encoding: .utf8)
         await archiveTask(id, ctx: ctx)
-        #expect(calls.confirms == [L10n.worktreeDirty])
+        #expect(calls.confirms == [L10n.archiveRiskTitle("x")])
         #expect(!archived(app, id) && exists(wt + "/untracked.txt"))
         #expect(calls.archived.isEmpty)
     }
@@ -121,9 +124,10 @@ import TestSupport
         _ = try await t.git("commit", "-q", "-m", "ignore", in: wt)
         try "secret".write(toFile: wt + "/.env", atomically: true, encoding: .utf8)
         await archiveTask(id, ctx: ctx)
-        #expect(calls.confirms == [L10n.worktreeIgnored])
+        #expect(calls.confirms == [L10n.archiveRiskTitle("x")])
         #expect(calls.infos.first?.contains(".env") == true)
-        #expect(await waitUntil { archived(app, id) && !exists(wt) && !calls.archived.isEmpty })
+        #expect(await waitUntil { archived(app, id) && !calls.archived.isEmpty })
+        #expect(await app.wipeNow() && !exists(wt))
         #expect(calls.archived == [id])
         #expect(try await t.git("branch", "--list", "x", in: t.repo) != "")
     }
@@ -136,16 +140,17 @@ import TestSupport
         _ = try await t.git("add", ".gitignore", in: wt)
         _ = try await t.git("commit", "-q", "-m", "ignore", in: wt)
         try "secret".write(toFile: wt + "/.env", atomically: true, encoding: .utf8)
-        let shown = WorktreeCheck.atRisk(dirty: false, ignored: [".env"])
+        let shown = ArchiveRisks(copies: [wt: WorktreeCheck(ignored: [".env"])])
         try "edit".write(toFile: wt + "/a.txt", atomically: true, encoding: .utf8)
         try "db".write(toFile: wt + "/new.env", atomically: true, encoding: .utf8)
         await archiveTask(id, ctx: ctx, shown: shown)
-        #expect(calls.confirms == [L10n.worktreeDirty])
+        #expect(calls.confirms == [L10n.archiveRiskTitle("x")])
         #expect(!archived(app, id) && exists(wt + "/a.txt"))
         // What was shown is still all there is: it goes.
         _ = try await t.git("checkout", "--", "a.txt", in: wt)
         try FileManager.default.removeItem(atPath: wt + "/new.env")
         #expect(await app.archiveRemovingWorktree(id, force: true, shown: shown) == .archived(worktreeRemoved: true))
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
     }
 
@@ -154,29 +159,74 @@ import TestSupport
         let (t, app, id, _, wt, _, _) = try await make()
         defer { t.cleanup() }
         try "mine".write(toFile: wt + "/a.txt", atomically: true, encoding: .utf8)
-        let shown = try await checkWorktree(wt, git: Git(repo: t.repo), runner: .local)
+        let shown = ArchiveRisks(copies: [wt: try await checkWorktree(wt, git: Git(repo: t.repo), runner: .local)])
         try "agent".write(toFile: wt + "/a.txt", atomically: true, encoding: .utf8)
-        guard case .atRisk(true, _, _) = await app.archiveRemovingWorktree(id, force: true, shown: shown) else { Issue.record("not asked"); return }
+        guard case .atRisk = await app.archiveRemovingWorktree(id, force: true, shown: shown) else { Issue.record("not asked"); return }
         try "mine".write(toFile: wt + "/a.txt", atomically: true, encoding: .utf8)
         try "n".write(toFile: wt + "/new.txt", atomically: true, encoding: .utf8)
         guard case .atRisk = await app.archiveRemovingWorktree(id, force: true, shown: shown) else { Issue.record("not asked"); return }
         try FileManager.default.removeItem(atPath: wt + "/new.txt")
         #expect(await app.archiveRemovingWorktree(id, force: true, shown: shown) == .archived(worktreeRemoved: true))
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
     }
 
     @Test func coveredRisk() {
-        let shown = WorktreeCheck.atRisk(dirty: false, ignored: [".env", "dev.db"])
-        #expect(WorktreeCheck.clean.isCovered(by: nil))
+        let shown = WorktreeCheck(ignored: [".env", "dev.db"])
+        #expect(WorktreeCheck().isCovered(by: nil))
         #expect(!shown.isCovered(by: nil))
-        #expect(WorktreeCheck.atRisk(dirty: false, ignored: ["dev.db"]).isCovered(by: shown))
-        #expect(!WorktreeCheck.atRisk(dirty: true, ignored: [".env"]).isCovered(by: shown))
-        #expect(!WorktreeCheck.atRisk(dirty: false, ignored: [".env", "x.log"]).isCovered(by: shown))
-        #expect(WorktreeCheck.atRisk(dirty: true, ignored: []).isCovered(by: .atRisk(dirty: true, ignored: [])))
-        let edited = WorktreeCheck.atRisk(dirty: true, ignored: [], changes: ["a.txt": " M 1", "b.txt": "?? 2"])
-        #expect(WorktreeCheck.atRisk(dirty: true, ignored: [], changes: ["a.txt": " M 1"]).isCovered(by: edited))
-        #expect(!WorktreeCheck.atRisk(dirty: true, ignored: [], changes: ["a.txt": " M 3"]).isCovered(by: edited))
-        #expect(!WorktreeCheck.atRisk(dirty: true, ignored: [], changes: ["c.txt": "?? 4"]).isCovered(by: edited))
+        #expect(WorktreeCheck(ignored: ["dev.db"]).isCovered(by: shown))
+        #expect(!WorktreeCheck(changes: ["a.txt": " M 1"], ignored: [".env"]).isCovered(by: shown))
+        #expect(!WorktreeCheck(ignored: [".env", "x.log"]).isCovered(by: shown))
+        let edited = WorktreeCheck(changes: ["a.txt": " M 1", "b.txt": "?? 2"])
+        #expect(WorktreeCheck(changes: ["a.txt": " M 1"]).isCovered(by: edited))
+        #expect(!WorktreeCheck(changes: ["a.txt": " M 3"]).isCovered(by: edited))
+        #expect(!WorktreeCheck(changes: ["c.txt": "?? 4"]).isCovered(by: edited))
+        // Each of git's own: named before — covered, new — not.
+        let changes: [(inout CopyRisks) -> Void] = [{ $0.lock = "usb" }, { $0.operation = "rebase" }, { $0.looseCommit = "abc" },
+                                                    { $0.submodules = ["s"] }, { $0.nested = ["n"] }, { $0.hidden = ["h"] }]
+        for change in changes {
+            var risky = WorktreeCheck()
+            change(&risky.own)
+            #expect(!risky.isClean && !risky.isCovered(by: nil) && risky.isCovered(by: risky) && WorktreeCheck().isCovered(by: risky))
+        }
+        let agent = UUID(), tabs = ArchiveRisks(agents: [agent: "x"], unsaved: ["/a.txt"])
+        let programs = ArchiveRisks(programs: [agent: "vim"])
+        #expect(!programs.isCovered(by: nil) && programs.isCovered(by: programs) && !programs.beyondForce && programs.forced == programs)
+        #expect(!tabs.isCovered(by: nil) && tabs.isCovered(by: tabs))
+        #expect(!tabs.isCovered(by: ArchiveRisks(agents: [agent: "x"])) && !tabs.isCovered(by: ArchiveRisks(unsaved: ["/a.txt"])))
+    }
+
+    /// A program in a tab or in the bottom terminal: one question that names it (HD-194); the caller's own terminal is not asked about.
+    @Test func runningProgramAsks() async throws {
+        let (t, app, _, main, _, calls, ctx) = try await make()
+        defer { t.cleanup() }
+        app.perform { $0.toggleDrawer(taskId: main) }
+        let drawer = try #require(app.state.tasks.first { $0.id == main }?.drawer.leaf?.id)
+        app.probePrograms = { [drawer: ForegroundProgram(name: "npm run dev", pids: [7])] }
+        guard case .atRisk(let risks) = await app.archiveRemovingWorktree(main, force: false) else { Issue.record("not asked"); return }
+        #expect(risks.summary == "a running program (npm run dev)")
+        await archiveTask(main, ctx: ctx)
+        #expect(await waitUntil { archived(app, main) && app.archivingTasks.isEmpty })
+        #expect(calls.infos == [L10n.riskProgram("npm run dev")])
+        app.restore(taskId: main)
+        #expect(await app.archiveRemovingWorktree(main, force: false, caller: drawer) == .archived(worktreeRemoved: false))
+    }
+
+    /// A claude started by hand in the bottom terminal is an agent, not a program: working, it is asked about too.
+    @Test func workingAgentInTheBottomTerminalAsks() async throws {
+        let (t, app, _, main, _, _, _) = try await make()
+        defer { t.cleanup() }
+        app.perform { $0.toggleDrawer(taskId: main) }
+        let drawer = try #require(app.state.tasks.first { $0.id == main }?.drawer.leaf?.id)
+        var start = EventMessage(tab: drawer, leaf: drawer, kind: .sessionStart, session: "s")
+        start.claudePid = 7
+        app.handle(.event(start))
+        app.handle(.event(EventMessage(tab: drawer, leaf: drawer, kind: .prompt)))
+        app.probePrograms = { [drawer: ForegroundProgram(name: "claude", pids: [7])] }
+        guard case .atRisk(let risks) = await app.archiveRemovingWorktree(main, force: false) else { Issue.record("not asked"); return }
+        #expect(risks.agents.keys.map { $0 } == [drawer] && risks.programs.isEmpty)
+        #expect(app.quitWork.count == 1)
     }
 
     /// Double ⌘⇧W (or CLI with the UI): the second archive during the first one's check refuses, the folder goes once.
@@ -188,6 +238,7 @@ import TestSupport
         let outcomes = await [first, second]
         #expect(outcomes.contains(.archived(worktreeRemoved: true)))
         #expect(outcomes.contains(.inProgress))
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
     }
 
@@ -209,6 +260,7 @@ import TestSupport
         #expect(exists(wt + "/untracked.txt") && calls.confirms.isEmpty)  // the parent's work: not even asked about
         try FileManager.default.removeItem(atPath: wt + "/untracked.txt")
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         #expect(archived(app, id) && !exists(wt))
         #expect(try await t.git("branch", "--list", "x", in: t.repo) != "")
     }
@@ -221,12 +273,13 @@ import TestSupport
         app.select(taskId: sub)
         try "u".write(toFile: wt + "/untracked.txt", atomically: true, encoding: .utf8)
         await archiveTask(id, ctx: ctx)
-        #expect(calls.confirms == [L10n.worktreeDirty])
+        #expect(calls.confirms == [L10n.archiveRiskTitle("x")])
         #expect(!archived(app, id) && !archived(app, sub) && exists(wt + "/untracked.txt"))
         #expect(app.state.selectedTaskId == sub)
         // Clean: both go, and the folder with them.
         try FileManager.default.removeItem(atPath: wt + "/untracked.txt")
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         #expect(archived(app, id) && archived(app, sub) && !exists(wt))
         // Restoring the parent brings the worktree back; its sub-chat stays in History.
         await restoreArchivedTask(id, ctx: ctx)
@@ -251,6 +304,7 @@ import TestSupport
         try "SECRET=1".write(toFile: wt + "/.env", atomically: true, encoding: .utf8)
         await archiveTask(id, ctx: ctx)
         #expect(calls.confirms.isEmpty && calls.errors.isEmpty)
+        #expect(await app.wipeNow())
         #expect(archived(app, id) && !exists(wt))
     }
 
@@ -265,7 +319,7 @@ import TestSupport
         let leaf = try #require(app.state.tasks.first { $0.id == id }?.tabs.first?.root.leaves.first)
         app.restoredLeaves.remove(leaf.id)  // a live tab, not one waiting to resume after a restart
         await archiveTask(id, ctx: ctx)
-        #expect(calls.confirms == [L10n.worktreeIgnored])
+        #expect(calls.confirms == [L10n.archiveRiskTitle("x")])
         #expect(calls.infos.first?.contains("dev.db, .env") == true)
         #expect(calls.infos.first?.contains("node_modules") == false)
         #expect(!archived(app, id) && exists(wt + "/dev.db"))
@@ -290,6 +344,7 @@ import TestSupport
         try "d".write(toFile: wt + "/.DS_Store", atomically: true, encoding: .utf8)
         await archiveTask(id, ctx: ctx)
         #expect(calls.confirms.isEmpty && calls.errors.isEmpty)
+        #expect(await app.wipeNow())
         #expect(archived(app, id) && !exists(wt))
     }
 
@@ -305,7 +360,7 @@ import TestSupport
         try "c".write(toFile: wt + "/.claude/.cache/blob", atomically: true, encoding: .utf8)
         try "{}".write(toFile: wt + "/.claude/settings.local.json", atomically: true, encoding: .utf8)
         await archiveTask(id, ctx: ctx)
-        #expect(calls.confirms == [L10n.worktreeIgnored])
+        #expect(calls.confirms == [L10n.archiveRiskTitle("x")])
         #expect(calls.infos.first?.contains("settings.local.json") == true)
         #expect(calls.infos.first?.contains(".cache") == false)
         #expect(!archived(app, id) && exists(wt))
@@ -324,6 +379,7 @@ import TestSupport
             s.setAgentSessionId(leafId: claude, sid)
         }
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
         await restoreArchivedTask(id, ctx: ctx, reselect: true)
         #expect(!archived(app, id))
@@ -356,6 +412,7 @@ import TestSupport
             s.setAgentSessionId(leafId: claude, "0b6c4a52-7c1e-4c1a-9a55-3f1a2b3c4d5e")
         }
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         _ = try await t.git("branch", "-D", "x", in: t.repo)
         await restoreArchivedTask(id, ctx: ctx)
         #expect(calls.confirms == [L10n.branchGone("x")])
@@ -372,22 +429,23 @@ import TestSupport
         let (t, app, id, _, _, calls, ctx) = try await make(answer: false)
         defer { t.cleanup() }
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         _ = try await t.git("branch", "-D", "x", in: t.repo)
         await restoreArchivedTask(id, ctx: ctx)
         #expect(calls.confirms == [L10n.branchGone("x")])
         #expect(archived(app, id))
     }
 
-    /// Crash-safe archive (HD-059): the folder leaves its place in one rename, so a quit mid-removal
-    /// leaves only `<path>.hangar-removing`, never a half folder at `<path>`.
-    @Test func archiveRenamesToTombstoneFirst() async throws {
+    /// The folder goes, git's record and what was moved aside with it.
+    @Test func nothingIsLeftAfterTheWipe() async throws {
         let (t, app, id, _, wt, _, _) = try await make()
         defer { t.cleanup() }
         let outcome = await app.archiveRemovingWorktree(id, force: false)
         #expect(outcome == .archived(worktreeRemoved: true))
+        #expect(await app.wipeNow())
         #expect(!exists(wt))
         #expect(try await t.git("worktree", "list", in: t.repo).contains("/x\n") == false)
-        #expect(await waitUntil { !exists(wt + ".hangar-removing") })
+        #expect(try FileManager.default.contentsOfDirectory(atPath: t.worktrees).isEmpty)
     }
 
     /// HD-105: Hangar's status line override in the worktree is taken out first, so it does not make the archive «at risk».
@@ -428,6 +486,7 @@ import TestSupport
         defer { t.cleanup() }
         try await t.commit(file: "work.txt", on: "x", in: wt)
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         try FileManager.default.createDirectory(atPath: wt + "/src", withIntermediateDirectories: true)
         try "half".write(toFile: wt + "/src/left.txt", atomically: true, encoding: .utf8)
         await restoreArchivedTask(id, ctx: ctx)
@@ -444,6 +503,7 @@ import TestSupport
         let (t, app, id, _, wt, _, ctx) = try await make()
         defer { t.cleanup() }
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         try FileManager.default.createDirectory(atPath: wt, withIntermediateDirectories: true)
         try "junk".write(toFile: wt + "/.git", atomically: true, encoding: .utf8)
         try "mine".write(toFile: wt + "/notes.txt", atomically: true, encoding: .utf8)
@@ -465,11 +525,193 @@ import TestSupport
         #expect(try await t.git("rev-parse", "--is-inside-work-tree", in: wt) == "true")
     }
 
+    // MARK: Whose folder is at the path (HD-180)
+
+    /// A parent and its sub-chat share the copy; its branch was renamed while the parent was archived: follows, as before.
+    @Test func restoreIntoFamilyFolderAfterBranchRename() async throws {
+        let (t, app, id, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        let sub = try shared(app, parent: id)
+        app.archive(taskId: id)
+        _ = try await t.git("branch", "-m", "x", "renamed", in: wt)
+        app.perform { $0.setWorktreeBranch(taskId: sub, "renamed") }
+        #expect(await app.restoreFromArchive(id) == .restored)
+        #expect(app.state.tasks.first { $0.id == id }?.branch == "renamed" && !archived(app, id))
+    }
+
+    /// The folder stayed and was switched to another branch, nobody else holds it: follows, as before.
+    @Test func restoreFollowsASwitchedFolder() async throws {
+        let (t, app, id, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        app.archive(taskId: id)
+        _ = try await t.git("switch", "-q", "-c", "other", in: wt)
+        #expect(await app.restoreFromArchive(id) == .restored)
+        #expect(app.state.tasks.first { $0.id == id }?.branch == "other" && !archived(app, id))
+    }
+
+    @Test func restoreRefusesAnotherRepositorysFolder() async throws {
+        let (t, app, id, _, wt, calls, ctx) = try await make()
+        defer { t.cleanup() }
+        app.archive(taskId: id)
+        _ = try await t.git("worktree", "remove", wt, in: t.repo)
+        let other = t.root + "/other"
+        _ = try await t.git("init", "-q", "-b", "main", other, in: t.root)
+        try await t.commit(file: "o.txt", on: "main", in: other)
+        _ = try await t.git("worktree", "add", "-q", "-b", "theirs", wt, "main", in: other)
+        await restoreArchivedTask(id, ctx: ctx)
+        #expect(calls.errors.map(\.0) == [L10n.restoreOtherRepo])
+        #expect(calls.errors.first?.1.contains(wt) == true && calls.errors.first?.1.contains("/other") == true)
+        #expect(archived(app, id) && app.state.tasks.first { $0.id == id }?.branch == "x")
+        #expect(exists(wt + "/o.txt"))
+    }
+
+    @Test func restoreRefusesAFolderAnUnrelatedChatHolds() async throws {
+        let (t, app, id, _, wt, calls, ctx) = try await make()
+        defer { t.cleanup() }
+        app.archive(taskId: id)
+        _ = try await t.git("worktree", "remove", wt, in: t.repo)
+        _ = try await t.git("worktree", "add", "-q", "-b", "theirs", wt, "main", in: t.repo)
+        let project = app.state.projects[0].id
+        app.perform { _ = $0.addTask(projectId: project, name: "holder", mode: .worktree(path: wt, branch: "theirs", base: "main")) }
+        await restoreArchivedTask(id, ctx: ctx)
+        #expect(calls.errors.map(\.0) == [L10n.restoreHeld("holder")])
+        #expect(calls.errors.first?.1 == L10n.restoreHeldInfo("theirs"))
+        #expect(archived(app, id) && app.state.tasks.first { $0.id == id }?.branch == "x")
+        #expect(exists(wt + "/a.txt"))
+    }
+
+    /// Another repository, with a copy of it at `path` (the chat's own one removed); returns its folder.
+    private func foreignCopy(_ t: TempRepo, at path: String) async throws -> String {
+        _ = try await t.git("worktree", "remove", path, in: t.repo)
+        let other = t.root + "/other"
+        _ = try await t.git("init", "-q", "-b", "main", other, in: t.root)
+        try await t.commit(file: "o.txt", on: "main", in: other)
+        _ = try await t.git("worktree", "add", "-q", "-b", "theirs", path, "main", in: other)
+        return other
+    }
+
+    /// The project's path typed in another letter case (macOS disks ignore it) is the same repository: restore, archive.
+    @Test func projectPathInAnotherCaseIsTheSameRepository() async throws {
+        let (t, _, _, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        let typed = (t.repo as NSString).deletingLastPathComponent + "/REPO"
+        let copy = t.worktrees + "/X"
+        guard exists(typed) && exists(copy) else { return }  // a case-sensitive disk
+        var s = WorkspaceState()
+        let p = s.addProject(name: "app", path: typed)
+        let id = s.addTask(projectId: p, name: "x", mode: .worktree(path: copy, branch: "x", base: "main"))
+        s.archiveTask(id: id)
+        let dir = URL(fileURLWithPath: t.root + "/state2")
+        let app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("config.toml"))
+        app.keepAwake = .inert()
+        #expect(await app.restoreFromArchive(id) == .restored)
+        #expect(try await linkedWorktree(copy, mainFolder: typed, runner: .local) != nil)
+        #expect(try await linkedWorktree(typed, mainFolder: t.repo, runner: .local) == nil)  // still the main folder
+        #expect(await app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: true))
+        #expect(await app.wipeNow() && !exists(wt))
+    }
+
+    /// The project's folder is gone (moved): a live copy of another repository at the chat's path is still not its own.
+    @Test func restoreRefusesAForeignCopyWhenTheProjectIsGone() async throws {
+        let (t, app, id, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        app.archive(taskId: id)
+        let other = try await foreignCopy(t, at: wt)
+        try FileManager.default.moveItem(atPath: t.repo, toPath: t.root + "/moved")
+        #expect(await app.restoreFromArchive(id) == .projectMissing(path: t.repo))
+        #expect(archived(app, id) && exists(other + "/o.txt"))
+        guard case .failure(let e) = await app.respond(1, .tasksRestore(task: "x")).body else { Issue.record("restored"); return }
+        #expect(e.message.contains("correct the project's path"))
+    }
+
+    /// An ordinary repository at the path is named once.
+    @Test func ordinaryRepositoryAtThePathIsNamedOnce() async throws {
+        let (t, app, id, _, wt, calls, ctx) = try await make()
+        defer { t.cleanup() }
+        app.archive(taskId: id)
+        _ = try await t.git("worktree", "remove", wt, in: t.repo)
+        _ = try await t.git("init", "-q", "-b", "main", wt, in: t.root)
+        await restoreArchivedTask(id, ctx: ctx)
+        #expect(calls.errors.map(\.1) == [L10n.restoreOtherRepoHere(wt)])
+    }
+
+    /// Two sub-chats sharing a copy stay family once their archived parent is deleted.
+    @Test func subChatsStayFamilyWithoutTheirParent() async throws {
+        let (t, app, id, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        let first = try shared(app, parent: id), second = try shared(app, parent: id)
+        for chat in [id, first] { app.archive(taskId: chat) }
+        app.perform { $0.deleteTask(id: id) }
+        _ = try await t.git("branch", "-m", "x", "renamed", in: wt)
+        app.perform { $0.setWorktreeBranch(taskId: second, "renamed") }
+        #expect(await app.restoreFromArchive(first) == .restored)
+        #expect(app.state.tasks.first { $0.id == first }?.branch == "renamed")
+    }
+
+    /// The holder knows the folder by its real path, the archived chat through a symlink.
+    @Test func restoreSeesAHolderThroughASymlink() async throws {
+        let (t, app, id, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        let link = t.root + "/link"
+        try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: t.worktrees)
+        app.archive(taskId: id)
+        _ = try await t.git("switch", "-q", "-c", "theirs", in: wt)
+        let project = app.state.projects[0].id
+        var linked = UUID()
+        app.perform { s in
+            s.deleteTask(id: id)
+            linked = s.addTask(projectId: project, name: "linked", mode: .worktree(path: link + "/x", branch: "x", base: "main"))
+            s.archiveTask(id: linked)
+            _ = s.addTask(projectId: project, name: "holder", mode: .worktree(path: wt, branch: "theirs", base: "main"))
+        }
+        #expect(await app.restoreFromArchive(linked) == .heldBySession(name: "holder", branch: "theirs"))
+    }
+
+    /// Detached: nobody's branch, whatever the holder's stored one says (the same name even).
+    @Test(arguments: ["theirs", "x"]) func restoreRefusesADetachedFolderSomeoneHolds(stored: String) async throws {
+        let (t, app, id, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        app.archive(taskId: id)
+        _ = try await t.git("switch", "-q", "--detach", in: wt)
+        let project = app.state.projects[0].id
+        app.perform { _ = $0.addTask(projectId: project, name: "holder", mode: .worktree(path: wt, branch: stored, base: "main")) }
+        #expect(await app.restoreFromArchive(id) == .heldBySession(name: "holder", branch: nil))
+    }
+
+    /// Both refusals on a server, in the window and through CLI/MCP; the branch is not rewritten.
+    @Test(arguments: [true, false], [true, false]) func refusalsReachTheWindowAndTheCLI(remote: Bool, foreign: Bool) async throws {
+        let (t, local, _, _, wt, _, _) = try await make()
+        defer { t.cleanup() }
+        let h = try await RemoteHostsTests.Harness(); defer { h.cleanup() }
+        let app = remote ? h.app : local
+        if foreign { _ = try await foreignCopy(t, at: wt) } else { _ = try await t.git("switch", "-q", "-c", "theirs", in: wt) }
+        var id = UUID()
+        app.perform { s in
+            for old in s.tasks { s.archiveTask(id: old.id); s.deleteTask(id: old.id) }
+            let p = remote ? s.addRemoteProject(name: "srv", host: "dev", path: t.repo) : s.projects[0].id
+            id = s.addTask(projectId: p, name: "zz", mode: .worktree(path: wt, branch: "x", base: "main"))
+            s.archiveTask(id: id)
+            if !foreign { _ = s.addTask(projectId: p, name: "holder", mode: .worktree(path: wt, branch: "theirs", base: "main")) }
+        }
+        if remote { #expect(await h.remote.connect("dev") == .connected) }
+        var errors: [(String, String)] = []
+        var ctx = ActionContext(app: app)
+        ctx.showError = { errors.append(($0, $1)) }
+        await restoreArchivedTask(id, ctx: ctx)
+        #expect(errors.map(\.0) == [foreign ? L10n.restoreOtherRepo : L10n.restoreHeld("holder")])
+        #expect(errors.first?.1.contains(foreign ? "/other" : "theirs") == true)
+        guard case .failure(let e) = await app.respond(1, .tasksRestore(task: "zz")).body else { Issue.record("restored"); return }
+        #expect(e.message.contains(foreign ? "another repository" : "holder"))
+        #expect(archived(app, id) && app.state.tasks.first { $0.id == id }?.branch == "x")
+        if remote { #expect((try? String(contentsOfFile: h.log, encoding: .utf8))?.contains("git-common-dir") == true) }
+    }
+
     /// Same rules over ssh: a broken folder with `.git` stays, one without is kept aside.
     @Test func remoteRestoreKeepsBrokenFolder() async throws {
         let (t, app, id, _, wt, _, ctx) = try await make()
         defer { t.cleanup() }
         await archiveTask(id, ctx: ctx)
+        #expect(await app.wipeNow())
         let ssh = try FakeSSH.make(dir: t.root + "/fake")
         let runner = Runner.ssh(host: "dev", controlPath: t.root + "/cm", sshPath: ssh.path)
         let git = Git(repo: t.repo, runner: runner)
@@ -511,13 +753,13 @@ import TestSupport
         let ssh = try FakeSSH.make(dir: t.root + "/fake")
         let runner = Runner.ssh(host: "dev", controlPath: t.root + "/cm", sshPath: ssh.path)
         let git = Git(repo: t.repo, runner: runner)
-        await #expect(throws: (any Error).self) { try await moveWorktreeAside(t.repo, git: git, runner: runner) }
+        await #expect(throws: (any Error).self) { try await moveWorktreeAside(t.repo, to: t.repo + ".hangar-removing", git: git, runner: runner) }
         #expect(exists(t.repo + "/a.txt") && !exists(t.repo + ".hangar-removing"))
         let plain = t.root + "/plain"
         _ = try await t.git("init", "-q", plain, in: t.root)
-        await #expect(throws: (any Error).self) { try await moveWorktreeAside(plain, git: git, runner: runner) }
+        await #expect(throws: (any Error).self) { try await moveWorktreeAside(plain, to: plain + ".hangar-removing", git: git, runner: runner) }
         #expect(exists(plain + "/.git"))
-        try await deleteTombstone(try await moveWorktreeAside(wt, git: git, runner: runner), runner: runner)
+        try await wipeAside(wt, git: git, runner: runner)
         #expect(!exists(wt))
     }
 
@@ -525,9 +767,9 @@ import TestSupport
     @Test func undoToastCallsOnUndo() {
         let undo = ArchiveUndo(delay: 60)
         var restored: [UUID] = []
-        undo.onUndo = { restored.append($0) }
+        undo.onUndo = { restored += $0.ids }
         let id = UUID()
-        undo.show(id)
+        undo.show(ArchivedChats(ids: [id]))
         undo.undo(undo.onUndo)
         #expect(restored == [id])
     }
@@ -537,7 +779,7 @@ import TestSupport
         var items: [DispatchWorkItem] = []
         let undo = ArchiveUndo(delay: 5) { _, item in items.append(item) }
         let id = UUID()
-        undo.show(id)
+        undo.show(ArchivedChats(ids: [id]))
         undo.hold(true)
         #expect(items.count == 1 && items[0].isCancelled)
         #expect(undo.taskId == id)
@@ -548,7 +790,7 @@ import TestSupport
         undo.hold(false)  // nothing shown: no new timer
         #expect(items.count == 2)
         // A newer toast while held arms nothing; leaving does.
-        undo.show(id)
+        undo.show(ArchivedChats(ids: [id]))
         #expect(items.count == 3)
         undo.hold(true)
         undo.show(message: "x")

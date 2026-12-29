@@ -1,7 +1,7 @@
 import AppKit
 
 public enum Shortcut: Equatable, CaseIterable {
-    case newTask, newFreeChat, newSubSession, newTab, closeTab, splitRight, splitDown, tab(Int), prevTask, nextTask, toggleInspector, toggleSidebar, addProject, settings
+    case newTask, newTaskSheet, newFreeChat, newSubSession, newTab, closeTab, splitRight, splitDown, tab(Int), prevTask, nextTask, toggleInspector, toggleSidebar, addProject, settings
     case rename, archiveTask, toggleDrawer, limits, prevTab, nextTab, focusSplit(SplitDirection)
     case inspectorFiles, inspectorChanges, inspectorGit, revealInFinder, copyPath, quickOpen, commandPalette
     case attentionFilter, sessions, findInFiles, nextAttention
@@ -11,25 +11,31 @@ public enum Shortcut: Equatable, CaseIterable {
     case runAction
     /// «Только чат»: sidebar on its rail and inspector hidden together (HD-162).
     case chatOnly
+    /// Project tabs (HD-184): 1…8 and the last, «Чаты», neighbours, the list of all.
+    case projectTab(Int), chatsTab, prevProject, nextProject, allProjects
     /// Palette only, no key (design system §6: what the status bar's «N работает» did); not in `allCases`, the key table.
     case nextWorking
+    /// Palette and «Вид» only, no key (HD-189); not in `allCases` either.
+    case keepScreenOn
 
     public static var allCases: [Shortcut] {
-        [.newTask, .newFreeChat, .newSubSession, .newTab, .closeTab, .splitRight, .splitDown] + (1...9).map { .tab($0) }
+        [.newTask, .newTaskSheet, .newFreeChat, .newSubSession, .newTab, .closeTab, .splitRight, .splitDown] + (1...9).map { .tab($0) }
             + [.prevTask, .nextTask, .toggleInspector, .toggleSidebar, .addProject, .settings, .rename, .archiveTask, .toggleDrawer, .limits]
             + [.prevTab, .nextTab] + [SplitDirection.left, .right, .up, .down].map { .focusSplit($0) }
             + [.inspectorFiles, .inspectorChanges, .inspectorGit, .revealInFinder, .copyPath, .quickOpen, .commandPalette]
             + [.attentionFilter, .sessions, .findInFiles, .nextAttention, .runAction, .shortcuts, .chatOnly]
+            + (1...9).map { .projectTab($0) } + [.chatsTab, .prevProject, .nextProject, .allProjects]
     }
 
     /// The physical key (ANSI keyCode, so any layout works), its modifiers and the symbol shown in labels.
     /// One table for matching and labels, so a tooltip can't show a key that does something else.
     var key: (mods: NSEvent.ModifierFlags, code: UInt16, symbol: String) {
         switch self {
-        case .newTask: (.command, 45, "N")
+        case .newTask: (.command, 45, "N")  // a chat at once (HD-183)
+        case .newTaskSheet: ([.command, .shift], 45, "N")  // its sheet: agent, copy, prompt
         case .newFreeChat: ([.command, .option], 45, "N")
         case .newSubSession: ([.command, .option, .shift], 45, "N")  // a sub-chat of the selected chat (HD-128)
-        case .addProject: ([.command, .shift], 45, "N")
+        case .addProject: (.command, 31, "O")  // as «Open…»; free in Ghostty and Monaco
         case .newTab: (.command, 17, "T")
         case .closeTab: (.command, 13, "W")
         case .archiveTask: ([.command, .shift], 13, "W")
@@ -65,8 +71,20 @@ public enum Shortcut: Equatable, CaseIterable {
         case .nextAttention: ([.command, .option], 0, "A")  // the next leaf in the inbox's order
         case .runAction: (.command, 15, "R")  // as Xcode's Run; free in Ghostty
         case .shortcuts: (.command, 44, "/")  // as in VS Code / Slack; Monaco keeps ⌘/ (toggle comment) while it has the keyboard
-        case .nextWorking: ([], .max, "")
+        // ⌃⌘ is free in Ghostty and Monaco; the system has only ⌃⌘F, ⌃⌘Q, ⌃⌘Space and ⌃⌘D of it.
+        case .projectTab(let n): ([.command, .control], digitKeyCodes.indices.contains(n - 1) ? digitKeyCodes[n - 1] : .max, "\(n)")
+        case .chatsTab: ([.command, .control], 29, "0")
+        case .prevProject: ([.command, .control], 33, "[")
+        case .nextProject: ([.command, .control], 30, "]")
+        case .allProjects: ([.command, .control], 35, "P")
+        case .nextWorking, .keepScreenOn: ([], .max, "")
         }
+    }
+
+    /// A held key acts once: its repeats must not open, close or split dozens of tabs.
+    var firesOnce: Bool {
+        let once: [Shortcut] = [.newTask, .newTaskSheet, .newFreeChat, .addProject, .closeTab, .newTab, .splitRight, .splitDown, .toggleDrawer, .limits, .revealInFinder, .copyPath, .quickOpen, .commandPalette, .nextAttention, .shortcuts, .allProjects]
+        return once.contains(self)
     }
 
     /// «⌥⌘I»: modifiers in the macOS menu order ⌃⌥⇧⌘, then the key.

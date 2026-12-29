@@ -233,8 +233,8 @@ extension View {
     }
 }
 
-/// Confirmations and notices in the sheet style (instead of a system alert): the question, what it means, an
-/// optional switch (e.g. «also delete the branch»), «Отмена» and the primary button (destructive by default).
+/// Confirmations and notices in the sheet style (instead of a system alert): the question, what it means,
+/// «Отмена» and the primary button (destructive by default).
 /// ⌘↩ runs the primary button, Esc cancels; `other` adds a middle button («Не сохранять», no key).
 /// `onCancel == nil` makes a notice with one «OK» (↩, ⌘↩ or Esc).
 struct ConfirmSheet: View {
@@ -242,27 +242,40 @@ struct ConfirmSheet: View {
     var info = ""
     var button = L10n.ok
     var destructive = true
-    var checkbox: String?
     var other: String?
     var onOther: () -> Void = {}
-    let onConfirm: (_ checked: Bool) -> Void
+    let onConfirm: () -> Void
     var onCancel: (() -> Void)?
-    @State private var checked = false
+
+    private var infoText: some View {
+        Text(verbatim: info)
+            .foregroundStyle(Theme.ui.text2)
+            .lineLimit(nil)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .textSelection(.enabled)  // an error in it can be copied
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SheetHeader(title: message)
             if !info.isEmpty {
-                Text(verbatim: info)
-                    .foregroundStyle(Theme.ui.text2)
-                    .lineLimit(nil)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)  // an error in it can be copied
-                    .padding(.top, Theme.sheetNameTop)
-            }
-            if let checkbox {
-                Checkbox(checkbox, isOn: $checked)
-                    .padding(.top, Theme.sheetGap)
+                // Several chats with several risks each (HD-178): the buttons stay on a small screen.
+                ViewThatFits(in: .vertical) {
+                    infoText
+                    ScrollView { infoText.padding(.bottom, Theme.sheetInfoFade) }
+                        .scrollIndicatorsFlash(onAppear: true)
+                        // The scroller hides itself, and the text may end between two lines: the fade says there is more.
+                        .mask {
+                            VStack(spacing: 0) {
+                                Color.black
+                                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom).frame(height: Theme.sheetInfoFade)
+                            }
+                        }
+                }
+                .frame(maxHeight: Theme.sheetInfoMaxHeight)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, Theme.sheetNameTop)
             }
             SheetFooter {
                 if let onCancel {
@@ -273,18 +286,18 @@ struct ConfirmSheet: View {
                         Button(other, action: onOther)
                             .buttonStyle(.hangar(.secondary))
                     }
-                    Button(button) { onConfirm(checked) }
+                    Button(button) { onConfirm() }
                         .buttonStyle(.hangar(destructive ? .destructive : .primary))
                         .keyboardShortcut(.return, modifiers: .command)
                 } else {
-                    Button(button) { onConfirm(false) }
+                    Button(button) { onConfirm() }
                         .buttonStyle(.hangar(.primary))
                         .keyboardShortcut(.defaultAction)
                         // A notice: ⌘↩ (every sheet's confirm, HD-155) and Esc close it too (the invisible buttons only carry the keys).
                         .background {
-                            Button("") { onConfirm(false) }.keyboardShortcut(.cancelAction)
+                            Button("") { onConfirm() }.keyboardShortcut(.cancelAction)
                                 .opacity(0).accessibilityHidden(true)
-                            Button("") { onConfirm(false) }.keyboardShortcut(.return, modifiers: .command)
+                            Button("") { onConfirm() }.keyboardShortcut(.return, modifiers: .command)
                                 .opacity(0).accessibilityHidden(true)
                         }
                 }

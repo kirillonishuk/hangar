@@ -18,7 +18,7 @@ import Workspace
         let t = s.addTask(projectId: p, name: "main")
         s.addTab(taskId: t, kind: .claude)
         build(&s, t)
-        s.selectedTaskId = t
+        s.select(taskId: t)
         let app = AppState(state: s, store: StateStore(directory: root.appendingPathComponent("state")), config: HangarConfig(),
                            configURL: root.appendingPathComponent("c.toml"), socketPath: "/tmp/hg-test/hangar.sock")
         app.keepAwake = .inert()
@@ -175,7 +175,7 @@ import Workspace
         let p = s.addProject(name: "p", path: "/tmp")
         let t = s.addTask(projectId: p, name: "t")
         s.addTab(taskId: t, kind: .choose)
-        s.selectedTaskId = t
+        s.select(taskId: t)
         let app = AppState(state: s, store: StateStore(directory: root.appendingPathComponent("state")), config: HangarConfig(),
                            configURL: root.appendingPathComponent("c.toml"), socketPath: "/tmp/hg-test/hangar.sock")
         app.keepAwake = .inert()

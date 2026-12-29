@@ -246,7 +246,7 @@ private func commands(_ text: String) throws -> [String] {
         #expect(!new.contains("/Old"))
         #expect(claudeState(new, cli: "/New/hangar") == .installed)
         let ours = try commands(new).filter(isHangarCommand)
-        #expect(ours.count == claudeHooks.count)
+        #expect(ours.count == claudeHooks.filter { $0.since == nil }.count)
         #expect(Set(ours).count == ours.count)
         // --then preserved through the move
         let original = try statusCommand(f)
@@ -317,7 +317,7 @@ private func commands(_ text: String) throws -> [String] {
     let cli = "/Users/me/My Apps/Hangar.app/Contents/Helpers/hangar"
     let out = try claudeInstall(fBoth, cli: cli)
     let ours = try commands(out).filter(isHangarCommand)
-    #expect(ours.count == claudeHooks.count)
+    #expect(ours.count == claudeHooks.filter { $0.since == nil }.count)
     #expect(ours.allSatisfy { $0.hasPrefix("'/Users/me/My Apps/Hangar.app/Contents/Helpers/hangar' event ") })
     #expect(shellWords(ours[0])?.first == cli)
     let sl = try statusCommand(out)!
@@ -423,4 +423,59 @@ private func commands(_ text: String) throws -> [String] {
 @Test func installPlanHasStopFailureForAllErrorsAndPermissionRequest() {
     #expect(claudeHooks.contains { $0.event == "StopFailure" && $0.matcher == nil && $0.kind == "stop-failure" })
     #expect(claudeHooks.contains { $0.event == "PermissionRequest" && $0.matcher == nil && $0.kind == "permission-request" })
+}
+
+/// HD-181: an unknown hook makes claude warn at every start, so each new one needs a claude that knows it.
+@Suite struct ClaudeHookVersionTests {
+    private let cli = "/A/hangar"
+    private func kinds(_ text: String?) throws -> Set<String> {
+        Set(try commands(try #require(text)).filter(isHangarCommand).compactMap { shellWords($0)?.last })
+    }
+    private func apply(_ text: String?, _ version: String?) throws -> String? {
+        try claudeApply(text, cli: cli, version: version, hooks: true, statusline: true, ours: { $0 == cli })
+    }
+
+    @Test func onlyKnownHooksAreWritten() throws {
+        let new: Set = ["interrupt", "tool-failure", "elicitation-result", "session-end"]
+        let rows: [(String?, Set<String>)] = [
+            (nil, []), ("1.0.84", []), ("1.0.85", ["session-end"]), ("2.1.76", ["session-end", "elicitation-result"]),
+            ("2.1.119", ["session-end", "elicitation-result", "tool-failure"]), ("2.1.334", ["session-end", "elicitation-result", "tool-failure"]),
+            ("2.1.335", new), ("2.2.0", new), ("10.0.0", new),
+        ]
+        for (version, expected) in rows {
+            let out = try #require(try apply("{}", version))
+            #expect(try kinds(out).intersection(new) == expected, "\(version ?? "nil")")
+            #expect(claudeState(out, cli: cli, version: version) == .installed && claudeState(out, cli: cli) == .installed)
+            #expect(try apply(out, version) == nil)
+        }
+    }
+
+    @Test func versionChangesMoveTheHooks() throws {
+        let old = try #require(try apply(#"{"hooks": {"Interrupt": [{"hooks": [{"type": "command", "command": "say esc"}]}]}}"#, "2.1.300"))
+        #expect(claudeState(old, cli: cli, version: "2.1.335") == .outdated)
+        let new = try #require(try apply(old, "2.1.335"))
+        #expect(try kinds(new).contains("interrupt"))
+        // Unknown: neither added nor taken away.
+        #expect(try apply(new, nil) == nil && apply(old, nil) == nil)
+        // An older claude again: Hangar's own entry goes, the user's stays.
+        #expect(claudeState(new, cli: cli, version: "2.1.300") == .outdated)
+        let back = try #require(try apply(new, "2.1.300"))
+        #expect(try !kinds(back).contains("interrupt") && commands(back).contains("say esc"))
+        #expect(claudeState(back, cli: cli, version: "2.1.300") == .installed)
+        // Switched off: everything of Hangar's goes, whatever the version.
+        let off = try #require(try claudeApply(new, cli: cli, version: nil, hooks: false, statusline: false, ours: { $0 == cli }))
+        #expect(try commands(off) == ["say esc"])
+    }
+
+    @Test func timeoutsStayInsideClaudesOwn() throws {
+        let out = try #require(try apply("{}", "2.1.335"))
+        #expect(claudeHooks.first { $0.event == "SessionEnd" }?.timeout == 1 && claudeHooks.first { $0.event == "Interrupt" }?.timeout == 2)
+        #expect(out.contains("\"timeout\": 1\n") && out.contains("\"timeout\": 2\n"))
+    }
+
+    @Test func versionIsReadFromTheOutput() {
+        #expect(claudeVersion("2.1.358 (Claude Code)\n") == "2.1.358")
+        #expect(claudeVersion("motd 5\n2.1.76 (Claude Code)") == "2.1.76")
+        #expect(claudeVersion("command not found") == nil && claudeVersion("claude 1.0") == nil)
+    }
 }

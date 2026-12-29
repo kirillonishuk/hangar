@@ -1,26 +1,8 @@
 import AppKit
-import AVFoundation
 import SwiftUI
 import Testing
 import TestSupport
 @testable import HangarUI
-
-@MainActor @Suite struct TimerProbe {
-    @Test func timers() async throws {
-        let w = OpenWindow(showing: NSView()); defer { w.close() }
-        func run(_ n: String) async {
-            let t = ContinuousClock.now
-            for _ in 0..<100 { try? await Task.sleep(for: .milliseconds(20)) }
-            print("PROBE timer \(n)", (ContinuousClock.now - t) / 100)
-        }
-        await run("plain")
-        let a = ProcessInfo.processInfo.beginActivity(options: [.userInitiatedAllowingIdleSystemSleep, .latencyCritical], reason: "probe")
-        await run("activity")
-        ProcessInfo.processInfo.endActivity(a)
-        await run("ended")
-        await onThread { let t = ContinuousClock.now; for _ in 0..<100 { usleep(20_000) }; print("PROBE timer usleep", (ContinuousClock.now - t) / 100) }
-    }
-}
 
 extension ExplorerFlowTests.Keyboard {
     @MainActor @Suite struct MenuFieldProbe {
@@ -77,17 +59,17 @@ extension ExplorerFlowTests.Keyboard {
             let filled = PopoverMenuState(), list = PopoverMenuContent(search: .init(placeholder: "branch"), entries: { _ in (0..<5).map { .item(PopoverMenuItem(title: "row \($0)", action: {})) } })
             filled.refresh(list)
             await go("MENU5", PopoverMenuView(content: list, state: filled, panel: nil))
-            await go("full", Variant(shapes: 3))
-            await go("swiftui-full", Variant(native: false, shapes: 3))
-            await go("ring-passes", Variant(shapes: 3, ringTakesClicks: false))
-            await go("no-clip", Variant(shapes: 2))
-            await go("no-ring", Variant(shapes: 1))
-            await go("bare-dark", Variant(shapes: 0))
-            await go("bare", Variant(shapes: 0, dark: false))
-            await go("no-dark", Variant(shapes: 3, dark: false))
-            await go("no-icon", Variant(icon: false, shapes: 3))
-            await go("no-input", Variant(input: false, shapes: 3))
-            await go("unfocused-look", Variant(shapes: 3, focused: false))
+            let field = Variant(shapes: 0)
+            func ringed(_ h: CGFloat) -> some View {
+                let shape = RoundedRectangle(cornerRadius: Theme.Radius.popover)
+                return VStack(spacing: 0) { field; Spacer(minLength: 0) }.frame(width: Theme.menuWidth, height: h)
+                    .overlay(shape.strokeBorder(Theme.ui.line2, lineWidth: 1))
+            }
+            for h: CGFloat in [40, 48, 60, 80, 100, 130, 166, 300] { await go("ring-\(Int(h))", ringed(h)) }
+            await go("card-sheet", field.sheetCard())
+            await go("card-settings", field.sheetCard().environment(\.settingsCards, true))
+            await go("card-second-row", VStack(spacing: 0) { Color.clear.frame(height: 40); field }.sheetCard().environment(\.settingsCards, true))
+            await go("card-tall", VStack { field; Color.clear.frame(height: 160) }.sheetCard())
         }
 
         /// The panel the app opens.

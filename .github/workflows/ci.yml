@@ -130,7 +130,6 @@ jobs:
         run: |
           failed=0
           run() { scripts/test.sh --skip-build --no-parallel --filter "$1" || failed=1; }
-          run 'TimerProbe'
           run 'MenuFieldProbe'
           run 'InputFieldTests'
           run 'operationsLeaveTheKeyboardAlone'

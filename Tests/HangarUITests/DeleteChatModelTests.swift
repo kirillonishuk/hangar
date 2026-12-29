@@ -295,7 +295,7 @@ import TestSupport
         m.ownTicked = true
         let question = QuitQuestion(app: w.app), app = w.app
         if asked { app.diffUnsaved = { 1 } }
-        var replies: [String] = [], answer: NSApplication.TerminateReply?, questions = 0
+        var replies: [String] = [], answer: NSApplication.TerminateReply?, questions = 0, waited = false
         func quit(forced: Bool = false) -> NSApplication.TerminateReply {
             question.shouldTerminate(creating: false, forced: forced, refuse: {}, ask: { _, then in questions += 1; then(true) },
                                      reply: { replies.append($0 ? app.movingConversations.isEmpty ? "quit" : "early" : "stay") })
@@ -304,6 +304,7 @@ import TestSupport
         let press: @MainActor () -> Void = {
             #expect(quit(forced: true) == .terminateNow)  // logout, SIGTERM: at once
             answer = quit()
+            waited = question.waitsForMove  // one more ⌘Q is not handed to AppKit
         }
         app.chatTrash = { path in
             DispatchQueue.main.sync { MainActor.assumeIsolated { press() } }
@@ -312,6 +313,7 @@ import TestSupport
         }
         await m.delete()
         await until { !replies.isEmpty }
+        #expect(waited && !question.waitsForMove)
         #expect(answer == .terminateLater && replies == ["quit"] && questions == (asked ? 1 : 0))
         #expect(ends.list == [.deleted(withConversations: true)] && w.task == nil)
         let other = app.state.tasks[0].id

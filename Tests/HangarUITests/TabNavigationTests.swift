@@ -110,6 +110,19 @@ import Testing
         #expect(restored == [b])
     }
 
+    /// Chats deleted, or gone with their project: nothing is left to undo. A message, or one chat of several, stays.
+    @Test func goesWithItsChats() {
+        let undo = ArchiveUndo(schedule: { _, _ in }), a = UUID(), b = UUID()
+        undo.show(ArchivedChats(ids: [a, b]))
+        undo.keep(only: [a])
+        #expect(undo.taskId == a)
+        undo.keep(only: [])
+        #expect(undo.taskId == nil)
+        undo.show(message: "plain")
+        undo.keep(only: [])
+        #expect(undo.message == "plain")
+    }
+
     @Test func hidesByItself() async throws {
         let undo = ArchiveUndo(delay: 0.05)
         undo.show(ArchivedChats(ids: [UUID()]))

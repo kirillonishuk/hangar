@@ -17,26 +17,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var server: ControlServer?
     /// Claude's freshest limits: the local socket and every host's socket merge into it (HD-137).
     let usageSnapshot = UsageSnapshot()
-    /// `kill -TERM` (logout of a launchd job, a script): quit through `applicationWillTerminate`, never ask.
-    private var sigtermReceived = false
+    /// `kill -TERM` (logout of a launchd job, a script) or the system going down: quit through `applicationWillTerminate`, never ask.
+    private var mustQuit = false
     private var sigterm: DispatchSourceSignal?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         signal(SIGTERM, SIG_IGN)  // the default action would kill the app before the state is saved
         let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
         source.setEventHandler { [weak self] in
-            MainActor.assumeIsolated {
-                self?.sigtermReceived = true
-                // A sheet or `runModal` would hold `terminate` until Esc; quit once the modal loop has unwound.
-                dismissModalsForForcedQuit()
-                DispatchQueue.main.async { NSApp.terminate(nil) }
-            }
+            MainActor.assumeIsolated { self?.quitWithoutAsking() }
         }
         source.resume()
         sigterm = source
     }
 
+    private func quitWithoutAsking() {
+        mustQuit = true
+        // A sheet or `runModal` would hold `terminate` until Esc; quit once the modal loop has unwound.
+        dismissModalsForForcedQuit()
+        DispatchQueue.main.async { NSApp.terminate(nil) }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(quitEvent(_:reply:)),
+                                                     forEventClass: AEEventClass(kCoreEventClass), andEventID: AEEventID(kAEQuitApplication))
         let home = FileManager.default.homeDirectoryForCurrentUser
         let configURL: URL = {
             #if DEBUG
@@ -159,12 +163,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         #endif
     }
 
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let wc = windowController else { return .terminateNow }
+    /// SIGTERM, or the system goes down.
+    private var isForced: Bool {
         // 0x7768793F = keyAEQuitReason ('why?')
         let reason = NSAppleEventManager.shared().currentAppleEvent?
             .attributeDescriptor(forKeyword: AEKeyword(0x7768793F))?.enumCodeValue
-        quitForced = isForcedQuit(sigterm: sigtermReceived, reason: reason)
+        return isForcedQuit(sigterm: mustQuit, reason: reason)
+    }
+
+    /// The Dock's «Quit»: AppKit's own handler drops it before `terminate` while a sheet is open. Still here after `terminate`
+    /// with no sheet left to go: refused, and the sender is told so, as AppKit does.
+    @objc func quitEvent(_ event: NSAppleEventDescriptor, reply: NSAppleEventDescriptor) {
+        if isForced { return quitWithoutAsking() }
+        if quitsByItself() { return }
+        NSApp.terminate(nil)
+        reply.setParam(NSAppleEventDescriptor(int32: Int32(userCanceledErr)), forKeyword: AEKeyword(keyErrorNumber))
+    }
+
+    func quitsByItself() -> Bool { !isForced && windowController?.quitsByItself() == true }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let wc = windowController else { return .terminateNow }
+        quitForced = isForced
         return wc.shouldTerminate(forced: quitForced) { NSApp.reply(toApplicationShouldTerminate: $0) }
     }
 
@@ -237,9 +257,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 }
 
+/// Every quit that a person asks for (the menu, ⌘Q, the Dock) comes through here.
+final class HangarApplication: NSApplication {
+    override func terminate(_ sender: Any?) {
+        if (delegate as? AppDelegate)?.quitsByItself() == true { return }
+        super.terminate(sender)
+    }
+}
+
 // A write to a dead child's pipe must not kill the app.
 signal(SIGPIPE, SIG_IGN)
-let app = NSApplication.shared
+let app = HangarApplication.shared
 let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
 app.setActivationPolicy(.regular)

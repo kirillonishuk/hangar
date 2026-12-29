@@ -233,6 +233,9 @@ extension MainWindowController {
         case "sessionsHover":  // sessionsHover <n> | -1: the n-th row drawn as hovered (snapshots can't hover)
             let rows = column.sessionsModel.visibleList
             column.sessionsModel.hovered = Int(arg).flatMap { rows.indices.contains($0) ? rows[$0].id : nil }
+        case "sessionsEnd":  // History scrolled to its end
+            func scroll(_ v: NSView) -> NSScrollView? { v as? NSScrollView ?? v.subviews.lazy.compactMap(scroll).first }
+            if let s = scroll(column.sessions), let doc = s.documentView { doc.scroll(NSPoint(x: 0, y: doc.isFlipped ? doc.frame.height : 0)) }
         case "sessionsScope":  // sessionsScope all | local | chats | <host>
             app.showSessionsView(scope: arg == "all" ? .all : arg == "local" ? .local : arg == "chats" ? .chats : .host(arg))
         // chat new | sleep <n> | wake <n> | remove <n> (its confirmation sheet): chats without a project, n in sidebar order.
@@ -376,7 +379,7 @@ extension MainWindowController {
         case "link": if let url = URL(string: arg) { openLink(url) }  // link <url>: as a clicked hangar:// link (HD-088)
         case "snap":
             // Chrome snapshot when the screen can't be captured (Metal terminal layers may come out blank).
-            let target = arg.contains("integration") ? settings.window?.attachedSheet : arg.contains("settings") ? settings.window : arg.contains("popover") ? popoverWindow : (window?.attachedSheet ?? window)
+            let target = arg.contains("integration") ? settings.window?.attachedSheet : arg.contains("settings") ? settings.window : arg.contains("popover") ? popoverWindow : window.map(topSheet)
             // "…-window…": the whole frame view, with the traffic lights.
             guard let view = arg.contains("-window") ? target?.contentView?.superview : target?.contentView,
                   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
@@ -885,7 +888,7 @@ extension MainWindowController {
                 if a.count == 3, let root = m.root, let from = Int(a[1]), let to = Int(a[2]) { app.sendLinesToChat(root + "/" + a[0], from: from, to: to) }
             case "revertUndo": column.archiveUndo.undoMessage()  // the toast's «Вернуть»
             case "sheetConfirm":  // ⌘↩ into the attached sheet's view (the inactive app gets no real key)
-                if let sheet = window?.attachedSheet, let view = sheet.contentView,
+                if let sheet = window.map(topSheet), let view = sheet.contentView,
                    let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: ProcessInfo.processInfo.systemUptime,
                                             windowNumber: sheet.windowNumber, context: nil, characters: "\r",
                                             charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36) {
@@ -1020,7 +1023,8 @@ extension MainWindowController {
         case "merge", "moveLeaf", "detach": debugMove(parts[0], arg.split(separator: " ").map(String.init))
         // Runs applicationWillTerminate like ⌘Q. From a run-loop block, not this main-queue callback: the quit sheet's
         // nested loop could not drain the main queue (the SIGTERM source) while a main-queue block is on the stack.
-        case "quit": RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }
+        case "quit":  // quit [red]: ⌘Q, or the red button
+            RunLoop.main.perform { MainActor.assumeIsolated { arg == "red" ? self.window?.performClose(nil) : NSApp.terminate(nil) } }
         // notices <file>: what would be on screen, one per line (no bundle in DEBUG, so no real banners).
         case "notices":
             let lines = debugNotices.enumerated().map { i, n in

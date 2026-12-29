@@ -5,8 +5,10 @@ import AppKit
     private let app: AppState
     /// The question is on screen.
     var isOpen = false
-    private var confirmed = false
+    private(set) var confirmed = false
     private var moveTimer: Timer?
+    /// Agreed to, a chat is on its way to the Trash: one more ⌘Q would make AppKit quit right in the middle of it.
+    var waitsForMove: Bool { moveTimer != nil }
 
     init(app: AppState) { self.app = app }
 

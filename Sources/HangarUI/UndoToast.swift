@@ -58,6 +58,11 @@ struct ArchivedChats: Equatable {
         if self.chats == chats { dismiss() }
     }
 
+    /// None of its chats is there any more: «Отменить» would do nothing.
+    func keep(only chats: Set<UUID>) {
+        if let shown = self.chats, chats.isDisjoint(with: shown.ids) { dismiss() }
+    }
+
     func show(message text: String, undo: (() -> Void)? = nil) {
         present(nil, message: text, undo: undo)
     }
@@ -143,13 +148,13 @@ struct UndoToastView: View {
                 Text(message).foregroundStyle(Theme.ui.text1).truncationMode(.middle).help(message)
                 if undo.messageUndo != nil {
                     Button { undo.undoMessage() } label: { ActionLabel(title: L10n.revertUndo, icon: .restore) }
-                        .buttonStyle(.hangar(.primary, .small))
+                        .buttonStyle(.hangar(.primary, .small)).fixedSize()
                         .help(L10n.revertUndo)
                 }
             } else {
                 Text(L10n.chatsArchived(undo.chats?.ids.count ?? 1)).foregroundStyle(Theme.ui.text1)
                 Button { undo.undo(restore) } label: { ActionLabel(title: L10n.undoArchive, icon: .restore) }
-                    .buttonStyle(.hangar(.primary, .small))
+                    .buttonStyle(.hangar(.primary, .small)).fixedSize()
                     .help(L10n.undoArchive)
             }
             IconButton(icon: .close, size: .small, help: L10n.close) { undo.dismiss() }
@@ -179,7 +184,7 @@ struct WorktreeRemovalToast: View {
                     .accessibilityHint(failure)
                 if item.canRetry {
                     Button(L10n.retry) { removals.retry(item.id) }
-                        .buttonStyle(.hangar(.primary, .small))
+                        .buttonStyle(.hangar(.primary, .small)).fixedSize()
                         .help(failure)
                 }
                 if item.local {

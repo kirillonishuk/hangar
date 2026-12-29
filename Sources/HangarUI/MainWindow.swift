@@ -374,6 +374,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
                 if !sessionsShown { DispatchQueue.main.async { self.column.terminalArea.focusActiveLeaf() } }
             }
             self.syncPanels()
+            self.column.archiveUndo.keep(only: Set(self.app.state.tasks.map(\.id)))
             self.column.syncNotice()
             self.column.terminalArea.sync()
             self.inspectorWatch?.update()
@@ -1318,13 +1319,18 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
 
     private lazy var quitQuestion = QuitQuestion(app: app)
     private weak var creatingNotice: NSWindow?
+    private struct DeletionSheet { weak var window: NSWindow?; weak var model: DeleteChatModel? }
+    private var deletionSheet: DeletionSheet?
+
+    private var deletingSheet: NSWindow? { deletionSheet?.model?.isDeleting == true ? deletionSheet?.window : nil }
 
     /// Sheet (not modal) on the main window; `then(true)` = quit confirmed. Never stacks a second alert:
     /// with one already up, `then(false)` right away; also when a copy began to be created meanwhile (CLI/MCP).
     /// `then` is always called exactly once.
     public func confirmQuit(_ risks: QuitRisks, then: @escaping @MainActor (Bool) -> Void) {
         // An open sheet («Новый чат», settings) may hold typed text; `terminate` itself never gets here past one.
-        let sheetOpen = NSApp.windows.contains { $0.attachedSheet != nil }
+        // A deletion under way holds nothing typed: the quit waits for its move by itself (HD-192).
+        let sheetOpen = NSApp.windows.compactMap(\.attachedSheet).contains { $0 !== deletingSheet }
         let text = risks.question ?? (sheetOpen ? (L10n.sheetOpenQuit, L10n.sheetOpenQuitInfo) : nil)
         guard let window, let text else { then(true); return }
         guard !quitQuestion.isOpen else { then(false); return }
@@ -1378,6 +1384,16 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
                 if ok { self?.quitPastSheets() }
             }
         }
+    }
+
+    /// Before `NSApp.terminate`: true — nothing is left to it. With a sheet open AppKit drops it without a word, so the close
+    /// button's way is taken.
+    public func quitsByItself() -> Bool {
+        if quitQuestion.waitsForMove { return true }
+        guard !quitQuestion.confirmed, NSApp.windows.contains(where: { $0.attachedSheet != nil }) else { return false }
+        comeForwardToAsk()
+        askAndQuit()
+        return true
     }
 
     /// After «Выйти», once its sheet is gone, or with nothing to ask about.
@@ -1586,6 +1602,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
         Self.debugDeleteModel = deletion.model
         #endif
         sheet = window.beginHangarSheet({ _ in DeleteChatSheet(model: deletion.model) }, done: { _ in Task { await deletion.finish() } })
+        deletionSheet = sheet.map { DeletionSheet(window: $0, model: deletion.model) }
     }
 
     private func showError(_ message: String, _ info: String) {

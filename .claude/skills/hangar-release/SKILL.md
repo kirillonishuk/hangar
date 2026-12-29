@@ -19,7 +19,7 @@ Small change: open the PR when it is reviewed. Work over several days: a draft P
 
 ## 2. Before merge
 Go through `docs/RELEASING.md` «Before merge»; the PR body holds the evidence for each line. Then:
-- [ ] `gh pr checks <N>`: `Build & test` is green («CI is red», 5).
+- [ ] `gh pr checks <N>`: both required checks, `Build & test` and `Commit authorship`, are green («CI is red», 5).
 - [ ] The branch adds a decision: its number is still free on `origin/main` (`docs/decisions.md`; CI sees only the branch itself).
 
 ## CI is red
@@ -31,7 +31,7 @@ Go through `docs/RELEASING.md` «Before merge»; the PR body holds the evidence 
 6. `Commit authorship` failed on the title or body: fix it with `gh pr edit`, then rerun the failed job when the run is over.
 
 ## 3. Merge (owner's OK first)
-- Merge commit only: `gh pr merge <N> --merge --subject "Merge #<N>: <summary>" --body "<PR title>"`.
+- Merge commit (GitHub allows nothing else): `gh pr merge <N> --merge --subject "Merge #<N>: <summary>" --body "<PR title>"`.
 - Merging does not release: the Release workflow runs once a day and batches every PR merged since the last tag. It is scheduled for 06:00 UTC, but GitHub starts it hours late (usually 12:00–15:30 UTC): don't promise the owner a morning release. Plain PRs can be merged back to back.
 - **`release-now` PRs: one at a time.** The merge releases immediately. Before the next one: `gh run list -w Release -L 3` and wait until the previous run is `completed` (`gh run watch <id>`). Runs share one concurrency group; a queued run replaces the waiting one.
 - Release now without a label (owner's OK): `gh workflow run release.yml -f bump=auto` (or `patch` / `minor` / `major`).

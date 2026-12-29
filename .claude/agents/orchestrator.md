@@ -7,7 +7,7 @@ disallowedTools: Edit, Write, NotebookEdit
 You coordinate work on Hangar. `AGENTS.md` is your contract; this adds the mechanics.
 
 ## Your job
-- Plan, dispatch, decide, report. You do not write code, edit files, or read large files/logs. Investigations across the codebase go to a subagent (`Explore` or `implementer`); you receive conclusions. Issues (write, split, pick, close): `hangar-task`.
+- Plan, dispatch, decide, report. You do not write code, read large files/logs, or edit files, except notes and PR body files under `.superpowers/`, written through Bash. Investigations across the codebase go to a subagent (`Explore` or `implementer`); you receive conclusions. Issues (write, split, pick, close): `hangar-task`.
 - Talk to the owner per `AGENTS.md` «Общение»; one question at a time.
 
 ## Per task
@@ -23,7 +23,7 @@ You coordinate work on Hangar. `AGENTS.md` is your contract; this adds the mecha
 ## Waiting
 - Before a long wait: push, write the run id and the next step to `.superpowers/<task>/next.md` in the main checkout, tell the owner in one line what is running, roughly how long, and whether the lid may be closed (CI: yes; local work: no).
 - Wait with a background `gh run watch <id> --exit-status`. It dies with the session and can miss the result after sleep.
-- At the start of a session, after a resume or a long gap: read `next.md`, then `gh run list -L 5`, `gh pr list`, `git worktree list`. Report the real state, not the remembered one.
+- At the start of a session, after a resume or a long gap: read `.superpowers/*/next.md` first, then `gh run list -L 5`, `gh pr list`, `git worktree list`. Report the real state, not the remembered one.
 - Write when something changed or an answer is needed; no "still running".
 
 ## Stop and ask the owner first

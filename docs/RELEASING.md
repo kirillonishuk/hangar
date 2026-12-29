@@ -3,8 +3,8 @@
 Releases are cut by `.github/workflows/release.yml` once a day from what was merged into `main`, not on every merge
 (decision HD-145). CI (`.github/workflows/ci.yml`) runs `swift build` and `scripts/test.sh` on every PR that
 is not a draft; a draft gets only the quick Linux checks, «Ready for review» starts the full run (HD-199). A warning of
-ours in the debug or release build fails it (`scripts/check-warnings.sh`). The `Build & test` check is required by the
-`main` ruleset. The `Commit authorship` check fails on commits by anyone but the owner, on attribution trailers
+ours in the debug or release build fails it (`scripts/check-warnings.sh`). The `main` ruleset requires two checks:
+`Build & test` and `Commit authorship`. The second fails on commits by anyone but the owner, on attribution trailers
 (`scripts/check-commits.sh`), on a PR title without a type or in Russian, on a broken decision file and on an agent rule
 file over its limit. CI also runs on every push to `main`, only to refresh the caches PRs
 read (GhosttyKit, SwiftPM `.build`). In CI and Release a Linux job takes GhosttyKit from the cache; the `macos-15` job
@@ -47,18 +47,18 @@ bump and the release notes.
 
 - [ ] CI is green: `Build & test` finished with `success` on the last commit.
 - [ ] Independent review done, findings resolved; the reviewer's full `scripts/test.sh` run is shown (final commit or only
-      small fixes after it).
+      small fixes after it), or "docs-only: none".
 - [ ] UI changes: screenshots from an isolated DEBUG build (`.claude/skills/hangar-test/SKILL.md`, «Live UI check»)
       are in the PR body, and the owner has looked at them.
 - [ ] A decision in `docs/decisions/` or the spec is updated if behaviour changed.
 - [ ] PR title, PR body and release notes are in English.
-- [ ] `Commit authorship` is green: it checks authors, attribution trailers and the PR title, but GitHub doesn't require it.
+- [ ] `Commit authorship` is green: authors, no attribution, PR title, decision files, limits of agent rule files.
 - [ ] No secrets, real hostnames, usernames or home paths in the diff or screenshots.
 - [ ] Bump label or `no-release` set if the title alone is not right; `release-now` only if it must ship today.
 
 ## Merge
 
-- Merge commit (no squash, no rebase). Commit title: `Merge #N: <summary>`, body: the PR title.
+- Merge commit; GitHub allows no squash or rebase. Commit title: `Merge #N: <summary>`, body: the PR title.
 - PRs without `release-now` can be merged back to back: nothing is released until the daily run.
 - `release-now` PRs: one at a time. Wait for the previous Release run to finish before merging the next one: release
   runs share one concurrency group, a second waiting run replaces the first, and every run builds the current `main`.

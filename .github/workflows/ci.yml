@@ -6,7 +6,7 @@ name: CI
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]  # the last one cancels a run that waits for macOS
   push:
     branches: [main]
   workflow_dispatch:
@@ -85,12 +85,13 @@ jobs:
 
   build-test:
     # GitHub matches the required check `Build & test` by name and takes "skipped" for passed. So only a full run may have
-    # that name: a draft's skipped job is called something else, and after «Ready for review» the merge waits for the
-    # new run instead of finding an old "skipped" on the same commit.
+    # that name. GitHub doesn't evaluate the name of a skipped job: on a draft the check shows this raw expression, ugly but
+    # not `Build & test`, so the merge waits for the run that «Ready for review» starts. Never make this a plain string, and
+    # keep the draft case: it holds the guarantee should GitHub begin to evaluate it.
     name: ${{ github.event.pull_request.draft && 'Tests wait for «Ready for review»' || inputs.filter && 'Partial test run' || 'Build & test' }}
     needs: [ghosttykit-cached, ghosttykit]
-    # For the same reason this job still runs, on Linux, and fails without GhosttyKit, also when the run was cancelled
-    # before GhosttyKit was ready. Cancelled later, while queued or running, it ends "cancelled", which blocks the merge.
+    # Without GhosttyKit this job still runs, on Linux, and fails, also when the run was cancelled before GhosttyKit was
+    # ready. Cancelled later, while queued or running, it ends "cancelled", which blocks the merge.
     if: ${{ github.event.pull_request.draft != true && (!cancelled() || needs.ghosttykit-cached.result == 'cancelled' || needs.ghosttykit.result == 'cancelled') }}
     runs-on: ${{ ((needs.ghosttykit-cached.result == 'success' && needs.ghosttykit-cached.outputs.hit == 'true') || needs.ghosttykit.result == 'success') && 'macos-26' || 'ubuntu-latest' }}
     timeout-minutes: 90

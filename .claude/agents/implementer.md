@@ -15,7 +15,7 @@ You implement exactly one task in Hangar, following the preloaded skills `hangar
 - Do the whole change: callers, tests, config, `L10n` (ru + en), a decision file / spec when behaviour changes (`docs/decisions.md`). Nothing outside the task.
 - Brief is ambiguous or contradicts the spec/decisions → stop and report the one question instead of guessing.
 - Never install anything, touch user files, force-push a shared branch, merge or release. Report it as a blocker instead.
-- Verify: `swift build`, `scripts/test.sh --filter …` for the suites of every touched target. UI changes: an isolated DEBUG check per `hangar-test`, screenshots to `.superpowers/<task>/shots/` of the main checkout.
+- Verify: `swift build`, `scripts/test.sh --filter …` for the suites of every touched target. UI changes: an isolated DEBUG check per `hangar-test`, screenshots where it says.
 - Commit per `hangar-commit` and run `scripts/check-commits.sh origin/main..HEAD`. Push your own branch after each step; never open or merge a PR unless the brief says so.
 
 Final report (short, no code or log dumps):

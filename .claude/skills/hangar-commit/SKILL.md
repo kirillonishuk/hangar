@@ -13,8 +13,8 @@ description: Branching, commit messages and authorship rules for Hangar. Use bef
   root=$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd)   # the main checkout, from any worktree
   git worktree add -b <type>/<slug> "$root.worktrees/<slug>" origin/main
   ```
-- Commit and push your branch after every finished step and before any long wait. Unfinished: a `wip: …` commit, amended before review. After the merge remove your own worktree with `git worktree remove` (no `--force`: a refusal means unsaved work); each holds over 1 GB of `.build`.
-- Plans, release notes, screenshots for the owner: `.superpowers/<task>/` in the main checkout (gitignored) or the PR body. `/tmp` only for what a command can recreate.
+- Commit and push your branch after every finished step and before any long wait. Unfinished: a `wip: …` commit, amended before review. After the merge remove your own worktree (each holds over 1 GB of `.build`): first `git status --short --ignored`, because `git worktree remove` deletes ignored files without a word; save anything but `.build` and `vendor`. No `--force`: a refusal means unsaved work.
+- Plans, release notes, screenshots for the owner: `"$root/.superpowers/<task>/"` (`root` as above: the main checkout, not your worktree; gitignored) or the PR body. `/tmp` only for what a command can recreate.
 
 ## Message
 - Conventional commit, English, imperative, lower-case summary, no trailing period: `feat(editor): …`, `fix(git): …`, `docs: …`; same types as branches. Scope is optional and names the area (`ui`, `editor`, `git`, `remote`, `cli`, …).

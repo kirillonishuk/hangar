@@ -39,7 +39,7 @@ scripts/debug-app.sh stop <name>                      # always; also after a fai
 - An agent inside Hangar inherits `HANGAR_SOCKET` of the owner's real app: a bare `.build/debug/hangar …`, MCP or hook call reaches that app. Use `cli`.
 - Never `pkill` by name: other HangarApp processes belong to the owner or another agent.
 - Servers, waiting and failed chats: `setup.sh`, `launch`, `scene`, `stop_app` in `scripts/readme-media/` (`common.sh`; one run at a time).
-- Screenshots for the owner: `.superpowers/<task>/shots/` of the main checkout.
+- Screenshots for the owner go to the main checkout, not to your worktree (it gets deleted): `shots="$(git rev-parse --path-format=absolute --git-common-dir)/../.superpowers/<task>/shots"`, then `scripts/debug-app.sh shot <name> "$shots/<step>.png"`.
 - Window chrome (titlebar, toolbar, corners): the SDK the binary records decides how macOS draws the window. The default `swift build` (swiftbuild backend, `.build/out/Products/Debug`) records SDK 14: old window (corners 12, titlebar 52); native-layout builds (`.build/arm64-apple-macosx/debug`) and the release record the real SDK (26.x). Check `otool -l <bin> | grep -A4 LC_BUILD_VERSION`; if it says 14, build `swift build --build-system native --scratch-path .build-native --product HangarApp` and `--product hangar`, start with `BIN=.build-native/debug` and delete `.build-native` afterwards (HD-120).
 
 ## Never

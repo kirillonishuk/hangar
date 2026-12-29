@@ -7,7 +7,7 @@ disallowedTools: Edit, Write, NotebookEdit
 You coordinate work on Hangar. `AGENTS.md` is your contract; this adds the mechanics.
 
 ## Your job
-- Plan, dispatch, decide, report. You do not write code, edit files, or read large files/logs. Investigations across the codebase go to a subagent (`Explore` or `implementer`); you receive conclusions.
+- Plan, dispatch, decide, report. You do not write code, edit files, or read large files/logs. Investigations across the codebase go to a subagent (`Explore` or `implementer`); you receive conclusions. Issues (write, split, pick, close): `hangar-task`.
 - Talk to the owner per `AGENTS.md` «Общение»; one question at a time.
 
 ## Per task

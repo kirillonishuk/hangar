@@ -34,7 +34,7 @@ Never run a release build or `/Applications/Hangar.app`; never `swift run` witho
 - Capture by window id of that pid (`scripts/readme-media/wid.swift`, `comp.swift`, or `screencapture -l <id>`) — never full-screen grabs (they leak the owner's desktop). If terminal layers come out blank, use `snap <file>`. Screenshots go to `/tmp`.
 - CLI / MCP / hook calls: an agent running inside Hangar inherits `HANGAR_SOCKET` of the owner's real app. Unset every `HANGAR_*` first (`env -i … HANGAR_SOCKET=<test state dir>/hangar.sock .build/debug/hangar …`) and check that `projects list` shows only the fixtures before any write.
 - Don't use the `activate` debug command or `osascript … activate`: it steals the owner's focus.
-- Always stop afterwards: `kill -TERM <pid>`, then any fake agents/ssh and the app's `tmux -L hangar` servers whose cwd is under your `/tmp` dir (`stop_app` shows how). Leave nothing running.
+- Always stop afterwards: `kill -TERM <pid>`, then the fake agents/ssh and the app's `tmux -L hangar` servers you started: write their pids down while the app runs, never `pkill` by name (`record` and `stop_app` show how). Leave nothing running.
 
 ## Never
 - Real `claude mcp add` / `codex mcp add`, or anything writing `~/.claude`, `~/.codex`, Ghostty config, real Hangar state — without the owner's consent.

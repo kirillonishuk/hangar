@@ -17,7 +17,7 @@ shoot() {
 over() { "$T/over" "$(pid)" "$R/snaps/$1.png" "$R/$1-panel.png" "$2" "$R/over.png" 2>>$R/comp.log && mv "$R/over.png" "$R/snaps/$1.png"; }
 launch; sleep 5
 $C "resize 1440 900" "window back"; sleep 0.5
-scene  # common.sh: projects, chats in every state, the devbox project
+scene; record  # common.sh: projects, chats in every state, the devbox project
 # Chats without a project (HD-126): one open, one asleep; `select` indices below are one more than in `scene`.
 $C "chat new"; sleep 6
 $C "chat new"; sleep 6
@@ -26,9 +26,11 @@ $C "chat sleep 0"; sleep 2
 $C "project $R/work/docs-site"; sleep 1
 $C "ptask 3 old-landing"; sleep 3
 $C "key archiveTask"; sleep 6
+$C "select 3" "subagents"; sleep 2  # its two subagents stay unfolded
 $C "select 1"
 $C "task discount-codes|Add a discount code field to the checkout"; sleep 16
 $C "key toggleInspector" "inspector" "inspector changes"; sleep 3
+record
 shoot main
 
 # The branch switcher of a chat in its own copy (clean, so every branch can be switched to).
@@ -41,18 +43,25 @@ $C "menuPanel key 53"; sleep 0.5
 
 # SNAP: the window is snapped before the sheet opens (with a sheet up, `snap` draws the sheet).
 [ -n "${SNAP:-}" ] && shoot new-chat
-$C "sheet 0"; sleep 1.5
-$C "ntWorktree on" "ntName Add Apple Pay to checkout" "ntSetup on"; sleep 1.5
+$C "sheet 0 copy"; sleep 2
+$C "ntName Add Apple Pay to checkout" "ntSetup on"; sleep 1.5
 if [ -n "${SNAP:-}" ]; then
   $C "window front" "snap $R/new-chat-panel.png"; sleep 1.5; over new-chat 27; $C "window back"  # the system sheet's radius
 else shoot new-chat; fi
 $C "ntCancel"; sleep 1
 
-$C "key sessions" "sessionsHover -1"; sleep 3; shoot history
+# History with the sheet of «Delete Permanently…» over the archived css-grid-spike.
+$C "key sessions" "sessionsHover -1"; sleep 3
+[ -n "${SNAP:-}" ] && shoot history
+$C "deleteChat 0"; sleep 2
+if [ -n "${SNAP:-}" ]; then
+  $C "window front" "snap $R/history-panel.png"; sleep 1.5; over history 27; $C "window back"
+else shoot history; fi
+$C "deleteChat cancel"; sleep 1
 $C "key sessions"; sleep 1
 
 # The devbox terminal (HD-124): its Files panel follows the shell's folder; a dropped folder the server has → «Merge».
-$C "hostShell devbox"; sleep 5
+$C "projectTab servers" "hostShell devbox"; sleep 5
 $C "type cd srv/api" "type git --no-pager log --oneline"; sleep 3
 $C "inspector" "inspector files"; sleep 3
 mkdir -p $R/upload/internal/billing; printf 'package billing\n' > $R/upload/internal/billing/invoice.go
@@ -72,9 +81,9 @@ shoot diff
 $C "key toggleInspector" "theme navy"
 
 # Russian UI: the Codex chat waiting for an approval.
-$C "lang ru" "select 2" "inspector" "inspector git"; sleep 3
+$C "lang ru" "select 2" "inspector" "inspector git"; sleep 3; touch $R/ring; sleep 2
 shoot main-ru
-$C "lang en"
+$C "lang en"; record
 stop_app
 # 2× captures scaled to 2/3 (the 1440 pt window → 1920 px), then quantized to a 256-color palette (alpha kept).
 # SNAP: square corners → the window's radius (35 px at 2×, decision HD-123), antialiased.

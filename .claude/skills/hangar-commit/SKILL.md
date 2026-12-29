@@ -9,7 +9,14 @@ Policy lives in `AGENTS.md` («Не ходить по кругу», «Готов
 
 ## Branch
 - Never commit on `main`. Branch from fresh `origin/main`: `git fetch origin && git switch -c <type>/<short-kebab> origin/main`.
-- `<type>` is one of `feat/`, `fix/`, `docs/`, `ci/`, `chore/`. Parallel work goes in a separate `git worktree` under `/tmp`, one branch each.
+- `<type>` is one of `feat/`, `fix/`, `docs/`, `ci/`, `chore/`.
+- Parallel work goes in its own worktree beside the main checkout, never in `/tmp` or a session scratchpad (a reboot wipes them):
+  ```sh
+  root=$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd)   # the main checkout, from any worktree
+  git worktree add -b <type>/<slug> "$root.worktrees/<slug>" origin/main
+  ```
+- Commit and push your branch after every finished step and before any long wait. Unfinished: a `wip: …` commit, amended before review. After the merge remove your own worktree with `git worktree remove` (no `--force`: a refusal means unsaved work); each holds over 1 GB of `.build`.
+- Plans, release notes, screenshots for the owner: `.superpowers/<task>/` in the main checkout (gitignored) or the PR body. `/tmp` only for what a command can recreate.
 
 ## Message
 - Conventional commit, English, imperative, lower-case summary, no trailing period: `feat(editor): …`, `fix(git): …`, `docs: …`, `ci: …`, `chore: …`. Scope is optional and names the area (`ui`, `editor`, `git`, `remote`, `cli`, …).
@@ -35,4 +42,4 @@ Policy lives in `AGENTS.md` («Не ходить по кругу», «Готов
 ```sh
 scripts/check-commits.sh origin/main..HEAD   # authorship + no co-author trailers
 ```
-If it fails: fix with `git commit --amend --reset-author` / reword, then `git push --force-with-lease` **on your own feature branch only**. Never force-push `main` or a branch someone else pushed to without the owner's OK.
+If it fails: fix with `git commit --amend --reset-author` / reword. `git push --force-with-lease` is fine on your own feature branch before others use it. Never force-push `main` or a shared branch without the owner's OK.

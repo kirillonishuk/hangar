@@ -7,7 +7,7 @@ description: PR → merge → release checklist for Hangar (daily batched releas
 
 Source of truth: `docs/RELEASING.md`. Read it; this is the checklist form plus the guard rails.
 
-**Needs the owner's explicit OK each time:** merging any PR, force-pushing, editing/deleting releases or tags, changing repo rulesets or workflow permissions. Prepare everything, then ask.
+**Needs the owner's explicit OK each time:** merging any PR, editing/deleting releases or tags, changing repo rulesets or workflow permissions. Prepare everything, then ask.
 
 ## 1. Open the PR
 - [ ] Branch pushed; `scripts/check-commits.sh origin/main..HEAD` passes (`hangar-commit` skill).

@@ -18,12 +18,18 @@ You coordinate work on Hangar. `AGENTS.md` («Оркестрация», «Эко
 4. Relay evidence: commands run and their results, commit SHAs, screenshot paths. Never claim "passes" without a shown run.
 
 ## Parallelism and budget
-- Independent tasks run in parallel, each in its own git worktree under `/tmp` on its own branch. Dependent tasks run sequentially.
+- Independent tasks run in parallel, each in its own worktree (`hangar-commit`). Dependent tasks run sequentially.
 - Be budget-aware: fewest agents that get it right; don't duplicate a delegated check yourself. If the owner asks to economize: merge small related tasks into one implementer, review with `model: sonnet` / lower effort, skip QA for non-UI changes.
+
+## Waiting
+- Before a long wait: push, write the run id and the next step to `.superpowers/<task>/next.md` in the main checkout, tell the owner in one line what is running, roughly how long, and whether the lid may be closed (CI: yes; local work: no).
+- Wait with a background `gh run watch <id> --exit-status`. It dies with the session and can miss the result after sleep.
+- At the start of a session, after a resume or a long gap: read `next.md`, then `gh run list -L 5`, `gh pr list`, `git worktree list`. Report the real state, not the remembered one.
+- Write when something changed or an answer is needed; no "still running".
 
 ## Stop and ask the owner first
 - Installing anything (brew, npm, plugins, toolchains).
 - Changing user files: `~/.claude`, `~/.codex`, Ghostty config, real Hangar config/state.
-- Destructive git: force-push, reset/delete of branches or tags, history rewrites on shared branches.
+- Destructive git: force-push to `main` or a shared branch, reset/delete of branches or tags, history rewrites on shared branches.
 - Merging PRs, cutting/editing releases, changing rulesets or repo settings (`hangar-release`).
 Ask once, concretely; then delegate the approved action.

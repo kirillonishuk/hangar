@@ -6,6 +6,16 @@
 # Tests in flight are limited to twice the cores. swift-testing's default is no limit: all ~1400 UI tests start at once and
 # share the main actor, every `await` waits a whole round of them (over a minute on CI's 3 cores), and deadlines pass.
 set -uo pipefail
+
+# One full run at a time on this Mac, across all worktrees; the lock goes away with the process (lockf: 75 = taken).
+if [[ -z "${HANGAR_TEST_LOCKED:-}" && ! " $*" =~ \ --filter([\ =]|$) ]]; then
+  HANGAR_TEST_LOCKED=1 lockf -k -t 0 /tmp/hangar-full-test.lock "$0" "$@"; rc=$?
+  [ $rc -ne 75 ] || echo "Another full run is going (pgrep -fl scripts/test.sh). Wait for it, or run --filter <Suite>." >&2
+  exit $rc
+fi
+# Inside a Hangar tab these name the owner's running app: tests must not reach it.
+unset HANGAR_SOCKET HANGAR_TAB_ID HANGAR_LEAF_ID HANGAR_STATE_DIR HANGAR_CONFIG
+
 cd "$(dirname "$0")/.." || exit 1
 
 log=$(mktemp -t hangar-test)

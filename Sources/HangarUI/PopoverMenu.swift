@@ -496,7 +496,8 @@ struct PopoverMenuView: View {
         .padding(Theme.menuPadding)
         .frame(width: content.width)
         .background(shape.fill(Theme.ui.bg2))
-        .overlay(shape.strokeBorder(Theme.ui.line2, lineWidth: 1))
+        // On macOS 26 the edge takes the presses of a search field with no rows under it.
+        .overlay(shape.strokeBorder(Theme.ui.line2, lineWidth: 1).allowsHitTesting(false))
         .clipShape(shape)
         .environment(\.colorScheme, .dark)
     }

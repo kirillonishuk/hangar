@@ -3,7 +3,7 @@ import AppKit
 import SwiftUI
 import Workspace
 
-/// Projects as tabs of the window bar (design system §3.1, HD-184, HD-200): «Чаты» and «Серверы» as icons, always in sight, then the
+/// Projects as tabs of the window bar (design system §3.1, HD-184, HD-201): «Чаты» and «Серверы» as icons, always in sight, then the
 /// projects in their order, «+» and «⌄» with all of them, a line between the groups. Tabs keep their width; what doesn't fit scrolls, only whole tabs are
 /// drawn, the selected one is always whole.
 struct ProjectTabsView: View {
@@ -131,7 +131,6 @@ struct ProjectTabsView: View {
         // The bar's full height: the selected tab reaches its bottom.
         .frame(width: port, height: Theme.Height.barTabs, alignment: .leading)
         .clipped()
-        .contentShape(Rectangle())
         .background(WheelCatcher(enabled: content > port) { delta in
             scroll = TabStrip.clamp(TabStrip.clamp(scroll, viewport: port, content: content) - delta, viewport: port, content: content)
         })
@@ -255,7 +254,7 @@ private struct TabOutline: Shape {
 }
 
 /// The look of a tab on the `bg0` bar: selected — `bg1` with a `line2` edge down to the bar's bottom, over its line, so it
-/// opens into the sidebar and the chat's tabs (HD-200); hover — a `hover` box; lifted by a drag — the outline in `bg2`.
+/// opens into the sidebar and the chat's tabs (HD-201); hover — a `hover` box; lifted by a drag — the outline in `bg2`.
 private struct ProjectTabBox: ViewModifier {
     let selected: Bool
     let hover: Bool
@@ -346,8 +345,7 @@ private struct ProjectTabItem: View {
         let renaming = app.renaming == target
         let lit = selected || hover || lifted
         let mark = app.tabMark(.project(project.id))
-        // The state's place under the pointer is that of «×».
-        let closes = hover && !lifted
+        let closes = ProjectStrip.closes(hover: hover, lifted: lifted, mark: mark)
         HStack(spacing: Theme.Space.s1) {
             if renaming {
                 RenameField(app: app, target: target)
@@ -363,7 +361,7 @@ private struct ProjectTabItem: View {
         .overlay(alignment: .trailing) {
             if !renaming {
                 ZStack {
-                    if let mark { StatusDot(state: mark.state, seen: mark.seen).opacity(closes ? 0 : 1) }
+                    if let mark { StatusDot(state: mark.state, seen: mark.seen) }
                     Button { Action.closeProjectTab.perform(target, ctx) } label: {
                         IconView(icon: .close, active: lit, size: Theme.Icon.inline).frame(width: Theme.ProjectTabs.closeBox, height: Theme.ProjectTabs.closeBox)
                     }
@@ -377,7 +375,9 @@ private struct ProjectTabItem: View {
         }
         .frame(width: width)
         .modifier(ProjectTabBox(selected: selected, hover: hover, lifted: lifted))
-        .contentShape(Rectangle())
+        // What lights up is what a click hits; the bar's edge above it moves the window.
+        .contentShape(Rectangle().size(width: width, height: selected || lifted ? Theme.Height.barTabs - Theme.ProjectTabs.top : Theme.ProjectTabs.height)
+            .offset(y: Theme.ProjectTabs.top))
         // One tap handler: a separate count-2 gesture would delay every single click.
         .onTapGesture {
             app.chromeClicked(target)

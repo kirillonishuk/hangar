@@ -479,7 +479,7 @@ import Workspace
         #expect(app.showsDot(tabs[2], state: .idle))
     }
 
-    /// The only agent tab says nothing its chat's row doesn't; with a second one each tab has its own state (HD-200).
+    /// The only agent tab says nothing its chat's row doesn't; with a second one each tab has its own state (HD-201).
     @Test func theOnlyAgentTabHasNoState() {
         for (kinds, shown) in [([LeafKind.claude, .shell], false), ([.shell, .claude], false), ([.claude, .codex], true)] {
             let app = makeApp(kinds)
@@ -487,6 +487,26 @@ import Workspace
             app.handle(.event(EventMessage(tab: tab.id, leaf: tab.root.leaves[0].id, kind: .prompt)))
             #expect(app.displayState(of: tab) == .working && app.tabDot(tab, of: task.id) == (shown ? .working : nil), "\(kinds)")
         }
+        // What the chat's row leaves out (HD-166) is only on the tab: a failed command in a shell tab …
+        let app = makeApp([.claude, .shell])
+        let task = app.state.tasks[0]
+        event(app, tab: 0, .prompt)
+        app.exited(leafId: leaf(app, 1).id, code: 1)
+        #expect(app.displayState(of: task) == .working)
+        #expect(app.tabDot(task.tabs[1], of: task.id) == .failed && app.tabDot(task.tabs[0], of: task.id) == nil)
+        // … also in a chat without agents …
+        let plain = makeApp([.shell])
+        plain.exited(leafId: leaf(plain, 0).id, code: 1)
+        #expect(plain.tabDot(plain.state.tasks[0].tabs[0], of: plain.state.tasks[0].id) == .failed)
+        // … and in a shell pane beside the only agent.
+        let split = makeApp([.claude])
+        let id = split.state.tasks[0].id, first = split.state.tasks[0].tabs[0].id, agent = leaf(split, 0).id
+        var pane = UUID()
+        split.perform { pane = $0.split(taskId: id, tabId: first, leafId: agent, axis: .horizontal, kind: .shell) }
+        event(split, tab: 0, .prompt)
+        #expect(split.tabDot(split.state.tasks[0].tabs[0], of: id) == nil)
+        split.exited(leafId: pane, code: 1)
+        #expect(split.displayState(of: split.state.tasks[0]) == .working && split.tabDot(split.state.tasks[0].tabs[0], of: id) == .failed)
     }
 
     @Test func quitConfirmationText() {

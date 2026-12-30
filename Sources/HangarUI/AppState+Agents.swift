@@ -209,13 +209,14 @@ extension AppState {
         state != .idle || tab.root.leaves.contains { $0.kind == .claude || $0.kind == .codex }
     }
 
-    /// The state on a tab of the chat's strip: only where it tells one agent tab from another. The state of the only one is the
-    /// chat's own, on its row (HD-200).
+    /// The state on a tab of the chat's strip. The only agent tab has none while the chat's row says the same (HD-201); a failed
+    /// command or shell, which the row leaves out (HD-166), always shows here.
     func tabDot(_ tab: Tab, of taskId: UUID) -> AgentState? {
+        func hasAgent(_ t: Tab) -> Bool { t.root.leaves.contains { $0.kind == .claude || $0.kind == .codex } }
         let state = displayState(of: tab)
-        guard showsDot(tab, state: state), let task = self.state.tasks.first(where: { $0.id == taskId }),
-              task.tabs.contains(where: { $0.id != tab.id && showsDot($0, state: displayState(of: $0)) }) else { return nil }
-        return state
+        guard showsDot(tab, state: state), let task = self.state.tasks.first(where: { $0.id == taskId }) else { return nil }
+        let onlyAgent = hasAgent(tab) && !task.tabs.contains { $0.id != tab.id && hasAgent($0) }
+        return onlyAgent && state == displayState(of: task) ? nil : state
     }
 
     /// Agents that keep the Mac awake: in a turn, or answered with listed subagents still running (HD-190). Background commands

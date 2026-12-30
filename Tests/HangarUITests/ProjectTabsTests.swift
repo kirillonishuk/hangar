@@ -112,7 +112,7 @@ import Workspace
         #expect(AgentState.allCases.filter(needsAction) == [.waiting, .failed, .limit])
     }
 
-    /// A tab of another project draws only what calls the user; «работает» is in its tooltip, the selected tab draws nothing (HD-200).
+    /// A tab of another project draws only what calls the user; «работает» is in its tooltip, the selected tab draws nothing (HD-201).
     @Test func aTabDrawsOnlyWhatCallsTheUser() throws {
         let (app, shown, hidden, chat, leaf) = try makeApp()
         defer { cleanup() }
@@ -139,6 +139,9 @@ import Workspace
         hook(.prompt)
         hook(.stop)
         #expect(app.tabMark(own) == ProjectBadge(state: .done))
+        // Under the pointer «×» only where no state stands.
+        #expect(!ProjectStrip.closes(hover: true, lifted: false, mark: app.tabMark(own)))
+        #expect(ProjectStrip.closes(hover: true, lifted: false, mark: nil) && !ProjectStrip.closes(hover: true, lifted: true, mark: nil))
         app.select(taskId: chat)
         app.statuses.markSeen(leaf)
         app.selectProject(shown)
@@ -560,6 +563,14 @@ import Workspace
         _ = await waitUntil { root.view.layoutSubtreeIfNeeded(); return !places().tabs.contains(where: moves) && places().empty.allSatisfy(moves) }
         for x in places().tabs { #expect(!moves(x), "\(x)") }
         for x in places().empty { #expect(moves(x), "\(x)") }
+        // Over the tabs, the selected one (the first) too, the bar's top edge still moves the window; between it and the
+        // bottom the tab takes the press.
+        let y = { (down: CGFloat) in root.view.isFlipped ? bar.frame.minY + down : bar.frame.maxY - down }
+        let first = places().tabs[3], second = first + ProjectStrip.natural(name: "shown", server: false) + Theme.tabGap
+        for x in [first + 20, second + 20] {
+            #expect(bar.hitTest(NSPoint(x: x, y: y(2))) is WindowDragArea.DragView, "\(x)")
+            for down in [6, 30] as [CGFloat] { #expect(!(bar.hitTest(NSPoint(x: x, y: y(down))) is WindowDragArea.DragView), "\(x) \(down)") }
+        }
         window.contentViewController = nil
         window.close()
     }

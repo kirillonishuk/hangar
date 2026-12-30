@@ -35,7 +35,7 @@ func titlebarOffset(lightsCenterY: CGFloat?, barHeight: CGFloat) -> CGFloat {
 }
 
 /// The window bar (design system §3.1): 36 across the whole window, over the sidebar too — the traffic lights, the sidebar
-/// toggle, the project tabs; darker than what lies below, only the selected tab is of its colour (HD-200); on the right «Обновить до X» while it applies, the cup, the bell and the inspector
+/// toggle, the project tabs; darker than what lies below, only the selected tab is of its colour (HD-201); on the right «Обновить до X» while it applies, the cup, the bell and the inspector
 /// toggle. Empty space drags the window; double-click follows the system setting.
 struct WindowTitleBar: View {
     let app: AppState

@@ -15,7 +15,7 @@ extension AppState {
     }
 
     /// The state drawn on a tab: only what calls the user — waits, limit, error, an unseen answer. «Работает» needs nobody and
-    /// is in the tooltip; the selected tab's chats are in sight below it (HD-200).
+    /// is in the tooltip; the selected tab's chats are in sight below it (HD-201).
     func tabMark(_ tab: WindowTab) -> ProjectBadge? {
         guard tab != state.selectedTab, let badge = tabBadge(tab), needsAction(badge.state) || badge.state == .done && !badge.seen else { return nil }
         return badge
@@ -122,11 +122,15 @@ extension AppState {
 
 /// Geometry of the project tabs; scrolling and reordering are `TabStrip`'s.
 enum ProjectStrip {
-    /// The name between two equal sides; the right one has the state or «×», so neither changes the width (HD-200).
+    /// The name between two equal sides; the right one has the state or «×», so neither changes the width (HD-201).
     static func natural(name: String, server: Bool) -> CGFloat {
         let text = ceil((name as NSString).size(withAttributes: [.font: Theme.Typography.body.nsFont()]).width)
         return text + (server ? Theme.Space.s1 + Theme.Icon.inline : 0) + 2 * Theme.ProjectTabs.side
     }
+
+    /// «×» under the pointer, in the place of the state: a tab that calls keeps its state there, so a click on «?» opens the
+    /// project and can't close it (HD-201).
+    static func closes(hover: Bool, lifted: Bool, mark: ProjectBadge?) -> Bool { hover && !lifted && mark == nil }
 
     /// What is left for the tabs in a bar of `width` after the `fixed` icon tabs («Чаты», «Серверы»), «+» and «⌄». The empty place to drag the window by is
     /// kept too, unless a single narrow tab needs it.

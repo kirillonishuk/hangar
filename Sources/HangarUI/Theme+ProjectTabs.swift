@@ -1,7 +1,7 @@
 import AppKit
 
 extension Theme {
-    /// Project tabs of the window bar (design system §3.1, HD-184, HD-200).
+    /// Project tabs of the window bar (design system §3.1, HD-184, HD-201).
     public enum ProjectTabs {
         /// The box under the pointer.
         public static let height: CGFloat = Height.controlRegular
@@ -11,9 +11,9 @@ extension Theme {
         public static let maxWidth: CGFloat = 200
         public static let minWidth: CGFloat = tabMinWidth
         /// Both sides of a name. The right one holds the state or «×»: names keep an even rhythm with and without a state.
-        public static let side: CGFloat = 22
-        /// «Чаты» and «Серверы»: the icon with 8 on both sides.
-        public static let iconWidth: CGFloat = Icon.toolbar + 2 * Space.s2
+        public static let side: CGFloat = Space.s6
+        /// «Чаты» and «Серверы»: as wide as the bar's buttons.
+        public static let iconWidth: CGFloat = Height.controlRegular
         /// Room of «⌄» with a number of one digit, kept without it too: a number never moves the tabs. A longer one takes from `dragGap`.
         public static let moreWidth: CGFloat = 46
         /// The box of «×» on hover.

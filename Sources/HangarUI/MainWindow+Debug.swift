@@ -283,7 +283,7 @@ extension MainWindowController {
                 if rows.indices.contains(n) { app.openSubagentPanel(leaf: rows[n].leaf, id: rows[n].item.id) }
             }
         case "hover", "menu":
-            // hover task|project <n> | hover more («⌄» of the window bar) | hover tabs (the pointer over the chat's tab row) | hover none: the sidebar row drawn as hovered (snapshots can't hover).
+            // hover task|project|tab <n> | hover more («⌄» of the window bar) | hover tabs (the pointer over the chat's tab row) | hover none: the sidebar row drawn as hovered (snapshots can't hover).
             // menu task|project <n>: its «⋯» menu, 200/120 pt into the window.
             let f = arg.split(separator: " ").map(String.init)
             let n = f.count > 1 ? Int(f[1]) ?? -1 : -1
@@ -291,6 +291,7 @@ extension MainWindowController {
             case "task": debugChats.indices.contains(n) ? .task(debugChats[n].id) : nil
             case "project": app.state.projects.indices.contains(n) ? .project(app.state.projects[n].id) : nil
             case "leaf": debugLeafTarget(n)
+            case "tab": app.selectedTask.flatMap { t in t.tabs.indices.contains(n) ? .tab(task: t.id, tab: t.tabs[n].id) : nil }
             case "chat": app.state.freeChatTasks.indices.contains(n) ? .task(app.state.freeChatTasks[n].id) : nil
             default: nil
             }

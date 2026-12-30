@@ -36,8 +36,6 @@ extension Theme {
     public static let tabMinWidth: CGFloat = 110
     public static let tabActiveMin: CGFloat = 200
     public static let tabMaxWidth: CGFloat = 400
-    /// A scrolled-to tab stops this far from the bar's edge (an overflowing bar draws only whole tabs).
-    public static let tabRevealMargin: CGFloat = 24
     /// A mouse wheel notch (line) scrolls the bar this far.
     public static let tabWheelLine: CGFloat = 16
     /// While dragging a tab this close to the bar's edge, each move scrolls the bar by `tabDragScrollStep`.

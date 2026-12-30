@@ -48,7 +48,7 @@ import Workspace
     @Test func manyTabsOverflowAtMinWidth() {
         let l = TabStrip.layout(natural: Array(repeating: 150, count: 23), width: 1000)
         #expect(l.overflow)
-        #expect(l.widths.allSatisfy { $0 == lo })
+        #expect(l.least.allSatisfy { $0 == lo })
         #expect(l.content == total(l.widths))
         // The scroll area leaves room for the chevron and `+`.
         #expect(l.viewport == 1000 - 2 * control)
@@ -66,32 +66,66 @@ import Workspace
         #expect(l.widths.isEmpty && !l.overflow && l.viewport == 0)
     }
 
-    @Test func revealScrollsTheLeastAndClearsFades() {
-        let widths = Array(repeating: lo, count: 20)  // content 20·110 + 19·2 = 2238
-        let viewport: CGFloat = 500
-        let m = Theme.tabRevealMargin
+    /// Project tabs scroll by points.
+    @Test func revealScrollsTheLeast() {
+        let widths = Array(repeating: lo, count: 20), viewport: CGFloat = 500
         let start = { (i: Int) in CGFloat(i) * (lo + gap) }
-        // Already in view: no scroll.
         #expect(TabStrip.reveal(index: 2, widths: widths, offset: 0, viewport: viewport) == 0)
-        // Off to the right: its end (plus the margin) lands on the right edge.
-        #expect(TabStrip.reveal(index: 10, widths: widths, offset: 0, viewport: viewport) == start(10) + lo + m - viewport)
-        // Off to the left: its start (minus the margin) lands on the left edge.
-        #expect(TabStrip.reveal(index: 3, widths: widths, offset: 1000, viewport: viewport) == start(3) - m)
-        // First and last tabs: clamped to the content's ends.
-        #expect(TabStrip.reveal(index: 0, widths: widths, offset: 1000, viewport: viewport) == 0)
+        #expect(TabStrip.reveal(index: 10, widths: widths, offset: 0, viewport: viewport) == start(10) + lo - viewport)
+        #expect(TabStrip.reveal(index: 3, widths: widths, offset: 1000, viewport: viewport) == start(3))
         #expect(TabStrip.reveal(index: 19, widths: widths, offset: 0, viewport: viewport) == total(widths) - viewport)
-        // Nothing to scroll when everything fits.
         #expect(TabStrip.reveal(index: 1, widths: [lo, lo], offset: 40, viewport: viewport) == 0)
+        for offset in [CGFloat(0), start(4)] {
+            let at = TabStrip.reveal(index: 2, widths: widths, offset: offset, viewport: lo + 10)
+            #expect(TabStrip.whole(widths: widths, offset: at, viewport: lo + 10)[2])
+        }
     }
 
-    /// A bar hardly wider than a tab, or narrower: the tab whole comes before its margins, from either side.
-    @Test func revealMarginGivesWayInANarrowBar() {
-        let widths = Array(repeating: lo, count: 5), step = lo + gap
-        for (offset, side) in [(CGFloat(0), "right"), (4 * step, "left")] {
-            let at = TabStrip.reveal(index: 2, widths: widths, offset: offset, viewport: lo + 10)
-            #expect(TabStrip.whole(widths: widths, offset: at, viewport: lo + 10)[2], "from the \(side)")
+    /// An overflowing row: whole tabs flush with the left edge at any scroll, the room shared by those in view; no hole on
+    /// the right while a name in view is cut or tabs are left; every tab comes into view with the least scroll.
+    @Test func anOverflowingRowIsFull() {
+        let names: [CGFloat] = [330, 215, 220, 112, 196, 240, 190, 210, 60, 230, 200, 180, 205, 104, 225]
+        for count in [5, 15] {
+            for width in stride(from: CGFloat(170), through: 1500, by: 10) {
+                let natural = Array(names.prefix(count))
+                for active in [0, 2, count - 1] {
+                    for first in [0, 1, 3, count - 1, 99] {
+                        let l = TabStrip.layout(natural: natural, active: active, first: first, width: width)
+                        guard l.overflow else { #expect(l.shown == 0..<count && l.offset == 0); continue }
+                        let note = Comment(rawValue: "\(count) in \(width), active \(active), from \(first)")
+                        let inView = Array(l.widths[l.shown]), used = total(inView)
+                        #expect(!l.shown.isEmpty && l.shown.lowerBound == min(first, l.last), note)
+                        #expect(l.offset == TabStrip.start(l.shown.lowerBound, l.widths), note)
+                        #expect(used <= l.viewport + 0.5, note)
+                        let whole = l.shown.allSatisfy { l.widths[$0] >= max(natural[$0], lo) - 0.01 }
+                        #expect(whole || abs(used - l.viewport) < 0.5, note)
+                        #expect(l.shown.allSatisfy { l.widths[$0] <= max(natural[$0], lo) + 0.01 && l.widths[$0] >= min(lo, l.viewport) - 0.01 }, note)
+                        for i in 0..<count {
+                            let at = l.reveal(i, from: first)
+                            let there = TabStrip.layout(natural: natural, active: active, first: at, width: width)
+                            #expect(there.shown.contains(i) && there.shown.lowerBound == at, note)
+                            if l.shown.contains(i) { #expect(at == l.shown.lowerBound, note) }
+                        }
+                    }
+                }
+            }
         }
-        #expect(TabStrip.reveal(index: 2, widths: widths, offset: 0, viewport: lo - 20) == 2 * step + lo - (lo - 20))
+    }
+
+    /// A wider window at the end of the row: tabs come back from the left, nothing is empty.
+    @Test func wideningLeavesNoHole() {
+        let natural = Array(repeating: CGFloat(300), count: 15)
+        let narrow = TabStrip.layout(natural: natural, first: 14, width: 500), wide = TabStrip.layout(natural: natural, first: 14, width: 1300)
+        #expect(narrow.shown.upperBound == 15 && wide.shown.upperBound == 15 && wide.shown.count > narrow.shown.count)
+        #expect(abs(total(Array(wide.widths[wide.shown])) - wide.viewport) < 0.5)
+    }
+
+    /// The name goes up to the right padding: «×» takes nothing from it. An unsaved file's dot keeps its place.
+    @Test func theNameHasTheWholeTab() {
+        let mark = Theme.rowEndGap + Theme.Icon.inline
+        #expect(TabStrip.textRoom(lo) == lo - 2 * Theme.tabPaddingH - Theme.Icon.row - Theme.Space.iconGap)
+        #expect(TabStrip.textRoom(lo, keeps: true) == TabStrip.textRoom(lo) - mark)
+        #expect(TabStrip.textRoom(20) == 0)
     }
 
     /// Chat columns of 420, 520 and 640 with the longest names, a short branch and no buttons: a tab always fits; the
@@ -112,8 +146,7 @@ import Workspace
             if let a = c.action { used += Theme.Space.s1 + RunActionButton.width(name: bar.action ? a : nil) }
             #expect(used == c.width, "\(c)")
             let l = TabStrip.layout(natural: Array(repeating: 400, count: 6), whole: Array(repeating: true, count: 6), width: bar.strip - Theme.tabTitleLeading - Theme.tabTitleTrailing)
-            let at = TabStrip.reveal(index: 3, widths: l.widths, offset: 0, viewport: l.viewport)
-            #expect(TabStrip.whole(widths: l.widths, offset: at, viewport: l.viewport)[3], "\(c)")
+            #expect(TabStrip.page(l.least, from: l.reveal(3, from: 0), viewport: l.viewport).contains(3), "\(c)")
         }
         #expect(TabStrip.bar(width: 420, branch: long, action: long).branch! >= Theme.branchNameMin)
         #expect(TabStrip.bar(width: 520, branch: long, action: long).branch == long)
@@ -155,8 +188,7 @@ import Workspace
     @Test func theLeastStripShowsTheActiveTab() {
         let l = TabStrip.layout(natural: [400, 150, 380], whole: [true, false, true], width: Theme.tabStripMin - Theme.tabTitleLeading - Theme.tabTitleTrailing)
         for i in 0..<3 {
-            let at = TabStrip.reveal(index: i, widths: l.widths, offset: 0, viewport: l.viewport)
-            #expect(l.widths[i] >= lo && TabStrip.whole(widths: l.widths, offset: at, viewport: l.viewport)[i], "\(i)")
+            #expect(l.widths[i] >= lo && TabStrip.page(l.least, from: l.reveal(i, from: 0), viewport: l.viewport).contains(i), "\(i)")
         }
     }
 
@@ -225,9 +257,8 @@ import Workspace
         #expect(tight.widths == [lo, lo, lo] && !tight.overflow)
         // A short name takes no more than it needs; past the edge the active one is whole after the scroll.
         #expect(TabStrip.layout(natural: Array(repeating: 130, count: 20), active: 3, width: 600).widths[3] == 130)
-        let many = TabStrip.layout(natural: Array(repeating: 300, count: 15), active: 14, width: 600)
-        let at = TabStrip.reveal(index: 14, widths: many.widths, offset: 0, viewport: many.viewport)
-        #expect(many.widths[14] == Theme.tabActiveMin && TabStrip.whole(widths: many.widths, offset: at, viewport: many.viewport)[14])
+        let many = TabStrip.layout(natural: Array(repeating: 300, count: 15), active: 14, first: 14, width: 600)
+        #expect(many.widths[14] >= Theme.tabActiveMin && many.shown.contains(14))
     }
 
     @Test func theBranchsUsefulPart() {
@@ -253,8 +284,11 @@ import Workspace
         wider.width = 901
         #expect(still.widths(key: wider, items: items) == nil)
         // Fewer tabs at the same widths: no scroll once they fit.
-        #expect(TabStrip.fixed([120, 130], width: 900) == .init(widths: [120, 130], viewport: 250 + gap, content: 250 + gap, overflow: false))
-        #expect(TabStrip.fixed([400, 400, 400], width: 900).overflow)
+        let few = TabStrip.fixed([120, 130], first: 1, width: 900)
+        #expect(few.widths == [120, 130] && few.viewport == 250 + gap && !few.overflow && few.shown == 0..<2)
+        // Still too many: those in view stay as they are, the next ones come at their width.
+        let more = TabStrip.fixed([400, 400, 400, 400], first: 1, width: 900)
+        #expect(more.overflow && more.widths == [400, 400, 400, 400] && more.shown == 1..<3)
     }
 
     /// A title that changes every second widens its tab, never narrows it.
@@ -277,6 +311,7 @@ import Workspace
         #expect(TabStrip.wheel(dx: 1, dy: -20, precise: true) == -20)
         // Mouse wheel: lines → points.
         #expect(TabStrip.wheel(dx: 0, dy: -2, precise: false) == -2 * Theme.tabWheelLine)
+        #expect(TabStrip.wheel(dx: 0, dy: -1, precise: false, line: 112) == -112)
         #expect(TabStrip.wheel(dx: 0, dy: 0, precise: false) == 0)
     }
 
@@ -297,7 +332,7 @@ import Workspace
         let whole = [false, true, true, true]
         let l = TabStrip.layout(natural: natural, whole: whole, width: 500)
         #expect(l.overflow)
-        #expect(l.widths == [Theme.tabMinWidth, 126, 300, Theme.tabMaxWidth])
+        #expect(l.least == [Theme.tabMinWidth, 126, 300, Theme.tabMaxWidth])
         let roomy = TabStrip.layout(natural: natural, whole: whole, width: 3000)
         #expect(roomy.widths == [260, 126, 300, Theme.tabMaxWidth] && !roomy.overflow)
     }

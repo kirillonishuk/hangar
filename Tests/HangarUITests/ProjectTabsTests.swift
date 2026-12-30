@@ -406,7 +406,7 @@ import Workspace
                 guard room >= Theme.ProjectTabs.iconWidth else { continue }
                 var offset: CGFloat = 0
                 for i in widths.indices.reversed() {
-                    offset = TabStrip.reveal(index: i, widths: widths, offset: offset, viewport: port, margin: 0)
+                    offset = TabStrip.reveal(index: i, widths: widths, offset: offset, viewport: port)
                     #expect(TabStrip.whole(widths: widths, offset: offset, viewport: port)[i], "bar \(bar), \(count) tabs, \(i)")
                 }
             }

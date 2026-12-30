@@ -28,8 +28,8 @@ import Workspace
     }
 
     @Test func roomyBarClampsNaturalWidths() {
-        let l = TabStrip.layout(natural: [60, 150, 400], width: 2000)
-        #expect(l.widths == [lo, 150, hi])
+        let l = TabStrip.layout(natural: [60, 150, 380, 900], width: 2000)
+        #expect(l.widths == [lo, 150, 380, hi])
         #expect(!l.overflow)
         #expect(l.viewport == total(l.widths))
         #expect(l.content == l.viewport)
@@ -97,7 +97,7 @@ import Workspace
     /// Chat columns of 420, 520 and 640 with the longest names, a short branch and no buttons: a tab always fits; the
     /// action's name goes first, then the branch is cut, then gone. Nothing sticks out of the bar.
     @Test func theBarSharesItsWidth() {
-        let long = Theme.branchNameMax
+        let long: CGFloat = 160
         let cases: [(width: CGFloat, branch: CGFloat?, action: CGFloat?, names: (Bool, Bool))] = [
             (420, long, long, (true, false)), (520, long, long, (true, false)), (640, long, long, (true, true)),
             (420, 30, 40, (true, true)), (420, long, nil, (true, false)), (420, nil, long, (false, true)), (420, nil, nil, (false, false)),
@@ -122,7 +122,7 @@ import Workspace
     /// The chat's name beside a rail: whole while the tabs fit, cut to its least before the branch gives anything up, gone
     /// only when even that has no room; nothing sticks out.
     @Test func theChatsNameGivesWayFirst() throws {
-        let long = Theme.branchNameMax, name = Theme.chatNameMax
+        let long: CGFloat = 160, name = Theme.chatNameMax
         for width in stride(from: CGFloat(300), through: 1400, by: 20) {
             for tabs in [CGFloat(0), 400, 2000] {
                 for (branch, action) in [(long, long), (long, nil), (nil, nil)] as [(CGFloat?, CGFloat?)] {
@@ -160,6 +160,110 @@ import Workspace
         }
     }
 
+    // MARK: Free space (HD-203)
+
+    /// The bar as `TabBarView` shares it: tabs with names of `text` width, the first or the given one active.
+    @MainActor private func share(_ width: CGFloat, tabs: Int, text: CGFloat, branch: String, action: CGFloat? = nil, active: Int = 0) -> (bar: TabStrip.Bar, tabs: TabStrip.Layout) {
+        let natural = Array(repeating: text + 64, count: tabs), around = Theme.tabTitleLeading + Theme.tabTitleTrailing
+        let strip = TabStrip.layout(natural: natural, active: active, width: .infinity).content + control + around
+        let bar = TabStrip.bar(width: width, tabs: strip, branch: BranchButton.nameWidth(branch), short: BranchButton.nameWidth(branchShortName(branch)), action: action)
+        return (bar, TabStrip.layout(natural: natural, active: active, width: bar.strip - around))
+    }
+
+    private let longBranch = "feature/PROJ-1492-map-form-and-receipts-for-couriers"
+
+    /// Room enough: the tab's name and the branch are whole, whatever their length (the owner's picture).
+    @Test @MainActor func freeRoomShowsNamesWhole() {
+        for width in [CGFloat(900), 1600] {
+            let one = share(width, tabs: 1, text: 240, branch: "fix/PROJ-7-map")
+            #expect(one.tabs.widths == [304] && one.bar.branch == BranchButton.nameWidth("fix/PROJ-7-map") && !one.bar.short, "\(width)")
+        }
+        // A long branch beside one tab: whole too.
+        #expect(share(1100, tabs: 1, text: 240, branch: longBranch).bar.branch! < Theme.branchNameMax)
+        #expect(!share(1100, tabs: 1, text: 240, branch: longBranch).bar.short)
+        let wide = share(1600, tabs: 5, text: 150, branch: longBranch)
+        #expect(wide.tabs.widths.allSatisfy { $0 == 214 } && !wide.bar.short)
+        #expect(share(1600, tabs: 1, text: 2000, branch: "main").tabs.widths == [hi])
+    }
+
+    /// Every width, count and branch: nothing sticks out, one tab is always whole, the branch keeps its number or is an
+    /// icon, and tabs shrink only after the branch has.
+    @Test @MainActor func theBranchGivesWayBeforeTheTabs() {
+        for width in stride(from: CGFloat(300), through: 1600, by: 20) {
+            for count in [1, 5, 15] {
+                for branch in ["main", longBranch] {
+                    for action in [nil, 60] as [CGFloat?] {
+                        let (bar, l) = share(width, tabs: count, text: 200, branch: branch, action: action)
+                        let note = Comment(rawValue: "\(width) \(count) \(branch) \(String(describing: action))")
+                        var used = bar.strip + Theme.tabTitleTrailing + Theme.Space.s1 + BranchButton.width(name: bar.branch)
+                        if let action { used += Theme.Space.s1 + RunActionButton.width(name: bar.action ? action : nil) }
+                        #expect(abs(used - width) < 0.01, note)
+                        let full = BranchButton.nameWidth(branch), useful = BranchButton.nameWidth(branchShortName(branch))
+                        if let name = bar.branch { #expect(name >= min(useful, Theme.branchNameMin), note) }
+                        // A tab under its name's width: the branch is at its short least already, the action is a bare «▶».
+                        if l.overflow || l.widths[0] < 264 {
+                            #expect((bar.branch ?? 0) <= min(full, max(useful == full ? full : 0, Theme.branchNameShort)) && !bar.action, note)
+                        }
+                        #expect(l.viewport <= bar.strip, note)
+                    }
+                }
+            }
+        }
+        // 15 tabs and a wide window: the number is worth more than one more tab in view.
+        let many = share(1600, tabs: 15, text: 200, branch: longBranch)
+        #expect(many.tabs.overflow && many.bar.branch == Theme.branchNameShort && many.bar.short)
+        // A narrow column with an action: still the number.
+        #expect(share(420, tabs: 5, text: 200, branch: longBranch, action: 60).bar.branch != nil)
+        #expect(share(320, tabs: 5, text: 200, branch: longBranch, action: 60).bar.branch == nil)
+    }
+
+    @Test @MainActor func theActiveTabKeepsMore() {
+        let l = share(900, tabs: 5, text: 300, branch: "main", active: 2).tabs
+        #expect(!l.overflow && l.widths[2] == Theme.tabActiveMin && l.widths[0] < Theme.tabActiveMin && l.widths[0] >= lo)
+        // Its extra never makes the bar scroll: all tabs at the least fit exactly.
+        let tight = TabStrip.layout(natural: [300, 300, 300], active: 1, width: 3 * lo + 2 * gap + control)
+        #expect(tight.widths == [lo, lo, lo] && !tight.overflow)
+        // A short name takes no more than it needs; past the edge the active one is whole after the scroll.
+        #expect(TabStrip.layout(natural: Array(repeating: 130, count: 20), active: 3, width: 600).widths[3] == 130)
+        let many = TabStrip.layout(natural: Array(repeating: 300, count: 15), active: 14, width: 600)
+        let at = TabStrip.reveal(index: 14, widths: many.widths, offset: 0, viewport: many.viewport)
+        #expect(many.widths[14] == Theme.tabActiveMin && TabStrip.whole(widths: many.widths, offset: at, viewport: many.viewport)[14])
+    }
+
+    @Test func theBranchsUsefulPart() {
+        for (name, short) in [("feature/PROJ-1-map", "PROJ-1-map"), ("Fix/PROJ-1", "PROJ-1"), ("chore/deps/vite", "deps/vite"), ("main", "main"),
+                              ("release/2.4", "release/2.4"), ("anna/PROJ-1", "anna/PROJ-1"), ("fix/", "fix/"), ("abc1234", "abc1234"), ("origin/main", "origin/main")] {
+            #expect(branchShortName(name) == short)
+        }
+    }
+
+    /// Under the pointer the bar stays: closing tabs and new terminal titles change no width; a new tab, a rename or
+    /// another width do.
+    @Test func nothingMovesUnderThePointer() {
+        let ids = (0..<4).map { _ in UUID() }
+        let items = ids.map { TabStrip.Still.Item(id: $0, name: nil) }
+        let key = TabStrip.Still.Key(task: UUID(), width: 900, chat: nil, branch: "main", action: nil)
+        let still = TabStrip.Still(key: key, bar: TabStrip.bar(width: 900, branch: 30, action: nil), items: items, widths: [120, 200, 130, 140])
+        #expect(still.widths(key: key, items: items) == [120, 200, 130, 140])
+        #expect(still.widths(key: key, items: [items[0], items[2], items[3]]) == [120, 130, 140])
+        #expect(still.widths(key: key, items: [items[3], items[0], items[1], items[2]]) == [140, 120, 200, 130])
+        #expect(still.widths(key: key, items: items + [.init(id: UUID(), name: nil)]) == nil)
+        #expect(still.widths(key: key, items: [.init(id: ids[0], name: "касса")]) == nil)
+        var wider = key
+        wider.width = 901
+        #expect(still.widths(key: wider, items: items) == nil)
+        // Fewer tabs at the same widths: no scroll once they fit.
+        #expect(TabStrip.fixed([120, 130], width: 900) == .init(widths: [120, 130], viewport: 250 + gap, content: 250 + gap, overflow: false))
+        #expect(TabStrip.fixed([400, 400, 400], width: 900).overflow)
+    }
+
+    /// A title that changes every second widens its tab, never narrows it.
+    @Test func titlesDontShakeTheBar() {
+        var w: CGFloat?, seen: [CGFloat] = []
+        for natural in [150, 190, 140, 160, 190, 120] as [CGFloat] { w = TabStrip.held(w, natural); seen.append(w!) }
+        #expect(seen == [150, 190, 190, 190, 190, 190])
+    }
+
     @Test func clampKeepsOffsetInsideContent() {
         #expect(TabStrip.clamp(-5, viewport: 100, content: 300) == 0)
         #expect(TabStrip.clamp(250, viewport: 100, content: 300) == 200)
@@ -186,17 +290,16 @@ import Workspace
         #expect(tabIndex(number: 9, count: 0) == nil)
     }
 
-    /// File tabs (HD-083) keep their whole name, as in VS Code: as wide as the name, past the agent tabs' max, up to
-    /// `fileTabMaxWidth`; a crowded strip scrolls instead of truncating "useCheckoutButton.ts" to "useCheckoutButton.…".
-    /// Agent / shell tabs stop at `tabMaxWidth`.
+    /// File tabs (HD-083) keep their whole name, as in VS Code: as wide as the name, up to
+    /// `tabMaxWidth`; a crowded strip scrolls instead of truncating "useCheckoutButton.ts" to "useCheckoutButton.…".
     @Test func fileTabsKeepTheirNames() {
         let natural: [CGFloat] = [260, 126, 300, 900]
         let whole = [false, true, true, true]
         let l = TabStrip.layout(natural: natural, whole: whole, width: 500)
         #expect(l.overflow)
-        #expect(l.widths == [Theme.tabMinWidth, 126, 300, Theme.fileTabMaxWidth])
+        #expect(l.widths == [Theme.tabMinWidth, 126, 300, Theme.tabMaxWidth])
         let roomy = TabStrip.layout(natural: natural, whole: whole, width: 3000)
-        #expect(roomy.widths == [Theme.tabMaxWidth, 126, 300, Theme.fileTabMaxWidth] && !roomy.overflow)
+        #expect(roomy.widths == [260, 126, 300, Theme.tabMaxWidth] && !roomy.overflow)
     }
 
     /// OSC titles lose the agent's leading status glyph (the tab already shows the agent icon and dot).

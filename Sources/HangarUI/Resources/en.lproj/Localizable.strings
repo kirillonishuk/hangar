@@ -196,6 +196,7 @@
 "branchCurrent" = "current";
 "branchInChatNote" = "in chat “%@”";
 "branchInFolderNote" = "in another folder";
+"branchCopyName" = "Copy branch name";
 "branchNewFrom" = "New branch from %@…";
 "branchCreate" = "Create branch";
 "branchCreateNamed" = "Create branch %@";

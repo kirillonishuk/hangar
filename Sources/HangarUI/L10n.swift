@@ -116,7 +116,7 @@ import Workspace
         case copyNeedsCommit, branchFrom, taskFor, taskLater, chatNumbered, createHelp
         case actionNeedsName, actionNeedsCommand, worktreeFolderNote, worktreeCopyNote, setupCommandNote, setupCommandPlaceholder, createWaitsRepo, createNeedsBase, taskPromptPlaceholder, hostInvalid, remotePathPlaceholder, installCancelLocked, noticeSend, subChatNeedsTask
         case searchBranches, branchesRemote, branchesLocal, branchDefault, branchTask
-        case switcherSearch, switcherLocal, switcherRemote, branchCurrent, branchInChatNote, branchInFolderNote, branchNewFrom, branchCreate, branchCreateNamed
+        case switcherSearch, switcherLocal, switcherRemote, branchCurrent, branchInChatNote, branchInFolderNote, branchNewFrom, branchCopyName, branchCreate, branchCreateNamed
         case branchNamePrompt, branchFromCurrent, branchSwitching, branchCreating, branchesLoading, branchSwitchHint
         case branchDirtyRepo, branchSwitched, branchCreated
         case updatedAgo, justNow, minutesAgo, hoursAgo, daysAgo
@@ -523,6 +523,7 @@ import Workspace
     static var branchCurrent: String { s(.branchCurrent) }
     static func branchInChatNote(_ chat: String) -> String { f(.branchInChatNote, chat) }
     static var branchInFolderNote: String { s(.branchInFolderNote) }
+    static var branchCopyName: String { s(.branchCopyName) }
     static func branchNewFrom(_ head: String) -> String { f(.branchNewFrom, head) }
     static var branchCreate: String { s(.branchCreate) }
     static func branchCreateNamed(_ name: String) -> String { f(.branchCreateNamed, name) }

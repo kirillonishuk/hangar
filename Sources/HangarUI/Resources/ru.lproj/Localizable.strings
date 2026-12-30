@@ -196,6 +196,7 @@
 "branchCurrent" = "текущая";
 "branchInChatNote" = "в чате «%@»";
 "branchInFolderNote" = "в другой папке";
+"branchCopyName" = "Скопировать имя ветки";
 "branchNewFrom" = "Новая ветка от %@…";
 "branchCreate" = "Создать ветку";
 "branchCreateNamed" = "Создать ветку %@";

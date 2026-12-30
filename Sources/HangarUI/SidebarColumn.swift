@@ -20,10 +20,11 @@ struct SidebarColumn: Layout {
     }
 
     /// `waiting`, `rest`: how high the block and what is under it get when offered so much. The open archive gives up its rows
-    /// before a chat of the list, «Новый чат» and one waiting chat have no place.
+    /// before a chat of the list, «Новый чат» and one waiting chat have no place. That chat's place is kept while nobody waits too:
+    /// else the archive would drop by a whole step as the block comes, the list grow and show the very row the block is there for.
     static func heights(total: CGFloat, list: CGFloat, add: CGFloat, waiting: (CGFloat) -> CGFloat, rest: (CGFloat) -> CGFloat)
         -> (list: CGFloat, waiting: CGFloat, rest: CGFloat) {
-        let rest = rest(max(total - add - min(list, Theme.Height.cardRow) - waiting(0), 0))
+        let rest = rest(max(total - add - min(list, Theme.Height.cardRow) - Theme.waitingBlockMin, 0))
         let block = waiting(max(total - list - add - rest, 0))
         return (min(list, max(total - add - rest - block, 0)), block, rest)
     }

@@ -13,15 +13,26 @@ public struct ChatActivity: Codable, Equatable, Sendable {
     public var text: String?
     /// StopFailure's `error`.
     public var error: String?
-    /// The pane whose end was not looked at yet: the next launch shows it as new.
-    /// shortcut: one per chat, the last; two agents that ended unseen in one chat are told apart when anybody needs it.
-    public var unseen: UUID?
+    /// What ended and was not looked at yet, one per pane: the next launch shows it as new, whatever another agent did since.
+    public var unseen: [Unseen] = []
+
+    public struct Unseen: Codable, Equatable, Sendable {
+        public var leaf: UUID
+        public var at: Date
+        public var end: End
+        public var text: String?
+
+        public init(leaf: UUID, at: Date, end: End, text: String?) {
+            (self.leaf, self.at, self.end) = (leaf, at, end)
+            self.text = text.map { String($0.prefix(ChatActivity.maxText)) }
+        }
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(at: try c.decode(Date.self, forKey: .at), end: try c.decodeIfPresent(End.self, forKey: .end),
                   text: try c.decodeIfPresent(String.self, forKey: .text), error: try c.decodeIfPresent(String.self, forKey: .error))
-        unseen = try? c.decodeIfPresent(UUID.self, forKey: .unseen)
+        unseen = (try? c.decodeIfPresent([Unseen].self, forKey: .unseen)) ?? []
     }
 
     public init(at: Date, end: End? = nil, text: String? = nil, error: String? = nil) {
@@ -38,9 +49,9 @@ extension WorkspaceState {
         tasks[i].activity = activity
     }
 
-    public mutating func setActivityUnseen(taskId: UUID, _ leaf: UUID?) {
+    public mutating func setActivityUnseen(taskId: UUID, _ unseen: [ChatActivity.Unseen]) {
         guard let i = tasks.firstIndex(where: { $0.id == taskId }) else { return }
-        tasks[i].activity?.unseen = leaf
+        tasks[i].activity?.unseen = unseen
     }
 
     /// The chat's subagents are unfolded under its row.

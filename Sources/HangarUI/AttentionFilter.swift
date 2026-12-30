@@ -41,20 +41,23 @@ extension AppState {
         return needsAction(own) ? own : .idle
     }
 
-    func setOutOfSight(_ row: UUID, _ out: Bool) {
-        if out != outOfSight.contains(row) { if out { outOfSight.insert(row) } else { outOfSight.remove(row) } }
+    /// `row`: that one drawn row. A pinned chat has a row on two tabs, and the one that goes away speaks after the one that came.
+    func setOutOfSight(_ chat: UUID, _ out: Bool, row: UUID) {
+        let now = out ? chat : nil
+        if outOfSight[row] != now { outOfSight[row] = now }
     }
 
     /// Whose row is out of sight; a folded sub-chat's is its parent's.
     private var hiddenCallers: Set<UUID> {
         guard !outOfSight.isEmpty else { return [] }
+        let hidden = Set(outOfSight.values)
         return Set(state.tasks.filter { task in
             var row = task, at = task, steps = 0
             while !at.pinned, let up = at.parentTaskId.flatMap({ id in state.tasks.first { $0.id == id } }), steps < Theme.subChatMaxDepth {
                 if up.subsCollapsed { row = up }
                 (at, steps) = (up, steps + 1)
             }
-            return outOfSight.contains(row.id)
+            return hidden.contains(row.id)
         }.map(\.id))
     }
 
@@ -118,7 +121,7 @@ struct WaitingElsewhere: View {
             SectionHeader(title: app.waitingTitle(waiting), collapsed: false, top: 0, buttonIcon: .chevronUp, buttonHelp: help, buttonAlwaysVisible: true, button: all)
             ForEach(waiting.prefix(rows)) { task in
                 let place = app.state.tab(of: task) == app.state.selectedTab ? "" : app.placeName(of: task)  // a server's terminal has none
-                ChatRow(ctx: ctx, task: task, place: place.isEmpty ? nil : place, nests: false, collapsed: false)
+                ChatRow(ctx: ctx, task: task, place: place.isEmpty ? nil : place, nests: false, reports: false, collapsed: false)
             }
             if waiting.count > rows {
                 SidebarLinkRow(title: L10n.waitingMore(waiting.count - rows), help: help, collapsed: false, action: all)
@@ -157,7 +160,7 @@ struct WaitingList: View {
         }
         ForEach(groups) { group in
             SectionHeader(title: group.title, collapsed: collapsed)
-            ForEach(group.tasks) { task in ChatRow(ctx: ctx, task: task, nests: false, collapsed: collapsed) }
+            ForEach(group.tasks) { task in ChatRow(ctx: ctx, task: task, nests: false, reports: false, collapsed: collapsed) }
         }
     }
 }

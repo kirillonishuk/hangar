@@ -415,8 +415,8 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
     @ObservationIgnored var returningTasks: Set<UUID> = []
     /// Chats being brought back from the archive now: seconds with a copy of their own (HD-204).
     var restoring: Set<UUID> = []
-    /// Rows of the sidebar's own list that call for the user but are scrolled out of sight.
-    var outOfSight: Set<UUID> = []
+    /// Drawn rows of the sidebar's list that call for the user but are scrolled out of sight, and their chats.
+    var outOfSight: [UUID: UUID] = [:]
     /// Runs the block once after the seconds (tests run it by hand).
     @ObservationIgnored var removalTimer: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, run in
         Task {

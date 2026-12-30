@@ -60,8 +60,13 @@ extension AppState {
         for leaf in leaves(of: task) { board.markUnseen(leaf.id) }
         guard board != statuses else { return }
         statuses = board
-        if task.activity?.end == .done, let leaf = leaves(of: task).first(where: { board.status($0.id).unseen }) {
-            perform { $0.setActivityUnseen(taskId: taskId, leaf.id) }
+        guard var unseen = task.activity?.unseen else { return }
+        for leaf in leaves(of: task) where !unseen.contains(where: { $0.leaf == leaf.id }) {
+            let status = board.status(leaf.id)
+            if status.unseen, let done = status.attention, done.reason == .done {
+                unseen.append(.init(leaf: leaf.id, at: done.since, end: .done, text: done.text.flatMap(endingLine)))
+            }
         }
+        perform { $0.setActivityUnseen(taskId: taskId, unseen) }
     }
 }

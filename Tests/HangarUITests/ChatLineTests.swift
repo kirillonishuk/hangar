@@ -285,11 +285,33 @@ import Workspace
         again.app.perform { $0.select(taskId: again.chat) }
         again.app.screenShown = { true }
         again.app.refreshSeen()
-        #expect(again.task.activity?.unseen == nil && again.app.doneSeen(again.task))
+        #expect(again.task.activity?.unseen == [] && again.app.doneSeen(again.task))
         again.hook(.sessionStart) { $0.source = "resume" }
         #expect(again.app.displayState(of: again.task) == .idle && again.app.chatLine(of: again.task, now: start).dim)
         let third = World(state: again.app.state, at: start); defer { third.end() }
         #expect(third.app.displayState(of: third.task) == .idle && third.app.attentionItems.isEmpty)
+    }
+
+    /// Two agents in one chat: what one ended unseen stays new, whatever the other does after it.
+    @Test(arguments: [HookKind.prompt, .stop, .interrupt]) func anotherAgentDoesNotHideAnUnseenEnd(_ next: HookKind) throws {
+        let w = World([.claude, .claude], at: start); defer { w.end() }
+        let tabs = w.task.tabs.map(\.id)
+        w.hook(.prompt)
+        w.hook(.stopFailure) { $0.message = "Итог"; $0.error = "server_error" }
+        w.app.perform { $0.select(taskId: w.chat); $0.tasks[0].activeTabId = tabs[1] }
+        w.app.screenShown = { true }
+        w.app.refreshSeen()
+        w.hook(.prompt, tab: 1)
+        if next != .prompt { w.hook(next, tab: 1) }
+        let saved = try JSONDecoder().decode(WorkspaceState.self, from: JSONEncoder().encode(w.app.state))
+        let again = World(state: saved, at: after(60)); defer { again.end() }
+        #expect(again.app.attentionItems.map(\.leafId) == [w.leaf()] && again.app.attentionItems.first?.attention.text == "Итог")
+        #expect(again.app.displayState(of: again.task) == .failed)
+        again.app.perform { $0.select(taskId: w.chat); $0.tasks[0].activeTabId = tabs[0] }
+        again.app.screenShown = { true }
+        again.app.refreshSeen()
+        let third = World(state: again.app.state, at: after(61)); defer { third.end() }
+        #expect(third.app.attentionItems.isEmpty)
     }
 
     @Test func anEndInViewIsNoNews() {
@@ -299,9 +321,9 @@ import Workspace
         w.app.refreshSeen()
         w.hook(.prompt)
         w.hook(.stop)
-        #expect(w.task.activity?.end == .done && w.task.activity?.unseen == nil)
+        #expect(w.task.activity?.end == .done && w.task.activity?.unseen == [])
         w.app.markUnread(taskId: w.chat)
-        #expect(w.task.activity?.unseen == w.leaf())
+        #expect(w.task.activity?.unseen.map(\.leaf) == [w.leaf()])
     }
 
     /// A chat of this tab that waits is in the block only while its row is out of sight; a folded sub-chat counts by its parent's.
@@ -309,9 +331,9 @@ import Workspace
         let w = World(at: start); defer { w.end() }
         w.hook(.permissionRequest)
         #expect(w.app.waitingElsewhere().isEmpty)
-        w.app.setOutOfSight(w.chat, true)
+        w.app.setOutOfSight(w.chat, true, row: w.chat)
         #expect(w.app.waitingElsewhere().map(\.id) == [w.chat] && w.app.waitingTitle(w.app.waitingElsewhere()) == "Ждут")
-        w.app.setOutOfSight(w.chat, false)
+        w.app.setOutOfSight(w.chat, false, row: w.chat)
         #expect(w.app.waitingElsewhere().isEmpty && w.app.waitingTitle([]) == "Ждут в других вкладках")
         w.hook(.prompt)
         var child = UUID()
@@ -319,7 +341,7 @@ import Workspace
         let tab = w.app.state.tasks.first { $0.id == child }!.tabs[0]
         w.app.handle(.event(EventMessage(tab: tab.id, leaf: tab.root.leaves[0].id, kind: .permissionRequest)))
         #expect(w.app.waitingElsewhere().isEmpty)
-        w.app.setOutOfSight(w.chat, true)
+        w.app.setOutOfSight(w.chat, true, row: w.chat)
         #expect(w.app.waitingElsewhere().map(\.id) == [child])
     }
 
@@ -329,12 +351,7 @@ import Workspace
         w.app.perform { s in for i in 0..<20 { s.addTask(projectId: w.project, name: "c\(i)") }; let last = s.addTask(projectId: w.project, name: "last"); s.addTab(taskId: last, kind: .claude) }
         let last = w.app.state.tasks.first { $0.name == "last" }!
         w.app.handle(.event(EventMessage(tab: last.tabs[0].id, leaf: last.tabs[0].root.leaves[0].id, kind: .permissionRequest)))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 280, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        let view = NSHostingView(rootView: SidebarView(app: w.app, ctx: ActionContext(app: w.app)))
-        view.sizingOptions = []
-        window.contentView = view
-        defer { window.contentView = nil; window.close() }
+        let window = sidebarWindow(w.app); defer { window.contentView = nil; window.close() }
         #expect(await waitUntil(polls: 300) { window.contentView?.layoutSubtreeIfNeeded(); return w.app.waitingElsewhere().map(\.id) == [last.id] })
         // A higher window shows it, a lower one hides it again: no scrolling in between.
         for (height, hidden) in [(CGFloat(1200), false), (500, true)] {
@@ -343,6 +360,71 @@ import Workspace
         }
         w.app.perform { $0.select(taskId: last.id) }
         #expect(await waitUntil(polls: 300) { window.contentView?.layoutSubtreeIfNeeded(); return w.app.waitingElsewhere().isEmpty })
+    }
+
+    private func sidebarWindow(_ app: AppState) -> NSWindow {
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 280, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = NSHostingView(rootView: SidebarView(app: app, ctx: ActionContext(app: app)))
+        view.sizingOptions = []
+        window.contentView = view
+        return window
+    }
+
+    /// A pinned chat has a row on «Чаты» and one in its project: either reports, and going from one tab to the other loses nothing.
+    @Test func aPinnedRowScrolledAwayIsInTheBlockOnBothTabs() async throws {
+        let w = World(at: start); defer { w.end() }
+        w.app.perform { s in
+            for i in 0..<20 { s.setPinned(taskId: s.addTask(projectId: w.project, name: "c\(i)"), true) }
+            let last = s.addTask(projectId: w.project, name: "last"); s.addTab(taskId: last, kind: .claude); s.setPinned(taskId: last, true)
+            s.select(tab: .chats)
+        }
+        let last = w.app.state.tasks.first { $0.name == "last" }!
+        w.app.handle(.event(EventMessage(tab: last.tabs[0].id, leaf: last.tabs[0].root.leaves[0].id, kind: .permissionRequest)))
+        let window = sidebarWindow(w.app); defer { window.contentView = nil; window.close() }
+        for tab in [WindowTab.chats, .project(w.project), .chats, .project(w.project)] {
+            w.app.perform { $0.select(tab: tab) }
+            // The new list is laid out, then its word stays.
+            for _ in 0..<15 { window.contentView?.layoutSubtreeIfNeeded(); try await Task.sleep(for: .milliseconds(20)) }
+            #expect(await waitUntil(polls: 300) { window.contentView?.layoutSubtreeIfNeeded(); return w.app.waitingElsewhere().map(\.id) == [last.id] }, "\(tab)")
+        }
+    }
+
+    /// The minutes run while any part of a tall block shows; a row counts as noticed from a quarter on.
+    @Test func aLineInSightIsEnoughForTheMinutes() {
+        let size = CGSize(width: 280, height: 240), edge = CGRect(x: 0, y: 216, width: 280, height: 400)
+        #expect(InSight.isVisible(size, in: edge, margin: 0) && !InSight.isVisible(size, in: edge, margin: Theme.rowNoticedMargin))
+        #expect(!InSight.isVisible(size, in: edge.offsetBy(dx: 0, dy: 24), margin: 0))
+    }
+
+    /// The block's coming never makes the list higher: a row that scrolled away would come into sight, the block would go, and so
+    /// on. With the real archive, whose rows come and go by whole steps.
+    @Test(arguments: [1, 3, 6, 9]) func theBlockNeverMakesTheListHigher(archived: Int) {
+        let w = World(at: start); defer { w.end() }
+        w.app.perform { s in
+            for i in 0..<archived { let t = s.addTask(projectId: w.project, name: "a\(i)"); s.archiveTask(id: t, at: start) }
+            let other = s.addProject(name: "other", path: "/tmp")
+            for i in 0..<5 { s.addTab(taskId: s.addTask(projectId: other, name: "w\(i)"), kind: .claude) }
+        }
+        w.app.archiveShown = w.project
+        for t in w.app.state.tasks where t.name.hasPrefix("w") {
+            w.app.handle(.event(EventMessage(tab: t.tabs[0].id, leaf: t.tabs[0].root.leaves[0].id, kind: .permissionRequest)))
+        }
+        let ctx = ActionContext(app: w.app)
+        let archive = NSHostingController(rootView: SidebarArchive(ctx: ctx, project: w.app.state.projects[0], collapsed: false))
+        let block = NSHostingController(rootView: WaitingElsewhere(ctx: ctx, collapsed: false))
+        func height(_ view: NSHostingController<some View>, _ room: CGFloat) -> CGFloat { view.sizeThatFits(in: CGSize(width: 280, height: max(room, 1))).height }
+        #expect(archived == 1 || height(archive, 1000) > height(archive, 1))
+        #expect(height(block, 1000) > height(block, 1) && height(block, 1) == Theme.waitingBlockMin)
+        for list in [CGFloat(40), 120, 900] {
+            for total in stride(from: CGFloat(300), through: 640, by: 6) {
+                func shown(_ waiting: (CGFloat) -> CGFloat) -> CGFloat {
+                    SidebarColumn.heights(total: total, list: list, add: 36, waiting: waiting, rest: { height(archive, $0 - 44) + 44 }).list
+                }
+                let (without, with) = (shown { _ in 0 }, shown { height(block, $0) })
+                #expect(with <= without, "\(archived) \(list) \(total)")
+            }
+        }
     }
 
     /// Everything fits — the waiting block has its height, «Новый чат» is right under the last chat; else the block shrinks first,

@@ -31,7 +31,7 @@ import Testing
         tasks[0]["activity"] = ["at": 1, "end": "done", "unseen": 7] as [String: Any]
         root["tasks"] = tasks
         let half = try JSONDecoder().decode(WorkspaceState.self, from: JSONSerialization.data(withJSONObject: root))
-        #expect(half.tasks[0].activity?.end == .done && half.tasks[0].activity?.unseen == nil)
+        #expect(half.tasks[0].activity?.end == .done && half.tasks[0].activity?.unseen == [])
         for bad: Any in ["x", ["at": "never"], ["at": 1, "end": "exploded"]] as [Any] {
             tasks[0]["activity"] = bad
             tasks[0]["subagentsShown"] = "yes"

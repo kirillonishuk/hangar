@@ -74,25 +74,30 @@ extension AppState {
         }) else { return }
         var activity = activity
         let looksAtIt = shownLeaves.contains(leaf) && screenShown?() == true
-        if let end = activity.end, end != .interrupted, !looksAtIt { activity.unseen = leaf }
+        // Another agent of the chat that ended unseen stays new.
+        let others = Set(chatLeaves(of: task).map(\.id)).subtracting([leaf])
+        activity.unseen = task.activity?.unseen.filter { others.contains($0.leaf) } ?? []
+        if let end = activity.end, end != .interrupted, !looksAtIt {
+            activity.unseen.append(.init(leaf: leaf, at: activity.at, end: end, text: activity.text ?? activity.error))
+        }
         perform { $0.setActivity(taskId: task.id, activity) }
     }
 
     /// At launch, before anything is heard: what ended unseen is new again — row, inbox and Dock count; no notification (HD-204).
     func recallResults() {
-        let live = liveLeafIds
-        for task in state.tasks where !task.archived {
-            guard let last = task.activity, let id = last.unseen, live.contains(id), let leaf = liveLeaf(id, tab: nil) else { continue }
-            let state: AgentState = switch last.end { case .done: .done; case .failed: .failed; case .limit: .limit; default: .idle }
-            statuses.recall(id, state, text: last.text ?? last.error, at: last.at, agent: sessionAgent(leaf.kind))
+        for ended in state.tasks.filter({ !$0.archived }).flatMap({ $0.activity?.unseen ?? [] }) {
+            guard let leaf = liveLeaf(ended.leaf, tab: nil) else { continue }
+            let state: AgentState = switch ended.end { case .done: .done; case .failed: .failed; case .limit: .limit; case .interrupted: .idle }
+            statuses.recall(ended.leaf, state, text: ended.text, at: ended.at, agent: sessionAgent(leaf.kind))
         }
     }
 
     /// Looked at (or «Убрать» in the inbox): old news for the next launch too.
     func activitySeen(_ leaves: Set<UUID>) {
         for id in leaves where statuses.leaves[id]?.recalled == true { statuses.forgetRecalled(id) }
-        for task in state.tasks where task.activity?.unseen.map(leaves.contains) == true {
-            perform { $0.setActivityUnseen(taskId: task.id, nil) }
+        for task in state.tasks {
+            guard let unseen = task.activity?.unseen, unseen.contains(where: { leaves.contains($0.leaf) }) else { continue }
+            perform { $0.setActivityUnseen(taskId: task.id, unseen.filter { !leaves.contains($0.leaf) }) }
         }
     }
 }

@@ -14,12 +14,17 @@ struct ChatRow: View {
     var place: String?
     /// In its own list: its sub-chats fold here, its subagents unfold here.
     var nests = true
+    /// The row of the chat in the tab's list tells when it is out of sight. The block of waiting ones shows the same chat again: that copy says nothing.
+    var reports = true
     let collapsed: Bool
     /// Reordering: live translation, then the final one.
     var onDrag: ((CGFloat) -> Void)?
     var onDragEnd: ((CGFloat) -> Void)?
     /// Scrolled into sight: only then the minutes run.
     @State private var inSight = true
+    /// In sight enough to be noticed.
+    @State private var noticed = true
+    @State private var rowId = UUID()
 
     private var app: AppState { ctx.app }
     private var target: ActionTarget { .task(task.id) }
@@ -30,13 +35,13 @@ struct ChatRow: View {
     var body: some View {
         let ticks = !collapsed && app.rowTicks(task)
         // The block below says who waits out of sight.
-        let calls = nests && needsAction(app.railState(of: task))
+        let calls = reports && needsAction(nests ? app.railState(of: task) : app.displayState(of: task))
         // The clock at drawing time: the schedule only says when to redraw.
         TimelineView(MinutesWhile(active: ticks && inSight && app.windowOnScreen)) { _ in row(now: Date()) }
-            .background { if ticks || calls { InSight(shown: $inSight) } }
-            // Only the list's own row reports: the block's copy of the chat would take its word back.
-            .onChange(of: calls && !inSight, initial: true) { _, out in if nests { app.setOutOfSight(task.id, out) } }
-            .onDisappear { if nests { app.setOutOfSight(task.id, false) } }
+            .background { if ticks { InSight(shown: $inSight) } }
+            .background { if calls { InSight(shown: $noticed, margin: Theme.rowNoticedMargin) } }
+            .onChange(of: calls && !noticed, initial: true) { _, out in if reports { app.setOutOfSight(task.id, out, row: rowId) } }
+            .onDisappear { if reports { app.setOutOfSight(task.id, false, row: rowId) } }
     }
 
     private func row(now: Date) -> some View {
@@ -242,10 +247,16 @@ struct ChatRow: View {
 /// Whether this view is inside its scroll view's visible part (always, outside one). A scroll changes only the answer.
 struct InSight: View {
     @Binding var shown: Bool
+    /// The share of the height at the top and at the bottom that does not count; 0: any visible part does.
+    var margin: CGFloat = 0
+
+    static func isVisible(_ size: CGSize, in bounds: CGRect, margin: CGFloat) -> Bool {
+        bounds.intersects(CGRect(origin: .zero, size: size).insetBy(dx: 0, dy: size.height * margin))
+    }
 
     var body: some View {
         GeometryReader { geo in
-            let visible = geo.bounds(of: .scrollView)?.intersects(CGRect(origin: .zero, size: geo.size).insetBy(dx: 0, dy: geo.size.height / 4)) ?? true
+            let visible = geo.bounds(of: .scrollView).map { Self.isVisible(geo.size, in: $0, margin: margin) } ?? true
             Color.clear.onChange(of: visible, initial: true) { _, now in if shown != now { shown = now } }
         }
     }

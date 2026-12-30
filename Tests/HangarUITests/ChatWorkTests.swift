@@ -74,7 +74,7 @@ import Workspace
         #expect(app.state.tasks[0].activity == ChatActivity(at: Date(timeIntervalSince1970: 500)))
         send(app, .stopFailure) { $0.error = "server_error"; $0.message = "API Error: 529" }
         var failed = ChatActivity(at: Date(timeIntervalSince1970: 500), end: .failed, text: "API Error: 529", error: "server_error")
-        failed.unseen = app.state.tasks[0].tabs[0].root.leaves[0].id
+        failed.unseen = [.init(leaf: app.state.tasks[0].tabs[0].root.leaves[0].id, at: failed.at, end: .failed, text: failed.text)]
         #expect(app.state.tasks[0].activity == failed)
         send(app, .prompt)
         send(app, .stopFailure) { $0.error = "rate_limit" }

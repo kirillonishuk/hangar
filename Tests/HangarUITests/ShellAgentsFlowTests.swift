@@ -121,7 +121,7 @@ import Workspace
         send(h, s, .sessionStart, "s2", pid: 9, source: "startup")
         send(h, s, .prompt, "s2", pid: 9)
         send(h, s, .permissionRequest, "s2", pid: 9, tool: "Bash", command: "make")
-        #expect(h.app.heldHooks[s.leaf]?.events.count == 3 && h.app.state(ofLeaf: s.leaf) == .working)
+        #expect(h.app.heldHooks[s.leaf]?.agents.first?.events.count == 3 && h.app.state(ofLeaf: s.leaf) == .working)
         #expect(await waitUntil { h.app.heldHooks[s.leaf] == nil })
         // Under parallel load the fake ssh may miss the bounded wait: then the next prompt asks again.
         if h.app.statuses.status(s.leaf).shellSession == "s1" {
@@ -179,6 +179,89 @@ import Workspace
         #expect(status.attention?.requestKey == key && told.count == before)
     }
 
+    /// Keeps asking until the server's answer is in (under load the fake ssh may miss one).
+    private func untilAnswered(_ h: Harness, _ s: (tab: UUID, leaf: UUID), _ session: String, pid: Int32) async {
+        for _ in 0..<5 where h.app.heldHooks[s.leaf] != nil {
+            #expect(await waitUntil { h.app.heldHooks[s.leaf]?.asking != true })
+            if h.app.heldHooks[s.leaf] != nil { send(h, s, .subagentStop, session, pid: pid) }
+        }
+    }
+
+    /// A third claude there does not push out the second one, whose dialog waits.
+    @Test func everySessionsRequestIsKept() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try shell(h, "dev")
+        send(h, s, .prompt, "s1", pid: try await deadPid())
+        send(h, s, .prompt, "s2", pid: getpid())
+        send(h, s, .permissionRequest, "s2", pid: getpid(), tool: "Bash", command: "make")
+        try #require(await waitUntil { h.app.state(ofLeaf: s.leaf) == .waiting })
+        let key = h.app.statuses.status(s.leaf).attention?.requestKey
+        send(h, s, .sessionStart, "s3", pid: 10, source: "startup")
+        send(h, s, .prompt, "s3", pid: 10)
+        #expect(h.app.statuses.status(s.leaf).attention?.requestKey == key && h.app.state(ofLeaf: s.leaf) == .waiting)
+        send(h, s, .permissionRequest, "s2", pid: getpid(), tool: "Bash", command: "test")
+        #expect(h.app.statuses.status(s.leaf).attention?.command == "test")
+        // The first is dead, the second leads and lives: the third was nested in it.
+        #expect(await waitUntil { h.app.heldHooks[s.leaf]?.asking != true })
+        #expect(await h.remote.connect("dev") == .connected)
+        send(h, s, .subagentStop, "s2", pid: getpid())
+        await untilAnswered(h, s, "s3", pid: 10)
+        let status = h.app.statuses.status(s.leaf)
+        #expect(h.app.heldHooks[s.leaf] == nil && status.shellSession == "s2" && status.state == .waiting)
+        #expect(status.requests.map(\.attention.command) == ["make", "test"])
+    }
+
+    /// Only the newest events are kept; a question among the older ones is still open.
+    @Test func aRequestOutlivesTheLimit() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        #expect(await h.remote.connect("dev") == .connected)
+        let s = try shell(h, "dev")
+        send(h, s, .prompt, "s1", pid: try await deadPid())
+        send(h, s, .prompt, "s2", pid: 9)
+        send(h, s, .permissionRequest, "s2", pid: 9, tool: "Bash", command: "make")
+        for _ in 0..<HeldAgent.limit + 8 { send(h, s, .subagentStop, "s2", pid: 9) }
+        await untilAnswered(h, s, "s2", pid: 9)
+        let status = h.app.statuses.status(s.leaf)
+        #expect(status.shellSession == "s2" && status.state == .waiting && status.attention?.command == "make" && status.inTurn)
+    }
+
+    /// Bounded: the quiet ones give way, a question does not.
+    @Test func heldAgentsAreBounded() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try shell(h, "dev")
+        send(h, s, .prompt, "s1", pid: getpid())
+        send(h, s, .permissionRequest, "asks", pid: 100, tool: "Bash", command: "make")  // alone it is held too
+        for n in 0..<Int32(20) { send(h, s, .prompt, "q\(n)", pid: 101 + n) }
+        let held = try #require(h.app.heldHooks[s.leaf])
+        #expect(held.agents.count == HeldHooks.agentLimit && held.agents.first?.pid == 100 && held.agents.last?.pid == 120)
+        #expect(await waitUntil { h.app.statuses.status(s.leaf).attention?.command == "make" })
+    }
+
+    /// The leader speaks while the server is still being asked: the answer is no longer needed.
+    @Test func aLeaderHeardMeanwhileStaysKnown() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try shell(h, "dev")
+        send(h, s, .prompt, "s1", pid: getpid())
+        send(h, s, .prompt, "s2", pid: 9)
+        send(h, s, .permissionRequest, "s1", pid: getpid(), tool: "Bash", command: "make")
+        #expect(h.app.heldHooks[s.leaf] == nil)
+        try await Task.sleep(for: .milliseconds(500))  // no answer comes at once here: not connected
+        let status = h.app.statuses.status(s.leaf)
+        #expect(status.state == .waiting && status.canAllow(status.attention?.requestKey))
+    }
+
+    /// It ends instead: the shell is the other one's, with what it asked.
+    @Test func aLeadersEndHandsTheShellOver() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try shell(h, "dev")
+        send(h, s, .prompt, "s1", pid: getpid())
+        send(h, s, .prompt, "s2", pid: 9)
+        send(h, s, .permissionRequest, "s2", pid: 9, tool: "Bash", command: "make")
+        send(h, s, .sessionEnd, "s1", pid: getpid(), source: "prompt_input_exit")
+        let status = h.app.statuses.status(s.leaf)
+        #expect(h.app.heldHooks[s.leaf] == nil && status.shellSession == "s2" && status.attention?.command == "make" && status.inTurn)
+    }
+
     /// The first claude speaks up, or the server says it lives: the second was nested in it, and nothing of it is left.
     @Test(arguments: [true, false]) func aLivingLeaderTakesItsStateBack(heard: Bool) async throws {
         let h = try await Harness(); defer { h.cleanup() }
@@ -218,7 +301,7 @@ import Workspace
         send(h, s, .prompt, "s1", pid: getpid())
         send(h, s, .prompt, "s2", pid: 9)
         for _ in 0..<100 { send(h, s, .tool, "s2", pid: 9, tool: "Bash") }
-        #expect(h.app.heldHooks[s.leaf]?.events.count == HeldHooks.limit)
+        #expect(h.app.heldHooks[s.leaf]?.agents.first?.events.count == HeldAgent.limit)
         #expect(await waitUntil { h.app.heldHooks[s.leaf] == nil })
     }
 

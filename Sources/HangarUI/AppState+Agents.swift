@@ -60,6 +60,7 @@ extension AppState {
             if e.kind != .stopFailure || e.inSubagent != true {
                 noteAgentTurn(leaf: leaf.id, kind: e.kind, message: message, asked: asked, interrupted: interrupted)
             }
+            if e.kind == .sessionEnd { leaderEnded(leaf.id) }
             switch e.kind {
             case .stopFailure where e.error == nil || e.error == "rate_limit":
                 tickUsageClock()
@@ -237,7 +238,7 @@ extension AppState {
         let old = statuses.status(leaf)
         statuses = board
         watchShellAgent(leaf)
-        // Held events are told as one change (`takeOver`).
+        // Held events are told as one change (`handOver`).
         if replayingLeaf != leaf { attentionChanged(leaf, from: old.attention, to: board.status(leaf).attention) }
         wakeTabWaiters(leaf)
         if board.status(leaf).inTurn, !old.inTurn {

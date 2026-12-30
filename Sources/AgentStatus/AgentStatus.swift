@@ -602,15 +602,8 @@ public struct StatusBoard: Equatable, Sendable {
         leaves[leaf] = s
     }
 
-    /// Requests already shown keep their time and key: the same ones are not announced again.
-    public mutating func keepKeys(_ leaf: UUID, of shown: [OpenRequest]) {
-        for i in status(leaf).requests.indices {
-            guard let r = leaves[leaf]?.requests[i], let old = shown.first(where: {
-                $0.owner == r.owner && $0.source == r.source && $0.fingerprint == r.fingerprint && $0.attention.sameRequest(r.attention)
-            }) else { continue }
-            leaves[leaf]?.requests[i].attention = old.attention
-        }
-    }
+    /// The shell is this agent's from now on, as its own events (`other`) left it: its requests keep their time and key.
+    public mutating func adopt(_ leaf: UUID, from other: StatusBoard) { leaves[leaf] = other.status(leaf) }
 
     public mutating func retain(_ live: Set<UUID>) {
         leaves = leaves.filter { live.contains($0.key) }

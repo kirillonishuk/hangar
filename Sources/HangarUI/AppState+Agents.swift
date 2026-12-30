@@ -189,9 +189,10 @@ extension AppState {
         guard let leaf = leaves.first(where: { state(ofLeaf: $0.id) == .unknown }) else { return L10n.statusLabel(.unknown) }
         let s = statuses.status(leaf.id)
         if s.lost?.reason == .noAnswer { return L10n.unknownNoAnswer }
-        guard let lost = s.lost, lost.reason == .connection else { return L10n.unknownRelaunched }
-        let connected = remoteLeafHost(leaf.id).map { remote.hosts[$0]?.state == .connected } ?? true
-        return (connected ? L10n.unknownWasLost : L10n.unknownNoConnection) + "\n"
+        let host = remoteLeafHost(leaf.id).map { remote.hosts[$0] ?? HostInfo() }
+        let why = host.map { $0.state != .connected ? L10n.unknownNoConnection : $0.canHear ? nil : L10n.unknownDeaf } ?? nil
+        guard let lost = s.lost, lost.reason == .connection else { return why ?? L10n.unknownRelaunched }
+        return (why ?? L10n.unknownWasLost) + "\n"
             + L10n.unknownLast(s.lastKnown, permission: s.attention?.reason == .permission, at: resetClock(lost.at, now: clock(), calendar: .current))
     }
 
@@ -219,6 +220,7 @@ extension AppState {
     }
 
     private func apply(_ signal: AgentSignal, leaf: Leaf) {
+        rememberAgent(signal, leaf: leaf)
         var board = statuses
         let t = board.apply(signal, leaf: leaf.id, agent: sessionAgent(leaf.kind), now: clock())
         seenOnArrival(&board, leaf: leaf.id)

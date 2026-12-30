@@ -181,7 +181,7 @@ import Workspace
         case deleteCopyAway, deleteCopyKeptAway, cleanupShortOne, cleanupShortUpToOne, cleanupShortUpTo, cleanupShortMinuteOne, cleanupShortMinuteUpToOne, cleanupShortMinuteUpTo, cleanupTitle, cleanupPeriodNever, cleanupPeriodDays, cleanupOffHint, cleanupOnHint, cleanupNotOn, cleanupTurnOnAsk, cleanupTurnOn, cleanupConversations, cleanupConversationsHint, cleanupAsk, cleanupCounting, cleanupNowNone, cleanupNowOne, cleanupNowUpToOne, cleanupNowUpTo, cleanupMove, cleanupMoveSize, cleanupOld, cleanupNever, cleanupWarnsFirst, cleanupAfterOne, cleanupAfterUpToOne, cleanupAfterUpTo, cleanupMinuteOne, cleanupMinuteUpToOne, cleanupMinuteUpTo, cleanupShow, cleanupKeep, cleanupKeepNote, cleanupHide, cleanupMovesNote, cleanupDoneOne, cleanupDoneFew, cleanupDoneMany, cleanupNotDone, cleanupStayed, cleanupBranchLeft, cleanupConversationsLeft, cleanupStayOpen, cleanupStayEarly, cleanupStayPinned, cleanupStayKept, cleanupStayResting, cleanupStayServer, cleanupStayCodex, cleanupStayShared, cleanupStayBusy, cleanupStayCopy, cleanupStayCopyWaits, cleanupStayFamily, cleanupStayInUse, cleanupStayUnanswered, cleanupStayUnclear, cleanupStayFailed, deleteSubChatsOne, deleteSubChatsFew, deleteSubChatsMany
         case agentCountOne, agentCountFew, agentCountMany, subagentCountOne, subagentCountFew, subagentCountMany
         case subagentsWorkingOne, subagentsWorkingFew, subagentsWorkingMany
-        case statusUnknown, unknownNoConnection, unknownWasLost, unknownRelaunched, unknownNoAnswer, unknownLast, inboxNoConnection, inboxWasLost
+        case statusUnknown, unknownNoConnection, unknownWasLost, unknownRelaunched, unknownNoAnswer, unknownDeaf, unknownLast, inboxNoConnection, inboxWasLost
         case lastWorking, lastPermission, lastQuestion, lastDone, lastFailed, lastLimit, lastIdle
         case backgroundLine, backgroundShort, backgroundHelp, backgroundCommandOne, backgroundCommandFew, backgroundCommandMany
         case backgroundProcessOne, backgroundProcessFew, backgroundProcessMany, backgroundScheduled
@@ -406,6 +406,7 @@ import Workspace
     // Out of sight (HD-191).
     static var unknownNoConnection: String { s(.unknownNoConnection) }
     static var unknownWasLost: String { s(.unknownWasLost) }
+    static var unknownDeaf: String { s(.unknownDeaf) }
     static var unknownRelaunched: String { s(.unknownRelaunched) }
     static var unknownNoAnswer: String { s(.unknownNoAnswer) }
     /// «Последнее: ждал разрешения, 14:02».

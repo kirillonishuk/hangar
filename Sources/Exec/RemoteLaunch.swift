@@ -6,8 +6,23 @@ public func remoteSessionName(_ leaf: UUID) -> String { "hangar-" + leaf.uuidStr
 
 /// Runs on the host through `Runner.ssh`; `=` makes tmux match the name exactly, not as a prefix.
 /// `-L hangar`: Hangar's own tmux server, so the user's `kill-server` on the default one never ends agents.
-/// Names of Hangar's live sessions, one per line.
-public let listSessionsArgs = ["tmux", "-L", "hangar", "list-sessions", "-F", "#{session_name}"]
+/// Hangar's live sessions, one per line: the name and what runs in front there.
+public let listSessionsArgs = ["tmux", "-L", "hangar", "list-sessions", "-F", "#{session_name} #{pane_current_command}"]
+
+/// The answer to `listSessionsArgs`: session name → its command (empty: not told); nil — no answer.
+/// tmux exits 1 for every error, but only without a server does nothing live there.
+public func liveSessions(_ r: RunResult) -> [String: String]? {
+    guard r.status == 0 else {
+        let none = r.stderr.hasPrefix("no server running") || r.stderr.hasPrefix("error connecting to") && r.stderr.contains("No such file")
+        return none ? [:] : nil
+    }
+    var live: [String: String] = [:]
+    for line in r.stdout.split(whereSeparator: \.isNewline) {
+        let parts = line.split(separator: " ", maxSplits: 1)
+        if let name = parts.first { live[String(name)] = parts.count > 1 ? String(parts[1]) : "" }
+    }
+    return live
+}
 public func killSessionArgs(_ leaf: UUID) -> [String] { ["tmux", "-L", "hangar", "kill-session", "-t", "=" + remoteSessionName(leaf)] }
 
 /// A remote tab: `ssh -t` through the host's master into the leaf's tmux session (or straight into the agent without tmux).

@@ -241,6 +241,7 @@
 "unknownWasLost" = "unknown: the connection was lost";
 "unknownRelaunched" = "unknown: Hangar was restarted";
 "unknownNoAnswer" = "unknown: the server did not answer";
+"unknownDeaf" = "unknown: the server sends no statuses";
 "unknownLast" = "Last known: %@, %@";
 "lastWorking" = "working";
 "lastPermission" = "waiting for permission";

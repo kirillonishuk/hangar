@@ -241,6 +241,7 @@
 "unknownWasLost" = "неизвестно: связь прерывалась";
 "unknownRelaunched" = "неизвестно: Hangar перезапущен";
 "unknownNoAnswer" = "неизвестно: сервер не ответил";
+"unknownDeaf" = "неизвестно: сервер не передаёт статусы";
 "unknownLast" = "Последнее: %@, %@";
 "lastWorking" = "работал";
 "lastPermission" = "ждал разрешения";

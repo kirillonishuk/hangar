@@ -202,7 +202,7 @@ import Workspace
     }
 
     @Test func theMinuteRunsOnlyForARowThatSaysHowLong() {
-        var idle = MinutesWhile(active: false).entries(from: start, mode: .normal), on = MinutesWhile(active: true).entries(from: start, mode: .normal)
+        let idle = MinutesWhile(active: false).entries(from: start, mode: .normal), on = MinutesWhile(active: true).entries(from: start, mode: .normal)
         #expect(idle.next() == start && idle.next() == nil)
         _ = on.next()
         #expect(on.next().map { $0.timeIntervalSince(start) <= 60 } == true)

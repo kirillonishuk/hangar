@@ -43,6 +43,8 @@ public struct EventMessage: Codable, Equatable, Sendable {
     public var promptId: String?
     /// `toolFingerprint` of the call: ties a finished tool to its PermissionRequest.
     public var fingerprint: String?
+    /// The finished tool in short (HD-204), made where the hook is read: its full input never travels.
+    public var step: AgentStep?
     /// `CLAUDE_PID` of the hook's claude. Its own field: `agentPid` marks Hangar's own `--settings` hooks (HD-119).
     public var claudePid: Int32?
     /// The payload's `cwd`: where the agent works now (an agent may enter another worktree, HD-134).
@@ -154,6 +156,7 @@ public enum ControlMessage: Equatable, Sendable {
             m.fromAgent = subagentId(m.fromAgent)
             m.promptId = validSessionId(m.promptId)
             m.fingerprint = validFingerprint(m.fingerprint)
+            m.step = m.step?.validated
             if let pid = m.claudePid, pid <= 0 { m.claudePid = nil }
             m.agentType = subagentType(m.agentType)
             m.title = subagentTitle(m.title)

@@ -84,6 +84,9 @@ enum ProjectEndRow: Hashable {
             updateDockBadge()
         }
     }
+    /// The agents' last finished actions as the rows show them, at most one change a second (HD-204); in memory only.
+    var steps: [UUID: AgentStep] = [:]
+    @ObservationIgnored var stepQueue = StepQueue()
     /// Claude subagents per agent leaf, from hooks only (spec agent-subagents); in memory only.
     var subagents: [UUID: SubagentList] = [:] {
         didSet { updateKeepAwake() }
@@ -630,6 +633,7 @@ enum ProjectEndRow: Hashable {
         if formerTabs.keys.contains(where: { !live.contains($0) }) { formerTabs = formerTabs.filter { live.contains($0.key) } }
         if heldHooks.keys.contains(where: { !live.contains($0) }) { heldHooks = heldHooks.filter { live.contains($0.key) } }
         if subagents.keys.contains(where: { !live.contains($0) }) { subagents = subagents.filter { live.contains($0.key) } }
+        if stepQueue.steps.keys.contains(where: { !live.contains($0) }) { stepQueue.retain(live); showSteps() }
         if lastAgentMessage.keys.contains(where: { !live.contains($0) }) { lastAgentMessage = lastAgentMessage.filter { live.contains($0.key) } }
         if turnEnds.keys.contains(where: { !live.contains($0) }) { turnEnds = turnEnds.filter { live.contains($0.key) } }
         wakeTabWaiters(nil)  // a closed tab's waiters answer «closed» now

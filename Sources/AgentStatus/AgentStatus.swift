@@ -83,6 +83,8 @@ public struct LeafStatus: Equatable, Sendable {
     /// The running prompt and the earlier ones: a late Interrupt names the prompt it ended.
     var promptId: String?
     var pastPrompts: [String] = []
+    /// When the running turn began (UserPromptSubmit); nil — not heard, so no elapsed time is claimed (HD-204).
+    public internal(set) var turnStart: Date?
     /// The prompt Esc ended: a tool that still finishes for it does not start the turn again.
     var interrupted: String?
     /// Subagents seen started, and those known to run in the background: Esc ends only the others.
@@ -288,7 +290,13 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
         if !detail.subagent, ![.subagentRun, .subagentStop, .notification].contains(kind), kind != .sessionStart || source != "compact" { s.lost = nil }
         // Once the tab's own agent has reported itself, only it moves the id.
         if ownsSessionId(kind, agent: agent), let id = validSessionId(session), status.agentPid == nil { s.sessionId = id }
+        let heardAgain = status.lost != nil && s.lost == nil
         foldHook(&s, kind, type: type, source: source, detail: detail, attention: { attention($0, tool: $1, command: $2, text: $3) })
+        if kind == .prompt, !detail.subagent {
+            s.turnStart = now
+        } else if s.turnOn, heardAgain || !status.turnOn, detail.promptId == nil || detail.promptId != status.promptId {
+            s.turnStart = nil  // the turn goes on after a gap: its own prompt may have been missed
+        }
         if agent == nil, kind == .sessionEnd, !["clear", "resume"].contains(source) {
             s = s.withoutAgent()
         }

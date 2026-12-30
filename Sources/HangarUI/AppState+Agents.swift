@@ -55,6 +55,7 @@ extension AppState {
                isFreeChatTask(task) {
                 perform { $0.touchFreeChat(taskId: task) }
             }
+            noteWork(leaf: leaf.id, e, after: after, interrupted: interrupted)
             subSessionHook(leaf: leaf.id, kind: e.kind, background: e.background, message: message, interrupted: interrupted)
             if leaf.kind != .codex { subagentHook(leaf: leaf.id, e, before: status, interrupted: interrupted) }
             if e.kind != .stopFailure || e.inSubagent != true {
@@ -109,6 +110,7 @@ extension AppState {
         if [.relaunched, .agentGone].contains(signal) { heldHooks[leaf.id] = nil }
         if case .exited = signal { heldHooks[leaf.id] = nil }
         apply(signal, leaf: leaf)
+        if [.lost(.connection), .relaunched, .agentGone].contains(signal) || !statuses.status(leaf.id).inTurn { clearStep(leaf.id) }
         wakeTabWaiters(leaf.id)  // an exit may leave the status as it was
         subSessionSignal(leaf: leaf.id)
         switch signal {

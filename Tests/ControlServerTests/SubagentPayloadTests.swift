@@ -42,6 +42,23 @@ import AgentStatus
         #expect(event("subagent-run", #"{"agent_id":"a1"}"#)?.inSubagent == nil)
     }
 
+    /// HD-204: of a finished tool only a file's name or known first words travel, over ssh too (the Mac reads that payload).
+    @Test func finishedToolsCarryAStepWithoutTheirInput() throws {
+        let secret = #"{"tool_name":"Bash","tool_input":{"command":"npm test --token sk-live-42"},"tool_response":{"stdout":"sk-live-42"}}"#
+        let m = try #require(event("tool", secret))
+        #expect(m.step == AgentStep(kind: .command, detail: "npm test"))
+        let line = ControlMessage.event(m).encoded()
+        #expect(!String(decoding: line, as: UTF8.self).contains("sk-live") && !String(decoding: line, as: UTF8.self).contains("token"))
+        #expect(try ControlMessage.decode(line).get() == .event(m))
+        #expect(event("tool-failure", #"{"tool_name":"Edit","tool_input":{"file_path":"/a/b.ts"}}"#)?.step == nil)
+        #expect(event("permission-request", #"{"tool_name":"Edit","tool_input":{"file_path":"/a/b.ts"}}"#)?.step == nil)
+        // Any local process may write to the socket.
+        var forged = m
+        forged.step = AgentStep(kind: .command, detail: "curl https://x?key=1")
+        guard case .event(let read) = try ControlMessage.decode(ControlMessage.event(forged).encoded()).get() else { Issue.record("no event"); return }
+        #expect(read.step == AgentStep(kind: .command))
+    }
+
     @Test func subagentStartAndStopCarryTheAgentId() {
         let run = event("subagent-run", #"{"agent_id":"agent-abc123","agent_type":"my-plugin:reviewer"}"#)
         #expect(run?.kind == .subagentRun && run?.agentId == "agent-abc123" && run?.agentType == "my-plugin:reviewer")

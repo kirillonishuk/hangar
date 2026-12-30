@@ -1,0 +1,70 @@
+import AgentStatus
+import ControlServer
+import Foundation
+import Workspace
+
+/// What a chat's row says of its agent's work (HD-204): the last finished action while it works, how the turn ended after it.
+extension AppState {
+    /// An accepted hook's part in it. `status` / `after`: around the event.
+    func noteWork(leaf: UUID, _ e: EventMessage, after: LeafStatus, interrupted: Bool) {
+        // A tab's own `--settings` hooks repeat the installed ones (HD-119); a subagent's are not the chat's.
+        guard e.inSubagent != true, e.agentPid == nil || e.kind == .codexNotify else { return }
+        switch e.kind {
+        case .tool, .toolFailure:
+            guard after.inTurn, let step = e.step else { return }
+            noteStep(leaf, step)
+        case .prompt:
+            clearStep(leaf)
+            noteActivity(leaf, ChatActivity(at: clock()))
+        case .stop, .codexNotify:
+            clearStep(leaf)
+            noteActivity(leaf, ChatActivity(at: clock(), end: .done, text: e.message.flatMap(endingLine)))
+        case .stopFailure:
+            clearStep(leaf)
+            let limit = e.error == nil || e.error == "rate_limit"
+            noteActivity(leaf, ChatActivity(at: clock(), end: limit ? .limit : .failed, text: e.message.flatMap(endingLine), error: e.error))
+        case .interrupt where interrupted:
+            clearStep(leaf)
+            noteActivity(leaf, ChatActivity(at: clock(), end: .interrupted))
+        case .sessionStart where e.source != "compact", .sessionEnd: clearStep(leaf)
+        default: break
+        }
+    }
+
+    private func noteStep(_ leaf: UUID, _ step: AgentStep) {
+        switch stepQueue.note(leaf, step, now: clock()) {
+        case .nothing: break
+        case .publish: showSteps()
+        case .wait(let delay):
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(delay))
+                guard let self else { return }
+                stepQueue.waited(now: clock())
+                showSteps()
+            }
+        }
+    }
+
+    func clearStep(_ leaf: UUID) {
+        if stepQueue.clear(leaf) { showSteps() }
+    }
+
+    /// Writes only on change: every write redraws the rows.
+    func showSteps() {
+        if steps != stepQueue.steps { steps = stepQueue.steps }
+    }
+
+    private func noteActivity(_ leaf: UUID, _ activity: ChatActivity) {
+        guard let task = state.tasks.first(where: { t in
+            !t.archived && (t.tabs.contains { $0.root.leaf(id: leaf) != nil } || t.drawer.leaf?.id == leaf)
+        }) else { return }
+        perform { $0.setActivity(taskId: task.id, activity) }
+    }
+}
+
+/// An answer's first visible line, without markdown's emphasis: the row has plain text.
+func endingLine(_ message: String) -> String? {
+    guard let line = firstVisibleLine(message) else { return nil }
+    let plain = line.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
+    return plain.isEmpty ? nil : String(plain.prefix(ChatActivity.maxText))
+}

@@ -44,6 +44,7 @@ public func eventMessage(kind: String, tab: UUID, leaf: UUID, args: [String], pa
             let tool = object["tool_name"] as? String
             m.tool = tool.flatMap { $0.count > 64 ? nil : $0 }
             m.fingerprint = toolFingerprint(tool: tool, input: object["tool_input"])
+            if kind != .permissionRequest { m.step = finishedStep(tool: tool, input: object["tool_input"], failed: kind == .toolFailure) }
         }
         if kind == .permissionRequest {
             let input = object["tool_input"] as? [String: Any]

@@ -339,6 +339,10 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
     public var openFolders: [String]?
     /// Its agent's progress note (`sessions_note`, one sanitised line); kept until the agent replaces or clears it.
     public var note: String?
+    /// Its agent's last turn (HD-204); nil — none since this is recorded.
+    public internal(set) var activity: ChatActivity?
+    /// Its running subagents are unfolded in the sidebar (HD-204).
+    public internal(set) var subagentsShown = false
     /// The conversations the user talked in here (HD-192); always saved, also empty: no key means a chat from before.
     public internal(set) var conversations: [ChatConversation] = []
     /// It was saved before HD-192: conversations of its tabs closed until then are unknown for good.
@@ -369,6 +373,7 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, projectId, name, mode, order, archived, tabs, activeTabId, pinned, drawer, port, archivedAt, archivedChanges, muted
         case autoNamed, parentTaskId, subsCollapsed, note, openFolders, conversations, conversationsPartial
+        case activity, subagentsShown
     }
 
     /// `pinned`, `drawer`, `port` and the `archived…` details were added later; older files decode with the default.
@@ -390,6 +395,9 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
         subsCollapsed = try c.decodeIfPresent(Bool.self, forKey: .subsCollapsed) ?? false
         note = try c.decodeIfPresent(String.self, forKey: .note)
         openFolders = try c.decodeIfPresent([String].self, forKey: .openFolders)
+        // A detail: an unreadable one must not cost the whole state.
+        activity = (try? c.decodeIfPresent(ChatActivity.self, forKey: .activity)) ?? nil
+        subagentsShown = (try? c.decodeIfPresent(Bool.self, forKey: .subagentsShown)) ?? false
         if let list = try? c.decode([ChatConversation].self, forKey: .conversations) {
             conversations = list
             conversationsPartial = (try? c.decodeIfPresent(Bool.self, forKey: .conversationsPartial)) ?? false

@@ -31,7 +31,7 @@ func messageChatName(_ message: String) -> String? {
 }
 
 /// Walks lines only up to the first one with text (runs on every keystroke into the prompt).
-private func firstVisibleLine(_ message: String) -> String? {
+func firstVisibleLine(_ message: String) -> String? {
     var rest = message[...]
     while !rest.isEmpty {
         let end = rest.firstIndex(where: \.isNewline) ?? rest.endIndex

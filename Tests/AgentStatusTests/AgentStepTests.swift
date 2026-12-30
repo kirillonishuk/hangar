@@ -19,7 +19,10 @@ import Testing
     }
 
     @Test(arguments: [
-        ("npm test", "npm test"), ("npm run test -- --watch", "npm run test"), ("npm run sk-live-1", "npm run"), ("git commit -m 'пароль 123'", "git commit"),
+        ("npm test", "npm test"), ("npm run test -- --watch", "npm run test"), ("npm run sk-live-1", "npm run"), ("npm run migrate", "npm run migrate"), ("pnpm db:seed --x", "pnpm db:seed"), ("yarn build-storybook", "yarn build-storybook"),
+        ("make TOKEN=abc", "make"), ("make deploy_dev", "make deploy_dev"), ("npm run a1b2c3d4", "npm run"), ("npm hunter", "npm"), ("yarn run ghp_abc", "yarn run"),
+        ("npm run migrate;echo $KEY", "npm run"), ("npm run AVeryLongNameThatMayWellBeAToken", "npm run"),
+        ("git commit -m 'пароль 123'", "git commit"),
         ("cd \"/Users/a b/x\" && swift build -j 3", "swift build"), ("cd /x; cd y && make", "make"), ("./scripts/deploy.sh --key abc", "deploy.sh"),
         ("/usr/bin/git status", "git status"), ("curl -H 'Authorization: Bearer abc' https://x", "curl"), ("  ls\nrm -rf x", "ls"),
         ("python3 -c 'k=\"abc\"'", "python3"), ("git -C /secret/place log", "git"),

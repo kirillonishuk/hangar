@@ -77,10 +77,21 @@ func commandWords(_ command: String?) -> String? {
         s.utf8.count <= 40 && s.wholeMatch(of: #/[A-Za-z][A-Za-z_-]*\.(sh|py|js|mjs|ts|rb|pl)/#) != nil
     }
     guard let subcommands = commandTable[program] else { return isScript(program) ? program : nil }
-    guard words.count > 1, subcommands.contains(words[1]) else { return program }
+    guard words.count > 1 else { return program }
+    let named = runsScripts.contains(program)
+    guard subcommands.contains(words[1]) || named && program != "npm" && isScriptName(words[1]) else { return program }
     let two = "\(program) \(words[1])"
-    return words[1] == "run" && words.count > 2 && scriptNames.contains(words[2]) ? "\(two) \(words[2])" : two
+    return named && words[1] == "run" && words.count > 2 && isScriptName(words[2]) ? "\(two) \(words[2])" : two
 }
+
+/// The name of a project's own script or target, a short word: nothing that looks like a key or a token.
+private func isScriptName(_ s: String) -> Bool {
+    guard s.utf8.count <= 24, s.wholeMatch(of: #/[A-Za-z][A-Za-z0-9]*([:_-][A-Za-z0-9]+)*/#) != nil, s.filter(\.isNumber).count <= 2 else { return false }
+    let low = s.lowercased()
+    return !["sk-", "sk_", "pk-", "pk_", "rk_", "ghp_", "gho_", "ghs_", "xox", "akia", "eyj"].contains { low.hasPrefix($0) }
+}
+
+private let runsScripts: Set<String> = ["npm", "pnpm", "yarn", "bun", "make"]
 
 /// `npm run …`: names every project uses.
 private let scriptNames: Set<String> = ["test", "build", "lint", "dev", "start", "typecheck", "check", "format", "e2e", "preview", "watch"]

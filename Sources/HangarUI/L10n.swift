@@ -97,7 +97,7 @@ import Workspace
         case notificationsTitle, limitNotificationsTitle, toggleOn, toggleOff, agentPermission, agentQuestion, agentDone, agentFailed, agentLimit
         case noticeOpen, noticeAllow, noticeReply, noticeOpenLimits, noticeRelaunch, agentExited, agentExitedCode
         case notifyPermissionTitle, notifyQuestionTitle, notifyDoneTitle, notifyFailedTitle, soundTitle, soundNone, soundDefault
-        case allowFromNotificationTitle, allowFromNotificationHelp, notifyWhenActiveTitle, notifyWhenActiveHelp, sshTerminalBellTitle, sshTerminalBellHelp
+        case allowFromNotificationTitle, allowFromNotificationHelp, notifyWhenActiveTitle, notifyWhenActiveHelp
         case notificationPermissionTitle, notificationsAllowedInSystem, notificationsNotAsked, notificationsDeniedInSystem, openSystemSettings
         case urgentNotice, muteSession, unmuteSession, projectNotificationsAll, projectNotificationsUrgent, projectNotificationsOff
         case projectNotificationsTitle, notifySegmentAll, notifySegmentUrgent, notifySegmentOff, mutedSessionHelp
@@ -136,7 +136,7 @@ import Workspace
         case chatsArchivedMany, undoIncomplete, chatBack, removeProjectCopies, archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
         case riskHidden, riskSubmodules, riskUnchecked, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
         case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreOtherRepoHere, restoreNoProject, restoreNoProjectInfo, restoreHeldDetached, restoreHeldByRemovalDetached, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
-        case keepAwakeHint, limitNotificationsHelp, dockBadgeHelpQuiet, sshTerminalBellHelpQuiet, intCodexLater
+        case keepAwakeHint, limitNotificationsHelp, dockBadgeHelpQuiet, intCodexLater
         case terminalFont, terminalFontHint, terminalFontNoFile, openFile
         case riskProgram, programRunning, programUnknown, programUnknownInfo, tabProgramInfo, paneProgramInfo, programsQuit, programsQuitInfo
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
@@ -636,8 +636,6 @@ import Workspace
     static var allowFromNotificationHelp: String { s(.allowFromNotificationHelp) }
     static var notifyWhenActiveTitle: String { s(.notifyWhenActiveTitle) }
     static var notifyWhenActiveHelp: String { s(.notifyWhenActiveHelp) }
-    static var sshTerminalBellTitle: String { s(.sshTerminalBellTitle) }
-    static func sshTerminalBellHelp(banners: Bool) -> String { s(banners ? .sshTerminalBellHelp : .sshTerminalBellHelpQuiet) }
     static var notificationPermissionTitle: String { s(.notificationPermissionTitle) }
     static var notificationsAllowedInSystem: String { s(.notificationsAllowedInSystem) }
     static var notificationsNotAsked: String { s(.notificationsNotAsked) }

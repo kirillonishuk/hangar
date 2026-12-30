@@ -97,16 +97,9 @@ extension AppState {
         perform { $0.renameTask(id: task.id, name: name) }
     }
 
-    /// Terminal-side signals; bell/OSC notifications mean "waiting" only for agent leaves,
-    /// and for a host terminal's ssh shell when `ssh_terminal_bell` is on.
+    /// Terminal-side signals; bell/OSC notifications mean "waiting" only for agent leaves (`fold`).
     func signal(_ signal: AgentSignal, leaf leafId: UUID) {
         guard let leaf = liveLeaf(leafId, tab: nil) else { return }
-        switch signal {
-        case .bell, .desktopNotification:
-            let hostBell = leaf.kind == .shell && config.sshTerminalBell && hostShellHost(ofLeaf: leaf.id) != nil
-            if (leaf.kind == .shell || leaf.kind == .editor || leaf.kind == .browser) && !hostBell { return }
-        default: break
-        }
         apply(signal, leaf: leaf)
         wakeTabWaiters(leaf.id)  // an exit may leave the status as it was
         subSessionSignal(leaf: leaf.id)

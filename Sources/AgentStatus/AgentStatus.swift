@@ -279,18 +279,14 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
                 (s.turn, s.turnAttention, s.unseen) = (last.turn, last.turnAttention, last.unseen)
             }
         }
-    case .bell:
-        if !s.claudeHooks {
-            s.turn = .waiting
-            s.lost = nil
-            s.turnAttention = attention(.question)
-        }
-    case let .desktopNotification(text):
-        if !s.claudeHooks {
-            s.turn = .waiting
-            s.lost = nil
-            s.turnAttention = attention(.question, text: text)
-        }
+    case .bell, .desktopNotification:
+        // Without an agent in the leaf a signal is just a sound of some program (HD-200).
+        guard agent != nil, !s.claudeHooks else { return status }
+        var text: String?
+        if case let .desktopNotification(body) = signal { text = body }
+        s.turn = .waiting
+        s.lost = nil
+        s.turnAttention = attention(.question, text: text)
     case .focused:
         if s.turn == .waiting && !s.claudeHooks {
             s.turn = .idle

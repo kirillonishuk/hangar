@@ -242,10 +242,10 @@ import Workspace
         let long = f.app.notificationAction(leaf: leaf, requestKey: key, .reply(String(repeating: "y", count: 3000)))
         #expect(long == .send(text: String(repeating: "y", count: 2000), keys: [.enter]))
         // A host terminal's shell: never typed into.
-        let g = make(config { $0.sshTerminalBell = true })
+        let g = make()
         let opened = try #require(g.app.openHostShell("box"))
         let hostLeaf = g.app.state.tasks.first { $0.id == opened.task }!.tabs.first { $0.id == opened.tab }!.root.leaves[0].id
-        g.app.signal(.bell, leaf: hostLeaf)
+        g.app.handle(.event(EventMessage(tab: opened.tab, leaf: hostLeaf, kind: .notification)))
         let hostItem = try item(g, hostLeaf)
         #expect(notice(for: hostItem, app: g.app).category == .open)
         #expect(notice(for: hostItem, app: g.app).subtitle == L10n.hostTerminal("box"))  // as in the sidebar, not «box · box»

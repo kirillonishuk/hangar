@@ -279,9 +279,6 @@
 "allowFromNotificationHelp" = "Кнопка «Разрешить» в уведомлении нажимает «да» в терминале агента: инструмент выполнится без просмотра окна. Включайте, если доверяете агенту";
 "notifyWhenActiveTitle" = "И когда вы работаете в Hangar";
 "notifyWhenActiveHelp" = "Уведомление придёт, если его чата нет на экране. Выключено — только пока Hangar в фоне";
-"sshTerminalBellTitle" = "Сигнал SSH-терминала";
-"sshTerminalBellHelp" = "Сигнал простого SSH-терминала (колокольчик, OSC 9/777) — вопрос: во «Входящих» и в уведомлении";
-"sshTerminalBellHelpQuiet" = "Сигнал простого SSH-терминала (колокольчик, OSC 9/777) — вопрос во «Входящих». Уведомления выключены";
 "notificationPermissionTitle" = "Разрешение macOS";
 "notificationsAllowedInSystem" = "Разрешены";
 "notificationsNotAsked" = "Ещё не запрошены";

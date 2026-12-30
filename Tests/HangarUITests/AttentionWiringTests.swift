@@ -64,28 +64,35 @@ import Workspace
         #expect(item?.agent == "codex")
     }
 
-    @Test func hostShellBellOnlyWhenEnabled() throws {
+    /// No agent, no agent state: a terminal's signals say nothing about one, here or over ssh.
+    @Test(arguments: [AgentSignal.bell, .desktopNotification(text: "Run tests?")]) func aTerminalWithoutAnAgentNeverWaits(signal: AgentSignal) throws {
         let f = make()
+        var told = 0, labels: [String] = []
+        f.app.onAttention = { _, _ in told += 1 }
+        f.app.onDockBadge = { labels.append($0) }
         let opened = try #require(f.app.openHostShell("box"))
-        let leaf = f.app.state.tasks.first { $0.id == opened.task }!.tabs.first { $0.id == opened.tab }!.root.leaves[0]
-        f.app.signal(.bell, leaf: leaf.id)
-        #expect(f.app.attentionItems.isEmpty)
-        // A project's plain shell never counts, the setting or not.
-        let g = make({ var c = HangarConfig(); c.sshTerminalBell = true; return c }())
-        let shell = try #require(g.app.openHostShell("box"))
-        let hostLeaf = g.app.state.tasks.first { $0.id == shell.task }!.tabs.first { $0.id == shell.tab }!.root.leaves[0]
-        g.app.signal(.bell, leaf: hostLeaf.id)
-        let item = g.app.attentionItems.first
-        #expect(item?.attention.reason == .question)
-        #expect(item?.host == "box")
-        #expect(item?.projectId == g.app.state.hostShells[0].id)
-        g.app.perform { s in
-            let t = s.tasks.first { $0.id == g.task }!.id
-            s.addTab(taskId: t, kind: .shell)
+        f.app.perform { $0.addTab(taskId: f.task, kind: .shell) }
+        let ssh = f.app.state.tasks.first { $0.id == opened.task }!.tabs.first { $0.id == opened.tab }!.root.leaves[0]
+        let shell = f.app.state.tasks.first { $0.id == f.task }!.tabs.last!.root.leaves[0]
+        for leaf in [ssh, shell] {
+            f.app.signal(signal, leaf: leaf.id)
+            #expect(f.app.state(ofLeaf: leaf.id) == .idle)
         }
-        let projectShell = g.app.state.tasks.first { $0.id == g.task }!.tabs.last!.root.leaves[0]
-        g.app.signal(.bell, leaf: projectShell.id)
-        #expect(g.app.attentionItems.count == 1)
+        #expect(f.app.attentionItems.isEmpty && told == 0 && labels.allSatisfy(\.isEmpty))
+    }
+
+    /// Codex's bell means «needs you»; with the tab already in focus only an answer typed there can end it.
+    @Test func typingEndsCodexsBell() {
+        let f = make()
+        var cleared: [UUID] = []
+        f.app.onAttention = { id, a in if a == nil { cleared.append(id) } }
+        let codex = f.leaves[1].id
+        f.app.signal(.bell, leaf: codex)
+        #expect(f.app.state(ofLeaf: codex) == .waiting)
+        f.app.typed(leafId: f.leaves[0].id)
+        #expect(f.app.state(ofLeaf: codex) == .waiting)
+        f.app.typed(leafId: codex)
+        #expect(f.app.state(ofLeaf: codex) == .idle && f.app.attentionItems.isEmpty && cleared == [codex])
     }
 
     @Test func dockCountsUrgentAndFailed() throws {

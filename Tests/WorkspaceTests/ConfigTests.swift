@@ -292,7 +292,22 @@ import Testing
         #expect(c.sounds == ["permission": "default", "question": "default", "done": "", "failed": "default", "limit": "default"])
         #expect(c.notifyWhenActive)
         #expect(c.allowFromNotification == false)
-        #expect(c.sshTerminalBell == false)
+    }
+
+    /// The plain ssh terminal's bell setting is gone (HD-200): a config that still has the line, whatever its value, loads whole,
+    /// and saving another setting leaves the line alone.
+    @Test(arguments: ["true", "false", "\"on\""]) func theRetiredSshBellIsIgnored(value: String) throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("hangar-cfg-\(UUID()).toml")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let line = "ssh_terminal_bell = \(value)"
+        try "notify_done = false\n\(line)\ntheme = \"navy\"\n".write(to: url, atomically: true, encoding: .utf8)
+        var expected = HangarConfig()
+        (expected.notifyDone, expected.theme) = (false, .navy)
+        let (config, warning) = HangarConfig.load(from: url)
+        #expect(config == expected && warning == nil)
+        try HangarConfig.save(key: "dock_badge", literal: "false", to: url)
+        #expect(try String(contentsOf: url, encoding: .utf8).contains(line))
+        #expect(HangarConfig.load(from: url).warning == nil)
     }
 
     @Test func newConfigKeysParse() throws {
@@ -303,7 +318,6 @@ import Testing
         notify_failed = false
         notify_when_active = false
         allow_from_notification = true
-        ssh_terminal_bell = true
         sound_permission = "Glass"
         sound_question = ""
         sound_done = "default"
@@ -311,7 +325,7 @@ import Testing
         sound_limit = ""
         """)
         #expect(!c.notifyPermission && !c.notifyQuestion && !c.notifyDone && !c.notifyFailed)
-        #expect(!c.notifyWhenActive && c.allowFromNotification && c.sshTerminalBell)
+        #expect(!c.notifyWhenActive && c.allowFromNotification)
         #expect(c.sounds == ["permission": "Glass", "question": "", "done": "default", "failed": "whatever", "limit": ""])
         let d = try HangarConfig.parse("sound_done = \"\"")
         #expect(d.sounds["done"] == "")

@@ -158,6 +158,8 @@ private enum ShortRoots {
         func hangingGit() async throws {
             let git = bin + "/git"
             try writeScript("#!/bin/sh\n[ \"$1\" = warm ] && exit 0\nb=${0%/*}\necho $$ > \"${b%/*}/tool.pid\"\nexec sleep 300\n", to: git)
+            // The check must not cut it short itself: `timeout` as an old busybox has it.
+            try writeScript("#!/bin/sh\nexit 127\n", to: bin + "/timeout")
             // The first exec of a new script is slow on macOS (security scan): it would outlast the check deadline.
             try await RemoteHostsTests.run(git, ["warm"])
         }

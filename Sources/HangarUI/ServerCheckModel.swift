@@ -375,6 +375,7 @@ func lastLine(_ text: String) -> String? {
 @MainActor func hostFailure(_ host: String, _ info: HostInfo?) -> (text: String, mono: Bool) {
     guard let info else { return (L10n.hostDisconnected, false) }
     if info.authFailed { return (L10n.sshAuthFailed(host), false) }
+    if info.loginTimedOut { return (L10n.sshLoginTimedOut, false) }
     if let shell = info.unsupportedShell { return (L10n.unsupportedShell(shell), false) }
     if case let .unreachable(message) = info.state { return (message, true) }
     return (hostStatusLabel(info), false)

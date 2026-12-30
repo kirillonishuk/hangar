@@ -37,7 +37,7 @@ import Workspace
         info.state = .unreachable("Permission denied")
         #expect(hostCheck("dev", info).level == .fail)
         info.state = .connected
-        info.forwarding = true
+        info.socket = .ready
         let text = "HANGAR home /home/u\nHANGAR tool git /usr/bin/git 2.43\nHANGAR tool tmux /usr/bin/tmux 3.4\nHANGAR client socat\n"
         info.report = parseServerReport(text + "HANGAR remote \(hangarRemoteVersion)\nHANGAR end\n")
         #expect(hostCheck("dev", info) == DoctorCheck(name: "ssh dev", level: .ok, detail: "connected, tmux 3.4, hangar-remote \(hangarRemoteVersion)"))

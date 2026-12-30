@@ -14,12 +14,16 @@ public struct HostInfo: Equatable {
     public var state: HostState = .disconnected
     public var home: String?
     public var report: ServerReport?
+    /// What became of forwarding the host socket to the server; nil — not connected.
+    public var socket: SocketForward?
     /// The host socket is forwarded to the server: agent statuses and limits arrive.
-    public var forwarding = false
+    public var forwarding: Bool { socket == .ready }
     /// Hooks can reach Hangar: the socket is there and something on the server can write to it.
     public var canHear: Bool { forwarding && report?.socketClient != nil }
     /// `canHear` of the last connection, kept after its loss.
     public var hears = false
+    /// The agents' hooks are wanted there but could not be installed: nothing would tell their statuses.
+    public var hooksMissing = false
     public var authFailed = false
     /// The login shell (path) is csh/tcsh: given up with a readable reason, no retry.
     public var unsupportedShell: String?
@@ -29,7 +33,7 @@ public struct HostInfo: Equatable {
     /// Something on the server is missing or stale (sidebar warning, HD-047).
     public var needsAttention: Bool {
         guard state == .connected, let r = report else { return false }
-        return !r.missingRequired.isEmpty || r.remoteOutdated(current: hangarRemoteVersion) || r.socketClient == nil || !forwarding
+        return !r.missingRequired.isEmpty || r.remoteOutdated(current: hangarRemoteVersion) || r.socketClient == nil || !forwarding || hooksMissing
     }
 
     /// The dot on the server's row and on the «Серверы» tab, the row at the bottom of its projects: `needsAttention`, or the connection was given up.
@@ -48,7 +52,8 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
 }
 
 /// Every ssh host: its master, the events-only host socket and bounded reconnect (HD-047). No timers while idle:
-/// a retry is scheduled only while the app is active or the host had working agents.
+/// a retry is scheduled only while the app is active or the host had working agents; a host given up on gets one more
+/// attempt when something may have changed: activation, wake, another network (HD-202).
 @MainActor @Observable public final class RemoteHosts {
     public private(set) var hosts: [String: HostInfo] = [:]
     @ObservationIgnored public var onConnected: ((String) -> Void)?
@@ -80,10 +85,19 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
     /// Kept across `remove`: a re-added host's `connect` then waits for the old master's pending `-O exit`.
     @ObservationIgnored private var masters: [String: SSHMaster] = [:]
 
+    /// Given-up hosts to try once more, at most `maxDialing` at a time.
+    @ObservationIgnored private var toDial: [String] = []
+    @ObservationIgnored private var dialing = 0
+    static let maxDialing = 3
+    @ObservationIgnored private var networkChanges = 0
+    @ObservationIgnored private var cancelSettling: (() -> Void)?
+
     private final class Link {
         let master: SSHMaster
         var server: ControlServer?
         var inFlight: Task<Void, Never>?
+        /// Forwarding asked for once more over the live master.
+        var forwardingAgain: Task<Void, Never>?
         /// Identifies `inFlight`: an older attempt finishing must not clear a newer one.
         var attemptID = 0
         var cancelTimer: (() -> Void)?
@@ -92,6 +106,12 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         var reconnecting = false
         /// Lost while inactive and idle: the next attempt waits for `appBecameActive`.
         var waiting = false
+        /// Given up on for a reason that may pass (not a refused login, not its shell): an event tries once more.
+        var gaveUp = false
+        /// When an event last did.
+        var retried: ContinuousClock.Instant?
+        /// A probe is on its way: one at a time.
+        var probing = false
         /// The master exited while an attempt was still running.
         var died = false
         /// Bumped by disconnect / stopAll: a running attempt must not resurrect the host.
@@ -124,10 +144,43 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         return state(host)
     }
 
-    /// «Проверить сервер»: the check again over the live master.
+    /// «Проверить сервер»: the check again over the live master, and the forwarding if it is not there.
     public func recheck(_ host: String) async {
         guard state(host) == .connected, let link = links[host] else { return }
-        if case let .success(r) = await check(host, link.master) { set(host) { $0.report = r } }
+        if case let .success(r) = await check(host, link.master), state(host) == .connected { set(host) { $0.report = r; $0.hears = $0.canHear } }
+        await forwardAgain(host)
+    }
+
+    func setHooksMissing(_ host: String, _ missing: Bool) {
+        guard state(host) == .connected else { return }
+        set(host) { $0.hooksMissing = missing }
+    }
+
+    private func forwardAgain(_ host: String) async {
+        guard let link = links[host], let info = hosts[host], info.state == .connected, !info.forwarding, let home = info.home else { return }
+        if let t = link.forwardingAgain { return await t.value }
+        let attempt = link.attemptID, gen = link.generation
+        let t = Task {
+            let socket = await openSocket(host, link, home: home, again: true)
+            link.forwardingAgain = nil
+            guard link.attemptID == attempt, link.generation == gen, state(host) == .connected else { return }
+            set(host) { $0.socket = socket; $0.hears = $0.canHear }
+        }
+        link.forwardingAgain = t
+        await t.value
+    }
+
+    /// The host's own socket, passed on to the server. Not to be listened on here — nothing to pass on yet: as `late`.
+    private func openSocket(_ host: String, _ link: Link, home: String, again: Bool) async -> SocketForward {
+        if link.server == nil {
+            let server = ControlServer(path: paths.hostSocket(host), remote: true, handler: { [weak self] m in self?.onMessage(host, m) },
+                                       statusline: statusline, usage: usage)
+            do { try server.start(); link.server = server } catch {
+                uiLog.error("host socket \(host, privacy: .public): \(String(describing: error), privacy: .public)")
+                return .late
+            }
+        }
+        return await link.master.forward(remote: home + "/.hangar/hangar.sock", local: paths.hostSocket(host), again: again, timeout: forwardTimeout)
     }
 
     /// Commands on the host; while it is not connected they fail at once instead of dialing ssh directly.
@@ -173,30 +226,82 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         onChange?(host)
     }
 
-    /// A host paused for activation gets its next attempt now.
+    /// A host paused for activation gets its next attempt now; a socket the server did not take in time is offered again.
     public func appBecameActive() {
+        for (host, info) in hosts where info.state == .connected && info.socket == .late { Task { await forwardAgain(host) } }
         for (host, link) in links where link.waiting && link.inFlight == nil {
             link.waiting = false
             link.attempts += 1
             set(host) { $0.state = .reconnecting(attempt: link.attempts); $0.retryPaused = false }
             startAttempt(host)
         }
+        retryGivenUp(spaced: true)
     }
 
-    /// After sleep a master may look alive but be dead: one probe per connected host.
-    public func didWake() {
-        for (host, link) in links where state(host) == .connected {
-            let gen = link.generation, master = link.master, timeout = probeTimeout
+    /// One attempt each, no backoff behind it. `spaced`: not more than once a minute, for switching to and fro is no news.
+    private func retryGivenUp(spaced: Bool) {
+        let now = ContinuousClock.now
+        for (host, link) in links.sorted(by: { $0.key < $1.key }) where link.gaveUp && !toDial.contains(host) {
+            if spaced, let last = link.retried, now - last < .seconds(60) { continue }
+            link.retried = now
+            toDial.append(host)
+        }
+        dialNext()
+    }
+
+    private func dialNext() {
+        while dialing < Self.maxDialing, !toDial.isEmpty {
+            let host = toDial.removeFirst()
+            guard let link = links[host], link.gaveUp, link.inFlight == nil else { continue }
+            set(host) { $0.state = .connecting }
+            let attempt = startAttempt(host)
+            dialing += 1
             Task {
-                guard await !master.probe(timeout: timeout), link.generation == gen, state(host) == .connected else { return }
+                await attempt.value
+                dialing -= 1
+                dialNext()
+            }
+        }
+    }
+
+    /// After sleep a master may look alive but be dead.
+    public func didWake() {
+        probeAll()
+        retryGivenUp(spaced: false)
+    }
+
+    /// The Mac's network changed (a system event, no polling): Wi-Fi, VPN, a cable. A change comes as a burst, so it settles first.
+    public func networkChanged(available: Bool) {
+        networkChanges += 1
+        let n = networkChanges
+        cancelSettling?()
+        cancelSettling = schedule(.seconds(2)) { [weak self] in
+            guard let self, networkChanges == n else { return }
+            probeAll()
+            if available { retryGivenUp(spaced: false) }
+        }
+    }
+
+    /// One probe per connected host: a master that does not answer is a lost link.
+    private func probeAll() {
+        for (host, link) in links where state(host) == .connected && !link.probing {
+            let gen = link.generation, attempt = link.attemptID, master = link.master, timeout = probeTimeout
+            link.probing = true
+            Task {
+                let alive = await master.probe(timeout: timeout)
+                link.probing = false
+                guard !alive, link.generation == gen, link.attemptID == attempt, state(host) == .connected else { return }
                 master.exit()
-                lost(host, .unreachable("no response after wake"))
+                lost(host, .unreachable("no response"))
             }
         }
     }
 
     /// App quit: every master gets `-O exit`, host sockets go, timers are cancelled; no reconnect.
     public func stopAll() {
+        cancelSettling?()
+        networkChanges += 1
+        toDial = []
         for (host, link) in links {
             close(link, host)
             set(host) { $0.state = .disconnected }
@@ -230,11 +335,11 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         link.generation += 1
         link.inFlight = nil
         link.cancelTimer?(); link.cancelTimer = nil
-        link.attempts = 0; link.reconnecting = false; link.waiting = false
+        link.attempts = 0; link.reconnecting = false; link.waiting = false; link.gaveUp = false
         link.master.exit()
         link.server?.stop()  // unlinks the host socket
         link.server = nil
-        set(host) { $0.forwarding = false }
+        set(host) { $0.socket = nil }
     }
 
     /// Stores the attempt before returning, so any `connect` from now on awaits this same task.
@@ -242,6 +347,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         let link = self.link(host)
         if let t = link.inFlight { return t }
         link.attemptID += 1
+        link.gaveUp = false
         // Captured now: a disconnect before the body runs must still cancel it.
         let id = link.attemptID, gen = link.generation
         let t = Task {
@@ -277,20 +383,15 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
             return failed(host, link, f)
         }
         guard gen == link.generation else { return }
-        var forwarding = false
-        if link.server == nil {
-            let server = ControlServer(path: paths.hostSocket(host), remote: true, handler: { [weak self] m in self?.onMessage(host, m) },
-                                       statusline: statusline, usage: usage)
-            do { try server.start(); link.server = server } catch { uiLog.error("host socket \(host, privacy: .public): \(String(describing: error), privacy: .public)") }
-        }
-        if link.server != nil {
-            forwarding = await link.master.forward(remote: home + "/.hangar/hangar.sock", local: paths.hostSocket(host), timeout: forwardTimeout)
-        }
+        // One still trying for the old master would remove the new socket.
+        if let t = link.forwardingAgain { await t.value }
+        guard gen == link.generation else { return }
+        let socket = await openSocket(host, link, home: home, again: false)
         guard gen == link.generation else { return }
         // Checked right before `.connected` with no suspension in between; a later death finds `.connected` (see `lost`).
         if link.died { link.master.exit(); return failed(host, link, .unreachable("connection lost")) }
         link.attempts = 0; link.reconnecting = false
-        set(host) { $0 = HostInfo(state: .connected, home: home, report: report, forwarding: forwarding, authFailed: false); $0.hears = $0.canHear }
+        set(host) { $0 = HostInfo(state: .connected, home: home, report: report, socket: socket, authFailed: false); $0.hears = $0.canHear }
         onConnected?(host)
     }
 
@@ -322,10 +423,11 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
 
     private func giveUp(_ host: String, _ link: Link, _ message: String, auth: Bool, shell: String? = nil) {
         link.attempts = 0; link.reconnecting = false; link.waiting = false
+        link.gaveUp = !auth && shell == nil
         link.server?.stop()
         link.server = nil
         set(host) {
-            $0.state = .unreachable(message); $0.forwarding = false; $0.retryPaused = false
+            $0.state = .unreachable(message); $0.socket = nil; $0.retryPaused = false
             if auth { $0.authFailed = true }
             $0.unsupportedShell = shell
         }
@@ -338,7 +440,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
             if link.inFlight != nil { link.died = true }
             return
         }
-        set(host) { $0.forwarding = false }
+        set(host) { $0.socket = nil }
         onLost?(host)
         link.reconnecting = true
         link.attempts = 0

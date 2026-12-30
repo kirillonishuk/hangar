@@ -245,7 +245,8 @@ public enum ShellClaim: Equatable, Sendable {
 
 public func shellClaim(_ status: LeafStatus, kind: HookKind, session: String?, source: String?, claudePid: Int32?) -> ShellClaim {
     guard kind != .codexNotify, let id = validSessionId(session) else { return .own }
-    guard let leader = status.shellSession else { return kind == .sessionEnd ? .foreign : .own }
+    // Hangar relaunched: whoever led the shell then, its end is told here.
+    guard let leader = status.shellSession else { return kind == .sessionEnd && status.lost == nil ? .foreign : .own }
     if id == leader { return .own }
     if let claudePid, let pid = status.shellPid { return pid == claudePid ? .own : .ask(pid: pid) }
     // claude before 2.1.214 names no pid. A nested `claude -p` starts inside a turn and sends one prompt.

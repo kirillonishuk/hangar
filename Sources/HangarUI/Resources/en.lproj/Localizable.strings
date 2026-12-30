@@ -242,6 +242,7 @@
 "unknownWasLost" = "unknown: the connection was lost";
 "unknownRelaunched" = "unknown: Hangar was restarted";
 "unknownNoAnswer" = "unknown: the server did not answer";
+"unknownDeaf" = "unknown: the server sends no statuses";
 "unknownLast" = "Last known: %@, %@";
 "lastWorking" = "working";
 "lastPermission" = "waiting for permission";
@@ -467,8 +468,10 @@
 "installManual" = "Install manually: %@";
 "allInstalled" = "Everything is installed";
 "sudoHint" = "Type the sudo password in the terminal below — Hangar never sees it";
-"noStatusClient" = "No python3, socat or nc — no agent statuses from this server";
+"noStatusClient" = "No python3, socat or nc with -U — no agent statuses from this server";
 "forwardFailed" = "The server refused socket forwarding — no agent statuses";
+"forwardLate" = "The server did not answer the socket forwarding in time — no agent statuses yet. Hangar tries again when you return to its window";
+"serverHooksMissing" = "The agents’ hooks could not be installed — no statuses from this server. The reason is in Settings → Integrations";
 "sshAuthFailed" = "Could not log in without a password. Run ssh %@ in Terminal, then Reconnect";
 "remoteIntegration" = "%@ on the server";
 "unsupportedShell" = "Login shell csh/tcsh is not supported (%@)";

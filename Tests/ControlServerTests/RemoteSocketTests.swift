@@ -107,6 +107,26 @@ private func settle() async { try? await Task.sleep(for: .milliseconds(300)) }
         }
     }
 
+    /// hangar-remote 9 (HD-202): a `python3` that cannot run (a stub) or an `nc` without `-U` does not swallow the event.
+    @Test func aClientThatCannotIsPassedOver() async throws {
+        let r = try Remote()
+        let server = try r.start()
+        defer { server.stop() }
+        let bin = r.path("nc")
+        try writeScript("#!/bin/sh\nexit 1\n", to: bin + "/python3")
+        try writeScript("#!/bin/sh\necho 'socat without sockets'\n", to: bin + "/socat")
+        for (i, shell) in shells.enumerated() {
+            let run = try r.run(["event", "stop"], shell: shell, env: r.leafEnv("nc"), stdin: "{}")
+            #expect(run.code == 0 && run.out.isEmpty && run.err.isEmpty)
+            try #require(await r.inbox.wait(count: i + 1, polls: 500).count == i + 1, "\(shell)")
+        }
+        // A client that works sends once, whatever becomes of the socket.
+        server.stop()
+        let dead = try r.run(["event", "stop"], env: r.leafEnv("python3"), stdin: "{}")
+        #expect(dead.code == 0 && dead.out.isEmpty && dead.err.isEmpty)
+        #expect(await r.inbox.wait(count: 1).count == shells.count)
+    }
+
     @Test func sessionFlagIsSanitized() async throws {
         let r = try Remote()
         let server = try r.start()
@@ -413,7 +433,7 @@ private func settle() async { try? await Task.sleep(for: .milliseconds(300)) }
 
     @Test func scriptParsesAsPOSIX() throws {
         let lines = hangarRemoteScript.split(separator: "\n", omittingEmptySubsequences: false)
-        #expect(lines[0] == "#!/bin/sh" && lines[1] == "# hangar-remote \(hangarRemoteVersion)" && hangarRemoteVersion == 8)
+        #expect(lines[0] == "#!/bin/sh" && lines[1] == "# hangar-remote \(hangarRemoteVersion)" && hangarRemoteVersion == 9)
         let r = try Remote()
         for shell in shells {
             let p = Process()

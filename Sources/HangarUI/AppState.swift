@@ -557,6 +557,7 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
         // Socket, backups and update files follow the store's folder: a test or debug store never reaches the real one.
         self.socketPath = socketPath ?? store.directory.appendingPathComponent("hangar.sock").path
         markRestored(state.tasks.filter { !$0.archived })
+        recallAgents()
         codexRead = lazyCodexRead()
         onCodexTurn = { [weak self] in Task { await self?.refreshCodexUsage(afterTurn: true) } }
         inspector.onDiffApplied = { [weak self] in self?.pruneDiffSelection() }
@@ -899,6 +900,11 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
     /// Like `setAgentSessionIdQuietly`: saved, no redraw (a launch is under way).
     func clearRelinkedFromQuietly(_ leafId: UUID) {
         state.clearRelinkedFrom(leafId: leafId)
+        store.scheduleSave(savedState)
+    }
+
+    func setAgentRunsQuietly(_ leafId: UUID, _ runs: Bool) {
+        state.setAgentRuns(leafId: leafId, runs)
         store.scheduleSave(savedState)
     }
 

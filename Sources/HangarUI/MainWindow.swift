@@ -1545,7 +1545,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             self.serverModel = nil
         }
         serverModel = model
-        Task { await model.refresh() }
+        Task { [app] in
+            await model.refresh()
+            await app.retryHooks(host)
+        }
         begin(sheet, ServerCheckSheet(model: model, windowHeight: window.contentLayoutRect.height, onClose: close), on: window)
     }
 

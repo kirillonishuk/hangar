@@ -148,7 +148,7 @@ import Workspace
         case hostPausedBar, integrationNotInstalled, integrationShortInstalled, integrationShortOutdated, removeEllipsis, addLocalProject, addRemoteProject, hostConnected, hostConnecting, hostReconnecting, hostUnreachable, hostDisconnected, hostPaused
         case reconnect, checkServer, disconnect, remoteProjectTitle, hostLabel, pathLabel, hostPlaceholder, connect
         case add, remotePathMissing, serverTitle, toolFound, toolMissing, toolOptional, toolOutdated, socketClient
-        case installPlanTitle, install, installManual, allInstalled, sudoHint, noStatusClient, forwardFailed, sshAuthFailed
+        case installPlanTitle, install, installManual, allInstalled, sudoHint, noStatusClient, forwardFailed, forwardLate, serverHooksMissing, sshAuthFailed
         case remoteIntegration, unsupportedShell, installFailed, close, hostGaveUp, integrationNeedsRemote, folderEmpty, noGitFiles, optionalToolsLabel
         case archiveToggleHelp, showFiles, hostsMenuHelp, refreshLimitsHelp, claudeLimitsHint, claudeLimitsHintHelp, codexLimitsFailed
         case worktreeRootHint, worktreeCopy, worktreeCopyHelp, setupCommand, setupCommandHelp, setupCommandSuggested, afterCreate, afterCreateSuggestedHelp, copyingEntry, copyFailed
@@ -181,7 +181,7 @@ import Workspace
         case deleteCopyAway, deleteCopyKeptAway, cleanupShortOne, cleanupShortUpToOne, cleanupShortUpTo, cleanupShortMinuteOne, cleanupShortMinuteUpToOne, cleanupShortMinuteUpTo, cleanupTitle, cleanupPeriodNever, cleanupPeriodDays, cleanupOffHint, cleanupOnHint, cleanupNotOn, cleanupTurnOnAsk, cleanupTurnOn, cleanupConversations, cleanupConversationsHint, cleanupAsk, cleanupCounting, cleanupNowNone, cleanupNowOne, cleanupNowUpToOne, cleanupNowUpTo, cleanupMove, cleanupMoveSize, cleanupOld, cleanupNever, cleanupWarnsFirst, cleanupAfterOne, cleanupAfterUpToOne, cleanupAfterUpTo, cleanupMinuteOne, cleanupMinuteUpToOne, cleanupMinuteUpTo, cleanupShow, cleanupKeep, cleanupKeepNote, cleanupHide, cleanupMovesNote, cleanupDoneOne, cleanupDoneFew, cleanupDoneMany, cleanupNotDone, cleanupStayed, cleanupBranchLeft, cleanupConversationsLeft, cleanupStayOpen, cleanupStayEarly, cleanupStayPinned, cleanupStayKept, cleanupStayResting, cleanupStayServer, cleanupStayCodex, cleanupStayShared, cleanupStayBusy, cleanupStayCopy, cleanupStayCopyWaits, cleanupStayFamily, cleanupStayInUse, cleanupStayUnanswered, cleanupStayUnclear, cleanupStayFailed, deleteSubChatsOne, deleteSubChatsFew, deleteSubChatsMany
         case agentCountOne, agentCountFew, agentCountMany, subagentCountOne, subagentCountFew, subagentCountMany
         case subagentsWorkingOne, subagentsWorkingFew, subagentsWorkingMany
-        case statusUnknown, unknownNoConnection, unknownWasLost, unknownRelaunched, unknownNoAnswer, unknownLast, inboxNoConnection, inboxWasLost
+        case statusUnknown, unknownNoConnection, unknownWasLost, unknownRelaunched, unknownNoAnswer, unknownDeaf, unknownLast, inboxNoConnection, inboxWasLost
         case lastWorking, lastPermission, lastQuestion, lastDone, lastFailed, lastLimit, lastIdle
         case backgroundLine, backgroundCommandOne, backgroundCommandFew, backgroundCommandMany
         case backgroundProcessOne, backgroundProcessFew, backgroundProcessMany, backgroundScheduled
@@ -411,6 +411,7 @@ import Workspace
     // Out of sight (HD-191).
     static var unknownNoConnection: String { s(.unknownNoConnection) }
     static var unknownWasLost: String { s(.unknownWasLost) }
+    static var unknownDeaf: String { s(.unknownDeaf) }
     static var unknownRelaunched: String { s(.unknownRelaunched) }
     static var unknownNoAnswer: String { s(.unknownNoAnswer) }
     /// «Последнее: ждал разрешения, 14:02».
@@ -1205,6 +1206,8 @@ import Workspace
     static var sudoHint: String { s(.sudoHint) }
     static var noStatusClient: String { s(.noStatusClient) }
     static var forwardFailed: String { s(.forwardFailed) }
+    static var forwardLate: String { s(.forwardLate) }
+    static var serverHooksMissing: String { s(.serverHooksMissing) }
     static func sshAuthFailed(_ arg: String) -> String { f(.sshAuthFailed, arg) }
     static func remoteIntegration(_ arg: String) -> String { f(.remoteIntegration, arg) }
     static func unsupportedShell(_ arg: String) -> String { f(.unsupportedShell, arg) }

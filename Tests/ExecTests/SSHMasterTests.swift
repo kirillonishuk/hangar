@@ -37,7 +37,7 @@ import TestSupport
         let root = NSTemporaryDirectory() + "hangar-sshm-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
         let path = root + "/ssh"
-        try writeScript("#!/bin/sh\n[ \"$1\" = warm ] && exit 0\n" + body, to: path)
+        try writeScript("#!/bin/sh\ncase \"$1\" in warm|-G) exit 0 ;; esac\n" + body, to: path)
         _ = try await Runner.local.run([path, "warm"], "/")
         return (SSHMaster(host: "dev", controlPath: root + "/cm", sshPath: path), root, { Self.cleanup(root) })
     }
@@ -67,7 +67,7 @@ import TestSupport
         let m = f.master()
         defer { m.exit() }
         #expect(await m.connect(timeout: patient) == .success(f.home))
-        let call = try #require(FakeSSH.calls(f.log).first)
+        let call = try #require(FakeSSH.calls(f.log).first { $0.contains("-M") })
         #expect(call.contains("-M"))
         #expect(call.contains("ControlPersist=no"))
         #expect(call.contains("BatchMode=yes"))
@@ -75,6 +75,37 @@ import TestSupport
         let dd = try #require(call.firstIndex(of: "--"))
         #expect(call[dd + 1] == "dev")
         #expect(zip(call, call.dropFirst()).contains { $0 == ("-S", f.cp) })
+    }
+
+    /// A dead link ends the master within a minute, as a terminal's; what the user's ssh config sets stays the user's.
+    @Test(arguments: ["", "serveraliveinterval 0\nserveralivecountmax 3\n", "serveraliveinterval 30\nserveralivecountmax 3\n"])
+    func keepAlive(config: String) async throws {
+        let (f, cleanup) = try await fake(); defer { cleanup() }
+        try f.flag("config", config)
+        let m = f.master()
+        defer { m.exit() }
+        #expect(await m.connect(timeout: patient) == .success(f.home))
+        let call = try #require(FakeSSH.calls(f.log).first { $0.contains("-M") })
+        let ours = call.filter { $0.hasPrefix("ServerAlive") }
+        #expect(ours == (config.contains("30") ? [] : ["ServerAliveInterval=15", "ServerAliveCountMax=4"]))
+    }
+
+    /// A server that never answers the forward did not refuse it; asked again over the same master, the socket is bound anew.
+    @Test func aLateForwardIsNoRefusal() async throws {
+        let (f, cleanup) = try await fake(); defer { cleanup() }
+        let m = f.master()
+        defer { m.exit() }
+        #expect(await m.connect(timeout: patient) == .success(f.home))
+        let remote = f.home + "/.hangar/hangar.sock", local = f.dir + "/x.sock"
+        func bound() -> Bool { (try? FileManager.default.destinationOfSymbolicLink(atPath: remote)) == local }
+        try f.flag("slowforward")
+        #expect(await m.forward(remote: remote, local: local, timeout: 5) == .late)
+        try FileManager.default.removeItem(atPath: f.dir + "/slowforward")
+        #expect(!bound())
+        #expect(await m.forward(remote: remote, local: local, again: true, timeout: patient) == .ready)
+        #expect(bound())
+        try f.flag("noforward")
+        #expect(await m.forward(remote: remote, local: local, again: true, timeout: patient) == .refused)
     }
 
     @Test func authFailureClassified() async throws {
@@ -133,7 +164,7 @@ import TestSupport
         let remote = home + "/.hangar/hangar.sock", local = f.dir + "/x.sock"
         try FileManager.default.createDirectory(atPath: home + "/.hangar", withIntermediateDirectories: true)
         try "stale".write(toFile: remote, atomically: true, encoding: .utf8)
-        #expect(await m.forward(remote: remote, local: local))
+        #expect(await m.forward(remote: remote, local: local) == .ready)
         var isDir: ObjCBool = false
         #expect(FileManager.default.fileExists(atPath: home + "/.hangar/run", isDirectory: &isDir) && isDir.boolValue)
         #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: remote)) == local)
@@ -261,6 +292,8 @@ import TestSupport
             ("kex_exchange_identification: Connection closed by remote host", .unreachable("kex_exchange_identification: Connection closed by remote host")),
             ("packet_write_wait: Connection to 10.0.0.5 port 22: Broken pipe", .unreachable("packet_write_wait: Connection to 10.0.0.5 port 22: Broken pipe")),
             ("client_loop: send disconnect: Broken pipe", .unreachable("client_loop: send disconnect: Broken pipe")),
+            ("Received disconnect from 10.0.0.5 port 22:2: Too many authentication failures",
+             .auth("Received disconnect from 10.0.0.5 port 22:2: Too many authentication failures")),
             ("Connection to box closed by remote host.", .exited(255, "Connection to box closed by remote host.")),
         ]
         for (line, want) in table {

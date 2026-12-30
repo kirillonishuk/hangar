@@ -136,8 +136,13 @@ printf '%s\n' "$b"
         return installTerminalSpec(target: target, steps: steps)
     }
 
-    /// The host socket reaches the server (agent statuses arrive).
-    var forwarding: Bool { remote.hosts[host]?.forwarding == true }
+    /// Why no agent statuses arrive from the server; empty — they do.
+    var statusProblems: [String] {
+        guard let info = remote.hosts[host], let r = info.report else { return [] }
+        return (r.socketClient == nil ? [L10n.noStatusClient] : [])
+            + (info.socket == .late ? [L10n.forwardLate] : info.socket == .refused ? [L10n.forwardFailed] : [])
+            + (info.hooksMissing ? [L10n.serverHooksMissing] : [])
+    }
 
     /// «Установить»: the shown steps are confirmed. With nothing for a terminal the writes run at once.
     func startInstall() {

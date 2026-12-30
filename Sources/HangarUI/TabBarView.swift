@@ -11,6 +11,44 @@ enum TabStrip {
         var viewport: CGFloat
         var content: CGFloat
         var overflow: Bool
+        /// The tabs in view, whole ones only: all of them unless the bar overflows.
+        var shown: Range<Int>
+        /// The widths before those in view took the rest of the bar: they decide how many are in view.
+        var least: [CGFloat]
+
+        /// Where the first tab in view starts: the bar scrolls by whole tabs, so it is flush with the left edge.
+        var offset: CGFloat { TabStrip.start(shown.lowerBound, widths) }
+        /// The last page starts here: scrolling further would leave a hole on the right.
+        var last: Int { TabStrip.page(least, from: least.count, viewport: viewport).lowerBound }
+
+        /// The least scroll that brings tab `i` into view: the first tab to show.
+        func reveal(_ i: Int, from first: Int) -> Int {
+            guard overflow, least.indices.contains(i) else { return 0 }
+            var page = TabStrip.page(least, from: first, viewport: viewport)
+            if i < page.lowerBound { return i }
+            while !page.contains(i) { page = TabStrip.page(least, from: page.lowerBound + 1, viewport: viewport) }
+            return page.lowerBound
+        }
+    }
+
+    static func start(_ i: Int, _ widths: [CGFloat]) -> CGFloat { widths.prefix(i).reduce(0) { $0 + $1 + Theme.tabGap } }
+
+    /// The whole tabs that fit from `first` on; never past the last page. At least one, however narrow the bar.
+    static func page(_ widths: [CGFloat], from first: Int, viewport: CGFloat) -> Range<Int> {
+        guard !widths.isEmpty else { return 0..<0 }
+        let room = viewport + 0.5
+        var last = widths.count - 1, x = widths[last]
+        while last > 0, x + Theme.tabGap + widths[last - 1] <= room { last -= 1; x += Theme.tabGap + widths[last] }
+        let start = Swift.min(Swift.max(first, 0), last)
+        var end = start + 1
+        x = widths[start]
+        while end < widths.count, x + Theme.tabGap + widths[end] <= room { x += Theme.tabGap + widths[end]; end += 1 }
+        return start..<end
+    }
+
+    /// The title's room in a tab: up to the right padding, «×» comes over it. `keeps`: a mark stands there all the time.
+    static func textRoom(_ width: CGFloat, keeps: Bool = false) -> CGFloat {
+        Swift.max(width - 2 * Theme.tabPaddingH - Theme.Icon.row - Theme.Space.iconGap - (keeps ? Theme.rowEndGap + Theme.Icon.inline : 0), 0)
     }
 
     /// Reorder: the tabs between the dragged one (`from`) and its slot (`to`, among the others) part by its width.
@@ -45,8 +83,9 @@ enum TabStrip {
     /// width within [min, max]; a crowded bar shrinks the widest first, then scrolls at min. (The status dot is a badge
     /// on the tab's icon, so it takes no title room.)
     /// `whole[i]`: tab i is a file (or diff) tab, whose name never shrinks below its natural width (up to `tabMaxWidth`, HD-083).
-    /// The active tab keeps up to `tabActiveMin`, but not at the price of scrolling.
-    static func layout(natural: [CGFloat], whole: [Bool] = [], active: Int? = nil, width: CGFloat) -> Layout {
+    /// The active tab keeps up to `tabActiveMin`, but not at the price of scrolling. An overflowing bar shows whole tabs
+    /// from `first` on; they share all of its width.
+    static func layout(natural: [CGFloat], whole: [Bool] = [], active: Int? = nil, first: Int = 0, width: CGFloat) -> Layout {
         let control = Theme.tabGap + Theme.Height.controlRegular
         var floors = natural.indices.map { i in
             let least = Theme.tabMinWidth
@@ -60,20 +99,25 @@ enum TabStrip {
         if content(floors) <= width - control {
             let fit = widths(natural, floors: floors, room: width - control)
             let total = content(fit)
-            return Layout(widths: fit, viewport: total, content: total, overflow: false)
+            return Layout(widths: fit, viewport: total, content: total, overflow: false, shown: fit.indices, least: fit)
         }
-        return fixed(floors, width: width)
+        var l = fixed(floors, first: first, width: width)
+        l.widths.replaceSubrange(l.shown, with: widths(Array(natural[l.shown]), floors: Array(l.least[l.shown]), room: l.viewport))
+        l.content = content(l.widths)
+        return l
     }
 
     /// Tabs of these widths, whatever their names want: they scroll if they don't fit.
-    static func fixed(_ widths: [CGFloat], width: CGFloat) -> Layout {
+    static func fixed(_ widths: [CGFloat], first: Int = 0, width: CGFloat) -> Layout {
         let control = Theme.tabGap + Theme.Height.controlRegular
         let total = content(widths)
-        guard total > width - control else { return Layout(widths: widths, viewport: total, content: total, overflow: false) }
+        guard total > width - control + 0.5 else {
+            return Layout(widths: widths, viewport: total, content: total, overflow: false, shown: widths.indices, least: widths)
+        }
         // Only whole tabs are drawn: a long file name gives way when the bar is narrower than it.
         let viewport = Swift.max(width - 2 * control, 0)
         let fit = widths.map { Swift.min($0, viewport) }
-        return Layout(widths: fit, viewport: viewport, content: content(fit), overflow: true)
+        return Layout(widths: fit, viewport: viewport, content: content(fit), overflow: true, shown: page(fit, from: first, viewport: viewport), least: fit)
     }
 
     /// The bar as the pointer found it (HD-203): until it leaves, no width changes under it — the next «×» stays in place,
@@ -203,21 +247,19 @@ enum TabStrip {
         }
     }
 
-    /// The least scroll that shows the tab whole, a margin away from the edge.
-    static func reveal(index: Int, widths: [CGFloat], offset: CGFloat, viewport: CGFloat, margin: CGFloat = Theme.tabRevealMargin) -> CGFloat {
+    /// The least scroll that shows the tab whole (project tabs, by points).
+    static func reveal(index: Int, widths: [CGFloat], offset: CGFloat, viewport: CGFloat) -> CGFloat {
         let all = content(widths)
         guard widths.indices.contains(index) else { return clamp(offset, viewport: viewport, content: all) }
-        let start = widths.prefix(index).reduce(0) { $0 + $1 + Theme.tabGap }, end = start + widths[index]
-        // A bar hardly wider than the tab: the tab whole comes before its margins.
-        let m = Swift.max(0, Swift.min(margin, (viewport - widths[index]) / 2))
-        let target = start - m < offset ? start - m : end + m > offset + viewport ? end + m - viewport : offset
+        let start = start(index, widths), end = start + widths[index]
+        let target = start < offset || widths[index] > viewport ? start : end > offset + viewport ? end - viewport : offset
         return clamp(target, viewport: viewport, content: all)
     }
 
     /// Scroll delta in points: the dominant axis (a plain vertical wheel scrolls sideways, as in VS Code).
-    static func wheel(dx: CGFloat, dy: CGFloat, precise: Bool) -> CGFloat {
+    static func wheel(dx: CGFloat, dy: CGFloat, precise: Bool, line: CGFloat = Theme.tabWheelLine) -> CGFloat {
         let d = abs(dx) >= abs(dy) ? dx : dy
-        return precise ? d : d * Theme.tabWheelLine
+        return precise ? d : d * line
     }
 }
 
@@ -229,7 +271,7 @@ enum TabStrip {
 struct TabBarView: View {
     let app: AppState
     var ctx: ActionContext
-    /// Scroll offset of the tabs (clamped on use); the dragged tab with its translation and the offset at drag start.
+    /// How many tabs are scrolled past (clamped on use); the dragged tab with its translation and where in the bar it was.
     @State private var scroll: CGFloat = 0
     @State private var drag: (tab: UUID, dx: CGFloat, from: CGFloat)?
     /// The dragged tab is below the bar, over the panes (`PaneDragController`): it stays in place, no insertion line.
@@ -334,8 +376,7 @@ struct TabBarView: View {
 
     /// Natural width of a tab: paddings, icon (the status dot is its badge), title, `×` (kept in place while hidden).
     private static func natural(text: CGFloat) -> CGFloat {
-        let chrome = 2 * Theme.tabPaddingH + Theme.Icon.row + Theme.Space.iconGap + Theme.rowEndGap + Theme.Icon.inline
-        return (chrome + text).rounded(.up)
+        (text - TabStrip.textRoom(Theme.tabMaxWidth, keeps: true) + Theme.tabMaxWidth).rounded(.up)
     }
 
     /// In the tabs' own font (`body`, §3.4), so a short title is never cut.
@@ -377,7 +418,7 @@ struct TabBarView: View {
     private func own(_ tab: Workspace.Tab) -> CGFloat { Self.natural(text: Self.textWidth(app.tabLabel(tab), italic: tab.preview)) }
 
     private func layout(_ task: HangarTask, width: CGFloat) -> TabStrip.Layout {
-        if let widths = still?.widths(key: key(task, width: barWidth), items: items(task)) { return TabStrip.fixed(widths, width: width) }
+        if let widths = still?.widths(key: key(task, width: barWidth), items: items(task)) { return TabStrip.fixed(widths, first: first, width: width) }
         return shared(task, width: width)
     }
 
@@ -392,8 +433,10 @@ struct TabBarView: View {
             natural.append(Self.natural(text: Self.textWidth((diff.path as NSString).lastPathComponent, italic: true)))
             whole.append(true)
         }
-        return TabStrip.layout(natural: natural, whole: whole, active: activeIndex(task), width: width)
+        return TabStrip.layout(natural: natural, whole: whole, active: activeIndex(task), first: first, width: width)
     }
+
+    private var first: Int { Int(scroll.rounded()) }
 
     private func pointer(inside: Bool) {
         pointerInside = inside
@@ -413,10 +456,9 @@ struct TabBarView: View {
     /// The pointer left: the tabs share the room anew; the active one stays in view if it was.
     private func release() {
         guard still != nil, let task = app.selectedTask else { return still = nil }
-        let l = layout(task, width: room)
-        let seen = TabStrip.whole(widths: l.widths, offset: TabStrip.clamp(scroll, viewport: l.viewport, content: l.content), viewport: l.viewport)
+        let shown = layout(task, width: room).shown
         still = nil
-        if let i = activeIndex(task), !l.overflow || seen.indices.contains(i) && seen[i] { reveal() }
+        if let i = activeIndex(task), shown.contains(i) { reveal() }
     }
 
     /// Index of the active tab in the strip (the diff tab is last).
@@ -432,19 +474,33 @@ struct TabBarView: View {
         shownTask = task.id
         let l = layout(task, width: room)
         guard let i = activeIndex(task) else { return }
-        let from = switched ? 0 : TabStrip.clamp(scroll, viewport: l.viewport, content: l.content)
-        let target = TabStrip.reveal(index: i, widths: l.widths, offset: from, viewport: l.viewport)
-        guard target != scroll else { return }
-        scroll = target
+        let target = l.reveal(i, from: switched ? 0 : first)
+        if target != l.shown.lowerBound { scrollTo(CGFloat(target)) }
     }
+
+    /// Other tabs come into view: they share the bar anew, under the pointer too. A drag keeps the widths it began with.
+    private func scrollTo(_ target: CGFloat) {
+        let was = first
+        scroll = target
+        guard first != was, drag == nil, still != nil else { return }
+        still = nil
+        if pointerInside { hold() }
+    }
+
+    /// Scrolls by `points`, a tab for each `tabMinWidth`.
+    private func scrollBy(_ points: CGFloat, _ l: TabStrip.Layout) {
+        let last = CGFloat(l.last)
+        scrollTo(Swift.min(Swift.max(Swift.min(scroll, last) + points / Self.scrollStep, 0), last))
+    }
+
+    private static let scrollStep = Theme.tabMinWidth + Theme.tabGap
 
     // MARK: Strip
 
     @ViewBuilder private func strip(_ task: HangarTask, width: CGFloat, minX: CGFloat) -> some View {
         let l = layout(task, width: width)
-        let offset = TabStrip.clamp(scroll, viewport: l.viewport, content: l.content)
         let diff = app.diffTabs[task.id]
-        let dragDX = paneMode ? nil : drag.map { $0.dx + offset - $0.from }
+        let dragDX = paneMode ? nil : dragShift(task, l)
         let slot = dropSlot(task, widths: l.widths, dx: dragDX)
         let tabWidths = Array(l.widths.prefix(task.tabs.count))
         let from = drag.flatMap { d in task.tabs.firstIndex { $0.id == d.tab } }
@@ -453,13 +509,12 @@ struct TabBarView: View {
         let paneSlot: Int? = if drag == nil, case .tabBar(let i)? = app.paneDropTarget { i } else { nil }
         let gap = Theme.tabMinWidth + Theme.tabGap
         let extra = paneSlot == nil || l.overflow ? 0 : Swift.max(0, Swift.min(gap, width - Theme.tabGap - Theme.Height.controlRegular - l.viewport))
-        let shown = l.overflow ? TabStrip.whole(widths: l.widths, offset: offset, viewport: l.viewport) : l.widths.map { _ in true }
         HStack(spacing: Theme.tabGap) {
             ForEach(Array(task.tabs.enumerated()), id: \.element.id) { i, tab in
                 TabItem(ctx: ctx, taskId: task.id, tab: tab, number: i < 8 ? i + 1 : i == task.tabs.count - 1 ? 9 : 0, active: tab.id == task.activeTabId && diff?.active != true,
                         width: l.widths[i],
                         onDrag: { dx, p in dragged(tab.id, dx: dx, at: p, l: l, minX: minX) },
-                        onDragEnd: { endDrag(task, tab: tab.id, widths: l.widths) },
+                        onDragEnd: { endDrag(task, tab: tab.id) },
                         onDragCancel: { cancelDrag(tab.id) })
                     // Global space includes the parting below: a parted tab reports where it shows (the slot holds still).
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { app.tabFrames[tab.id] = $0 }
@@ -467,8 +522,8 @@ struct TabBarView: View {
                     // Neighbours part to open the slot; the dragged tab itself tracks the pointer, unanimated.
                     .offset(x: shifts?[i] ?? paneSlot.map { i >= $0 ? gap : 0 } ?? 0)
                     .offset(x: drag?.tab == tab.id ? dragDX ?? 0 : 0)
-                    .opacity(drag?.tab == tab.id ? Theme.Opacity.inactive : shown[i] ? 1 : 0)
-                    .allowsHitTesting(shown[i] || drag?.tab == tab.id)
+                    .opacity(drag?.tab == tab.id ? Theme.Opacity.inactive : l.shown.contains(i) ? 1 : 0)
+                    .allowsHitTesting(l.shown.contains(i) || drag?.tab == tab.id)
                     .shadow(color: Theme.ui.bg0.opacity(drag?.tab == tab.id && !paneMode ? Theme.paneDragGhostShadowOpacity : 0),
                             radius: Theme.paneDragGhostShadowRadius)
                     .zIndex(drag?.tab == tab.id ? 1 : 0)
@@ -476,8 +531,8 @@ struct TabBarView: View {
             if let diff, let w = l.widths.last {
                 DiffTabItem(app: app, tab: diff, width: w)
                     .offset(x: paneSlot == nil ? 0 : gap)
-                    .opacity(shown.last == true ? 1 : 0)
-                    .allowsHitTesting(shown.last == true)
+                    .opacity(l.shown.upperBound == l.widths.count ? 1 : 0)
+                    .allowsHitTesting(l.shown.upperBound == l.widths.count)
             }
         }
         .fixedSize(horizontal: true, vertical: false)
@@ -494,7 +549,7 @@ struct TabBarView: View {
             app.debugTabDrag = { id, dx, p in
                 guard let t = app.selectedTask else { return }
                 let l = layout(t, width: room)
-                if let p { dragged(id, dx: dx, at: p, l: l, minX: stripMinX) } else { endDrag(t, tab: id, widths: l.widths) }
+                if let p { dragged(id, dx: dx, at: p, l: l, minX: stripMinX) } else { endDrag(t, tab: id) }
             }
         }
         #endif
@@ -508,13 +563,11 @@ struct TabBarView: View {
                     .offset(x: tabWidths.prefix(paneSlot).reduce(0) { $0 + $1 + Theme.tabGap })
             }
         }
-        .offset(x: -offset)
+        .offset(x: -l.offset)
         .frame(width: l.viewport + extra, alignment: .leading)
         .clipped()
         .contentShape(Rectangle())
-        .background(WheelCatcher(enabled: l.overflow) { delta in
-            scroll = TabStrip.clamp(TabStrip.clamp(scroll, viewport: l.viewport, content: l.content) - delta, viewport: l.viewport, content: l.content)
-        })
+        .background(WheelCatcher(enabled: l.overflow, line: Self.scrollStep) { scrollBy(-$0, l) })
         if l.overflow { overflowMenu(task) }
         addMenu(shellOnly: app.isHostShellTask(task.id))
     }
@@ -531,18 +584,23 @@ struct TabBarView: View {
 
     /// Live drag: the translation plus what the bar scrolled since; near an edge each move scrolls the bar a step.
     private func dragged(_ tab: UUID, dx: CGFloat, at p: CGPoint, l: TabStrip.Layout, minX: CGFloat) {
-        let offset = TabStrip.clamp(scroll, viewport: l.viewport, content: l.content)
-        drag = (tab, dx, drag?.from ?? offset)
+        let i = app.selectedTask?.tabs.firstIndex { $0.id == tab } ?? 0
+        drag = (tab, dx, drag?.from ?? TabStrip.start(i, l.widths) - l.offset)
         paneMode = app.paneDragMoved?(.tab(tab), p) ?? false
         if !paneMode { autoScroll(x: p.x, l: l, minX: minX) }
     }
 
     private func autoScroll(x: CGFloat, l: TabStrip.Layout, minX: CGFloat) {
         guard l.overflow else { return }
-        let offset = TabStrip.clamp(scroll, viewport: l.viewport, content: l.content)
         let step = x < minX + Theme.tabDragScrollEdge ? -Theme.tabDragScrollStep
             : x > minX + l.viewport - Theme.tabDragScrollEdge ? Theme.tabDragScrollStep : 0
-        if step != 0 { scroll = TabStrip.clamp(offset + step, viewport: l.viewport, content: l.content) }
+        if step != 0 { scrollBy(step, l) }
+    }
+
+    /// How far the dragged tab is from its place, whatever has scrolled or changed its width since.
+    private func dragShift(_ task: HangarTask, _ l: TabStrip.Layout) -> CGFloat? {
+        guard let drag, let i = task.tabs.firstIndex(where: { $0.id == drag.tab }) else { return nil }
+        return drag.dx + drag.from - (TabStrip.start(i, l.widths) - l.offset)
     }
 
     /// Where the dragged tab would land: index among the others, and the tab whose edge shows the insertion line.
@@ -562,13 +620,13 @@ struct TabBarView: View {
         paneMode = false
     }
 
-    private func endDrag(_ task: HangarTask, tab: UUID, widths: [CGFloat]) {
+    private func endDrag(_ task: HangarTask, tab: UUID) {
         let handled = app.paneDragEnded?(.tab(tab)) ?? false
         paneMode = false
         if handled { drag = nil }
         guard let d = drag, d.tab == tab else { return }
         let l = layout(task, width: room)
-        let slot = dropSlot(task, widths: widths, dx: d.dx + TabStrip.clamp(scroll, viewport: l.viewport, content: l.content) - d.from)
+        let slot = dropSlot(task, widths: l.widths, dx: dragShift(task, l))
         var t = Transaction()
         t.disablesAnimations = true  // the order changes and the gap closes in one step, no slide back
         withTransaction(t) {
@@ -612,10 +670,13 @@ struct TabBarView: View {
 /// and SwiftUI content isn't one; installed only while the bar is in a window, no polling.
 struct WheelCatcher: NSViewRepresentable {
     let enabled: Bool
+    /// A mouse wheel notch, in points.
+    var line = Theme.tabWheelLine
     let onScroll: (CGFloat) -> Void
 
     final class CatcherView: NSView {
         var enabled = false
+        var line = Theme.tabWheelLine
         var onScroll: (CGFloat) -> Void = { _ in }
         private var monitor: Any?
 
@@ -631,7 +692,7 @@ struct WheelCatcher: NSViewRepresentable {
                 let consumed = MainActor.assumeIsolated {
                     guard let self, self.enabled, e.window === self.window,
                           self.bounds.contains(self.convert(e.locationInWindow, from: nil)) else { return false }
-                    self.onScroll(TabStrip.wheel(dx: e.scrollingDeltaX, dy: e.scrollingDeltaY, precise: e.hasPreciseScrollingDeltas))
+                    self.onScroll(TabStrip.wheel(dx: e.scrollingDeltaX, dy: e.scrollingDeltaY, precise: e.hasPreciseScrollingDeltas, line: self.line))
                     return true
                 }
                 return consumed ? nil : event
@@ -643,6 +704,7 @@ struct WheelCatcher: NSViewRepresentable {
 
     func updateNSView(_ view: CatcherView, context: Context) {
         view.enabled = enabled
+        view.line = line
         view.onScroll = onScroll
     }
 }
@@ -678,6 +740,32 @@ private struct TabCloseButton: View {
     }
 }
 
+/// «×» comes over the end of a name on the tab's own fill, so a crowded tab gives the name all of its width (HD-203).
+/// `keeps`: something stands in its place all the time (an unsaved file's dot, the rename field) and the name ends before it.
+private struct TabClose: ViewModifier {
+    let active: Bool
+    let hover: Bool
+    var keeps = false
+    let button: TabCloseButton
+
+    func body(content: Content) -> some View {
+        let fill = active ? Theme.ui.hover2 : Theme.ui.hover, fade = Theme.Space.s3
+        content
+            .padding(.trailing, keeps ? Theme.rowEndGap + Theme.Icon.inline : 0)
+            .overlay(alignment: .trailing) {
+                button.frame(maxHeight: .infinity).background {
+                    HStack(spacing: 0) {
+                        LinearGradient(colors: [fill.opacity(0), fill], startPoint: .leading, endPoint: .trailing).frame(width: fade)
+                        fill
+                    }
+                    .padding(.leading, -fade)
+                    .opacity(hover && !keeps ? 1 : 0)
+                    .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
 /// Active tab: `hover2` (spec §3.4); others: no fill on the `bg1` strip, `hover` under the pointer.
 private struct TabBackground: View {
     let active: Bool
@@ -703,13 +791,19 @@ struct TabItem: View {
     var onDragEnd: () -> Void = {}
     /// The gesture went away without `onEnded` (SwiftUI drops it on deactivation, a sheet, window close).
     var onDragCancel: () -> Void = {}
-    @State private var hover = false
+    @State private var hovered = false
     @State private var dragging = false
     /// True while the gesture lives; its reset without `onEnded` is a cancel.
     @GestureState private var pressed = false
 
     private var app: AppState { ctx.app }
     private var target: ActionTarget { .tab(task: taskId, tab: tab.id) }
+    private var hover: Bool {
+        #if DEBUG
+        if app.debugHover == target { return true }  // snapshots can't hover
+        #endif
+        return hovered
+    }
     /// The file of a file tab (an unsplit editor leaf).
     private var fileLeaf: Leaf? {
         guard case .leaf(let leaf) = tab.root, leaf.kind == .editor else { return nil }
@@ -717,6 +811,7 @@ struct TabItem: View {
     }
 
     var body: some View {
+        let dirty = fileLeaf.map { app.editorDirty.contains($0.id) } ?? false, renaming = app.renaming == target
         HStack(spacing: 0) {
             // A file tab (HD-083): the file type's icon; a one-click preview reads in italics. The status dot is a badge
             // on the icon (as on the rail's tiles): one marker per tab, not a dot and a logo side by side.
@@ -736,18 +831,19 @@ struct TabItem: View {
                 }
             }
             .padding(.trailing, Theme.Space.iconGap)
-            if app.renaming == target {
+            if renaming {
                 RenameField(app: app, target: target).frame(maxWidth: Theme.tabRenameWidth)
             } else {
                 // A file name past `tabMaxWidth` keeps its extension; an agent's long OSC title ends in «…».
                 Text(verbatim: app.tabLabel(tab)).italic(tab.preview).lineLimit(1).truncationMode(fileLeaf == nil ? .tail : .middle)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            TabCloseButton(active: active, tabHover: hover, dirty: fileLeaf.map { app.editorDirty.contains($0.id) } ?? false,
-                           help: L10n.help(L10n.closeTabHelp, Action.closeTab.shortcut(for: target, app: app))) {
-                Action.closeTab.perform(target, ctx)
+                    .frame(width: TabStrip.textRoom(width, keeps: dirty), alignment: .leading)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .modifier(TabClose(active: active, hover: hover, keeps: dirty || renaming, button: TabCloseButton(
+            active: active, tabHover: hover, dirty: dirty, help: L10n.help(L10n.closeTabHelp, Action.closeTab.shortcut(for: target, app: app))) {
+                Action.closeTab.perform(target, ctx)
+            }))
         .font(Theme.Typography.body.font())
         .foregroundStyle(active ? Theme.ui.text0 : Theme.ui.text2)
         .padding(.horizontal, Theme.tabPaddingH)
@@ -789,7 +885,7 @@ struct TabItem: View {
         .help(L10n.help(app.tabHelpTitle(tab, taskId: taskId), (1...9).contains(number) ? .tab(number) : nil)
               + (app.isHostShellTask(taskId) ? "\n" + L10n.plainSSHHint : ""))
         .pointingHand(app.renaming != target && !dragging)  // a drag keeps its closed hand (PaneDragController)
-        .onHover { h in hover = h }
+        .onHover { h in hovered = h }
     }
 }
 
@@ -803,9 +899,10 @@ private struct DiffTabItem: View {
     var body: some View {
         HStack(spacing: 0) {
             IconView(icon: .diff, active: tab.active, size: Theme.Icon.row).padding(.trailing, Theme.Space.iconGap)
-            Text(verbatim: (tab.path as NSString).lastPathComponent).italic().lineLimit(1).truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
-            TabCloseButton(active: tab.active, tabHover: hover, help: L10n.help(L10n.diffTabHelp, .closeTab)) { app.closeDiff() }
+            Text(verbatim: (tab.path as NSString).lastPathComponent).italic().lineLimit(1).truncationMode(.middle).frame(width: TabStrip.textRoom(width), alignment: .leading)
         }
+        .modifier(TabClose(active: tab.active, hover: hover, button: TabCloseButton(
+            active: tab.active, tabHover: hover, help: L10n.help(L10n.diffTabHelp, .closeTab)) { app.closeDiff() }))
         .font(Theme.Typography.body.font())
         .foregroundStyle(tab.active ? Theme.ui.text0 : Theme.ui.text2)
         .padding(.horizontal, Theme.tabPaddingH)

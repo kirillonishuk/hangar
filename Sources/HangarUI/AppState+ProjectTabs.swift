@@ -174,7 +174,7 @@ enum ProjectStrip {
     /// there: renames and other tabs' «×» must not push it out, nor throw back a bar scrolled away from it.
     static func scroll(_ offset: CGFloat, from old: Laid, to new: Laid, tab: UUID?, chosen: Bool) -> CGFloat {
         guard let tab, let i = new.ids.firstIndex(of: tab), chosen || old.room <= 0 || old.shows(tab, at: offset) else { return new.clamp(offset) }
-        return TabStrip.reveal(index: i, widths: new.widths, offset: new.clamp(offset), viewport: new.viewport, margin: 0)
+        return TabStrip.reveal(index: i, widths: new.widths, offset: new.clamp(offset), viewport: new.viewport)
     }
 
     /// Where a tab dropped at `slot` (among the other shown tabs) goes in the whole list, closed tabs included.

@@ -221,6 +221,7 @@ import TestSupport
         let drawer = try #require(app.state.tasks.first { $0.id == main }?.drawer.leaf?.id)
         var start = EventMessage(tab: drawer, leaf: drawer, kind: .sessionStart, session: "s")
         start.claudePid = 7
+        app.watchExit = { _, _ in {} }  // a made-up pid
         app.handle(.event(start))
         app.handle(.event(EventMessage(tab: drawer, leaf: drawer, kind: .prompt)))
         app.probePrograms = { [drawer: ForegroundProgram(name: "claude", pids: [7])] }

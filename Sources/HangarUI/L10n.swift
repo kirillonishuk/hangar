@@ -97,7 +97,7 @@ import Workspace
         case notificationsTitle, limitNotificationsTitle, toggleOn, toggleOff, agentPermission, agentQuestion, agentDone, agentFailed, agentLimit
         case noticeOpen, noticeAllow, noticeReply, noticeOpenLimits, noticeRelaunch, agentExited, agentExitedCode
         case notifyPermissionTitle, notifyQuestionTitle, notifyDoneTitle, notifyFailedTitle, soundTitle, soundNone, soundDefault
-        case allowFromNotificationTitle, allowFromNotificationHelp, notifyWhenActiveTitle, notifyWhenActiveHelp, sshTerminalBellTitle, sshTerminalBellHelp
+        case allowFromNotificationTitle, allowFromNotificationHelp, notifyWhenActiveTitle, notifyWhenActiveHelp
         case notificationPermissionTitle, notificationsAllowedInSystem, notificationsNotAsked, notificationsDeniedInSystem, openSystemSettings
         case urgentNotice, muteSession, unmuteSession, projectNotificationsAll, projectNotificationsUrgent, projectNotificationsOff
         case projectNotificationsTitle, notifySegmentAll, notifySegmentUrgent, notifySegmentOff, mutedSessionHelp
@@ -136,7 +136,7 @@ import Workspace
         case chatsArchivedMany, undoIncomplete, chatBack, removeProjectCopies, archiveRiskTitle, deleteRiskTitle, archiveChanged, riskUnsaved, riskAgent, riskGoesLater, riskGoesLaterIn, riskGoesNow, riskMore, riskUncommitted, riskIgnored
         case riskHidden, riskSubmodules, riskUnchecked, riskNested, riskOperation, riskSaved, riskLocked, riskLockedNoReason
         case archiveAnyway, archiveFailed, restoreFailed, restoreOtherRepo, restoreOtherRepoInfo, restoreOtherRepoHere, restoreNoProject, restoreNoProjectInfo, restoreHeldDetached, restoreHeldByRemovalDetached, restoreHeld, restoreHeldInfo, restoreHeldByRemoval, restoredTooLate, restoredTooLateInfo, orphanKept, branchGone, branchGoneInfo, restoreWithoutWorktree
-        case keepAwakeHint, limitNotificationsHelp, dockBadgeHelpQuiet, sshTerminalBellHelpQuiet, intCodexLater
+        case keepAwakeHint, limitNotificationsHelp, dockBadgeHelpQuiet, intCodexLater
         case terminalFont, terminalFontHint, terminalFontNoFile, openFile
         case riskProgram, programRunning, programUnknown, programUnknownInfo, tabProgramInfo, paneProgramInfo, programsQuit, programsQuitInfo
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
@@ -181,7 +181,7 @@ import Workspace
         case deleteCopyAway, deleteCopyKeptAway, cleanupShortOne, cleanupShortUpToOne, cleanupShortUpTo, cleanupShortMinuteOne, cleanupShortMinuteUpToOne, cleanupShortMinuteUpTo, cleanupTitle, cleanupPeriodNever, cleanupPeriodDays, cleanupOffHint, cleanupOnHint, cleanupNotOn, cleanupTurnOnAsk, cleanupTurnOn, cleanupConversations, cleanupConversationsHint, cleanupAsk, cleanupCounting, cleanupNowNone, cleanupNowOne, cleanupNowUpToOne, cleanupNowUpTo, cleanupMove, cleanupMoveSize, cleanupOld, cleanupNever, cleanupWarnsFirst, cleanupAfterOne, cleanupAfterUpToOne, cleanupAfterUpTo, cleanupMinuteOne, cleanupMinuteUpToOne, cleanupMinuteUpTo, cleanupShow, cleanupKeep, cleanupKeepNote, cleanupHide, cleanupMovesNote, cleanupDoneOne, cleanupDoneFew, cleanupDoneMany, cleanupNotDone, cleanupStayed, cleanupBranchLeft, cleanupConversationsLeft, cleanupStayOpen, cleanupStayEarly, cleanupStayPinned, cleanupStayKept, cleanupStayResting, cleanupStayServer, cleanupStayCodex, cleanupStayShared, cleanupStayBusy, cleanupStayCopy, cleanupStayCopyWaits, cleanupStayFamily, cleanupStayInUse, cleanupStayUnanswered, cleanupStayUnclear, cleanupStayFailed, deleteSubChatsOne, deleteSubChatsFew, deleteSubChatsMany
         case agentCountOne, agentCountFew, agentCountMany, subagentCountOne, subagentCountFew, subagentCountMany
         case subagentsWorkingOne, subagentsWorkingFew, subagentsWorkingMany
-        case statusUnknown, unknownNoConnection, unknownWasLost, unknownRelaunched, unknownLast, inboxNoConnection, inboxWasLost
+        case statusUnknown, unknownNoConnection, unknownWasLost, unknownRelaunched, unknownNoAnswer, unknownLast, inboxNoConnection, inboxWasLost
         case lastWorking, lastPermission, lastQuestion, lastDone, lastFailed, lastLimit, lastIdle
         case backgroundLine, backgroundShort, backgroundHelp, backgroundCommandOne, backgroundCommandFew, backgroundCommandMany
         case backgroundProcessOne, backgroundProcessFew, backgroundProcessMany, backgroundScheduled
@@ -407,6 +407,7 @@ import Workspace
     static var unknownNoConnection: String { s(.unknownNoConnection) }
     static var unknownWasLost: String { s(.unknownWasLost) }
     static var unknownRelaunched: String { s(.unknownRelaunched) }
+    static var unknownNoAnswer: String { s(.unknownNoAnswer) }
     /// «Последнее: ждал разрешения, 14:02».
     static func unknownLast(_ state: AgentState, permission: Bool, at clock: String) -> String {
         let word: Key = switch state {
@@ -637,8 +638,6 @@ import Workspace
     static var allowFromNotificationHelp: String { s(.allowFromNotificationHelp) }
     static var notifyWhenActiveTitle: String { s(.notifyWhenActiveTitle) }
     static var notifyWhenActiveHelp: String { s(.notifyWhenActiveHelp) }
-    static var sshTerminalBellTitle: String { s(.sshTerminalBellTitle) }
-    static func sshTerminalBellHelp(banners: Bool) -> String { s(banners ? .sshTerminalBellHelp : .sshTerminalBellHelpQuiet) }
     static var notificationPermissionTitle: String { s(.notificationPermissionTitle) }
     static var notificationsAllowedInSystem: String { s(.notificationsAllowedInSystem) }
     static var notificationsNotAsked: String { s(.notificationsNotAsked) }

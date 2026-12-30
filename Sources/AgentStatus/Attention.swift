@@ -108,6 +108,8 @@ public struct OpenRequest: Equatable, Sendable {
     public internal(set) var sure = true
     /// Asked before the agent went out of sight (HD-191): maybe answered since.
     public internal(set) var stale = false
+    /// Asked by a session that may or may not lead this shell (`StatusBoard.doubtShell`).
+    var rival = false
 }
 
 /// A subagent's hook without a usable `agent_id`.

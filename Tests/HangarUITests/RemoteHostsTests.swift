@@ -105,6 +105,7 @@ private enum ShortRoots {
                            configURL: dir.appendingPathComponent("c.toml"), socketPath: root + "/hangar.sock")
             app.codexRead = nil
             app.keepAwake = .inert()
+            app.watchExit = { _, _ in {} }  // the tests' claude pids are made up
             app.remote = app.makeRemoteHosts(paths: SSHPaths(stateDir: root), sshPath: ssh,
                                              schedule: { [weak self] d, body in self?.scheduled.append((d, body)); return {} },
                                              isActive: { [weak self] in self?.active ?? false })

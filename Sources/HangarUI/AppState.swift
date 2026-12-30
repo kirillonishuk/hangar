@@ -520,8 +520,13 @@ enum ProjectEndRow: Hashable {
     /// Detached tool shells of an agent pid (`detachedChildren`); tests replace it.
     /// Hooks of another session in a server's shell, held while the server says whether the leading claude is alive (HD-181).
     @ObservationIgnored var heldHooks: [UUID: HeldHooks] = [:]
+    /// The leaf whose held events are being applied.
+    @ObservationIgnored var replayingLeaf: UUID?
     /// How long a server may take to say whether a shell's leader is alive; tests raise it.
     @ObservationIgnored var heldHooksWait: Duration = .seconds(5)
+    @ObservationIgnored var shellAgentWatches: [UUID: ShellAgentWatch] = [:]
+    /// Calls back once that process exited; returns what stops watching. Injectable for tests (their pids are made up).
+    @ObservationIgnored var watchExit: @MainActor (Int32, @escaping @MainActor () -> Void) -> () -> Void = watchProcessExit
     @ObservationIgnored var processAlive: (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }
     @ObservationIgnored var probeDetached: (Int32) -> Int? = detachedChildren(of:)
     /// What runs in the terminals of this Mac, looked up only when one is about to be closed (HD-194); tests replace it.
@@ -623,6 +628,7 @@ enum ProjectEndRow: Hashable {
         plainLeaves.formIntersection(live)
         if !setupLeaves.isEmpty { setupLeaves.formIntersection(state.tasks.flatMap { $0.tabs.flatMap(\.root.leaves).map(\.id) }) }
         if formerTabs.keys.contains(where: { !live.contains($0) }) { formerTabs = formerTabs.filter { live.contains($0.key) } }
+        if heldHooks.keys.contains(where: { !live.contains($0) }) { heldHooks = heldHooks.filter { live.contains($0.key) } }
         if subagents.keys.contains(where: { !live.contains($0) }) { subagents = subagents.filter { live.contains($0.key) } }
         if lastAgentMessage.keys.contains(where: { !live.contains($0) }) { lastAgentMessage = lastAgentMessage.filter { live.contains($0.key) } }
         if turnEnds.keys.contains(where: { !live.contains($0) }) { turnEnds = turnEnds.filter { live.contains($0.key) } }
@@ -630,6 +636,7 @@ enum ProjectEndRow: Hashable {
         let dropped = statuses.leaves.filter { !live.contains($0.key) }
         if !dropped.isEmpty {
             statuses.retain(live)
+            for id in dropped.keys { shellAgentWatches.removeValue(forKey: id)?.cancel() }
             for (id, s) in dropped where s.attention != nil { onAttention?(id, nil) }
         }
         // Archived or deleted tasks drop their diff tab.

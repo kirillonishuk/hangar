@@ -30,8 +30,6 @@ public struct HangarConfig: Equatable, Sendable {
     public var notifyWhenActive = true
     /// Allow answering a permission request from the notification.
     public var allowFromNotification = false
-    /// Forward the terminal bell from ssh sessions as a notification.
-    public var sshTerminalBell = false
     /// Hold a sleep assertion while agents work (spec §5.2).
     public var keepAwake = true
     /// `delete_closed_chats = 7 | 14 | 30` (HD-192); no key: never. On each Mac it only holds once agreed to there.
@@ -149,7 +147,7 @@ public struct HangarConfig: Equatable, Sendable {
                 continue
             }
             let flags = ["claude_hooks", "claude_limits", "claude_mcp", "codex_notify", "codex_mcp", "claude_skill", "codex_skill", "notifications", "limit_notifications", "keep_awake", "dock_badge", "editor_rainbow_indent", "editor_todo_highlight", "check_updates",
-                         "notify_permission", "notify_question", "notify_done", "notify_failed", "notify_when_active", "allow_from_notification", "ssh_terminal_bell"]
+                         "notify_permission", "notify_question", "notify_done", "notify_failed", "notify_when_active", "allow_from_notification"]
             if section.isEmpty, flags.contains(key) {
                 let flag = try boolValue(rawValue, line: n + 1)
                 switch key {
@@ -172,7 +170,6 @@ public struct HangarConfig: Equatable, Sendable {
                 case "notify_failed": config.notifyFailed = flag
                 case "notify_when_active": config.notifyWhenActive = flag
                 case "allow_from_notification": config.allowFromNotification = flag
-                case "ssh_terminal_bell": config.sshTerminalBell = flag
                 default: config.keepAwake = flag
                 }
                 continue
@@ -194,6 +191,8 @@ public struct HangarConfig: Equatable, Sendable {
             }
             // The terminal background is always the app theme's (HD-109): the old setting is ignored, whatever its value.
             if section.isEmpty, key == "terminal_background" { continue }
+            // A plain ssh terminal's bell no longer counts as a question (HD-200): the old setting is ignored the same way.
+            if section.isEmpty, key == "ssh_terminal_bell" { continue }
             if section.isEmpty, try parseEditorKey(key, rawValue, line: n + 1, into: &config) { continue }
             let value = try stringValue(rawValue, line: n + 1)
             switch (section, key) {

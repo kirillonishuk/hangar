@@ -120,15 +120,17 @@ extension AppState {
     }
 
     /// Trust boundary: any process of that account on the server can write the forwarded socket, so an event
-    /// must name a leaf of this host's own projects (`handle` then checks the tab).
+    /// must name a leaf of this host's own projects. Its tab is not checked: tmux keeps the `HANGAR_TAB_ID` the agent was
+    /// started with, also after the pane moved and Hangar was relaunched (HD-200), and it is as known there as the leaf's id.
     func handleRemote(host: String, _ m: ControlMessage) {
         switch m {
-        case let .event(e):
+        case var .event(e):
             guard remoteLeafHost(e.leaf) == host else { return }
+            e.tab = location(ofLeaf: e.leaf)?.tab ?? e.leaf  // a bottom terminal is its own tab
             // The first word of a restored tab is not a start: its agent lived on in tmux, and a dialog may be open (HD-191).
             if restoredLeaves.contains(e.leaf), statuses.leaves[e.leaf] == nil,
                e.kind != .sessionStart || ["compact", "clear"].contains(e.source) { signal(.lost(.relaunch), leaf: e.leaf) }
-            handle(m)
+            handle(.event(e))
         case .usage: handle(m)
         case .request: break
         }

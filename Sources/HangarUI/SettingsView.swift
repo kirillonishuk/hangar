@@ -343,11 +343,6 @@ struct SettingsView: View {
                         save { try app.setConfig("dock_badge", flag: on) { $0.dockBadge = on } }
                     }
                 }
-                row(L10n.sshTerminalBellTitle, hint: L10n.sshTerminalBellHelp(banners: on)) {
-                    CardSwitch(on: app.config.sshTerminalBell) { on in
-                        save { try app.setConfig("ssh_terminal_bell", flag: on) { $0.sshTerminalBell = on } }
-                    }
-                }
             }
         }
         .task { authorization = await app.notificationAuthorization?() }

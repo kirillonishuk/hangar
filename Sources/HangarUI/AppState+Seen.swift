@@ -24,9 +24,12 @@ extension AppState {
         let fresh = shown.subtracting(shownLeaves)
         shownLeaves = shown
         guard fresh.contains(where: { statuses.status($0).unseen }) else { return }
+        let old = statuses
         var board = statuses
         for id in fresh { board.markSeen(id) }
         statuses = board
+        // What an ended claude left in a shell goes whole, its banner too.
+        for id in fresh { attentionChanged(id, from: old.status(id).attention, to: board.status(id).attention) }
     }
 
     /// A done that arrives on a leaf in view is seen at once.

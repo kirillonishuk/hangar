@@ -47,6 +47,12 @@ extension AppState {
         statuses.typed(leafId)
     }
 
+    /// Keys, paste or dictation, not the mouse nor a reattached ssh: a bell's «ждёт» (no hooks) ends as on focus. With the tab
+    /// already in focus nothing else would end it (HD-200).
+    func answered(leafId: UUID) {
+        if statuses.leaves[leafId]?.turn == .waiting { signal(.focused, leaf: leafId) }
+    }
+
     func clearDone() {
         for (id, s) in statuses.leaves where s.attention?.reason == .done { dismissDone(leafId: id) }
     }

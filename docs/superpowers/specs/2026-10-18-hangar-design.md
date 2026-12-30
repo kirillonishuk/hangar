@@ -94,7 +94,7 @@ Swift (AppKit + SwiftUI), один Swift Package с модулями и Xcode-п
 
 Статусы: `working`, `waiting`, `done`, `failed`, `idle`.
 
-Каждая surface стартует с env `HANGAR_TAB_ID`, `HANGAR_LEAF_ID` (статус хранится на лист; событие с tab, не владеющим leaf, игнорируется), `HANGAR_SOCKET` и `HANGAR_PORT` — порт сессии (HD-060: стабильный, из id сессии в 41000–48999, уникальный среди сессий, хранится в модели; локально и на сервере; в меню сессии не показывается, HD-143). `hangar event <kind> [--session <id>]` отправляет событие; без `HANGAR_TAB_ID` молча выходит с кодом 0 (не ломает агентов вне Hangar).
+Каждая surface стартует с env `HANGAR_TAB_ID`, `HANGAR_LEAF_ID` (статус хранится на лист; локальное событие с tab, не владеющим leaf, игнорируется; событие с сервера — по leaf и серверу, tab в tmux может быть прежним, HD-200), `HANGAR_SOCKET` и `HANGAR_PORT` — порт сессии (HD-060: стабильный, из id сессии в 41000–48999, уникальный среди сессий, хранится в модели; локально и на сервере; в меню сессии не показывается, HD-143). `hangar event <kind> [--session <id>]` отправляет событие; без `HANGAR_TAB_ID` молча выходит с кодом 0 (не ломает агентов вне Hangar).
 
 - **Claude Code**: Hangar предлагает (с подтверждением и показом diff) добавить hooks в `~/.claude/settings.json`. Статус = состояние хода главного агента + открытые запросы (HD-181):
   - ход: `UserPromptSubmit`, `PostToolUse` / `PostToolUseFailure` (matcher `*`) и `PreToolUse` (`Task|Agent`) → working; `Stop` → done; `StopFailure` → limit (`rate_limit`, плюс `limitReached`) или failed; `Interrupt` (Esc) → idle; события субагента ход не меняют (HD-149);

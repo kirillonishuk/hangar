@@ -6,7 +6,7 @@ Hangar — нативное macOS-приложение (Swift, AppKit + SwiftUI)
 - Спека: `docs/superpowers/specs/2026-10-18-hangar-design.md`
 - Решения: `docs/decisions/HD-NNN-*.md`; правила — `docs/decisions.md`, сводка — `scripts/decisions-index.sh`. Ссылка на решение — `HD-NNN` (не `#N`: это PR/issue)
 - Дизайн-система: `docs/superpowers/specs/2026-10-30-design-system.md` (обязательна, HD-112; скилл `hangar-design`); поведение UI и клавиши — `docs/design/DESIGN.md`
-- Макеты `docs/superpowers/mockups/`: оформление — `design-system-v2.html`, полоса окна — `project-tabs-v1.html` (HD-184), глифы — `icons-v2.html`; числа — из спеки. Остальные — история: не размеры и цвета
+- Макеты `docs/superpowers/mockups/`: оформление — `design-system-v2.html`, полоса окна — `sidebar-v3.html` (HD-201), глифы — `icons-v2.html`; числа — из спеки. Остальные — история: не размеры и цвета
 - Роли — `.claude/agents/`, порядок работы — `.claude/skills/*/SKILL.md`. Не загрузились сами — открой нужный файл до работы: код, UI, тесты, коммит, PR и релиз, задачи
 
 ## Не ходить по кругу

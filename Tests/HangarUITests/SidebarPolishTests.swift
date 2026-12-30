@@ -4,23 +4,21 @@ import Testing
 
 @Suite struct SidebarPolishTests {
     @Test func hoverFillOnlyOnActionableRows() {
-        let p = HoverPalette.focus
+        let p = HoverPalette.standard
         #expect(p.fill(selected: false, pressed: false, hover: true, interactive: true) == Theme.ui.hover)
         #expect(p.fill(selected: false, pressed: true, hover: true, interactive: true) == Theme.ui.hover2)
         // Section headers and other rows without an action: no hover/press fill.
         #expect(p.fill(selected: false, pressed: false, hover: true, interactive: false) == .clear)
         #expect(p.fill(selected: false, pressed: true, hover: true, interactive: false) == .clear)
-        #expect(p.fill(selected: true, pressed: false, hover: false, interactive: true) == Theme.ui.selectedFocus)
-        #expect(HoverPalette.standard.fill(selected: true, pressed: false, hover: false, interactive: true) == Theme.ui.selected)
-        #expect(HoverPalette.standard.fill(selected: false, pressed: false, hover: true, interactive: true) == Theme.ui.hover)
+        #expect(p.fill(selected: true, pressed: false, hover: false, interactive: true) == Theme.ui.selected)
     }
 
     /// The trailing-actions fade matches what the row shows underneath.
     @Test func rowBackgroundUnderOverlay() {
-        let p = HoverPalette.focus
+        let p = HoverPalette.standard
         #expect(p.background(selected: false, hover: false, base: Theme.ui.bg1) == Theme.ui.bg1)
         #expect(p.background(selected: false, hover: true, base: Theme.ui.bg1) == Theme.ui.hover)
-        #expect(p.background(selected: true, hover: true, base: Theme.ui.bg1) == Theme.ui.selectedFocus)
+        #expect(p.background(selected: true, hover: true, base: Theme.ui.bg1) == Theme.ui.selected)
     }
 
     @Test func sidebarHoverIsLighterThanSidebar() {

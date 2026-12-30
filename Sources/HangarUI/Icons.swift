@@ -529,12 +529,8 @@ struct HoverPalette: Sendable {
     let hover: Color
     let pressed: Color
     let selected: Color
-    /// Text and icons on `selected` when it isn't a quiet fill (`onAccent` on `selectedFocus`).
-    var selectedText: Color?
 
     static var standard: HoverPalette { HoverPalette(hover: Theme.ui.hover, pressed: Theme.ui.hover2, selected: Theme.ui.selected) }
-    static var focus: HoverPalette { HoverPalette(hover: Theme.ui.hover, pressed: Theme.ui.hover2, selected: Theme.ui.selectedFocus,
-                                                  selectedText: Theme.ui.onAccent) }
     static var raised: HoverPalette { HoverPalette(hover: Theme.ui.buttonHover, pressed: Theme.ui.hover2, selected: Theme.ui.selected) }
 
     /// Rows without an action (section headers, …) get no hover/press fill.
@@ -561,7 +557,7 @@ struct RowHighlight: Sendable {
 extension EnvironmentValues {
     @Entry var hoverPalette = HoverPalette.standard
     @Entry var rowHighlight = RowHighlight()
-    /// Inside a selected `HoverRow` on `selectedFocus`: every text and icon of the row takes this colour.
+    /// In a row on `selectedFocus` (the palette's): every text and icon of the row takes this colour.
     @Entry var rowSelectedText: Color?
     /// A click can replace the whole list (the sidebar): the second click of a double-click counts only on the row that got the first.
     @Entry var rowOwnsDoubleClick = false
@@ -634,7 +630,6 @@ struct HoverRow<Content: View>: View {
     var body: some View {
         let hover = self.hover || forceHover
         content(hover)
-            .environment(\.rowSelectedText, selected ? palette.selectedText : nil)
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .background(RoundedRectangle(cornerRadius: highlight.radius)

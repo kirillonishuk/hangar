@@ -183,7 +183,7 @@ import Workspace
         case subagentsWorkingOne, subagentsWorkingFew, subagentsWorkingMany
         case statusUnknown, unknownNoConnection, unknownWasLost, unknownRelaunched, unknownNoAnswer, unknownLast, inboxNoConnection, inboxWasLost
         case lastWorking, lastPermission, lastQuestion, lastDone, lastFailed, lastLimit, lastIdle
-        case backgroundLine, backgroundShort, backgroundHelp, backgroundCommandOne, backgroundCommandFew, backgroundCommandMany
+        case backgroundLine, backgroundCommandOne, backgroundCommandFew, backgroundCommandMany
         case backgroundProcessOne, backgroundProcessFew, backgroundProcessMany, backgroundScheduled
         case subagentProgress, subagentRemove, subagentRemoveAll, subagentRemoveHelp
         case tabCountOne, tabCountFew, tabCountMany, noAgents, rowWaiting, sessionsViewHelp
@@ -197,7 +197,7 @@ import Workspace
         case sessionsReset, sessionsResetFilters, sessionsShowMore, sessionsReadingHost, sessionsHostTimedOut, sessionsHostFailed
         case sessionsOfflineHint, sessionsConnect, sessionsEmpty, sessionsNoMatchQuery, sessionsHelpSession, sessionsArchivedHelp
         case sessionsArchivedSince, sessionsContinueIn, sessionsContinueNew, sessionsRestoreHelp, sessionsProjectChip, sessionsProjectChipHelp
-        case sessionsLoadFailedLocal, projectSessions, sessionsContinue, sessionsTimedOut, sessionsUnknownError, projectArchive
+        case sessionsLoadFailedLocal, projectSessions, sessionsContinue, sessionsTimedOut, sessionsUnknownError
         case segmentSearch, cmdFindInFiles, searchPlaceholder, searchInclude, searchExclude, searchFilters, searchFiltersOn, searchCase, searchRegex, searchWord
         case searchClear, searchRunning, searchNothing, searchFailed, searchTruncated, searchFileTruncated
         case searchSkippedOne, searchSkippedFew, searchSkippedMany
@@ -212,6 +212,12 @@ import Workspace
         case sectionChats, newFreeChat, allFreeChats, noProject, removeFromList, removeFreeChatConfirm, removeFreeChatInfo
         case freeChatsScope, freeChatsSearch, freeChatsEmpty, today, freeTimeNow, freeTimeMinutes, freeTimeHours, removeFreeChatButton
         case subChatsOne, subChatsFew, subChatsMany, subChatsWorking, subChatsWaitingOne, subChatsWaitingFew, subChatsWaitingMany, subChatLimit, subChatError, subChatsShow, subChatsHide
+        // A chat's row (HD-204).
+        case rowAsksPermission, rowAsks, rowFailed, rowLimit, rowLimitUntil, rowLimitWas, rowWorking, rowDone
+        case rowInterrupted, rowReady, rowSetupFailed, rowErrorUnknown, rowUnknown, rowUnknownWorked, rowUnknownPermission, rowUnknownQuestion
+        case rowUnknownRelaunched, rowUnknownSilent, stepEdit, stepEditAny, stepRead, stepReadAny, stepCommand, stepCommandAny
+        case stepSearch, stepWeb, agentErrorServer, agentErrorLogin, agentErrorOrg, agentErrorHold, agentErrorBilling, agentErrorRequest
+        case agentErrorModel, agentErrorTokens, agentErrorCloud, archiveRow, archiveAll, archiveReturn, archiveShow, archiveHide
         case subagentsShow, subagentsHide, subagentRunning, subagentDone, subagentFailed, subagentUnderMinute, subagentMinutes
         case subagentHours, subagentPrompt, subagentReport, subagentRemoteNote, subagentPendingNote, subagentUnavailableNote, subagentRow
         case subagentPanelTitle, subagentPanelClose
@@ -359,7 +365,6 @@ import Workspace
     static var projectSessions: String { s(.projectSessions) }
     static var sessionsUnknownError: String { s(.sessionsUnknownError) }
     /// «Архив · 3» under an empty project (HD-125).
-    static func projectArchive(_ count: Int) -> String { f(.projectArchive, count) }
     static var sessionsUntitled: String { s(.sessionsUntitled) }
     static func sessionsTabs(_ n: Int) -> String { count(n, .sessionsTabOne, .sessionsTabFew, .sessionsTabMany) }
 
@@ -1402,9 +1407,66 @@ extension L10n {
         if w.scheduled > 0 { parts.append(f(.backgroundScheduled, w.scheduled)) }
         return f(.backgroundLine, parts.joined(separator: ", "))
     }
-    /// Before the icons when the words don't fit and there are no subagents to name.
-    static var backgroundShort: String { s(.backgroundShort) }
-    static var backgroundHelp: String { s(.backgroundHelp) }
+
+    // MARK: A chat's row (HD-204)
+
+    static var rowAsksPermission: String { s(.rowAsksPermission) }
+    static var rowAsks: String { s(.rowAsks) }
+    static var rowFailed: String { s(.rowFailed) }
+    static var rowLimit: String { s(.rowLimit) }
+    static func rowLimitUntil(_ clock: String) -> String { f(.rowLimitUntil, clock) }
+    static var rowLimitWas: String { s(.rowLimitWas) }
+    static var rowWorking: String { s(.rowWorking) }
+    static var rowDone: String { s(.rowDone) }
+    static var rowInterrupted: String { s(.rowInterrupted) }
+    static var rowReady: String { s(.rowReady) }
+    static var rowSetupFailed: String { s(.rowSetupFailed) }
+    static var rowErrorUnknown: String { s(.rowErrorUnknown) }
+    /// Out of sight (HD-191): why nothing is known, else what it was at last.
+    static func rowUnknown(_ status: LeafStatus) -> String {
+        switch status.lost?.reason {
+        case .relaunch: s(.rowUnknownRelaunched)
+        case .noAnswer: s(.rowUnknownSilent)
+        default:
+            switch status.lastKnown {
+            case .working: s(.rowUnknownWorked)
+            case .waiting: s(status.attention?.reason == .permission ? .rowUnknownPermission : .rowUnknownQuestion)
+            default: s(.rowUnknown)
+            }
+        }
+    }
+    /// The last finished action, so in the past tense: during a long command nothing says what runs.
+    static func step(_ step: AgentStep) -> String {
+        switch step.kind {
+        case .edit: step.detail.map { f(.stepEdit, $0) } ?? s(.stepEditAny)
+        case .read: step.detail.map { f(.stepRead, $0) } ?? s(.stepReadAny)
+        case .command: step.detail.map { f(.stepCommand, $0) } ?? s(.stepCommandAny)
+        case .search: s(.stepSearch)
+        case .web: s(.stepWeb)
+        case .other: s(.rowWorking)
+        }
+    }
+    /// StopFailure's `error`; nil — `unknown` or a new one.
+    static func agentError(_ code: String) -> String? {
+        let key: Key? = switch code {
+        case "server_error": .agentErrorServer
+        case "authentication_failed": .agentErrorLogin
+        case "oauth_org_not_allowed": .agentErrorOrg
+        case "account_on_hold": .agentErrorHold
+        case "billing_error": .agentErrorBilling
+        case "invalid_request": .agentErrorRequest
+        case "model_not_found": .agentErrorModel
+        case "max_output_tokens": .agentErrorTokens
+        case "cloud_credential_error": .agentErrorCloud
+        default: nil
+        }
+        return key.map { s($0) }
+    }
+    static var archiveRow: String { s(.archiveRow) }
+    static func archiveAll(_ n: Int) -> String { f(.archiveAll, n) }
+    static var archiveReturn: String { s(.archiveReturn) }
+    static var archiveShow: String { s(.archiveShow) }
+    static var archiveHide: String { s(.archiveHide) }
     static var subagentProgress: String { s(.subagentProgress) }
     static var subagentRemove: String { s(.subagentRemove) }
     static var subagentRemoveAll: String { s(.subagentRemoveAll) }

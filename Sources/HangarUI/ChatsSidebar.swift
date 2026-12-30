@@ -15,19 +15,18 @@ struct ChatsSidebar: View {
 
     /// A click goes to the chat's project tab.
     @ViewBuilder private var pinnedSection: some View {
-        let pinned = app.pinnedTasks, listed = pinned + selectedTabChats(app.state)
+        let pinned = app.pinnedTasks
         if !pinned.isEmpty {
             SectionHeader(title: L10n.sectionPinned, collapsed: collapsed, first: true)
-            ForEach(pinned) { task in ChatRow(ctx: ctx, task: task, place: app.placeName(of: task), namesake: hasNamesake(task, in: listed), nests: false, collapsed: collapsed) }
+            ForEach(pinned) { task in ChatRow(ctx: ctx, task: task, place: app.placeName(of: task), nests: false, collapsed: collapsed) }
         }
     }
 
-    /// Pinned, open and recent chats, «Все чаты (N)…» when some aren't listed; none yet — what they are for and «+ Новый чат».
+    /// Pinned, open and recent chats, then «Новый чат» and «Все чаты (N)…» when some aren't listed; none yet — what they are for.
     @ViewBuilder private var chatsSection: some View {
         let rows = app.state.withSubSessions(app.sidebarFreeChats())
         if !rows.isEmpty || !collapsed {
-            SectionHeader(title: L10n.sectionChats, collapsed: collapsed, first: app.pinnedTasks.isEmpty, buttonHelp: L10n.help(L10n.newFreeChat, .newFreeChat),
-                          buttonAlwaysVisible: app.state.freeChats.isEmpty) { app.newFreeChat() }
+            SectionHeader(title: L10n.sectionChats, collapsed: collapsed, first: app.pinnedTasks.isEmpty)
             ForEach(rows, id: \.task.id) { row in ChatBlock(ctx: ctx, task: row.task, depth: row.depth, collapsed: collapsed) }
             if rows.isEmpty, app.state.freeChats.isEmpty {
                 Text(L10n.freeChatsHint)
@@ -35,10 +34,8 @@ struct ChatsSidebar: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, Theme.sectionHeaderX)
                     .padding(.vertical, Theme.Space.s1)
-                SidebarLinkRow(icon: .add, tint: Theme.ui.accentText, title: L10n.newTask, help: L10n.help(L10n.newFreeChat, .newFreeChat), collapsed: false) {
-                    app.newFreeChat()
-                }
             }
+            SidebarLinkRow(icon: .add, title: L10n.newTask, help: L10n.help(L10n.newFreeChat, .newFreeChat), collapsed: collapsed) { app.newFreeChat() }
             if app.freeChatsBeyond(rows.map(\.task)) {
                 SidebarLinkRow(title: L10n.allFreeChats(app.state.freeChats.count), help: L10n.help(L10n.sessionsViewHelp, .sessions), collapsed: collapsed) {
                     app.showSessionsView(scope: .chats)

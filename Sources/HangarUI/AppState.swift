@@ -33,12 +33,6 @@ func terminalTitle(_ raw: String) -> String {
 
 public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
 
-/// A row under a project's chats (`AppState.projectEndRows`).
-enum ProjectEndRow: Hashable {
-    case newChat
-    case archive(count: Int)
-}
-
 /// Single source of UI truth. Every model change goes through `perform`, which schedules a debounced save.
 @MainActor @Observable public final class AppState {
     public private(set) var state: WorkspaceState
@@ -91,8 +85,10 @@ enum ProjectEndRow: Hashable {
     var subagents: [UUID: SubagentList] = [:] {
         didSet { updateKeepAwake() }
     }
-    /// Chats whose subagent list is unfolded (folded by default, not persisted).
-    var subagentsExpanded: Set<UUID> = []
+    /// The project whose «Архив» is open in the sidebar; another tab's stays closed.
+    var archiveShown: UUID?
+    /// The main window can be seen (set by `InspectorWatch`): otherwise the rows' minutes stand still.
+    var windowOnScreen = true
     /// The inspector's «Субагент» view (spec agent-subagents §5); nil — the inspector shows its segment.
     var subagentPanel: SubagentViewerModel?
     /// The panel was just opened by a click: Esc closes it until a key goes on to a terminal or field.
@@ -714,12 +710,6 @@ enum ProjectEndRow: Hashable {
     var archivedTasks: [HangarTask] { state.tasks.filter(\.archived) }
 
     var selectedProject: Project? { state.selectedProjectId.flatMap(project) }
-
-    /// After a project's chats: «+ Новый чат» while it has none, «Архив · N» when some are archived.
-    func projectEndRows(_ projectId: UUID) -> [ProjectEndRow] {
-        let archived = state.tasks.filter { $0.projectId == projectId && $0.archived }.count
-        return (state.tasks(in: projectId).isEmpty ? [.newChat] : []) + (archived > 0 ? [.archive(count: archived)] : [])
-    }
 
     /// The selected tab's chats as its sidebar lists them (⇧⌘[ and ⇧⌘]): a project's, or on «Чаты» those without a project.
     /// Pinned chats of projects are not its own, and an asleep chat is only woken by a click; so are servers' terminals,

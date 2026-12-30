@@ -75,22 +75,24 @@ struct SidebarView: View {
             .clipped()
         }
         .font(Theme.Typography.body.font())
-        // The rail's selection is a quiet square (the tile itself carries the accent), not an `accent` block.
-        .environment(\.hoverPalette, collapsed ? .standard : .focus)
         .background(Theme.ui.bg1)
         .ignoresSafeArea()
     }
 
     // MARK: Footer
 
-    /// Limits (when any agent has data), then the footer 44 (§3.3): «Новый чат», «История» (lit while shown) and
-    /// «Настройки» as icons, their names and keys in the tooltips; stacked in the rail.
+    /// Who waits elsewhere, what is wrong with the project, its archive, the limits (when any agent has data), then the footer
+    /// 44 (§3.3): «История» (lit while shown) and «Настройки» as icons, their names and keys in the tooltips; stacked in the rail.
     private var bottomBar: some View {
         VStack(spacing: 0) {
             if !app.state.attentionOnly { WaitingElsewhere(ctx: ctx, collapsed: collapsed) }
-            if let project = app.selectedProject { ProjectProblemRow(ctx: ctx, project: project, collapsed: collapsed) }
+            if let project = app.selectedProject {
+                ProjectProblemRow(ctx: ctx, project: project, collapsed: collapsed)
+                if !app.state.attentionOnly { SidebarArchive(ctx: ctx, project: project, collapsed: collapsed) }
+            }
             if !app.limitRows.isEmpty {
-                if collapsed { LimitsRailTile(app: app) } else { LimitsBlock(app: app) }
+                Group { if collapsed { LimitsRailTile(app: app) } else { LimitsBlock(app: app) } }
+                    .overlay(alignment: .top) { Rectangle().fill(Theme.ui.line).frame(height: 1) }
             }
             Group {
                 if collapsed {
@@ -110,7 +112,6 @@ struct SidebarView: View {
     }
 
     @ViewBuilder private func footerButtons(spacer: Bool) -> some View {
-        IconButton(icon: .add, size: .regular, help: L10n.help(L10n.newTaskHelp, .newTask)) { app.newChat() }
         IconButton(icon: .history, size: .regular, on: app.sessionsViewVisible, help: L10n.help(L10n.sessionsViewHelp, .sessions)) {
             app.showSessionsView()
         }

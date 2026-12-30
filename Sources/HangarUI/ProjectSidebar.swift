@@ -1,7 +1,7 @@
 import SwiftUI
 import Workspace
 
-/// The selected project's chats (§3.3, HD-185): pinned ones first, a line, the rest in their order, «Архив · N» last. The
+/// The selected project's chats (§3.3, HD-185): pinned ones first, a line, the rest in their order, «Новый чат» last. The
 /// project itself is the tab above; its menu, «+» and order live there.
 struct ProjectSidebar: View {
     let ctx: ActionContext
@@ -30,17 +30,9 @@ struct ProjectSidebar: View {
             }
             .modifier(DragLook(dy: drag?.chat == chat ? drag?.dy ?? 0 : 0, line: dropSlot?.row == chat ? dropSlot?.edge : nil))
         }
-        ForEach(app.projectEndRows(project.id), id: \.self) { end in
-            switch end {
-            case .newChat:
-                let available = app.isAvailable(project)
-                SidebarLinkRow(icon: .add, tint: Theme.ui.accentText, title: L10n.newTask, help: available ? L10n.help(L10n.newTaskHelp, .newTask) : reason,
-                               collapsed: collapsed, action: available ? { app.newChat(in: project.id) } : nil)
-            case .archive(let count):
-                SidebarLinkRow(icon: .archive, title: L10n.projectArchive(count), help: L10n.help(L10n.sessionsViewHelp, .sessions),
-                               collapsed: collapsed, action: { app.showSessionsView(projectId: project.id) })
-            }
-        }
+        let available = app.isAvailable(project)
+        SidebarLinkRow(icon: .add, title: L10n.newTask, help: available ? L10n.help(L10n.newTaskHelp, .newTask) : reason,
+                       collapsed: collapsed, inRail: true, action: available ? { app.newChat(in: project.id) } : nil)
         // Its worktree list (nested copies for settings and search, HD-134): asked once when first shown, then with its chats' checks.
         Color.clear.frame(height: 0).onAppear {
             app.loadWorktrees(projectId: project.id)
@@ -57,7 +49,7 @@ struct ProjectSidebar: View {
         // A parent moves with its sub-chats: one slot per top-level row, as tall as the rows under it.
         var ids: [UUID] = [], heights: [CGFloat] = []
         for row in app.projectRows(project.id).rest {
-            let h = Theme.Height.rowSidebar * CGFloat(1 + (collapsed ? 0 : app.backgroundLines(of: row.task)))
+            let h = collapsed ? Theme.Height.rowSidebar : app.blockHeight(of: row.task)
             if row.depth == 0 { ids.append(row.task.id); heights.append(h) } else if !heights.isEmpty { heights[heights.count - 1] += h }
         }
         guard let from = ids.firstIndex(of: drag.chat) else { return nil }
@@ -122,7 +114,7 @@ struct ProjectProblemRow: View {
                         Spacer(minLength: 0)
                         if let word = problem.word {
                             Text(word).font(Theme.Typography.caption.font())
-                                .foregroundStyle(problem.check ? Theme.ui.waiting : Theme.ui.text3).lineLimit(1).fixedSize()
+                                .foregroundStyle(problem.check ? Theme.ui.waiting : Theme.ui.failedText).lineLimit(1).fixedSize()
                         }
                     }
                 } rail: { EmptyView() }

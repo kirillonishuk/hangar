@@ -6,7 +6,8 @@ import Testing
     private func world() -> (WorkspaceState, UUID) {
         var s = WorkspaceState()
         let p = s.addProject(name: "p", path: "/tmp")
-        return (s, s.addTask(projectId: p, name: "t"))
+        let t = s.addTask(projectId: p, name: "t")
+        return (s, t)
     }
 
     @Test func theEndOfATurnOutlivesARestart() throws {

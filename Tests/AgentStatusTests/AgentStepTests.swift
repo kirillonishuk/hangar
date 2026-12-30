@@ -58,8 +58,8 @@ import Testing
         #expect(q.note(a, AgentStep(kind: .edit), now: t.addingTimeInterval(9)) == .publish)
         #expect(q.note(a, AgentStep(kind: .other), now: t.addingTimeInterval(20)) == .publish)
         #expect(q.steps[a] == nil)
-        #expect(q.clear(b))
-        #expect(!q.clear(b))
+        let had = q.clear(b), again = q.clear(b)
+        #expect(had && !again)
         #expect(q.note(b, AgentStep(kind: .edit), now: t) == .publish)  // the clock was set back
     }
 

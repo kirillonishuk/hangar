@@ -267,6 +267,7 @@ extension MainWindowController {
         case "cleanup": debugCleanup(arg)
         case "retryRemoval":  // as «Повторить» on the first failed worktree removal row (HD-132)
             app.worktreeRemovals.items.first { $0.failure != nil }.map { app.worktreeRemovals.retry($0.id) }
+        case "archiveRow": app.selectedProject.map { app.toggleArchive($0.id) }  // archiveRow: as a click on «Архив»
         case "closeSubagent": app.closeSubagentPanel()
         case "esc":  // esc: an Esc key press through the window's key routing (focus as it is)
             if let window, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,

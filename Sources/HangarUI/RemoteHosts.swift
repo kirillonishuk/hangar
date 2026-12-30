@@ -25,6 +25,8 @@ public struct HostInfo: Equatable {
     /// The agents' hooks are wanted there but could not be installed: nothing would tell their statuses.
     public var hooksMissing = false
     public var authFailed = false
+    /// The login did not end in time: the key may be waiting for the user (HD-202).
+    public var loginTimedOut = false
     /// The login shell (path) is csh/tcsh: given up with a readable reason, no retry.
     public var unsupportedShell: String?
     /// `reconnecting` with no timer: the next attempt waits for the app to become active.
@@ -53,7 +55,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
 
 /// Every ssh host: its master, the events-only host socket and bounded reconnect (HD-047). No timers while idle:
 /// a retry is scheduled only while the app is active or the host had working agents; a host given up on gets one more
-/// attempt when something may have changed: activation, wake, another network (HD-202).
+/// attempt when something may have changed: activation, wake, another network, at most one a minute (HD-202).
 @MainActor @Observable public final class RemoteHosts {
     public private(set) var hosts: [String: HostInfo] = [:]
     @ObservationIgnored public var onConnected: ((String) -> Void)?
@@ -69,6 +71,8 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
     @ObservationIgnored var checkTimeout: Double = 30
     @ObservationIgnored var probeTimeout: Double = 10
     @ObservationIgnored var forwardTimeout: Double = 10
+    /// Between two attempts that events cause.
+    @ObservationIgnored var retryGap: Duration = .seconds(60)
     static let maxAttempts = 10
     /// The check prints ~1 KB; a flood from the server is cut here.
     static let maxCheckOutput = 262_144
@@ -106,10 +110,12 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         var reconnecting = false
         /// Lost while inactive and idle: the next attempt waits for `appBecameActive`.
         var waiting = false
-        /// Given up on for a reason that may pass (not a refused login, not its shell): an event tries once more.
+        /// Given up on for a reason that may pass and needs no person (`giveUp`): an event tries once more.
         var gaveUp = false
         /// When an event last did.
         var retried: ContinuousClock.Instant?
+        /// The last attempt did not get as far as the server: there was no network.
+        var offline = false
         /// A probe is on its way: one at a time.
         var probing = false
         /// The master exited while an attempt was still running.
@@ -139,7 +145,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         if state(host) == .connected { return .connected }
         link.cancelTimer?(); link.cancelTimer = nil
         link.attempts = 0; link.reconnecting = false; link.waiting = false
-        set(host) { $0.state = .connecting; $0.authFailed = false; $0.unsupportedShell = nil; $0.retryPaused = false }
+        set(host) { $0.state = .connecting; $0.authFailed = false; $0.loginTimedOut = false; $0.unsupportedShell = nil; $0.retryPaused = false }
         await startAttempt(host).value
         return state(host)
     }
@@ -235,14 +241,24 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
             set(host) { $0.state = .reconnecting(attempt: link.attempts); $0.retryPaused = false }
             startAttempt(host)
         }
-        retryGivenUp(spaced: true)
+        retryGivenUp(news: false)
     }
 
-    /// One attempt each, no backoff behind it. `spaced`: not more than once a minute, for switching to and fro is no news.
-    private func retryGivenUp(spaced: Bool) {
+    /// One attempt each, no backoff behind it, at most once a `retryGap`: a server that sees many logins may ban this Mac.
+    /// `news` (wake, another network) within the gap is not lost: tried at its end, or at once if there was no network before.
+    private func retryGivenUp(news: Bool) {
         let now = ContinuousClock.now
         for (host, link) in links.sorted(by: { $0.key < $1.key }) where link.gaveUp && !toDial.contains(host) {
-            if spaced, let last = link.retried, now - last < .seconds(60) { continue }
+            if let last = link.retried, now - last < retryGap, !(news && link.offline) {
+                if news, link.cancelTimer == nil {
+                    link.cancelTimer = schedule(retryGap - (now - last)) { [weak self] in
+                        link.cancelTimer = nil
+                        self?.retryGivenUp(news: true)
+                    }
+                }
+                continue
+            }
+            link.cancelTimer?(); link.cancelTimer = nil
             link.retried = now
             toDial.append(host)
         }
@@ -267,7 +283,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
     /// After sleep a master may look alive but be dead.
     public func didWake() {
         probeAll()
-        retryGivenUp(spaced: false)
+        retryGivenUp(news: true)
     }
 
     /// The Mac's network changed (a system event, no polling): Wi-Fi, VPN, a cable. A change comes as a burst, so it settles first.
@@ -278,7 +294,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         cancelSettling = schedule(.seconds(2)) { [weak self] in
             guard let self, networkChanges == n else { return }
             probeAll()
-            if available { retryGivenUp(spaced: false) }
+            if available { retryGivenUp(news: true) }
         }
     }
 
@@ -407,7 +423,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         let r = await run.value
         timer.cancel()
         // Only the timer cancels `run`.
-        return run.isCancelled ? .failure(.unreachable("server check timed out")) : r
+        return run.isCancelled ? .failure(.timedOut("server check timed out")) : r
     }
 
     private func failed(_ host: String, _ link: Link, _ f: SSHFailure) {
@@ -416,19 +432,24 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
             giveUp(host, link, m.isEmpty ? "authentication failed" : m, auth: true)
         case let .unsupportedShell(shell):
             giveUp(host, link, "unsupported login shell: \(shell)", auth: false, shell: shell)
+        // Again by itself would bring the key's window back and back, or leave one more hung command on the server.
+        case let .timedOut(m):
+            giveUp(host, link, m, auth: false, again: false)
         case let .unreachable(m), let .exited(_, m):
             if link.reconnecting { scheduleRetry(host, link, lastError: m) } else { giveUp(host, link, m, auth: false) }
         }
     }
 
-    private func giveUp(_ host: String, _ link: Link, _ message: String, auth: Bool, shell: String? = nil) {
+    private func giveUp(_ host: String, _ link: Link, _ message: String, auth: Bool, shell: String? = nil, again: Bool = true) {
         link.attempts = 0; link.reconnecting = false; link.waiting = false
-        link.gaveUp = !auth && shell == nil
+        link.gaveUp = again && !auth && shell == nil
+        link.offline = message.hasPrefix("ssh:") && ["Could not resolve", "Network is unreachable", "No route to host"].contains { message.contains($0) }
         link.server?.stop()
         link.server = nil
         set(host) {
             $0.state = .unreachable(message); $0.socket = nil; $0.retryPaused = false
             if auth { $0.authFailed = true }
+            $0.loginTimedOut = message == SSHMaster.loginTimedOut
             $0.unsupportedShell = shell
         }
         onUnreachable?(host)
@@ -445,7 +466,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         link.reconnecting = true
         link.attempts = 0
         switch f {
-        case .auth, .unsupportedShell: failed(host, link, f)
+        case .auth, .unsupportedShell, .timedOut: failed(host, link, f)
         case let .unreachable(m), let .exited(_, m): scheduleRetry(host, link, lastError: m)
         }
     }

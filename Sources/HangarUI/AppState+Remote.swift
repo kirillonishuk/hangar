@@ -69,11 +69,11 @@ extension AppState {
     }
 
     /// What the next launch starts from (HD-202): an agent heard of in a server's tmux runs on after quit. Without tmux it ends
-    /// with the connection.
-    func rememberAgent(_ signal: AgentSignal, leaf: Leaf) {
+    /// with the connection. `unknown`: after the signal the leaf still is; an end was not its agent's.
+    func rememberAgent(_ signal: AgentSignal, leaf: Leaf, unknown: Bool) {
         let runs: Bool
         switch signal {
-        case let .hook(kind, _, _, source, _): runs = kind != .sessionEnd || ["clear", "resume"].contains(source)
+        case let .hook(kind, _, _, source, _): runs = kind != .sessionEnd || unknown || ["clear", "resume"].contains(source)
         case .exited, .agentGone, .relaunched: runs = false
         default: return
         }

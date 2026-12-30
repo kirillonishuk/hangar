@@ -128,7 +128,7 @@ import TestSupport
         let m = f.master()
         // The fake hangs 300 s, so finishing well before that proves the deadline fired.
         let clock = SuspendingClock(), start = clock.now
-        #expect(await m.connect(timeout: 0.5) == .failure(.unreachable("timed out")))
+        #expect(await m.connect(timeout: 0.5) == .failure(.timedOut(SSHMaster.loginTimedOut)))
         #expect(clock.now - start < .seconds(20))
         #expect(await waitUntil { await f.liveFakes() == 0 })
     }
@@ -185,6 +185,17 @@ import TestSupport
         let clock = SuspendingClock(), start = clock.now
         #expect(await !m.probe(timeout: 0.3))
         #expect(clock.now - start < .seconds(20))  // the fake hangs 300 s
+    }
+
+    /// At `MaxSessions` the server refuses one more channel: the link is alive, and ssh must not log in anew past the master.
+    @Test func aRefusedProbeIsAnAnswer() async throws {
+        let (f, cleanup) = try await fake(); defer { cleanup() }
+        let m = f.master()
+        defer { m.exit() }
+        #expect(await m.connect(timeout: patient) == .success(f.home))
+        try f.flag("fail", "refused")
+        #expect(await m.probe(timeout: 30))
+        #expect(try #require(FakeSSH.calls(f.log).last).contains("ProxyCommand=/usr/bin/false"))
     }
 
     /// `exit()` while `connect` still waits for the old master to go: the new child must not be left running.

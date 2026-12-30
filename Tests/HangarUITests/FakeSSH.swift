@@ -3,7 +3,7 @@ import Foundation
 import Exec
 
 /// A fake `ssh` (sh script) that runs the remote command locally with HOME = `<dir>/home`; never touches the network.
-/// Behaviour switches are files in `dir`, visible to any process: `fail` (`auth` / `refused`) → exit 255, `hang` → sleep, `noforward` → the forwarding is refused, `slowforward` → asked for but never answered, `config` → what `-G` prints; each master's pid → `master.pid` and `master-<host>.pid`; each finished `-O exit` → a `<host>` line in `exited`.
+/// Behaviour switches are files in `dir`, visible to any process: `fail` (`auth` / `refused` / `offline`) → exit 255, `hang` → sleep, `noforward` → the forwarding is refused, `slowforward` → asked for but never answered, `config` → what `-G` prints; each master's pid → `master.pid` and `master-<host>.pid`; each finished `-O exit` → a `<host>` line in `exited`.
 enum FakeSSH {
     static func make(dir: String) throws -> (path: String, log: String, home: String) {
         let fm = FileManager.default
@@ -44,6 +44,7 @@ enum FakeSSH {
         if [ -f "$D/fail" ]; then
           case "$(cat "$D/fail")" in
             *auth*) echo 'Permission denied (publickey).' >&2 ;;
+            *offline*) echo 'ssh: connect to host dev port 22: Network is unreachable' >&2 ;;
             *) echo 'ssh: connect to host dev port 22: Connection refused' >&2 ;;
           esac
           exit 255

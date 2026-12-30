@@ -3,7 +3,8 @@ import Foundation
 /// Read-only probe of a server (POSIX sh). Prints only `HANGAR <key> <value>` lines, control characters removed,
 /// `end` last. Tools are only asked for `--version` (`tmux -V`),
 /// the socket clients for whether they know unix sockets; nothing is written.
-/// shortcut: a tool whose `--version` hangs hangs the check; the caller's cancel kills ssh. Add a timeout if seen.
+/// shortcut: without `timeout` there (macOS, BSD) a tool whose `--version` hangs hangs the check and may outlive it; the
+/// caller's cancel kills ssh, and the host is not tried again by itself. Write a watchdog in sh if seen.
 public let serverCheckScript = #"""
 p() { printf 'HANGAR %s\n' "$(printf '%s' "$*" | tr -d '\000-\037\177')"; }
 p os "$(uname -s)"
@@ -20,13 +21,16 @@ p uid "$(id -u)"
 if command -v sudo >/dev/null 2>&1; then p sudo yes; else p sudo no; fi
 p home "$HOME"
 p shell "${SHELL:-}"
+# An old busybox wants `-t`: asked, not assumed.
+T=
+if timeout 1 /bin/sh -c : </dev/null >/dev/null 2>&1; then T='timeout 10'; fi
 for t in git tmux claude codex curl npm; do
   x=$(command -v "$t" 2>/dev/null)
   case $x in
     /*) v=
         case $t in
-          tmux) v=$("$x" -V </dev/null 2>/dev/null | head -n 1 | cut -c 1-80) ;;
-          *) v=$("$x" --version </dev/null 2>/dev/null | head -n 1 | cut -c 1-80) ;;
+          tmux) v=$($T "$x" -V </dev/null 2>/dev/null | head -n 1 | cut -c 1-80) ;;
+          *) v=$($T "$x" --version </dev/null 2>/dev/null | head -n 1 | cut -c 1-80) ;;
         esac
         p tool "$t" "$x" "$v" ;;
     *) p missing "$t" ;;

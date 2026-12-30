@@ -148,7 +148,7 @@ import Workspace
         case hostPausedBar, integrationNotInstalled, integrationShortInstalled, integrationShortOutdated, removeEllipsis, addLocalProject, addRemoteProject, hostConnected, hostConnecting, hostReconnecting, hostUnreachable, hostDisconnected, hostPaused
         case reconnect, checkServer, disconnect, remoteProjectTitle, hostLabel, pathLabel, hostPlaceholder, connect
         case add, remotePathMissing, serverTitle, toolFound, toolMissing, toolOptional, toolOutdated, socketClient
-        case installPlanTitle, install, installManual, allInstalled, sudoHint, noStatusClient, forwardFailed, forwardLate, serverHooksMissing, sshAuthFailed
+        case installPlanTitle, install, installManual, allInstalled, sudoHint, noStatusClient, forwardFailed, forwardLate, serverHooksMissing, sshAuthFailed, sshLoginTimedOut
         case remoteIntegration, unsupportedShell, installFailed, close, hostGaveUp, integrationNeedsRemote, folderEmpty, noGitFiles, optionalToolsLabel
         case archiveToggleHelp, showFiles, hostsMenuHelp, refreshLimitsHelp, claudeLimitsHint, claudeLimitsHintHelp, codexLimitsFailed
         case worktreeRootHint, worktreeCopy, worktreeCopyHelp, setupCommand, setupCommandHelp, setupCommandSuggested, afterCreate, afterCreateSuggestedHelp, copyingEntry, copyFailed
@@ -1209,6 +1209,7 @@ import Workspace
     static var forwardLate: String { s(.forwardLate) }
     static var serverHooksMissing: String { s(.serverHooksMissing) }
     static func sshAuthFailed(_ arg: String) -> String { f(.sshAuthFailed, arg) }
+    static var sshLoginTimedOut: String { s(.sshLoginTimedOut) }
     static func remoteIntegration(_ arg: String) -> String { f(.remoteIntegration, arg) }
     static func unsupportedShell(_ arg: String) -> String { f(.unsupportedShell, arg) }
     static func installFailed(_ code: Int32) -> String { f(.installFailed, code) }

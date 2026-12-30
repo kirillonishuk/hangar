@@ -243,6 +243,16 @@ import TestSupport
         }
     }
 
+    /// A hanging `--version` must not outlive the check: `timeout`, where the server has one that takes seconds first.
+    @Test(arguments: [true, false]) func versionsAreBounded(modern: Bool) async throws {
+        let f = try fixture(); defer { f.cleanup() }
+        try writeScript("#!/bin/sh\n\(modern ? "" : "exit 127\n")b=${0%/*}\necho \"$1 ${2##*/}\" >> \"${b%/*}/bounds\"\nshift; exec \"$@\"\n", to: f.bin + "/timeout")
+        let r = try await Runner.local.run(["/usr/bin/env", "-i", "PATH=" + f.bin, "HOME=" + f.home, "/bin/sh", "-c", serverCheckScript], "/")
+        #expect(try #require(parseServerReport(r.stdout)).tools[.git]?.version == "git version 2.43.0")
+        let bounds = ((try? String(contentsOfFile: f.root + "/bounds", encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        #expect(bounds == (modern ? ["1 sh", "10 git", "10 tmux", "10 claude", "10 curl"] : []))
+    }
+
     /// A client is named only if it can open a unix socket: a `python3` that is only a stub and an `nc` without `-U` cannot.
     @Test(arguments: [(true, true, "python3"), (false, true, "nc"), (false, false, nil)] as [(Bool, Bool, String?)])
     func theClientMustWork(python: Bool, nc: Bool, want: String?) async throws {

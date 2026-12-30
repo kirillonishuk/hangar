@@ -76,7 +76,7 @@ import TestSupport
         h.remote.networkChanged(available: true)
         #expect(h.scheduled.map(\.delay) == [.seconds(2), .seconds(2)])
         guard h.scheduled.count == 2 else { return }
-        func probes() -> Int { FakeSSH.calls(h.log).filter { $0.last?.hasSuffix(" true") == true }.count }
+        func probes() -> Int { FakeSSH.calls(h.log).filter { $0.last == "true" }.count }
         h.scheduled[0].body()  // put off by the second change
         try await Task.sleep(nanoseconds: 300_000_000)
         #expect(probes() == 0)
@@ -84,11 +84,19 @@ import TestSupport
         #expect(await soon { probes() == 1 })
         try await Task.sleep(nanoseconds: 300_000_000)
         #expect(h.state() == .connected && h.lost.isEmpty)
+        // One channel more than the server allows is no dead link.
+        try h.flag("fail", "refused")
+        h.remote.networkChanged(available: false)
+        h.scheduled[2].body()
+        #expect(await soon { probes() == 2 })
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(h.state() == .connected && h.lost.isEmpty)
+        try FileManager.default.removeItem(atPath: h.fakeDir + "/fail")
         h.remote.probeTimeout = 0.3
         try h.flag("hang")
         defer { try? FileManager.default.removeItem(atPath: h.fakeDir + "/hang") }
         h.remote.networkChanged(available: false)
-        h.scheduled[2].body()
+        h.scheduled[3].body()
         #expect(await soon { h.lost == ["dev"] })
         #expect(h.state() == .reconnecting(attempt: 1))
     }
@@ -129,14 +137,67 @@ import TestSupport
         for _ in 0..<3 { h.remote.appBecameActive() }
         try await Task.sleep(nanoseconds: 300_000_000)
         #expect(h.masterCalls() == 2)
-        // Another network is news.
-        send(.network, h)
+        // Another network is news, but a flapping VPN must not look like an attack: at the minute's end, once.
+        for _ in 0..<3 { send(.network, h) }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(h.masterCalls() == 2)
+        let later = h.scheduled.filter { $0.delay > .seconds(2) }
+        #expect(later.count == 1 && later.allSatisfy { $0.delay <= .seconds(60) })
+        h.remote.retryGap = .zero
+        later.first?.body()
         #expect(await soon { h.masterCalls() == 3 && unreachable(h) })
         // No network at all is not.
         h.remote.networkChanged(available: false)
         h.scheduled.last?.body()
         try await Task.sleep(nanoseconds: 300_000_000)
         #expect(h.masterCalls() == 3)
+    }
+
+    /// Woken before the Wi-Fi: that attempt never got to the server, the network's arrival does not wait for the minute.
+    @Test func anAttemptWithoutNetworkDoesNotCount() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        try h.flag("fail", "offline")
+        _ = await h.remote.connect("dev")
+        h.remote.didWake()
+        #expect(await soon { h.masterCalls() == 2 && unreachable(h) })
+        try FileManager.default.removeItem(atPath: h.fakeDir + "/fail")
+        send(.network, h)
+        #expect(await soon { h.state() == .connected })
+    }
+
+    /// Hangar's own deadline: the key may be waiting for a person, whose window must not come back with every event. No more
+    /// attempts by itself, neither after a loss.
+    @Test(arguments: [false, true]) func aLoginNobodyConfirmedIsNotRepeated(afterLoss: Bool) async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        if afterLoss {
+            #expect(await h.remote.connect("dev") == .connected)
+            h.killMaster()
+            #expect(await soon { h.scheduled.count == 1 })
+        }
+        try h.flag("hang")
+        h.remote.connectTimeout = 0.5
+        if afterLoss { h.scheduled.first?.body() } else { _ = await h.remote.connect("dev") }
+        #expect(await soon { unreachable(h) })
+        #expect(hostFailure("dev", h.remote.hosts["dev"]).text == L10n.sshLoginTimedOut)
+        try FileManager.default.removeItem(atPath: h.fakeDir + "/hang")
+        h.remote.connectTimeout = 600
+        let before = h.masterCalls()
+        for e in Event.allCases { send(e, h) }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        #expect(h.masterCalls() == before && unreachable(h))
+        #expect(await h.remote.connect("dev") == .connected)
+        #expect(h.remote.hosts["dev"]?.loginTimedOut == false)
+    }
+
+    /// A check that hangs leaves its command on the server: not one more with every event.
+    @Test func aHungCheckIsNotRepeated() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        try await h.hangingGit()
+        h.remote.checkTimeout = 1
+        #expect(await h.remote.connect("dev") == .unreachable("server check timed out"))
+        for e in Event.allCases { send(e, h) }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        #expect(h.masterCalls() == 1 && unreachable(h))
     }
 
     /// A refused login (also an unknown host key) or an unsupported shell needs the user; a disconnect was the user's.

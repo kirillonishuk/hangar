@@ -239,9 +239,9 @@ extension AppState {
     }
 
     private func apply(_ signal: AgentSignal, leaf: Leaf) {
-        rememberAgent(signal, leaf: leaf)
         var board = statuses
         let t = board.apply(signal, leaf: leaf.id, agent: sessionAgent(leaf.kind), now: clock())
+        rememberAgent(signal, leaf: leaf, unknown: board.status(leaf.id).lost != nil)
         seenOnArrival(&board, leaf: leaf.id)
         guard commit(board, leaf: leaf.id) else { return }
         if let t {

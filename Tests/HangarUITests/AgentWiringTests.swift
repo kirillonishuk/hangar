@@ -479,6 +479,16 @@ import Workspace
         #expect(app.showsDot(tabs[2], state: .idle))
     }
 
+    /// The only agent tab says nothing its chat's row doesn't; with a second one each tab has its own state (HD-200).
+    @Test func theOnlyAgentTabHasNoState() {
+        for (kinds, shown) in [([LeafKind.claude, .shell], false), ([.shell, .claude], false), ([.claude, .codex], true)] {
+            let app = makeApp(kinds)
+            let task = app.state.tasks[0], tab = task.tabs[kinds.firstIndex(of: .claude)!]
+            app.handle(.event(EventMessage(tab: tab.id, leaf: tab.root.leaves[0].id, kind: .prompt)))
+            #expect(app.displayState(of: tab) == .working && app.tabDot(tab, of: task.id) == (shown ? .working : nil), "\(kinds)")
+        }
+    }
+
     @Test func quitConfirmationText() {
         defer { L10n.language = .system }
         #expect(quitConfirmation(QuitWork(agents: 0)) == nil)

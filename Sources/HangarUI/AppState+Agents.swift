@@ -209,6 +209,15 @@ extension AppState {
         state != .idle || tab.root.leaves.contains { $0.kind == .claude || $0.kind == .codex }
     }
 
+    /// The state on a tab of the chat's strip: only where it tells one agent tab from another. The state of the only one is the
+    /// chat's own, on its row (HD-200).
+    func tabDot(_ tab: Tab, of taskId: UUID) -> AgentState? {
+        let state = displayState(of: tab)
+        guard showsDot(tab, state: state), let task = self.state.tasks.first(where: { $0.id == taskId }),
+              task.tabs.contains(where: { $0.id != tab.id && showsDot($0, state: displayState(of: $0)) }) else { return nil }
+        return state
+    }
+
     /// Agents that keep the Mac awake: in a turn, or answered with listed subagents still running (HD-190). Background commands
     /// and schedules do not: a dev server never ends. Nor do subagents of a turn that a limit or an error ended: they may have
     /// died of the same, and nothing would tell.

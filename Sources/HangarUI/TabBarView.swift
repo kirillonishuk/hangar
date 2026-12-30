@@ -450,10 +450,9 @@ struct TabBarView: View {
         PopoverMenuButton(icon: .chevronDown, size: .regular, help: L10n.allTabsHelp) {
             let diff = app.diffTabs[task.id]
             var entries: [PopoverMenuEntry] = task.tabs.map { tab in
-                let state = app.displayState(of: tab)
                 let icon = tab.root.leaves.first.map { Icon.of($0) } ?? .shell
                 return .item(PopoverMenuItem(title: app.tabLabel(tab), icon: icon, checked: tab.id == task.activeTabId && diff?.active != true,
-                                             dot: app.showsDot(tab, state: state) ? state : nil, dotSeen: app.doneSeen(tab.root.leaves)) { app.activate(tabId: tab.id) })
+                                             dot: app.tabDot(tab, of: task.id), dotSeen: app.doneSeen(tab.root.leaves)) { app.activate(tabId: tab.id) })
             }
             if let diff {
                 entries.append(.item(PopoverMenuItem(title: (diff.path as NSString).lastPathComponent, icon: .diff, checked: diff.active) {
@@ -585,7 +584,6 @@ struct TabItem: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            let dot = app.displayState(of: tab)
             // A file tab (HD-083): the file type's icon; a one-click preview reads in italics. The status dot is a badge
             // on the icon (as on the rail's tiles): one marker per tab, not a dot and a logo side by side.
             Group {
@@ -596,7 +594,7 @@ struct TabItem: View {
                 }
             }
             .overlay(alignment: .topTrailing) {
-                if app.showsDot(tab, state: dot) {
+                if let dot = app.tabDot(tab, of: taskId) {
                     StatusDot(state: dot, seen: app.doneSeen(tab.root.leaves), size: Theme.Icon.statusBadge, border: active ? Theme.ui.hover2 : hover ? Theme.ui.hover : Theme.ui.bg1,
                               borderWidth: Theme.railDotBorder)
                         .offset(x: Theme.tabDotOffset, y: -Theme.tabDotOffset)

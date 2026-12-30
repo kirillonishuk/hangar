@@ -211,6 +211,7 @@ import Workspace
         #expect(terminalTitle("✳ ") == "")
         #expect(terminalTitle("✽ ✺ ✹ ✷ ✸ • ∙ ⋅ x") == "x")
         #expect(terminalTitle("✳\u{FE0F} x") == "x")
+        for glyph in "◐◑◒◓◔◕" { #expect(terminalTitle("\(glyph) Card form") == "Card form") }
     }
 
     @Test func terminalTitleKeepsARealLeadingSymbol() {
@@ -219,6 +220,7 @@ import Workspace
         #expect(terminalTitle("☀ weather") == "☀ weather")
         #expect(terminalTitle("✳ ★ x") == "★ x")
         #expect(terminalTitle("● dot") == "● dot")
+        #expect(terminalTitle("Half ◐ moon") == "Half ◐ moon")
     }
 
     /// Reorder: a neighbour gives way when the dragged tab's leading / trailing edge passes its middle; the last slot

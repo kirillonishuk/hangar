@@ -21,6 +21,7 @@ func terminalTitle(_ raw: String) -> String {
         switch u.value {
         // Only the agents' status glyphs: a real title's leading `*`, ★ or ☀ stays.
         case 0x2800...0x28FF,  // braille spinners
+             0x25D0...0x25D5,  // circle spinners: ◐ ◑ ◒ ◓ ◔ ◕
              0x2733, 0x273B, 0x2736, 0x2722, 0x273D, 0x273A, 0x2739, 0x2737, 0x2738,  // Claude: ✳ ✻ ✶ ✢ ✽ ✺ ✹ ✷ ✸
              0x2022, 0x00B7, 0x2219, 0x22C5:  // • · ∙ ⋅
             true

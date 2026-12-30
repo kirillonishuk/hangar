@@ -1,5 +1,5 @@
 import AgentStatus
-import Foundation
+import AppKit
 import Workspace
 
 /// The tabs of the window bar (HD-184): what they show and what a click or a key does.
@@ -13,6 +13,16 @@ extension AppState {
     func tabBadge(_ tab: WindowTab) -> ProjectBadge? {
         projectBadge(tabChats(tab).map { (ownState(of: $0), doneSeen($0)) })
     }
+
+    /// The state drawn on a tab: only what calls the user — waits, limit, error, an unseen answer. «Работает» needs nobody and
+    /// is in the tooltip; the selected tab's chats are in sight below it (HD-200).
+    func tabMark(_ tab: WindowTab) -> ProjectBadge? {
+        guard tab != state.selectedTab, let badge = tabBadge(tab), needsAction(badge.state) || badge.state == .done && !badge.seen else { return nil }
+        return badge
+    }
+
+    /// The last line of a tab's tooltip: its state in words, «работает» too.
+    func tabStatusLine(_ tab: WindowTab) -> String { tabBadge(tab).map { "\n" + L10n.statusLabel($0.state, seen: $0.seen) } ?? "" }
 
     /// The dot of «Серверы»: some server's row has it.
     var serversHaveProblem: Bool { sidebarHosts.contains { remote.hosts[$0]?.hasProblem == true } }
@@ -112,16 +122,23 @@ extension AppState {
 
 /// Geometry of the project tabs; scrolling and reordering are `TabStrip`'s.
 enum ProjectStrip {
-    /// What is left for the tabs in a bar of `width` after the `fixed` icon tabs («Чаты», «Серверы»), «⌄» and «+». The empty place to drag the window by is
+    /// The name between two equal sides; the right one has the state or «×», so neither changes the width (HD-200).
+    static func natural(name: String, server: Bool) -> CGFloat {
+        let text = ceil((name as NSString).size(withAttributes: [.font: Theme.Typography.body.nsFont()]).width)
+        return text + (server ? Theme.Space.s1 + Theme.Icon.inline : 0) + 2 * Theme.ProjectTabs.side
+    }
+
+    /// What is left for the tabs in a bar of `width` after the `fixed` icon tabs («Чаты», «Серверы»), «+» and «⌄». The empty place to drag the window by is
     /// kept too, unless a single narrow tab needs it.
     static func room(width: CGFloat, fixed: Int) -> CGFloat {
         let rest = width - controls(fixed)
         return max(rest - Theme.ProjectTabs.dragGap, min(rest, Theme.ProjectTabs.minWidth), 0)
     }
 
-    /// The icon tabs, «⌄» and «+» with the gaps around the tabs.
+    /// The icon tabs, «+» and «⌄» with the lines and the gaps around the tabs.
     static func controls(_ fixed: Int) -> CGFloat {
-        CGFloat(fixed) * (Theme.ProjectTabs.iconWidth + Theme.tabGap) + Theme.ProjectTabs.moreWidth + Theme.Height.controlRegular + 2 * Theme.tabGap
+        let lines = 2 + 3 * Theme.Space.s1
+        return lines + CGFloat(fixed) * Theme.ProjectTabs.iconWidth + Theme.tabGap + Theme.Height.controlRegular + Theme.ProjectTabs.moreWidth
     }
 
     /// Whether «Обновить до X» (`offer` wide) keeps its words in a window bar of `width`, its content starting at

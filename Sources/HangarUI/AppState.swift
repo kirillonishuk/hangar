@@ -247,6 +247,8 @@ enum ProjectEndRow: Hashable {
     #if DEBUG
     /// Debug hook: the sidebar row drawn as hovered (snapshots can't hover).
     var debugHover: ActionTarget?
+    /// «⌄» of the window bar drawn as hovered.
+    var debugHoverMore = false
     /// Debug hook: a tab drag fed to the tab strip as its gesture would (tab, x translation, pointer; nil pointer = end).
     /// An inactive window drops synthetic clicks, so `mouse` can't start one.
     @ObservationIgnored var debugProjectDrag: ((UUID, CGFloat?) -> Void)?

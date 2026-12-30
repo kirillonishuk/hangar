@@ -3,8 +3,8 @@ import AppKit
 import SwiftUI
 import Workspace
 
-/// Projects as tabs of the window bar (design system §3.1, HD-184): «Чаты» and «Серверы» as icons, always in sight, then the projects
-/// in their order, «⌄» with all of them and «+». Tabs keep their width; what doesn't fit scrolls, only whole tabs are
+/// Projects as tabs of the window bar (design system §3.1, HD-184, HD-200): «Чаты» and «Серверы» as icons, always in sight, then the
+/// projects in their order, «+» and «⌄» with all of them, a line between the groups. Tabs keep their width; what doesn't fit scrolls, only whole tabs are
 /// drawn, the selected one is always whole.
 struct ProjectTabsView: View {
     let app: AppState
@@ -32,13 +32,17 @@ struct ProjectTabsView: View {
         GeometryReader { geo in
             let shown = app.shownProjects
             let width = ProjectStrip.room(width: geo.size.width, fixed: app.hasServers ? 2 : 1)
-            HStack(spacing: Theme.tabGap) {
+            HStack(spacing: 0) {
+                BarLine().padding(.trailing, Theme.Space.s1)
                 IconTab(app: app, tab: .chats)
                 if app.hasServers { IconTab(app: app, tab: .servers) }
+                BarLine().padding(.horizontal, Theme.Space.s1)
                 if !shown.isEmpty { strip(shown, room: width) }
-                if !app.state.projects.isEmpty { moreButton(shown, room: width) }
                 IconButton(icon: .add, size: .regular, help: L10n.help(L10n.addProject, .addProject), action: showAdd)
                     .background(MenuAnchorView(anchor: addAnchor))
+                    .background(alignment: .leading) { if endsWithLine(shown, room: width) { BarLine().offset(x: -Theme.ProjectTabs.lineOffset) } }
+                    .padding(.leading, shown.isEmpty ? 0 : Theme.tabGap)
+                if !app.state.projects.isEmpty { moreButton(shown, room: width) }
             }
             .frame(maxHeight: .infinity)
             .onChange(of: scrollKey(shown, room: width), initial: true) { old, new in
@@ -68,12 +72,8 @@ struct ProjectTabsView: View {
 
     // MARK: Layout
 
-    /// The name's room is that of its bold face, so selecting a tab doesn't move the others.
     private func natural(_ project: Project) -> CGFloat {
-        if app.renaming == .project(project.id) { return Theme.ProjectTabs.maxWidth }
-        let name = (project.name as NSString).size(withAttributes: [.font: Theme.Typography.body.nsFont(.semibold)]).width
-        let server = project.host == nil ? 0 : Theme.Space.s1 + Theme.Icon.inline
-        return ceil(name) + server + Theme.Space.s2 + Theme.Icon.toolbar + Theme.ProjectTabs.nameGap + Theme.Space.s1 + Theme.ProjectTabs.closeBox + Theme.Space.s1
+        app.renaming == .project(project.id) ? Theme.ProjectTabs.maxWidth : ProjectStrip.natural(name: project.name, server: project.host != nil)
     }
 
     private func widths(_ shown: [Project], room: CGFloat) -> [CGFloat] { ProjectStrip.widths(natural: shown.map(natural), room: room) }
@@ -82,6 +82,17 @@ struct ProjectTabsView: View {
     private func whole(_ widths: [CGFloat], room: CGFloat) -> [Bool] {
         let port = viewport(widths, room: room)
         return TabStrip.whole(widths: widths, offset: TabStrip.clamp(scroll, viewport: port, content: TabStrip.content(widths)), viewport: port)
+    }
+
+    /// The line between two tabs; none beside the selected or the dragged one, whose own edges part it.
+    private func parted(_ i: Int, _ shown: [Project], seen: [Bool]) -> Bool {
+        i > 0 && [i - 1, i].allSatisfy { seen[$0] && shown[$0].id != app.state.selectedProjectId && shown[$0].id != drag?.project }
+    }
+
+    /// The line between the tabs and «+»: not beside the selected tab.
+    private func endsWithLine(_ shown: [Project], room: CGFloat) -> Bool {
+        guard let last = shown.last else { return false }
+        return last.id != app.state.selectedProjectId || whole(widths(shown, room: room), room: room).last == false
     }
 
     // MARK: Strip
@@ -101,6 +112,7 @@ struct ProjectTabsView: View {
                                onDragEnd: { endDrag(project.id, shown: shown) },
                                onDragCancel: { if drag?.project == project.id { finishDrag() } else { dragStopped = false } })
                     .offset(x: dragging ? dx : 0)
+                    .background(alignment: .leading) { if parted(i, shown, seen: seen) { BarLine().offset(x: -Theme.ProjectTabs.lineOffset) } }
                     .opacity(seen[i] || dragging ? 1 : 0)
                     .allowsHitTesting(seen[i] || dragging)
                     .zIndex(dragging ? 1 : 0)
@@ -116,7 +128,7 @@ struct ProjectTabsView: View {
         }
         .fixedSize(horizontal: true, vertical: false)
         .offset(x: -offset)
-        // The bar's full height: a waiting icon's halo reaches past the tab.
+        // The bar's full height: the selected tab reaches its bottom.
         .frame(width: port, height: Theme.Height.barTabs, alignment: .leading)
         .clipped()
         .contentShape(Rectangle())
@@ -175,26 +187,34 @@ struct ProjectTabsView: View {
 
     // MARK: Controls
 
-    /// «⌄»: always there; the number is of projects out of sight that need an answer.
+    /// «⌄»: always there, a button like «+»; the number, of projects out of sight that need an answer, widens it.
     private func moreButton(_ shown: [Project], room: CGFloat) -> some View {
         let w = widths(shown, room: room)
         let visible = Set(zip(shown, whole(w, room: room)).filter(\.1).map(\.0.id))
         let unseen = app.unseenProjects(visible: visible)
+        #if DEBUG
+        let lit = app.debugHoverMore  // snapshots can't hover
+        #else
+        let lit = false
+        #endif
         return Button(action: showAll) {
             HStack(spacing: Theme.Space.s1) {
-                IconView(icon: .chevronDown, size: Theme.Icon.row)
+                IconView(icon: .chevronDown, size: Theme.Icon.toolbar)
                 if let unseen {
-                    StatusDot(state: unseen.state, size: Theme.Icon.inline)
-                    Text(verbatim: "\(unseen.count)").monospacedDigit().foregroundStyle(unseen.state == .failed ? Theme.ui.failedText : Theme.ui.waiting)
+                    Text(verbatim: "\(unseen.count)")
+                        .font(Theme.Typography.caption.font(.semibold).monospacedDigit())
+                        .foregroundStyle(unseen.state == .failed ? Theme.ui.onAccent : Theme.ui.bg0)
+                        .padding(.horizontal, Theme.Space.s1)
+                        .frame(minWidth: Theme.Inbox.badge, minHeight: Theme.Inbox.badge, maxHeight: Theme.Inbox.badge)
+                        .background(Capsule().fill(unseen.state == .failed ? Theme.ui.failed : Theme.ui.waiting))
                 }
             }
-            .font(Theme.Typography.caption.font(.semibold))
-            .foregroundStyle(Theme.ui.text2)
-            .frame(width: Theme.ProjectTabs.moreWidth, height: Theme.ProjectTabs.height)
         }
-        .buttonStyle(HoverButtonStyle(radius: Theme.Radius.control))
+        .buttonStyle(IconButtonStyle(size: .regular, grows: unseen != nil, lit: lit))
         .background(MenuAnchorView(anchor: moreAnchor))
         .help(L10n.help(L10n.allProjects, .allProjects) + (unseen.map { "\n" + L10n.projectsUnseen($0.count) } ?? ""))
+        // Its room is kept with and without the number: the tabs' room must not depend on it.
+        .frame(width: Theme.ProjectTabs.moreWidth, alignment: .leading)
     }
 
     private func showAll() {
@@ -213,42 +233,52 @@ struct ProjectTabsView: View {
     }
 }
 
-/// The look of a tab: selected — `bg0` with a `line2` edge (the chat area's colour), hover — `hover`, lifted by a drag — `bg2`.
-private struct ProjectTabBox: ViewModifier {
-    let fill: Color
-    let edge: Bool
+/// The line between the groups of the bar and between its tabs.
+private struct BarLine: View {
+    var body: some View { Rectangle().fill(Theme.ui.line2).frame(width: 1, height: Theme.ProjectTabs.lineHeight) }
+}
 
-    func body(content: Content) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Theme.Radius.control)
-        content
-            .frame(height: Theme.ProjectTabs.height)
-            .background(shape.fill(fill))
-            .overlay(shape.strokeBorder(edge ? Theme.ui.line2 : .clear, lineWidth: 1))
-            .contentShape(Rectangle())
-    }
+/// The selected tab's outline: rounded at the top, open at the bottom, where the tab goes over into what lies below the bar.
+private struct TabOutline: Shape {
+    /// Half the stroke, so it stays inside the tab.
+    var inset: CGFloat = 0
 
-    static func fill(selected: Bool, hover: Bool, lifted: Bool = false) -> Color {
-        lifted ? Theme.ui.bg2 : selected ? Theme.ui.bg0 : hover ? Theme.ui.hover : Theme.ui.bg1
+    func path(in rect: CGRect) -> Path {
+        let l = rect.minX + inset, r = rect.maxX - inset, t = rect.minY + inset, radius = Theme.Radius.control
+        var p = Path()
+        p.move(to: CGPoint(x: l, y: rect.maxY))
+        p.addArc(tangent1End: CGPoint(x: l, y: t), tangent2End: CGPoint(x: r, y: t), radius: radius)
+        p.addArc(tangent1End: CGPoint(x: r, y: t), tangent2End: CGPoint(x: r, y: rect.maxY), radius: radius)
+        p.addLine(to: CGPoint(x: r, y: rect.maxY))
+        return p
     }
 }
 
-/// The tab's icon with the tab's most urgent status on its corner: a shape of its own per state (HD-144).
-private struct ProjectTabIcon: View {
-    let icon: Icon
-    let active: Bool
-    let badge: ProjectBadge?
-    var problem = false
-    let fill: Color
+/// The look of a tab on the `bg0` bar: selected — `bg1` with a `line2` edge down to the bar's bottom, over its line, so it
+/// opens into the sidebar and the chat's tabs (HD-200); hover — a `hover` box; lifted by a drag — the outline in `bg2`.
+private struct ProjectTabBox: ViewModifier {
+    let selected: Bool
+    let hover: Bool
+    var lifted = false
+    /// Of the hover box; nil — the tab's.
+    var boxWidth: CGFloat?
 
-    var body: some View {
-        IconView(icon: icon, active: active, size: Theme.Icon.toolbar)
-            .overlay(alignment: .bottomTrailing) {
-                if let badge {
-                    StatusDot(state: badge.state, seen: badge.seen, size: Theme.Icon.statusBadge, border: fill, borderWidth: Theme.railDotBorder)
-                        .offset(Theme.ProjectTabs.statusOffset)
+    func body(content: Content) -> some View {
+        content
+            .frame(height: Theme.Height.barTabs)
+            .background {
+                if selected || lifted {
+                    TabOutline().fill(Self.fill(selected: selected, hover: hover, lifted: lifted))
+                        .overlay(TabOutline(inset: 0.5).stroke(Theme.ui.line2, lineWidth: 1))
+                        .padding(.top, Theme.ProjectTabs.top)
+                } else if hover {
+                    RoundedRectangle(cornerRadius: Theme.Radius.control).fill(Theme.ui.hover).frame(width: boxWidth, height: Theme.ProjectTabs.height)
                 }
             }
-            .overlay(alignment: .topTrailing) { if problem { AttentionDot(border: fill) } }
+    }
+
+    static func fill(selected: Bool, hover: Bool, lifted: Bool = false) -> Color {
+        lifted ? Theme.ui.bg2 : selected ? Theme.ui.bg1 : hover ? Theme.ui.hover : Theme.ui.bg0
     }
 }
 
@@ -262,15 +292,24 @@ private struct IconTab: View {
     var body: some View {
         let selected = app.state.selectedTab == tab
         let fill = ProjectTabBox.fill(selected: selected, hover: hover)
-        ProjectTabIcon(icon: tab == .servers ? .sshHost : .chats, active: selected || hover, badge: app.tabBadge(tab),
-                       problem: tab == .servers && app.serversHaveProblem, fill: fill)
-            .padding(.trailing, Theme.Space.s1)
+        IconView(icon: tab == .servers ? .sshHost : .chats, active: selected || hover, size: Theme.Icon.toolbar)
+            .overlay(alignment: .bottomTrailing) {
+                if let mark = app.tabMark(tab) {
+                    StatusDot(state: mark.state, seen: mark.seen, size: Theme.Icon.statusBadge, border: fill, borderWidth: Theme.railDotBorder)
+                        .offset(Theme.ProjectTabs.statusOffset)
+                }
+            }
+            // Selected, the server's own row has the dot.
+            .overlay(alignment: .topTrailing) { if tab == .servers, !selected, app.serversHaveProblem { AttentionDot(border: fill) } }
             .frame(width: Theme.ProjectTabs.iconWidth)
-            .modifier(ProjectTabBox(fill: fill, edge: selected))
+            .modifier(ProjectTabBox(selected: selected, hover: hover, boxWidth: Theme.Height.controlRegular))
+            // As the bar's buttons: what lights up is what a click hits.
+            .contentShape(Rectangle().size(width: Theme.Height.controlRegular, height: Theme.Height.controlRegular)
+                .offset(x: (Theme.ProjectTabs.iconWidth - Theme.Height.controlRegular) / 2, y: (Theme.Height.barTabs - Theme.Height.controlRegular) / 2))
             .onTapGesture { app.selectTab(tab) }
             .onHover { hover = $0 }
             .pointingHand()
-            .help(tab == .servers ? L10n.serversTabHelp : L10n.help(L10n.chatsTabHelp, .chatsTab))
+            .help((tab == .servers ? L10n.serversTabHelp : L10n.help(L10n.chatsTabHelp, .chatsTab)) + app.tabStatusLine(tab))
     }
 }
 
@@ -305,33 +344,40 @@ private struct ProjectTabItem: View {
 
     var body: some View {
         let renaming = app.renaming == target
-        let fill = ProjectTabBox.fill(selected: selected, hover: hover, lifted: lifted)
         let lit = selected || hover || lifted
-        HStack(spacing: 0) {
-            ProjectTabIcon(icon: selected ? .projectOpen : .project, active: lit, badge: app.tabBadge(.project(project.id)), fill: fill)
-                .padding(.trailing, Theme.ProjectTabs.nameGap)
+        let mark = app.tabMark(.project(project.id))
+        // The state's place under the pointer is that of «×».
+        let closes = hover && !lifted
+        HStack(spacing: Theme.Space.s1) {
             if renaming {
                 RenameField(app: app, target: target)
             } else {
-                Text(verbatim: project.name).font(Theme.Typography.body.font(selected ? .semibold : .regular)).lineLimit(1).truncationMode(.tail)
-                    .layoutPriority(-1)
-                if project.host != nil { IconView(icon: .sshHost, size: Theme.Icon.inline).padding(.leading, Theme.Space.s1) }
-                Spacer(minLength: Theme.Space.s1)
-                Button { Action.closeProjectTab.perform(target, ctx) } label: {
-                    IconView(icon: .close, active: lit, size: Theme.Icon.inline).frame(width: Theme.ProjectTabs.closeBox, height: Theme.ProjectTabs.closeBox)
-                }
-                .buttonStyle(HoverButtonStyle(radius: Theme.Radius.control))
-                .environment(\.hoverPalette, .raised)
-                .opacity(hover && !lifted ? 1 : 0)
-                .help(L10n.closeProjectTabHelp)
+                Text(verbatim: project.name).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
+                if project.host != nil { IconView(icon: .sshHost, size: Theme.Icon.inline) }
             }
         }
         .font(Theme.Typography.body.font())
-        .foregroundStyle(lit ? Theme.ui.text0 : Theme.ui.text2)
-        .padding(.leading, Theme.Space.s2)
-        .padding(.trailing, Theme.Space.s1)
+        .foregroundStyle(lit || mark.map { needsAction($0.state) } == true ? Theme.ui.text0 : Theme.ui.text2)
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, Theme.ProjectTabs.side)
+        .overlay(alignment: .trailing) {
+            if !renaming {
+                ZStack {
+                    if let mark { StatusDot(state: mark.state, seen: mark.seen).opacity(closes ? 0 : 1) }
+                    Button { Action.closeProjectTab.perform(target, ctx) } label: {
+                        IconView(icon: .close, active: lit, size: Theme.Icon.inline).frame(width: Theme.ProjectTabs.closeBox, height: Theme.ProjectTabs.closeBox)
+                    }
+                    .buttonStyle(HoverButtonStyle(radius: Theme.Radius.control))
+                    .environment(\.hoverPalette, .raised)
+                    .opacity(closes ? 1 : 0)
+                    .help(L10n.closeProjectTabHelp)
+                }
+                .frame(width: Theme.ProjectTabs.side)
+            }
+        }
         .frame(width: width)
-        .modifier(ProjectTabBox(fill: fill, edge: selected || lifted))
+        .modifier(ProjectTabBox(selected: selected, hover: hover, lifted: lifted))
+        .contentShape(Rectangle())
         // One tap handler: a separate count-2 gesture would delay every single click.
         .onTapGesture {
             app.chromeClicked(target)
@@ -369,5 +415,6 @@ private struct ProjectTabItem: View {
 
     private var help: String {
         L10n.help(project.name, (1...9).contains(number) ? .projectTab(number) : nil) + "\n" + app.projectPlace(project)
+            + app.tabStatusLine(.project(project.id))
     }
 }

@@ -1,24 +1,30 @@
 import AppKit
 
 extension Theme {
-    /// Project tabs of the window bar (design system §3.1, HD-184).
+    /// Project tabs of the window bar (design system §3.1, HD-184, HD-200).
     public enum ProjectTabs {
+        /// The box under the pointer.
         public static let height: CGFloat = Height.controlRegular
+        /// The selected tab goes from here down to the bar's bottom.
+        public static let top: CGFloat = Space.s1
         /// A longer name is cut at the end; a tab is narrower than its name only when the bar has no room for one tab.
         public static let maxWidth: CGFloat = 200
         public static let minWidth: CGFloat = tabMinWidth
-        /// «Чаты» and «Серверы»: the icon with 8 on both sides and 4 more for its status.
-        public static let iconWidth: CGFloat = Icon.toolbar + 2 * Space.s2 + Space.s1
-        /// «⌄» keeps this width with and without its number, so a number never moves the tabs.
-        public static let moreWidth: CGFloat = 56
+        /// Both sides of a name. The right one holds the state or «×»: names keep an even rhythm with and without a state.
+        public static let side: CGFloat = 22
+        /// «Чаты» and «Серверы»: the icon with 8 on both sides.
+        public static let iconWidth: CGFloat = Icon.toolbar + 2 * Space.s2
+        /// Room of «⌄» with a number of one digit, kept without it too: a number never moves the tabs. A longer one takes from `dragGap`.
+        public static let moreWidth: CGFloat = 46
         /// The box of «×» on hover.
         public static let closeBox: CGFloat = 16
-        /// The status icon sits this far out of the icon's corner: the icon stays recognisable under a waiting halo.
+        /// The status icon of «Чаты» and «Серверы» sits this far out of the corner: the icon stays recognisable under a halo.
         public static let statusOffset = CGSize(width: 6, height: 3)
-        /// Folder to name: the status icon with its halo ends before the name.
-        public static let nameGap: CGFloat = Space.s3
-        /// Empty bar left after «+» to drag the window by.
-        public static let dragGap: CGFloat = 40
+        /// The lines between groups and tabs; a line between two tabs starts this far left of the second one.
+        public static let lineHeight: CGFloat = Space.s4
+        public static let lineOffset: CGFloat = tabGap / 2 + 1
+        /// Empty bar left after «⌄» to drag the window by; with the 8 before the cup — 40.
+        public static let dragGap: CGFloat = 32
         public static let insertionLine: CGFloat = 2
     }
 }

@@ -83,7 +83,7 @@ ul{margin:0;padding-left:20px;color:var(--t2);max-width:1100px}li{margin:4px 0}
 .pt{display:flex;align-items:center;flex:none;max-width:200px;color:var(--t2);position:relative}
 .slot{width:16px;height:16px;display:flex;align-items:center;justify-content:center;position:relative;flex:none}
 .bdg{position:absolute;top:1px;right:0;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:var(--wait);color:var(--bg0);font-size:11px;line-height:14px;font-weight:600;text-align:center}
-.more{width:48px;gap:2px;justify-content:flex-start;padding-left:6px}.more .bdg{position:static}.bdg.r{background:#d93636;color:#fff}
+.more{width:46px;gap:4px;justify-content:flex-start;padding-left:6px}.more .bdg{position:static}.bdg.r{background:#d93636;color:#fff}
 .corner{position:absolute;right:-6px;bottom:-3px;background:var(--bg1);border-radius:50%;padding:1.5px}
 /* сегодня */
 .t0bar .pts{margin-left:8px}.t0bar .pt{height:28px;gap:12px;padding:0 22px 0 8px;margin-right:4px;border:1px solid transparent;border-radius:6px}
@@ -91,12 +91,16 @@ ul{margin:0;padding-left:20px;color:var(--t2);max-width:1100px}li{margin:4px 0}
 /* 1. Язычки: полоса bg0, выбранный — цвета хрома под ней и без нижней линии */
 .t1bar{background:var(--bg0);align-items:stretch}.t1bar>*{align-self:center}
 .t1bar .pts{align-self:stretch;align-items:flex-end;margin-bottom:-1px}
-.t1bar .pt{height:31px;gap:4px;padding:0 6px 5px 12px;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0}
-.t1bar .pt+.pt::before{content:"";position:absolute;left:-1px;top:5px;width:1px;height:16px;background:var(--line2)}
-.t1bar .pt.on::before,.t1bar .pt.on+.pt::before{visibility:hidden}
+/* поля имени равны, состояние стоит в правом: ритм ровный и с ним, и без него */
+.t1bar .pts{gap:4px;margin-right:4px}
+.t1bar .pt{height:32px;gap:4px;padding:0 21px 4px;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0}
+.t1bar .pt .slot{position:absolute;right:2px;top:5px}
+.t1bar .pt+.pt::before,.t1bar .pts+.ib::before{content:"";position:absolute;left:-4px;top:6px;width:1px;height:16px;background:var(--line2)}
+.t1bar .pt.on::before,.t1bar .pt.on+.pt::before,.t1bar .pts:has(.pt.on:last-child)+.ib::before{visibility:hidden}
+.t1bar .vs{margin:0 4px 0 8px}.t1bar .pl+.vs{margin:0 4px}
 .t1bar .pt.on{background:var(--bg1);border-color:var(--line2);color:var(--t0)}
 .pt.need{color:var(--t0)}
-.t1bar .pl{height:31px;width:36px;align-self:flex-end;margin-bottom:-1px;padding-bottom:5px;display:flex;align-items:center;justify-content:center}
+.t1bar .pl{height:31px;width:32px;align-self:flex-end;margin-bottom:-1px;padding-bottom:5px;display:flex;align-items:center;justify-content:center}
 /* 2. Капсулы: полоса bg1, места — в рамке, у проекта плитка-буква, статус встаёт на её место */
 .t2bar .pt{height:28px;gap:6px;padding:0 12px 0 6px;margin-right:4px;border:1px solid transparent;border-radius:6px}
 .t2bar .pt.on{background:var(--bg0);border-color:var(--line2);color:var(--t0)}
@@ -239,7 +243,7 @@ document.getElementById('root').innerHTML=`<div class="page"><div class="shot" s
 <section id="overview" class="shot"><div class="flex" style="flex-wrap:wrap;row-gap:32px;justify-content:space-between">${['now','a','b','c'].map(v=>`<div style="width:880px"><h2 style="margin-bottom:8px">${NAME[v]}</h2>${win(v)}</div>`).join('')}</div></section>
 <section id="top" class="shot"><h2>Полоса окна</h2><p>Группы слева направо: окно (светофор, сайдбар), места без проекта («Чаты», «Серверы»), проекты, сразу за ними «+» и «⌄» (число — сколько спрятанных проектов вас ждут), место для перетаскивания, справа — чашка, колокольчик, инспектор. На вкладке другого проекта — только то, что зовёт: ждёт, ошибка, лимит, непросмотренное «готово». «Работает» — в подсказке вкладки: делать с ним нечего, а когда агент закончит, появится галочка.</p>
 ${strip('Сегодня: 640, 5 проектов',0,P5,640)}
-<h3>1. Язычки — рекомендую</h3><p>Полоса темнее (bg0), выбранный проект — цвета сайдбара и полосы вкладок под ним и без нижней линии: он открыт в то, что ниже. Вкладки чата остаются капсулами — это второй уровень. Папки нет: у всех одна и та же, она ничего не различает. Состояние — в одном месте, справа от имени; там же под курсором «×».</p>${set(1)}
+<h3>1. Язычки — рекомендую</h3><p>Полоса темнее (bg0), выбранный проект — цвета сайдбара и полосы вкладок под ним и без нижней линии: он открыт в то, что ниже. Вкладки чата остаются капсулами — это второй уровень. Папки нет: у всех одна и та же, она ничего не различает. Состояние — в одном месте, справа от имени; там же под курсором «×». Поля у имени равные, по 22, и состояние встаёт в правое: расстояния между именами одинаковы, и вкладки не сдвигаются, когда оно появляется. Группы и вкладки разделяет одна и та же линия.</p>${set(1)}
 <div data-theme="dplus" style="background:var(--bg0);margin:16px -32px 0;padding:0 32px 16px"><h3>Она же в Dark+</h3>${strip('1440, 12 проектов, выбран третий',1,P12,1440,{on:2})}</div>
 <h3>2. Капсулы</h3><p>Полоса прежнего цвета, «Чаты» и «Серверы» — в одной рамке. Вместо папки — буква проекта; состояние встаёт на её место. Плитки серые: цвет занят статусами. Минусы: буква повторяет имя, капсулы похожи на вкладки чата под ними.</p>${set(2)}
 <h3>Другое место для «Чатов» и «Серверов»: в сайдбаре</h3><p>Полоса чище, есть слова. Но две строки повторяются в каждом проекте и отнимают место у чатов — это уже отвергали (HD-184). Не рекомендую.</p>${strip('1100, 5 проектов',1,P5,1100,{nopl:1,head:altHead,h:180})}</section>

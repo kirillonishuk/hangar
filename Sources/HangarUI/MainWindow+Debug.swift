@@ -282,7 +282,7 @@ extension MainWindowController {
                 if rows.indices.contains(n) { app.openSubagentPanel(leaf: rows[n].leaf, id: rows[n].item.id) }
             }
         case "hover", "menu":
-            // hover task|project <n> | hover none: the sidebar row drawn as hovered (snapshots can't hover).
+            // hover task|project <n> | hover more («⌄» of the window bar) | hover none: the sidebar row drawn as hovered (snapshots can't hover).
             // menu task|project <n>: its «⋯» menu, 200/120 pt into the window.
             let f = arg.split(separator: " ").map(String.init)
             let n = f.count > 1 ? Int(f[1]) ?? -1 : -1
@@ -314,6 +314,7 @@ extension MainWindowController {
             }
             if parts[0] == "hover" {
                 app.debugHover = target
+                app.debugHoverMore = arg == "more"
             } else if let target, let frame = window?.frame {
                 PopoverMenu.show(actionMenu(for: target, ctx: ctx), at: NSPoint(x: frame.minX + 200, y: frame.maxY - 120))
             }

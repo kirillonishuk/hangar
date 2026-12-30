@@ -109,6 +109,8 @@ public struct LeafStatus: Equatable, Sendable {
     public internal(set) var shellSession: String?
     public internal(set) var shellPid: Int32?
     var shellRival: String?
+    /// `shellSession` started where a claude not heard since Hangar's relaunch may still lead: it may be a `claude -p` of that one.
+    var maybeNested: LostSight?
     public init() {}
 
     /// «Разрешить» presses ↩ blindly, so only while this request's dialog is surely the one on screen: it is the leaf's only
@@ -241,10 +243,13 @@ public enum ShellClaim: Equatable, Sendable {
     case ask(pid: Int32)
 }
 
+/// `claude -p` never ends so.
+private func quitByHand(_ source: String?) -> Bool { ["prompt_input_exit", "logout"].contains(source) }
+
 public func shellClaim(_ status: LeafStatus, kind: HookKind, session: String?, source: String?, claudePid: Int32?) -> ShellClaim {
     guard kind != .codexNotify, let id = validSessionId(session) else { return .own }
-    // Hangar relaunched: whoever led the shell then, its end is told here.
-    guard let leader = status.shellSession else { return kind == .sessionEnd && status.lost == nil ? .foreign : .own }
+    // Hangar relaunched, the leader is not known: this is its end only if a person quit it, not that of a `claude -p` it ran.
+    guard let leader = status.shellSession else { return kind == .sessionEnd && (status.lost == nil || !quitByHand(source)) ? .foreign : .own }
     if id == leader { return .own }
     if let claudePid, let pid = status.shellPid { return pid == claudePid ? .own : .ask(pid: pid) }
     // claude before 2.1.214 names no pid. A nested `claude -p` starts inside a turn and sends one prompt.
@@ -280,6 +285,9 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
             }
             s.leftover = false
             if let id = validSessionId(session) {
+                if s.shellSession == nil {
+                    s.maybeNested = kind == .sessionStart && !["clear", "compact", "resume", "fork"].contains(source) ? s.lost : nil
+                }
                 s.shellSession = id
                 if let pid = detail.claudePid { s.shellPid = pid }
             }
@@ -291,7 +299,9 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
         if ownsSessionId(kind, agent: agent), let id = validSessionId(session), status.agentPid == nil { s.sessionId = id }
         foldHook(&s, kind, type: type, source: source, detail: detail, attention: { attention($0, tool: $1, command: $2, text: $3) })
         if agent == nil, kind == .sessionEnd, !["clear", "resume"].contains(source) {
+            let unheard = quitByHand(source) ? nil : s.maybeNested
             s = s.withoutAgent()
+            if let unheard { s = LeafStatus(); s.lost = unheard }
         }
     case .bell, .desktopNotification:
         // Without an agent in the leaf a signal is just a sound of some program (HD-200).

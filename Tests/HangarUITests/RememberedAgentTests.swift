@@ -135,6 +135,15 @@ import Workspace
         #expect(await connect(app))
         #expect(app.state(ofLeaf: plain.leaf) == (command == "claude" ? .unknown : .idle))
         guard command == "claude" else { return }
+        // A `claude -p` of the agent there, heard from its start or only at its end, does not end it.
+        let own = try saved(app).contains("agentRuns")
+        send(app, plain, .sessionEnd, session: "child", source: "other")
+        #expect(own && app.state(ofLeaf: plain.leaf) == .unknown)
+        send(app, plain, .sessionStart, session: "child2", source: "startup")
+        for kind in [HookKind.prompt, .stop] { send(app, plain, kind, session: "child2") }
+        send(app, plain, .sessionEnd, session: "child2", source: "other")
+        #expect(app.state(ofLeaf: plain.leaf) == .unknown)
+        #expect(try saved(app).contains("agentRuns"))
         send(app, plain, .sessionEnd, source: "prompt_input_exit")
         #expect(app.state(ofLeaf: plain.leaf) == .idle)
         #expect(try !saved(app).contains("agentRuns"))

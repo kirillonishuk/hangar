@@ -244,6 +244,11 @@ extension AppState {
         }
     }
 
+    /// The selected chat is a server's and there is no connection: each of its panes has a bar at the bottom that says so.
+    var selectedServerAway: Bool {
+        selectedTask.flatMap { project($0.projectId)?.host }.map { remote.hosts[$0]?.state != .connected } ?? false
+    }
+
     /// A new leaf view learns its host and how to reconnect it from its bar.
     func wireHost(_ view: LeafView) {
         guard let host = remoteLeafHost(view.leafId) else { return }

@@ -313,6 +313,11 @@ import Workspace
         #expect(TabStrip.wheel(dx: 0, dy: -2, precise: false) == -2 * Theme.tabWheelLine)
         #expect(TabStrip.wheel(dx: 0, dy: -1, precise: false, line: 112) == -112)
         #expect(TabStrip.wheel(dx: 0, dy: 0, precise: false) == 0)
+        // A slow click is 0.1 of a line: a whole notch, one tab in the chat's row.
+        for d in [0.1, -0.1, 0.9] as [CGFloat] {
+            #expect(TabStrip.wheel(dx: 0, dy: d, precise: false, line: 112) == (d < 0 ? -112 : 112))
+            #expect(TabStrip.wheel(dx: 0, dy: d, precise: true) == d)
+        }
     }
 
     /// ⌘1…⌘8 are positional; ⌘9 is the last tab (VS Code, browsers).

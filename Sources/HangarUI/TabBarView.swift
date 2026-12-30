@@ -265,7 +265,8 @@ enum TabStrip {
     /// Scroll delta in points: the dominant axis (a plain vertical wheel scrolls sideways, as in VS Code).
     static func wheel(dx: CGFloat, dy: CGFloat, precise: Bool, line: CGFloat = Theme.tabWheelLine) -> CGFloat {
         let d = abs(dx) >= abs(dy) ? dx : dy
-        return precise ? d : d * line
+        // A slow click of a plain mouse is 0.1 of a line: it moves by a whole one.
+        return precise || d == 0 ? d : (d < 0 ? Swift.min(d, -1) : Swift.max(d, 1)) * line
     }
 }
 
@@ -290,33 +291,45 @@ struct TabBarView: View {
     @State private var barWidth: CGFloat = 0
     /// The strip's left edge in global points, for hooks that outlive a body (read when they run).
     @State private var stripMinX: CGFloat = 0
-    @State private var shownTask: UUID?
     /// The room each terminal title has taken since the tabs last changed (`TabStrip.held`).
     @State private var held: [UUID: CGFloat] = [:]
     @State private var pointerInside = false
     @State private var still: TabStrip.Still?
 
-    private struct ActiveKey: Equatable {
-        let task: UUID, tab: UUID?, diff: Bool
-    }
-
-    private var activeKey: ActiveKey? {
-        app.selectedTask.map { ActiveKey(task: $0.id, tab: $0.activeTabId, diff: app.diffTabs[$0.id]?.active == true) }
-    }
-
-    private struct Shares: Equatable {
+    /// All that the row answers to, in one value: handled in one place, so nothing depends on the order of handlers.
+    private struct Row: Equatable {
+        /// What shares the bar.
         var key: TabStrip.Still.Key
         var items: [TabStrip.Still.Item]
-    }
-
-    private struct Titles: Equatable {
-        var ids: [UUID]
+        var active: UUID?
+        var diffActive: Bool
+        var tabs: [UUID]
+        /// Each tab's own width by its title now.
         var widths: [CGFloat]
     }
 
-    /// Each tab's own width by its title now.
-    private var titles: Titles? {
-        app.selectedTask.map { Titles(ids: $0.tabs.map(\.id), widths: $0.tabs.map(own)) }
+    private var row: Row? {
+        app.selectedTask.map { t in
+            Row(key: key(t, width: barWidth), items: items(t), active: t.activeTabId, diffActive: app.diffTabs[t.id]?.active == true,
+                tabs: t.tabs.map(\.id), widths: t.tabs.map(own))
+        }
+    }
+
+    private func changed(_ old: Row?, _ now: Row?) {
+        guard let now else { return }
+        let old = old?.key.task == now.key.task ? old : nil  // another chat: nothing is kept
+        let same = old?.tabs == now.tabs, was = held
+        held = Dictionary(uniqueKeysWithValues: zip(now.tabs, now.widths).map { ($0, TabStrip.held(same ? was[$0] : nil, $1)) })
+        // Tabs closed before those in view: the same ones stay in view.
+        let from = old.map { Swift.max(first - $0.tabs.prefix(first).count { !now.tabs.contains($0) }, 0) } ?? 0
+        if old == nil || old?.active != now.active || old?.diffActive != now.diffActive {
+            reveal(from: from)
+        } else {
+            if from != first { scrollTo(CGFloat(from)) }
+            if !same || held != was, still == nil { follow() }
+        }
+        // Shared anew under the pointer (a tab opened or renamed, another branch): held from here on.
+        if pointerInside { hold() }
     }
 
     var body: some View {
@@ -354,18 +367,7 @@ struct TabBarView: View {
         .background(app.selectedTask == nil ? Theme.ui.bg0 : Theme.ui.bg1)
         .overlay(alignment: .bottom) { if app.selectedTask != nil { Rectangle().fill(Theme.ui.line).frame(height: 1) } }
         .ignoresSafeArea()
-        .onChange(of: activeKey) { reveal() }
-        .onChange(of: titles, initial: true) { old, now in
-            guard let now else { return }
-            let same = old?.ids == now.ids
-            let was = held
-            held = Dictionary(uniqueKeysWithValues: zip(now.ids, now.widths).map { ($0, TabStrip.held(same ? was[$0] : nil, $1)) })
-            // Tabs closed before those in view: the same ones stay in view.
-            if let old, !same { scroll = CGFloat(Swift.max(first - old.ids.prefix(first).count { !now.ids.contains($0) }, 0)) }
-            if !same || held != was, still == nil { follow() }
-        }
-        // A bar shared anew under the pointer (a tab opened or renamed, another branch) is held from here on.
-        .onChange(of: app.selectedTask.map { Shares(key: key($0, width: barWidth), items: items($0)) }) { if pointerInside { hold() } }
+        .onChange(of: row, initial: true) { changed($0, $1) }
         // `.hangar/actions.json` of the selected chat's folder: the run button shows its actions too (HD-133).
         .task(id: app.state.selectedTaskId) { if let task = app.selectedTask { await app.loadRepoActions(task) } }
     }
@@ -499,18 +501,14 @@ struct TabBarView: View {
     }
 
     /// The room or the titles changed, not the user's choice.
-    private func follow() { if follows { reveal() } }
+    private func follow() { if follows { reveal(from: first) } }
 
-    /// Scrolls the active tab into view; another task starts from the left.
-    private func reveal() {
+    /// Scrolls the active tab into view, the least way from `from`.
+    private func reveal(from: Int) {
         follows = true
-        guard let task = app.selectedTask, room > 0 else { return }
-        let switched = shownTask != task.id
-        shownTask = task.id
-        let l = layout(task, width: room)
-        guard let i = activeIndex(task) else { return }
-        let target = l.reveal(i, from: switched ? 0 : first)
-        if target != l.shown.lowerBound { scrollTo(CGFloat(target)) }
+        guard let task = app.selectedTask, room > 0, let i = activeIndex(task) else { return }
+        let l = layout(task, width: room), target = l.reveal(i, from: from)
+        if target != Swift.min(first, l.last) { scrollTo(CGFloat(target)) }
     }
 
     /// Other tabs come into view: they share the bar anew, under the pointer too. A drag keeps the widths it began with.

@@ -32,6 +32,7 @@ import Workspace
 
         var tabs: [Workspace.Tab] { app.state.tasks[0].tabs }
         func frame(_ t: UUID) -> CGRect { app.tabFrames[t] ?? .zero }
+        func shows(_ t: UUID, in width: CGFloat) -> Bool { frame(t).width > 0 && frame(t).minX >= 0 && frame(t).maxX <= width }
         func title(_ i: Int, _ text: String) { app.setTitle(text, leafId: tabs[i].root.leaves[0].id) }
 
         /// Until the tabs stand where they stood for a while.
@@ -101,6 +102,73 @@ import Workspace
         roomy.title(1, "zsh")
         await roomy.settle()
         #expect(roomy.app.tabFrames == wide)
+    }
+
+    /// The keys act while the pointer rests on the row: the tab they choose comes into view, in another chat too.
+    @Test func theKeysChooseATabUnderThePointer() async throws {
+        let row = try await Row(tabs: 15, width: 800)
+        defer { row.close() }
+        var other = UUID()
+        row.app.perform { s in
+            other = s.addTask(projectId: s.projects[0].id, name: "other")
+            for _ in 0..<15 { _ = s.addTab(taskId: other, kind: .shell) }
+            s.select(taskId: row.chat)
+        }
+        await row.settle()
+        for _ in 0..<200 { row.app.tabBarAutoScroll?(790) }
+        await row.settle()
+        row.app.debugHoverTabs = true
+        await row.settle()
+        row.app.perform { $0.select(taskId: other) }
+        await row.settle()
+        let task = try #require(row.app.state.tasks.first { $0.id == other })
+        try #require(task.activeTabId == task.tabs[14].id)
+        #expect(row.shows(task.tabs[14].id, in: 800))
+        #expect(!row.shows(task.tabs[0].id, in: 800))
+
+        // One tab a page: the active one is closed, the next active one is seen.
+        let small = try await Row(tabs: 5, width: 250)
+        defer { small.close() }
+        small.app.activate(tabId: small.tabs[3].id)
+        await small.settle()
+        small.app.debugHoverTabs = true
+        await small.settle()
+        for _ in 0..<3 {
+            let active = try #require(small.app.state.tasks[0].activeTabId)
+            small.app.perform { $0.closeTab(taskId: small.chat, tabId: active) }
+            await small.settle()
+            let next = try #require(small.app.state.tasks[0].activeTabId)
+            #expect(small.shows(next, in: 250))
+        }
+    }
+
+    /// A drag in a scrolled row: the tab stays under the pointer while the row scrolls, and lands where it is dropped.
+    @Test func aTabIsDraggedInAScrolledRow() async throws {
+        let row = try await Row(tabs: 15, width: 800)
+        defer { row.close() }
+        for _ in 0..<200 { row.app.tabBarAutoScroll?(790) }
+        await row.settle()
+        let ids = row.tabs.map(\.id), middle = CGPoint(x: 400, y: 50)
+        // Over the next tab's middle: they change places.
+        let near = row.frame(ids[12]), step = row.frame(ids[13]).width * 0.6 + Theme.tabGap
+        row.app.debugTabDrag?(ids[12], step, middle)
+        await row.settle()
+        #expect(abs(row.frame(ids[12]).minX - near.minX - step) < 0.5)
+        row.app.debugTabDrag?(ids[12], step, nil)
+        await row.settle()
+        #expect(row.tabs.map(\.id) == Array(ids[..<12]) + [ids[13], ids[12], ids[14]])
+
+        // Held at the left edge: the row scrolls to its start under the tab.
+        let from = row.frame(ids[14]).minX, dx = 210 - from
+        for _ in 0..<200 { row.app.debugTabDrag?(ids[14], dx, CGPoint(x: 10, y: 50)) }
+        await row.settle()
+        #expect(row.shows(ids[0], in: 800))
+        #expect(abs(row.frame(ids[14]).minX - 210) < 0.5)
+        row.app.debugTabDrag?(ids[14], dx, nil)
+        await row.settle()
+        let landed = try #require(row.tabs.firstIndex { $0.id == ids[14] })
+        #expect((1...3).contains(landed), "\(landed)")
+        #expect(row.tabs.map(\.id).filter { $0 != ids[14] } == Array(ids[..<12]) + [ids[13], ids[12]])
     }
 
     /// Something else in the bar changed under the pointer: the row is shared once and holds again.

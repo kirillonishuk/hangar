@@ -34,8 +34,9 @@ struct ChatRow: View {
         // The clock at drawing time: the schedule only says when to redraw.
         TimelineView(MinutesWhile(active: ticks && inSight && app.windowOnScreen)) { _ in row(now: Date()) }
             .background { if ticks || calls { InSight(shown: $inSight) } }
-            .onChange(of: calls && !inSight, initial: true) { _, out in app.setOutOfSight(task.id, out) }
-            .onDisappear { app.setOutOfSight(task.id, false) }
+            // Only the list's own row reports: the block's copy of the chat would take its word back.
+            .onChange(of: calls && !inSight, initial: true) { _, out in if nests { app.setOutOfSight(task.id, out) } }
+            .onDisappear { if nests { app.setOutOfSight(task.id, false) } }
     }
 
     private func row(now: Date) -> some View {

@@ -331,11 +331,18 @@ import Workspace
         w.app.handle(.event(EventMessage(tab: last.tabs[0].id, leaf: last.tabs[0].root.leaves[0].id, kind: .permissionRequest)))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 280, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: SidebarView(app: w.app, ctx: ActionContext(app: w.app)).frame(width: 280, height: 500))
+        let view = NSHostingView(rootView: SidebarView(app: w.app, ctx: ActionContext(app: w.app)))
+        view.sizingOptions = []
+        window.contentView = view
         defer { window.contentView = nil; window.close() }
-        #expect(await waitUntil { window.contentView?.layoutSubtreeIfNeeded(); return w.app.waitingElsewhere().map(\.id) == [last.id] })
+        #expect(await waitUntil(polls: 300) { window.contentView?.layoutSubtreeIfNeeded(); return w.app.waitingElsewhere().map(\.id) == [last.id] })
+        // A higher window shows it, a lower one hides it again: no scrolling in between.
+        for (height, hidden) in [(CGFloat(1200), false), (500, true)] {
+            window.setContentSize(NSSize(width: 280, height: height))
+            #expect(await waitUntil(polls: 300) { window.contentView?.layoutSubtreeIfNeeded(); return w.app.waitingElsewhere().isEmpty != hidden }, "\(height)")
+        }
         w.app.perform { $0.select(taskId: last.id) }
-        #expect(await waitUntil { window.contentView?.layoutSubtreeIfNeeded(); return w.app.waitingElsewhere().isEmpty })
+        #expect(await waitUntil(polls: 300) { window.contentView?.layoutSubtreeIfNeeded(); return w.app.waitingElsewhere().isEmpty })
     }
 
     /// Everything fits — the waiting block has its height, «Новый чат» is right under the last chat; else the block shrinks first,

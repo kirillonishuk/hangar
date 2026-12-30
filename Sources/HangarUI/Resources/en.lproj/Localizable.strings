@@ -240,6 +240,7 @@
 "unknownNoConnection" = "unknown: no connection";
 "unknownWasLost" = "unknown: the connection was lost";
 "unknownRelaunched" = "unknown: Hangar was restarted";
+"unknownNoAnswer" = "unknown: the server did not answer";
 "unknownLast" = "Last known: %@, %@";
 "lastWorking" = "working";
 "lastPermission" = "waiting for permission";

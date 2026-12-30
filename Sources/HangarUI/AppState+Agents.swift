@@ -18,11 +18,7 @@ extension AppState {
         case let .event(e):
             guard let leaf = liveLeaf(e.leaf, tab: e.tab) else { return }
             var status = statuses.status(leaf.id)
-            var detail = HookDetail(tool: e.tool, command: e.command, text: e.message, error: e.error, agentPid: e.agentPid,
-                                    tabAgent: e.tabAgent == true, subagent: e.inSubagent == true, owner: e.fromAgent,
-                                    agentId: e.agentId, backgrounded: e.backgrounded == true, promptId: e.promptId,
-                                    fingerprint: e.fingerprint, going: e.backgroundTasks?.filter { $0.kind != .command }.map(\.id),
-                                    claudePid: e.claudePid, background: e.backgroundTasks.map { BackgroundWork($0, scheduled: e.scheduled ?? 0) })
+            var detail = hookDetail(e)
             guard acceptsHook(status, kind: e.kind, session: e.session, source: e.source, detail: detail,
                               agent: sessionAgent(leaf.kind), known: leaf.agentSessionId),
                   leadsShell(e, leaf: leaf, status: status) else { return }
@@ -83,6 +79,14 @@ extension AppState {
         }
     }
 
+    func hookDetail(_ e: EventMessage) -> HookDetail {
+        HookDetail(tool: e.tool, command: e.command, text: e.message, error: e.error, agentPid: e.agentPid,
+                   tabAgent: e.tabAgent == true, subagent: e.inSubagent == true, owner: e.fromAgent,
+                   agentId: e.agentId, backgrounded: e.backgrounded == true, promptId: e.promptId,
+                   fingerprint: e.fingerprint, going: e.backgroundTasks?.filter { $0.kind != .command }.map(\.id),
+                   claudePid: e.claudePid, background: e.backgroundTasks.map { BackgroundWork($0, scheduled: e.scheduled ?? 0) })
+    }
+
     /// A «Чат N» chat (HD-116) is named once by its agent's first prompt: the prompt's first visible line, else (a slash
     /// command, only an image) the agent's terminal title if it set one («Claude Code» is claude's own, no name). The branch
     /// keeps its name.
@@ -100,6 +104,9 @@ extension AppState {
     /// Terminal-side signals; bell/OSC notifications mean "waiting" only for agent leaves (`fold`).
     func signal(_ signal: AgentSignal, leaf leafId: UUID) {
         guard let leaf = liveLeaf(leafId, tab: nil) else { return }
+        // What another session said waited for an answer about the process that is gone now.
+        if [.relaunched, .agentGone].contains(signal) { heldHooks[leaf.id] = nil }
+        if case .exited = signal { heldHooks[leaf.id] = nil }
         apply(signal, leaf: leaf)
         wakeTabWaiters(leaf.id)  // an exit may leave the status as it was
         subSessionSignal(leaf: leaf.id)
@@ -180,6 +187,7 @@ extension AppState {
     func unknownText(_ leaves: [Leaf]) -> String {
         guard let leaf = leaves.first(where: { state(ofLeaf: $0.id) == .unknown }) else { return L10n.statusLabel(.unknown) }
         let s = statuses.status(leaf.id)
+        if s.lost?.reason == .noAnswer { return L10n.unknownNoAnswer }
         guard let lost = s.lost, lost.reason == .connection else { return L10n.unknownRelaunched }
         let connected = remoteLeafHost(leaf.id).map { remote.hosts[$0]?.state == .connected } ?? true
         return (connected ? L10n.unknownWasLost : L10n.unknownNoConnection) + "\n"
@@ -213,22 +221,29 @@ extension AppState {
         var board = statuses
         let t = board.apply(signal, leaf: leaf.id, agent: sessionAgent(leaf.kind), now: clock())
         seenOnArrival(&board, leaf: leaf.id)
-        // Writing `statuses` notifies observers even when nothing changed.
-        guard board != statuses else { return }
-        let old = statuses.status(leaf.id)
-        statuses = board
-        watchShellAgent(leaf.id)
-        attentionChanged(leaf.id, from: old.attention, to: board.status(leaf.id).attention)
-        wakeTabWaiters(leaf.id)
-        if board.status(leaf.id).inTurn, !old.inTurn {
-            for (token, w) in workingWaiters where w.leaf == leaf.id { finishWaiter(token, started: true) }
-        }
+        guard commit(board, leaf: leaf.id) else { return }
         if let t {
             if t.to == .done {
                 onLeafDone?(t.leaf)
                 refreshHead(ofLeaf: t.leaf)
             }
         }
+    }
+
+    /// Everyone who follows the leaf's status learns of the new one. False — nothing changed.
+    @discardableResult func commit(_ board: StatusBoard, leaf: UUID) -> Bool {
+        // Writing `statuses` notifies observers even when nothing changed.
+        guard board != statuses else { return false }
+        let old = statuses.status(leaf)
+        statuses = board
+        watchShellAgent(leaf)
+        // Held events are told as one change (`takeOver`).
+        if replayingLeaf != leaf { attentionChanged(leaf, from: old.attention, to: board.status(leaf).attention) }
+        wakeTabWaiters(leaf)
+        if board.status(leaf).inTurn, !old.inTurn {
+            for (token, w) in workingWaiters where w.leaf == leaf { finishWaiter(token, started: true) }
+        }
+        return true
     }
 
     /// `tabs send --wait`: true once the leaf's turn is on, false after `sendWaitTimeout` (no polling: `apply` wakes it).

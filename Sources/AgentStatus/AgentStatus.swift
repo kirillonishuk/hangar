@@ -6,7 +6,8 @@ public enum AgentState: String, Sendable, CaseIterable { case working, waiting, 
 
 /// Since when the agent goes on unseen, and why (HD-191).
 public struct LostSight: Equatable, Sendable {
-    public enum Reason: Sendable { case connection, relaunch }
+    /// `noAnswer`: another claude spoke up in the shell and its server did not say whether the leading one is alive (HD-200).
+    public enum Reason: Sendable { case connection, relaunch, noAnswer }
     public var reason: Reason
     public var at: Date
 }
@@ -330,7 +331,7 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
         for i in s.requests.indices { (s.requests[i].stale, s.requests[i].sure) = (true, false) }
         s.backgroundStale = true
         s.unseenDialogs = true
-        if s.lost == nil { s.lost = LostSight(reason: reason, at: now) }
+        if s.lost == nil || s.lost?.reason == .noAnswer { s.lost = LostSight(reason: reason, at: now) }
     }
     if s.turn != .done, !s.leftover { s.unseen = false }
     return s
@@ -572,6 +573,43 @@ public struct StatusBoard: Equatable, Sendable {
         s.shellSession = session
         s.shellPid = pid
         leaves[leaf] = s
+    }
+
+    /// Nobody knows whose shell it is: neither the leader's state nor the other session's is claimed, only what that one asks.
+    public mutating func doubtShell(_ leaf: UUID, asks: [OpenRequest], now: Date) {
+        var s = status(leaf)
+        s.requests.removeAll(where: \.rival)
+        if s.lost == nil {
+            s.lost = LostSight(reason: .noAnswer, at: now)
+            for i in s.requests.indices { (s.requests[i].stale, s.requests[i].sure) = (true, false) }
+        }
+        s.requests += asks.map {
+            var r = $0
+            (r.rival, r.sure) = (true, false)
+            return r
+        }
+        leaves[leaf] = s
+    }
+
+    /// The leader is alive: its state holds again, the other session was nested in it.
+    public mutating func trustShell(_ leaf: UUID) {
+        var s = status(leaf)
+        s.requests.removeAll(where: \.rival)
+        if s.lost?.reason == .noAnswer {
+            s.lost = nil
+            for i in s.requests.indices { s.requests[i].stale = false }
+        }
+        leaves[leaf] = s
+    }
+
+    /// Requests already shown keep their time and key: the same ones are not announced again.
+    public mutating func keepKeys(_ leaf: UUID, of shown: [OpenRequest]) {
+        for i in status(leaf).requests.indices {
+            guard let r = leaves[leaf]?.requests[i], let old = shown.first(where: {
+                $0.owner == r.owner && $0.source == r.source && $0.fingerprint == r.fingerprint && $0.attention.sameRequest(r.attention)
+            }) else { continue }
+            leaves[leaf]?.requests[i].attention = old.attention
+        }
     }
 
     public mutating func retain(_ live: Set<UUID>) {

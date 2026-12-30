@@ -516,6 +516,8 @@ enum ProjectEndRow: Hashable {
     /// Detached tool shells of an agent pid (`detachedChildren`); tests replace it.
     /// Hooks of another session in a server's shell, held while the server says whether the leading claude is alive (HD-181).
     @ObservationIgnored var heldHooks: [UUID: HeldHooks] = [:]
+    /// The leaf whose held events are being applied.
+    @ObservationIgnored var replayingLeaf: UUID?
     /// How long a server may take to say whether a shell's leader is alive; tests raise it.
     @ObservationIgnored var heldHooksWait: Duration = .seconds(5)
     @ObservationIgnored var shellAgentWatches: [UUID: ShellAgentWatch] = [:]
@@ -622,6 +624,7 @@ enum ProjectEndRow: Hashable {
         plainLeaves.formIntersection(live)
         if !setupLeaves.isEmpty { setupLeaves.formIntersection(state.tasks.flatMap { $0.tabs.flatMap(\.root.leaves).map(\.id) }) }
         if formerTabs.keys.contains(where: { !live.contains($0) }) { formerTabs = formerTabs.filter { live.contains($0.key) } }
+        if heldHooks.keys.contains(where: { !live.contains($0) }) { heldHooks = heldHooks.filter { live.contains($0.key) } }
         if subagents.keys.contains(where: { !live.contains($0) }) { subagents = subagents.filter { live.contains($0.key) } }
         if lastAgentMessage.keys.contains(where: { !live.contains($0) }) { lastAgentMessage = lastAgentMessage.filter { live.contains($0.key) } }
         if turnEnds.keys.contains(where: { !live.contains($0) }) { turnEnds = turnEnds.filter { live.contains($0.key) } }

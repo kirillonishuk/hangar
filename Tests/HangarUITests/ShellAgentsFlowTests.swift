@@ -137,9 +137,9 @@ import Workspace
         let h = try await Harness(); defer { h.cleanup() }
         let s = try shell(h, "dev")
         send(h, s, .prompt, "s1", pid: getpid())
-        // Not connected: no answer.
+        // Not connected: no answer, so whose turn it is stays open.
         send(h, s, .prompt, "s2", pid: 9)
-        #expect(await waitUntil { h.app.heldHooks[s.leaf] == nil })
+        #expect(await waitUntil { h.app.state(ofLeaf: s.leaf) == .unknown })
         #expect(h.app.statuses.status(s.leaf).shellSession == "s1")
         #expect(await h.remote.connect("dev") == .connected)
         send(h, s, .prompt, "s2", pid: 9)
@@ -148,6 +148,67 @@ import Workspace
         send(h, s, .stop, "s2", pid: 9)  // asks nothing
         #expect(h.app.heldHooks[s.leaf] == nil)
         #expect(h.app.statuses.status(s.leaf).shellSession == "s1" && h.app.state(ofLeaf: s.leaf) == .working)
+    }
+
+    /// The server does not say whether the first claude is alive (HD-200): what the second one asks shows, the rest is unknown.
+    @Test func aRequestSurvivesASilentServer() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try shell(h, "dev")
+        var told: [Attention?] = []
+        h.app.onAttention = { told.append($1) }
+        send(h, s, .prompt, "s1", pid: try await deadPid())
+        send(h, s, .prompt, "s2", pid: 9)
+        send(h, s, .permissionRequest, "s2", pid: 9, tool: "Bash", command: "make")
+        try #require(await waitUntil { h.app.state(ofLeaf: s.leaf) == .waiting })
+        let asked = try #require(h.app.statuses.status(s.leaf).attention)
+        #expect(asked.command == "make" && !h.app.statuses.status(s.leaf).canAllow(asked.requestKey) && h.app.workingLeafCount == 0)
+        // Answered there: nobody is known to work or to wait.
+        send(h, s, .tool, "s2", pid: 9, tool: "Bash", command: "make")
+        #expect(h.app.state(ofLeaf: s.leaf) == .unknown && h.app.attentionItems.isEmpty)
+        send(h, s, .permissionRequest, "s2", pid: 9, tool: "Bash", command: "test")
+        let key = try #require(h.app.statuses.status(s.leaf).attention?.requestKey)
+        // The server answers at last: the first is dead, the second leads, its request is the same one and is not announced again.
+        #expect(await h.remote.connect("dev") == .connected)
+        let before = told.count
+        for _ in 0..<5 where h.app.statuses.status(s.leaf).shellSession == "s1" {
+            send(h, s, .subagentStop, "s2", pid: 9)
+            #expect(await waitUntil { h.app.heldHooks[s.leaf]?.asking != true })
+        }
+        let status = h.app.statuses.status(s.leaf)
+        #expect(status.shellSession == "s2" && status.state == .waiting && status.inTurn && h.app.heldHooks[s.leaf] == nil)
+        #expect(status.attention?.requestKey == key && told.count == before)
+    }
+
+    /// The first claude speaks up, or the server says it lives: the second was nested in it, and nothing of it is left.
+    @Test(arguments: [true, false]) func aLivingLeaderTakesItsStateBack(heard: Bool) async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try shell(h, "dev")
+        send(h, s, .prompt, "s1", pid: getpid())
+        send(h, s, .prompt, "s2", pid: 9)
+        send(h, s, .permissionRequest, "s2", pid: 9, tool: "Bash", command: "make")
+        try #require(await waitUntil { h.app.state(ofLeaf: s.leaf) == .waiting })
+        if heard {
+            send(h, s, .tool, "s1", pid: getpid(), tool: "Read")
+        } else {
+            #expect(await h.remote.connect("dev") == .connected)
+            for _ in 0..<5 where h.app.heldHooks[s.leaf] != nil {
+                send(h, s, .subagentStop, "s2", pid: 9)
+                #expect(await waitUntil { h.app.heldHooks[s.leaf]?.asking != true })
+            }
+        }
+        #expect(h.app.heldHooks[s.leaf] == nil && h.app.attentionItems.isEmpty)
+        #expect(h.app.state(ofLeaf: s.leaf) == .working && h.app.statuses.status(s.leaf).shellSession == "s1")
+    }
+
+    /// Events kept for an answer belong to that process of the tab.
+    @Test func aRelaunchForgetsHeldEvents() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try shell(h, "dev")
+        send(h, s, .prompt, "s1", pid: getpid())
+        send(h, s, .prompt, "s2", pid: 9)
+        #expect(await waitUntil { h.app.state(ofLeaf: s.leaf) == .unknown })
+        h.app.signal(.relaunched, leaf: s.leaf)
+        #expect(h.app.heldHooks[s.leaf] == nil && h.app.state(ofLeaf: s.leaf) == .idle)
     }
 
     @Test func heldEventsAreBounded() async throws {

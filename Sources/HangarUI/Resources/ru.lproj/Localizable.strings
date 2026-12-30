@@ -240,6 +240,7 @@
 "unknownNoConnection" = "неизвестно: нет связи";
 "unknownWasLost" = "неизвестно: связь прерывалась";
 "unknownRelaunched" = "неизвестно: Hangar перезапущен";
+"unknownNoAnswer" = "неизвестно: сервер не ответил";
 "unknownLast" = "Последнее: %@, %@";
 "lastWorking" = "работал";
 "lastPermission" = "ждал разрешения";

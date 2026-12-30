@@ -424,6 +424,13 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
         case "agent_needs_input":
             // Outside a turn it is about another session.
             if s.turnOn, !s.requests.contains(where: { $0.source == .question }) { ask(.question, .question, owner: owner) }
+        case "idle_prompt":
+            // About a minute at its prompt, no background agent running: a turn still on has lost its end (HD-200). A result,
+            // a request, a limit and whatever may still run are not its to end; one sent before the next prompt says nothing.
+            guard s.requests.isEmpty, s.alone, s.turn != .limit, detail.promptId.map(s.pastPrompts.contains) != true,
+                  s.turn != .working || s.background.isEmpty else { return }
+            s.lost = nil
+            if s.turn == .working { ends(.idle, nil) }
         case "quota_auto_resume_fired":
             if s.turn == .limit { works() }
         default: break

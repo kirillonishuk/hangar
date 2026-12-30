@@ -37,7 +37,7 @@ import TestSupport
         let root = NSTemporaryDirectory() + "hangar-sshm-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
         let path = root + "/ssh"
-        try writeScript("#!/bin/sh\n[ \"$1\" = warm ] && exit 0\n" + body, to: path)
+        try writeScript("#!/bin/sh\ncase \"$1\" in warm|-G) exit 0 ;; esac\n" + body, to: path)
         _ = try await Runner.local.run([path, "warm"], "/")
         return (SSHMaster(host: "dev", controlPath: root + "/cm", sshPath: path), root, { Self.cleanup(root) })
     }
@@ -75,6 +75,24 @@ import TestSupport
         let dd = try #require(call.firstIndex(of: "--"))
         #expect(call[dd + 1] == "dev")
         #expect(zip(call, call.dropFirst()).contains { $0 == ("-S", f.cp) })
+    }
+
+    /// A server that never answers the forward did not refuse it; asked again over the same master, the socket is bound anew.
+    @Test func aLateForwardIsNoRefusal() async throws {
+        let (f, cleanup) = try await fake(); defer { cleanup() }
+        let m = f.master()
+        defer { m.exit() }
+        #expect(await m.connect(timeout: patient) == .success(f.home))
+        let remote = f.home + "/.hangar/hangar.sock", local = f.dir + "/x.sock"
+        func bound() -> Bool { (try? FileManager.default.destinationOfSymbolicLink(atPath: remote)) == local }
+        try f.flag("slowforward")
+        #expect(await m.forward(remote: remote, local: local, timeout: 5) == .late)
+        try FileManager.default.removeItem(atPath: f.dir + "/slowforward")
+        #expect(!bound())
+        #expect(await m.forward(remote: remote, local: local, again: true, timeout: patient) == .ready)
+        #expect(bound())
+        try f.flag("noforward")
+        #expect(await m.forward(remote: remote, local: local, again: true, timeout: patient) == .refused)
     }
 
     @Test func authFailureClassified() async throws {
@@ -133,7 +151,7 @@ import TestSupport
         let remote = home + "/.hangar/hangar.sock", local = f.dir + "/x.sock"
         try FileManager.default.createDirectory(atPath: home + "/.hangar", withIntermediateDirectories: true)
         try "stale".write(toFile: remote, atomically: true, encoding: .utf8)
-        #expect(await m.forward(remote: remote, local: local))
+        #expect(await m.forward(remote: remote, local: local) == .ready)
         var isDir: ObjCBool = false
         #expect(FileManager.default.fileExists(atPath: home + "/.hangar/run", isDirectory: &isDir) && isDir.boolValue)
         #expect((try? FileManager.default.destinationOfSymbolicLink(atPath: remote)) == local)

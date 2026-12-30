@@ -558,8 +558,12 @@ func remoteAddWarnings(_ info: HostInfo) -> [String] {
     let install = "; open Hangar → Server to install"
     var out = r.missingRequired.map { "\($0.rawValue) missing on server" + install }
     if r.remoteOutdated(current: hangarRemoteVersion) { out.append("hangar-remote missing or outdated on server" + install) }
-    if r.socketClient == nil { out.append("no socket client (python3, socat or nc) on server, agent statuses unavailable" + install) }
-    if !info.forwarding { out.append("socket forwarding refused by server, agent statuses unavailable") }
+    if r.socketClient == nil { out.append("no socket client (python3, socat or nc -U) on server, agent statuses unavailable" + install) }
+    switch info.socket {
+    case .ready?: break
+    case .refused?: out.append("socket forwarding refused by server, agent statuses unavailable")
+    case .late?, nil: out.append("socket forwarding not ready in time, agent statuses unavailable for now")
+    }
     return out
 }
 

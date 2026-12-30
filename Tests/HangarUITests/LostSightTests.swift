@@ -344,7 +344,7 @@ import Workspace
         hook(h, dev, .stop)
         #expect(h.app.state(ofLeaf: dev.leaf) == .done)
         var info = try #require(h.remote.hosts["dev"])
-        info.forwarding = true
+        info.socket = .ready
         #expect(info.canHear)
         info.report?.socketClient = nil
         #expect(!info.canHear)

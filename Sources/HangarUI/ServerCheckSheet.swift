@@ -123,7 +123,7 @@ struct ServerCheckView: View {
     @ViewBuilder private func content(_ r: ServerReport) -> some View {
         let report = VStack(alignment: .leading, spacing: 0) {
             tools(r)
-            warnings(r)
+            warnings
             planBlock.padding(.top, Theme.sheetGap)
             if case .failed(let message) = model.phase { errorText(message).padding(.top, Theme.sheetMessageTop) }
         }
@@ -191,8 +191,8 @@ struct ServerCheckView: View {
 
     // MARK: Warnings, plan
 
-    @ViewBuilder private func warnings(_ r: ServerReport) -> some View {
-        let lines = (r.socketClient == nil ? [L10n.noStatusClient] : []) + (model.forwarding ? [] : [L10n.forwardFailed])
+    @ViewBuilder private var warnings: some View {
+        let lines = model.statusProblems
         if !lines.isEmpty {
             VStack(alignment: .leading, spacing: Theme.sheetLineGap) {
                 ForEach(lines, id: \.self) { Text($0).foregroundStyle(Theme.ui.waiting) }

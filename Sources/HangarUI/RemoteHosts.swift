@@ -14,8 +14,10 @@ public struct HostInfo: Equatable {
     public var state: HostState = .disconnected
     public var home: String?
     public var report: ServerReport?
+    /// What became of forwarding the host socket to the server; nil — not connected.
+    public var socket: SocketForward?
     /// The host socket is forwarded to the server: agent statuses and limits arrive.
-    public var forwarding = false
+    public var forwarding: Bool { socket == .ready }
     /// Hooks can reach Hangar: the socket is there and something on the server can write to it.
     public var canHear: Bool { forwarding && report?.socketClient != nil }
     /// `canHear` of the last connection, kept after its loss.
@@ -84,6 +86,8 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         let master: SSHMaster
         var server: ControlServer?
         var inFlight: Task<Void, Never>?
+        /// Forwarding asked for once more over the live master.
+        var forwardingAgain: Task<Void, Never>?
         /// Identifies `inFlight`: an older attempt finishing must not clear a newer one.
         var attemptID = 0
         var cancelTimer: (() -> Void)?
@@ -124,10 +128,38 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         return state(host)
     }
 
-    /// «Проверить сервер»: the check again over the live master.
+    /// «Проверить сервер»: the check again over the live master, and the forwarding if it is not there.
     public func recheck(_ host: String) async {
         guard state(host) == .connected, let link = links[host] else { return }
-        if case let .success(r) = await check(host, link.master) { set(host) { $0.report = r } }
+        if case let .success(r) = await check(host, link.master), state(host) == .connected { set(host) { $0.report = r; $0.hears = $0.canHear } }
+        await forwardAgain(host)
+    }
+
+    private func forwardAgain(_ host: String) async {
+        guard let link = links[host], let info = hosts[host], info.state == .connected, !info.forwarding, let home = info.home else { return }
+        if let t = link.forwardingAgain { return await t.value }
+        let attempt = link.attemptID, gen = link.generation
+        let t = Task {
+            let socket = await openSocket(host, link, home: home, again: true)
+            link.forwardingAgain = nil
+            guard link.attemptID == attempt, link.generation == gen, state(host) == .connected else { return }
+            set(host) { $0.socket = socket; $0.hears = $0.canHear }
+        }
+        link.forwardingAgain = t
+        await t.value
+    }
+
+    /// The host's own socket, passed on to the server. Not to be listened on here — nothing to pass on yet: as `late`.
+    private func openSocket(_ host: String, _ link: Link, home: String, again: Bool) async -> SocketForward {
+        if link.server == nil {
+            let server = ControlServer(path: paths.hostSocket(host), remote: true, handler: { [weak self] m in self?.onMessage(host, m) },
+                                       statusline: statusline, usage: usage)
+            do { try server.start(); link.server = server } catch {
+                uiLog.error("host socket \(host, privacy: .public): \(String(describing: error), privacy: .public)")
+                return .late
+            }
+        }
+        return await link.master.forward(remote: home + "/.hangar/hangar.sock", local: paths.hostSocket(host), again: again, timeout: forwardTimeout)
     }
 
     /// Commands on the host; while it is not connected they fail at once instead of dialing ssh directly.
@@ -173,8 +205,9 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         onChange?(host)
     }
 
-    /// A host paused for activation gets its next attempt now.
+    /// A host paused for activation gets its next attempt now; a socket the server did not take in time is offered again.
     public func appBecameActive() {
+        for (host, info) in hosts where info.state == .connected && info.socket == .late { Task { await forwardAgain(host) } }
         for (host, link) in links where link.waiting && link.inFlight == nil {
             link.waiting = false
             link.attempts += 1
@@ -234,7 +267,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         link.master.exit()
         link.server?.stop()  // unlinks the host socket
         link.server = nil
-        set(host) { $0.forwarding = false }
+        set(host) { $0.socket = nil }
     }
 
     /// Stores the attempt before returning, so any `connect` from now on awaits this same task.
@@ -277,20 +310,15 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
             return failed(host, link, f)
         }
         guard gen == link.generation else { return }
-        var forwarding = false
-        if link.server == nil {
-            let server = ControlServer(path: paths.hostSocket(host), remote: true, handler: { [weak self] m in self?.onMessage(host, m) },
-                                       statusline: statusline, usage: usage)
-            do { try server.start(); link.server = server } catch { uiLog.error("host socket \(host, privacy: .public): \(String(describing: error), privacy: .public)") }
-        }
-        if link.server != nil {
-            forwarding = await link.master.forward(remote: home + "/.hangar/hangar.sock", local: paths.hostSocket(host), timeout: forwardTimeout)
-        }
+        // One still trying for the old master would remove the new socket.
+        if let t = link.forwardingAgain { await t.value }
+        guard gen == link.generation else { return }
+        let socket = await openSocket(host, link, home: home, again: false)
         guard gen == link.generation else { return }
         // Checked right before `.connected` with no suspension in between; a later death finds `.connected` (see `lost`).
         if link.died { link.master.exit(); return failed(host, link, .unreachable("connection lost")) }
         link.attempts = 0; link.reconnecting = false
-        set(host) { $0 = HostInfo(state: .connected, home: home, report: report, forwarding: forwarding, authFailed: false); $0.hears = $0.canHear }
+        set(host) { $0 = HostInfo(state: .connected, home: home, report: report, socket: socket, authFailed: false); $0.hears = $0.canHear }
         onConnected?(host)
     }
 
@@ -325,7 +353,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         link.server?.stop()
         link.server = nil
         set(host) {
-            $0.state = .unreachable(message); $0.forwarding = false; $0.retryPaused = false
+            $0.state = .unreachable(message); $0.socket = nil; $0.retryPaused = false
             if auth { $0.authFailed = true }
             $0.unsupportedShell = shell
         }
@@ -338,7 +366,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
             if link.inFlight != nil { link.died = true }
             return
         }
-        set(host) { $0.forwarding = false }
+        set(host) { $0.socket = nil }
         onLost?(host)
         link.reconnecting = true
         link.attempts = 0

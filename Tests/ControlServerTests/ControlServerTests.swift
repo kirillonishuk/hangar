@@ -20,8 +20,8 @@ final class SocketDir {
 @MainActor final class Inbox {
     var messages: [ControlMessage] = []
     /// Returns as soon as `n` arrive (messages are delivered on the main actor).
-    func wait(count n: Int) async -> [ControlMessage] {
-        _ = await waitUntil { messages.count >= n }
+    func wait(count n: Int, polls: Int = 3000) async -> [ControlMessage] {
+        _ = await waitUntil(polls: polls) { messages.count >= n }
         return messages
     }
 }

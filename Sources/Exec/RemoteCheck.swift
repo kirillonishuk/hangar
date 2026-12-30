@@ -1,7 +1,8 @@
 import Foundation
 
 /// Read-only probe of a server (POSIX sh). Prints only `HANGAR <key> <value>` lines, control characters removed,
-/// `end` last. Tools are only asked for `--version` (`tmux -V`); nothing is written.
+/// `end` last. Tools are only asked for `--version` (`tmux -V`),
+/// the socket clients for whether they know unix sockets; nothing is written.
 /// shortcut: a tool whose `--version` hangs hangs the check; the caller's cancel kills ssh. Add a timeout if seen.
 public let serverCheckScript = #"""
 p() { printf 'HANGAR %s\n' "$(printf '%s' "$*" | tr -d '\000-\037\177')"; }
@@ -31,9 +32,18 @@ for t in git tmux claude codex curl npm; do
     *) p missing "$t" ;;
   esac
 done
+# Able, not only present: a stub python3 or an nc without -U sends nothing. The same tests as in hangar-remote.
+can() {
+  command -v "$1" >/dev/null 2>&1 || return 1
+  case $1 in
+    python3) python3 -I -c 'import socket; socket.socket(socket.AF_UNIX)' </dev/null >/dev/null 2>&1 ;;
+    socat) case $(socat -V </dev/null 2>/dev/null) in *"WITH_UNIX 1"*) ;; *) return 1 ;; esac ;;
+    nc) case $(nc -h </dev/null 2>&1) in *-U*) ;; *) return 1 ;; esac ;;
+  esac
+}
 c=none
 for m in python3 socat nc; do
-  if command -v "$m" >/dev/null 2>&1; then c=$m; break; fi
+  if can "$m"; then c=$m; break; fi
 done
 p client "$c"
 r=none
@@ -77,6 +87,7 @@ public struct ServerReport: Equatable, Sendable {
     public var uid: Int
     public var hasSudo: Bool
     public var tools: [RemoteTool: ToolInfo]
+    /// What can write to Hangar's socket there: `python3`, `socat` or an `nc` that knows `-U`.
     public var socketClient: String?
     public var remoteVersion: Int?
     /// The login shell's PATH (where the check found the tools); every later command on the host runs with it.

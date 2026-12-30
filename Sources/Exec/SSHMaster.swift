@@ -37,6 +37,9 @@ func readyHome(_ line: Substring) -> String? {
     return home
 }
 
+/// What became of asking the server to pass Hangar's socket on: `late` — no answer in time, `refused` — it said no.
+public enum SocketForward: Sendable { case ready, late, refused }
+
 /// The control master of one host: a child process of the app (HD-047). Ready = the marker on stdout, lost = the process
 /// exited; no polling. `connect()` right after `exit()` first waits for that `-O exit` (≤ 3 s): run later, it would
 /// stop the new master on the same socket.
@@ -78,17 +81,24 @@ public final class SSHMaster: @unchecked Sendable {
         return await p.start(timeout: timeout) { [weak self] failure in self?.onExit?(failure) }
     }
 
-    /// Links `remote` (a socket path on the server) to the local socket through the master; true = forwarded.
-    public func forward(remote: String, local: String, timeout: Double = 10) async -> Bool {
-        guard let host = validSSHHost(host), !remote.contains(":"), !local.contains(":") else { return false }
+    /// Links `remote` (a socket path on the server) to the local socket through the master. `again`: this master was asked
+    /// before. OpenSSH answers a repeated forward «done» without binding anew, so the old one is cancelled first.
+    public func forward(remote: String, local: String, again: Bool = false, timeout: Double = 10) async -> SocketForward {
+        guard let host = validSSHHost(host), !remote.contains(":"), !local.contains(":") else { return .refused }
         let runner = Runner.ssh(host: host, controlPath: controlPath, sshPath: sshPath)
         let (cp, ssh) = (controlPath, sshPath)
         return await withTimeout(timeout) {
+            let forward = { (op: String) in
+                try? await runProcess(ssh, ["-S", cp, "-O", op, "-R", remote + ":" + local, "--", host], cwd: "/", env: ProcessInfo.processInfo.environment)
+            }
+            if again { _ = await forward("cancel") }
             // sshd's StreamLocalBindUnlink defaults to no: a stale socket file would make -R fail.
             let prep = try? await runner.run(["sh", "-c", #"mkdir -p -m 700 "$HOME/.hangar/run" && rm -f "$1""#, "sh", remote], "")
-            guard prep?.status == 0 else { return false }
-            let argv = ["-S", cp, "-O", "forward", "-R", remote + ":" + local, "--", host]
-            return (try? await runProcess(ssh, argv, cwd: "/", env: ProcessInfo.processInfo.environment))?.status == 0
+            guard let prep, prep.status != 255, !Task.isCancelled else { return .late }  // the link, not the server's word
+            guard prep.status == 0 else { return .refused }
+            let r = await forward("forward")
+            if r?.status == 0 { return .ready }
+            return r == nil || Task.isCancelled ? .late : .refused
         }
     }
 

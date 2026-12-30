@@ -40,9 +40,11 @@ public struct ClipboardPromptText: Sendable {
     /// ⌘-click on a link: the matched text as printed (a URL or a bare path, maybe `:line`), untrusted; the host resolves it.
     public var onOpenURL: ((String) -> Void)?
     /// Something was typed, pasted or sent into this surface (a password, a command): a new surface per launch.
-    public internal(set) var hadInput = false { didSet { onInput?() } }
-    /// Every such input, before it reaches the program.
+    public internal(set) var hadInput = false { didSet { onInput?(); onTyped?() } }
+    /// Every such input, before it reaches the program; mouse presses and the wheel too.
     public var onInput: (() -> Void)?
+    /// `onInput` without the mouse: keys, paste, dictation, text sent by Hangar.
+    public var onTyped: (() -> Void)?
 
     // nonisolated(unsafe): freed in deinit, which is nonisolated; only touched on main.
     nonisolated(unsafe) private(set) var surface: ghostty_surface_t?

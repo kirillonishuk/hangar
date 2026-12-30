@@ -89,9 +89,9 @@ import Workspace
         let codex = f.leaves[1].id
         f.app.signal(.bell, leaf: codex)
         #expect(f.app.state(ofLeaf: codex) == .waiting)
-        f.app.typed(leafId: f.leaves[0].id)
+        f.app.answered(leafId: f.leaves[0].id)
         #expect(f.app.state(ofLeaf: codex) == .waiting)
-        f.app.typed(leafId: codex)
+        f.app.answered(leafId: codex)
         #expect(f.app.state(ofLeaf: codex) == .idle && f.app.attentionItems.isEmpty && cleared == [codex])
     }
 

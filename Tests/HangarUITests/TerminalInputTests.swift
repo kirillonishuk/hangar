@@ -55,8 +55,13 @@ import Workspace
         #expect(counted { $0.mouseMoved(with: moved); $0.mouseUp(with: up) } == 0)
         // A click is nothing typed: a login that failed at once is still retried (HD-124).
         let view = TerminalSurfaceView(spec: LaunchSpec(command: "/bin/true", cwd: "/tmp", env: [:]))
+        var typed = 0
+        view.onTyped = { typed += 1 }
         view.mouseDown(with: left)
-        #expect(!view.hadInput)
+        view.scrollWheel(with: wheel)
+        #expect(!view.hadInput && typed == 0)
+        view.paste(nil)
+        #expect(view.hadInput && typed == 1)
     }
 
     // MARK: …and from there the status, on both surfaces
@@ -74,6 +79,23 @@ import Workspace
         app.codexRead = nil
         let task = app.state.tasks[0]
         return (app, TerminalArea(app: app), task.tabs[0].root.leaves[0], task.drawer.leaf!, tab)
+    }
+
+    /// Codex asked by a bell and still waits: a click, the wheel or a reconnected ssh answer nothing (HD-200).
+    @Test func onlyTypingEndsABellsQuestion() throws {
+        let f = make()
+        var codex = UUID()
+        f.app.perform { codex = $0.addTab(taskId: $0.tasks[0].id, kind: .codex) }
+        f.area.startHidden(tabId: codex)
+        let leaf = try #require(f.app.state.tasks[0].tabs.last).root.leaves[0].id
+        let view = try #require(f.area.leafViews[leaf])
+        for act in [{ view.onInput?() }, { view.onRelaunch?(true) }] {
+            view.onBell?()
+            act()
+            #expect(f.app.state(ofLeaf: leaf) == .waiting && f.app.attentionItems.map(\.leafId) == [leaf])
+        }
+        view.onTyped?()
+        #expect(f.app.state(ofLeaf: leaf) == .idle && f.app.attentionItems.isEmpty)
     }
 
     private func asks(_ app: AppState, _ leaf: UUID, _ tab: UUID) -> UUID? {

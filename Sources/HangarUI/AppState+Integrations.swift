@@ -205,6 +205,7 @@ extension AppState {
         let result = (paths.claude, paths.codex, json)
         integrationPathsCache = result
         agentDirsSilent = findAgentDirs != nil && dirs == nil
+        recallActivity()
         return result
     }
 

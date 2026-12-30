@@ -73,7 +73,7 @@ extension AppState {
             line.dim = true
             if let leaf = leaves.first(where: { self.state(ofLeaf: $0.id) == .unknown }) {
                 let s = statuses.status(leaf.id)
-                line.text = L10n.rowUnknown(s)
+                line.text = L10n.rowUnknown(s, unheard(leaf))
                 line.slot = s.lost.map { rowClock($0.at, now: now) }
             }
         case .done:
@@ -90,17 +90,16 @@ extension AppState {
             }
         case .idle:
             line.dim = true
-            quiet(&line, task, hasAgent: leaves.contains { $0.kind == .claude || $0.kind == .codex }, now: now)
+            quiet(&line, task, now: now)
         }
         return line
     }
 
-    /// Nothing goes on: how the last turn ended, else when it was, else what the chat is ready for.
-    private func quiet(_ line: inout ChatLine, _ task: HangarTask, hasAgent: Bool, now: Date) {
+    /// Nothing goes on: how the last turn ended, else when it was. Nothing known — no words: the same «готов» in every row tells nothing.
+    private func quiet(_ line: inout ChatLine, _ task: HangarTask, now: Date) {
         guard let last = task.activity else {
             if let used = state.freeChat(ofTask: task.id)?.lastUsedAt { line.put(rowClock(used, now: now), ownWords: true) }
             else if let note = task.note { line.put(note, ownWords: false) }
-            else { line.put(hasAgent ? L10n.rowReady : L10n.tabCount(task.tabs.count), ownWords: true) }
             return
         }
         guard let end = last.end else { line.put(rowClock(last.at, now: now), ownWords: true); return }

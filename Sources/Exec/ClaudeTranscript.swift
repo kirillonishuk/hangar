@@ -11,6 +11,14 @@ public func claudeProjectFolder(_ path: String) -> String? {
     return name.count <= 200 ? name : nil
 }
 
+/// When a conversation begun in `cwd` was last written to: its file's date, nothing is read. nil — no such file.
+public func transcriptDate(id: String, cwd: String, configDir: URL) -> Date? {
+    [cwd, URL(fileURLWithPath: cwd).resolvingSymlinksInPath().path].compactMap(claudeProjectFolder).lazy.compactMap {
+        let file = configDir.appendingPathComponent("projects").appendingPathComponent($0).appendingPathComponent(id + ".jsonl")
+        return (try? FileManager.default.attributesOfItem(atPath: file.path))?[.modificationDate] as? Date
+    }.first
+}
+
 /// The first `cwd` among a transcript's first lines (JSON, so escaped paths compare right); nil when none has one.
 func firstRecordedCwd(_ data: Data) -> String? {
     for line in data.prefix(1_048_576).split(separator: UInt8(ascii: "\n")).prefix(200) {

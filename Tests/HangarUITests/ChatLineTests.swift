@@ -1,6 +1,7 @@
 import AgentStatus
 import AppKit
 import ControlServer
+import Exec
 import Foundation
 import SwiftUI
 import Testing
@@ -153,7 +154,7 @@ import Workspace
     /// The saved end speaks after a restart, in the quiet colour; an older state has only what it has.
     @Test func aRestartKeepsTheWords() throws {
         let w = World(at: start); defer { w.end() }
-        #expect(w.app.chatLine(of: w.task, now: start).plain == "Готов к работе")
+        #expect(w.app.chatLine(of: w.task, now: start).plain.isEmpty)
         w.hook(.prompt)
         w.hook(.stopFailure) { $0.error = "server_error" }
         let saved = try JSONDecoder().decode(WorkspaceState.self, from: JSONEncoder().encode(w.app.state))
@@ -173,7 +174,7 @@ import Workspace
             child = $0.addSubSession(parent: w.chat, name: "sub", kind: .claude)!.task
             $0.setSubsCollapsed(taskId: w.chat, true)
         }
-        #expect(w.app.chatLine(of: w.task, now: start).plain == "1 подчат · готов к работе")
+        #expect(w.app.chatLine(of: w.task, now: start).plain == "1 подчат")
         let tab = w.app.state.tasks.first { $0.id == child }!.tabs[0]
         var e = EventMessage(tab: tab.id, leaf: tab.root.leaves[0].id, kind: .permissionRequest)
         e.tool = "Bash"
@@ -233,5 +234,38 @@ import Workspace
         L10n.language = .en
         #expect(rowElapsed(since: start, now: after(130)) == L10n.freeTimeHours(2))
         #expect(ChatRow.short("docs-site") == "docs-site" && ChatRow.short(String(repeating: "a", count: 40)).count == Theme.rowPlaceMax)
+    }
+
+    /// Chats from before HD-204: the conversation's own date, once; a known end is never replaced.
+    @Test func anOlderChatHasTheDateOfItsConversation() throws {
+        let w = World(at: start); defer { w.end() }
+        let id = "0f3c7f5e-1111-4222-8333-444455556666"
+        let leaf = w.task.tabs[0].root.leaves[0]
+        w.app.perform { $0.setAgentSessionId(leafId: leaf.id, id) }
+        w.app.claudeSettingsURL = w.dir.appendingPathComponent("claude/settings.json")
+        w.app.recallActivity()
+        #expect(w.task.activity == nil)
+        let folder = w.dir.appendingPathComponent("claude/projects/" + (try #require(claudeProjectFolder(leaf.cwd))))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent(id + ".jsonl")
+        try Data("{}".utf8).write(to: file)
+        try FileManager.default.setAttributes([.modificationDate: start.addingTimeInterval(-86400)], ofItemAtPath: file.path)
+        w.app.recallActivity()
+        #expect(w.app.chatLine(of: w.task, now: start).plain == L10n.sessionsYesterday)
+        w.hook(.stop) { $0.message = "Готово, тесты зелёные" }
+        w.app.recallActivity()
+        #expect(w.task.activity?.text == "Готово, тесты зелёные")
+    }
+
+    /// Everything fits — the waiting block has its height, «Новый чат» is right under the last chat; else the block shrinks first,
+    /// then the list scrolls; «Новый чат» and what is below never leave.
+    @Test func theListAndTheWaitingOnesShareTheHeight() {
+        func block(_ room: CGFloat) -> CGFloat { [150, 110, 70].first { $0 <= room } ?? 70 }
+        func h(_ list: CGFloat) -> [CGFloat] {
+            let r = SidebarColumn.heights(total: 600, list: list, add: 32, rest: 140, waiting: block)
+            return [r.list, r.waiting]
+        }
+        #expect(h(200) == [200, 150] && h(300) == [300, 110] && h(350) == [350, 70] && h(900) == [358, 70])
+        #expect(SidebarColumn.heights(total: 100, list: 50, add: 32, rest: 140, waiting: { _ in 0 }).list == 0)
     }
 }

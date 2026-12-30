@@ -186,13 +186,20 @@ extension AppState {
         return L10n.limitUntil(clock)
     }
 
+    enum Unheard { case noConnection, deaf }
+
+    /// Why a server's agent cannot be heard now; nil — it can (or runs on this Mac).
+    func unheard(_ leaf: Leaf) -> Unheard? {
+        guard let host = remoteLeafHost(leaf.id).map({ remote.hosts[$0] ?? HostInfo() }) else { return nil }
+        return host.state != .connected ? .noConnection : host.canHear ? nil : .deaf
+    }
+
     /// «неизвестно: нет связи», below «Последнее: ждал разрешения, 14:02» (after a relaunch nothing earlier is known).
     func unknownText(_ leaves: [Leaf]) -> String {
         guard let leaf = leaves.first(where: { state(ofLeaf: $0.id) == .unknown }) else { return L10n.statusLabel(.unknown) }
         let s = statuses.status(leaf.id)
         if s.lost?.reason == .noAnswer { return L10n.unknownNoAnswer }
-        let host = remoteLeafHost(leaf.id).map { remote.hosts[$0] ?? HostInfo() }
-        let why = host.map { $0.state != .connected ? L10n.unknownNoConnection : $0.canHear ? nil : L10n.unknownDeaf } ?? nil
+        let why = unheard(leaf).map { $0 == .noConnection ? L10n.unknownNoConnection : L10n.unknownDeaf }
         guard let lost = s.lost, lost.reason == .connection else { return why ?? L10n.unknownRelaunched }
         return (why ?? L10n.unknownWasLost) + "\n"
             + L10n.unknownLast(s.lastKnown, permission: s.attention?.reason == .permission, at: resetClock(lost.at, now: clock(), calendar: .current))

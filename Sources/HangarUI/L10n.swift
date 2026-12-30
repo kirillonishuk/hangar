@@ -214,8 +214,8 @@ import Workspace
         case subChatsOne, subChatsFew, subChatsMany, subChatsWorking, subChatsWaitingOne, subChatsWaitingFew, subChatsWaitingMany, subChatLimit, subChatError, subChatsShow, subChatsHide
         // A chat's row (HD-204).
         case rowAsksPermission, rowAsks, rowFailed, rowLimit, rowLimitUntil, rowLimitWas, rowWorking, rowDone
-        case rowInterrupted, rowReady, rowSetupFailed, rowErrorUnknown, rowUnknown, rowUnknownWorked, rowUnknownPermission, rowUnknownQuestion
-        case rowUnknownRelaunched, rowUnknownSilent, stepEdit, stepEditAny, stepRead, stepReadAny, stepCommand, stepCommandAny
+        case rowInterrupted, rowSetupFailed, rowErrorUnknown, rowUnknown, rowUnknownWorked, rowUnknownPermission, rowUnknownQuestion
+        case rowUnknownRelaunched, rowUnknownSilent, rowUnknownNoConnection, rowUnknownDeaf, stepEdit, stepEditAny, stepRead, stepReadAny, stepCommand, stepCommandAny
         case stepSearch, stepWeb, agentErrorServer, agentErrorLogin, agentErrorOrg, agentErrorHold, agentErrorBilling, agentErrorRequest
         case agentErrorModel, agentErrorTokens, agentErrorCloud, archiveRow, archiveAll, archiveReturn, archiveShow, archiveHide
         case subagentsShow, subagentsHide, subagentRunning, subagentDone, subagentFailed, subagentUnderMinute, subagentMinutes
@@ -1422,13 +1422,13 @@ extension L10n {
     static var rowWorking: String { s(.rowWorking) }
     static var rowDone: String { s(.rowDone) }
     static var rowInterrupted: String { s(.rowInterrupted) }
-    static var rowReady: String { s(.rowReady) }
     static var rowSetupFailed: String { s(.rowSetupFailed) }
     static var rowErrorUnknown: String { s(.rowErrorUnknown) }
-    /// Out of sight (HD-191): why nothing is known, else what it was at last.
-    static func rowUnknown(_ status: LeafStatus) -> String {
+    /// Out of sight (HD-191): why nothing is known, else what it was at last; the tooltip and the server's row have the rest.
+    static func rowUnknown(_ status: LeafStatus, _ unheard: AppState.Unheard?) -> String {
         switch status.lost?.reason {
-        case .relaunch: s(.rowUnknownRelaunched)
+        case _ where unheard == .deaf: s(.rowUnknownDeaf)
+        case .relaunch: s(unheard == .noConnection ? .rowUnknownNoConnection : .rowUnknownRelaunched)
         case .noAnswer: s(.rowUnknownSilent)
         default:
             switch status.lastKnown {

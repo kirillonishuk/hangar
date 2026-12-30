@@ -1471,7 +1471,8 @@
 "rowWorking" = "Working";
 "rowDone" = "Done";
 "rowInterrupted" = "Interrupted";
-"rowReady" = "Ready";
+"rowUnknownNoConnection" = "Unknown · no connection";
+"rowUnknownDeaf" = "Unknown · the server sends no statuses";
 "rowSetupFailed" = "the copy was not set up";
 "rowErrorUnknown" = "the agent stopped";
 "rowUnknown" = "Unknown";

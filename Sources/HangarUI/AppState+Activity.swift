@@ -1,5 +1,6 @@
 import AgentStatus
 import ControlServer
+import Exec
 import Foundation
 import Workspace
 
@@ -29,6 +30,19 @@ extension AppState {
         case .sessionStart where e.source != "compact", .sessionEnd: clearStep(leaf)
         default: break
         }
+    }
+
+    /// Chats from before HD-204 have no `activity`: once, the date of their conversation on this Mac, so their rows are not empty.
+    func recallActivity() {
+        let dir = claudeConfigDir
+        var found: [UUID: Date] = [:]
+        for task in state.tasks where !task.archived && task.activity == nil {
+            found[task.id] = chatLeaves(of: task).compactMap { leaf in
+                remoteLeafHost(leaf.id) == nil ? validSessionId(leaf.agentSessionId).flatMap { transcriptDate(id: $0, cwd: leaf.cwd, configDir: dir) } : nil
+            }.max()
+        }
+        guard !found.isEmpty else { return }
+        perform { s in for (id, at) in found { s.setActivity(taskId: id, ChatActivity(at: at)) } }
     }
 
     private func noteStep(_ leaf: UUID, _ step: AgentStep) {

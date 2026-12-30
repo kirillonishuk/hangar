@@ -1,7 +1,7 @@
 import SwiftUI
 import Workspace
 
-/// The selected project's chats (§3.3, HD-185): pinned ones first, a line, the rest in their order, «Новый чат» last. The
+/// The selected project's chats (§3.3, HD-185): pinned ones first, a line, the rest in their order. The
 /// project itself is the tab above; its menu, «+» and order live there.
 struct ProjectSidebar: View {
     let ctx: ActionContext
@@ -30,16 +30,11 @@ struct ProjectSidebar: View {
             }
             .modifier(DragLook(dy: drag?.chat == chat ? drag?.dy ?? 0 : 0, line: dropSlot?.row == chat ? dropSlot?.edge : nil))
         }
-        let available = app.isAvailable(project)
-        SidebarLinkRow(icon: .add, title: L10n.newTask, help: available ? L10n.help(L10n.newTaskHelp, .newTask) : reason,
-                       collapsed: collapsed, inRail: true, action: available ? { app.newChat(in: project.id) } : nil)
         // Its worktree list (nested copies for settings and search, HD-134): asked once when first shown, then with its chats' checks.
         Color.clear.frame(height: 0).onAppear {
             app.loadWorktrees(projectId: project.id)
         }
     }
-
-    private var reason: String { project.host.map(L10n.hostOffline) ?? L10n.folderMissing(project.path) }
 
     // MARK: Reorder
 

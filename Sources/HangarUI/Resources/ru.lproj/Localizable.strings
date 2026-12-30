@@ -1471,7 +1471,8 @@
 "rowWorking" = "Работает";
 "rowDone" = "Готово";
 "rowInterrupted" = "Прервано";
-"rowReady" = "Готов к работе";
+"rowUnknownNoConnection" = "Неизвестно · нет связи";
+"rowUnknownDeaf" = "Неизвестно · сервер не передаёт статусы";
 "rowSetupFailed" = "подготовка копии не удалась";
 "rowErrorUnknown" = "агент остановился";
 "rowUnknown" = "Неизвестно";

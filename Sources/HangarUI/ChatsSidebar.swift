@@ -22,7 +22,7 @@ struct ChatsSidebar: View {
         }
     }
 
-    /// Pinned, open and recent chats, then «Новый чат» and «Все чаты (N)…» when some aren't listed; none yet — what they are for.
+    /// Pinned, open and recent chats, then «Все чаты (N)…» when some aren't listed; none yet — what they are for.
     @ViewBuilder private var chatsSection: some View {
         let rows = app.state.withSubSessions(app.sidebarFreeChats())
         if !rows.isEmpty || !collapsed {
@@ -35,7 +35,6 @@ struct ChatsSidebar: View {
                     .padding(.horizontal, Theme.sectionHeaderX)
                     .padding(.vertical, Theme.Space.s1)
             }
-            SidebarLinkRow(icon: .add, title: L10n.newTask, help: L10n.help(L10n.newFreeChat, .newFreeChat), collapsed: collapsed) { app.newFreeChat() }
             if app.freeChatsBeyond(rows.map(\.task)) {
                 SidebarLinkRow(title: L10n.allFreeChats(app.state.freeChats.count), help: L10n.help(L10n.sessionsViewHelp, .sessions), collapsed: collapsed) {
                     app.showSessionsView(scope: .chats)

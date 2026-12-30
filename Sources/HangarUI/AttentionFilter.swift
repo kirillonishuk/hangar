@@ -53,8 +53,8 @@ extension AppState {
     }
 }
 
-/// Above the limits, only while somebody waits: up to three rows, the rest a number. It grows upwards, so the chats above
-/// don't move under the pointer. A click opens the chat and its tab. In the rail: the first one's icon and how many; a
+/// Above the limits, only while somebody waits: up to three rows, fewer when the list has no room, the rest a number. It
+/// grows upwards, so the chats above don't move under the pointer. A click opens the chat and its tab. In the rail: the first one's icon and how many; a
 /// click opens that first one, and then the next.
 struct WaitingElsewhere: View {
     let ctx: ActionContext
@@ -79,21 +79,31 @@ struct WaitingElsewhere: View {
             .padding(.vertical, Theme.Space.s1)
             .overlay(alignment: .top) { Rectangle().fill(Theme.ui.line).frame(height: 1) }
         } else if !waiting.isEmpty {
-            let all = { app.perform { $0.attentionOnly = true } }
-            let help = L10n.help(L10n.allWaiting, .attentionFilter)
-            VStack(spacing: 0) {
-                SectionHeader(title: L10n.waitingElsewhere, collapsed: false, top: 0, buttonIcon: .chevronUp, buttonHelp: help, buttonAlwaysVisible: true, button: all)
-                ForEach(waiting.prefix(Theme.waitingElsewhereRows)) { task in
-                    let place = app.placeName(of: task)  // a server's terminal has none: no room kept for it
-                    ChatRow(ctx: ctx, task: task, place: place.isEmpty ? nil : place, nests: false, collapsed: false)
-                }
-                if waiting.count > Theme.waitingElsewhereRows {
-                    SidebarLinkRow(title: L10n.waitingMore(waiting.count - Theme.waitingElsewhereRows), help: help, collapsed: false, action: all)
-                }
+            // The list above needs the room: fewer rows, more in «Ещё N».
+            ViewThatFits(in: .vertical) {
+                block(waiting, rows: Theme.waitingElsewhereRows)
+                block(waiting, rows: 2)
+                block(waiting, rows: 1)
             }
-            .padding(.vertical, Theme.Space.s1)
-            .overlay(alignment: .top) { Rectangle().fill(Theme.ui.line).frame(height: 1) }
         }
+    }
+
+    private func block(_ waiting: [HangarTask], rows: Int) -> some View {
+        let app = ctx.app
+        let all = { app.perform { $0.attentionOnly = true } }
+        let help = L10n.help(L10n.allWaiting, .attentionFilter)
+        return VStack(spacing: 0) {
+            SectionHeader(title: L10n.waitingElsewhere, collapsed: false, top: 0, buttonIcon: .chevronUp, buttonHelp: help, buttonAlwaysVisible: true, button: all)
+            ForEach(waiting.prefix(rows)) { task in
+                let place = app.placeName(of: task)  // a server's terminal has none: no room kept for it
+                ChatRow(ctx: ctx, task: task, place: place.isEmpty ? nil : place, nests: false, collapsed: false)
+            }
+            if waiting.count > rows {
+                SidebarLinkRow(title: L10n.waitingMore(waiting.count - rows), help: help, collapsed: false, action: all)
+            }
+        }
+        .padding(.vertical, Theme.Space.s1)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.ui.line).frame(height: 1) }
     }
 
     /// The block's rows as text: the rail has no room for names.

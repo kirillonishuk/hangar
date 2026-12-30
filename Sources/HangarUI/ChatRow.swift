@@ -10,7 +10,8 @@ struct ChatRow: View {
     let ctx: ActionContext
     let task: HangarTask
     var depth = 0
-    /// The project's name, first on the second line: the row stands outside its own tab, and a click goes there.
+    /// The project's name: the row stands outside its own tab, and a click goes there. After the chat's name while both fit
+    /// whole, else first on the second line.
     var place: String?
     /// In its own list: its sub-chats fold here, its subagents unfold here.
     var nests = true
@@ -39,12 +40,13 @@ struct ChatRow: View {
         let dot = app.displayState(of: task), seen = app.doneSeen(task)
         let name = host.map(L10n.hostTerminal) ?? task.name
         let line = app.chatLine(of: task, nests: nests, now: now)
-        let oneLine = host != nil && nests
+        // Nothing to say (an empty chat, a server's terminal on its tab): the name alone, in the middle.
+        let oneLine = (host != nil && nests) || (line.plain.isEmpty && place == nil)
         // As a project whose folder is missing: the host was given up on.
         return HoverRow(selected: selected, action: open, doubleAction: host == nil ? { Action.rename.perform(target, ctx) } : nil,
                         onDrag: onDrag, onDragEnd: onDragEnd, forceHover: forcedHover) { hover in
             let showActions = hover && app.renaming != target
-            GutterRow(collapsed: collapsed, height: oneLine || collapsed ? Theme.Height.rowSidebar : Theme.Height.cardRow, textX: Theme.chatTextX,
+            GutterRow(collapsed: collapsed, height: (host != nil && nests) || collapsed ? Theme.Height.rowSidebar : Theme.Height.cardRow, textX: Theme.chatTextX,
                       indent: Theme.chatIndent + Self.indent(depth), trailing: Theme.sessionRowTrailing, railReplacesMarker: true,
                       markerDY: oneLine ? 0 : Theme.chatMarkerDY) {
                 ZStack {
@@ -56,32 +58,13 @@ struct ChatRow: View {
                     }
                 }
             } expanded: {
-                VStack(alignment: .leading, spacing: 0) {
-                    HStack(spacing: Theme.rowEndGap) {
-                        if app.renaming == target {
-                            RenameField(app: app, target: target)
-                        } else {
-                            let unread = dot == .done && !seen && !asleep
-                            Text(verbatim: name).lineLimit(1).truncationMode(.tail)
-                                .font(Theme.Typography.body.font(unread ? .semibold : .regular))
-                                .foregroundStyle(selected || unread ? Theme.ui.text0 : asleep ? Theme.ui.text2 : Theme.ui.text1)
-                                .layoutPriority(1)
-                        }
-                        Spacer(minLength: 0)
-                        if let slot = line.slot, !oneLine {
-                            Text(verbatim: slot).lineLimit(1).fixedSize()
-                                .font(Theme.Typography.caption.font().monospacedDigit())
-                                .foregroundStyle(selected ? Theme.ui.text2 : Theme.ui.text3)
-                                .opacity(showActions ? 0 : 1)
-                        }
+                if let place {
+                    ViewThatFits(in: .horizontal) {
+                        texts(name, line, dot: dot, seen: seen, selected: selected, showActions: showActions, oneLine: line.plain.isEmpty, place: place, beside: true)
+                        texts(name, line, dot: dot, seen: seen, selected: selected, showActions: showActions, oneLine: false, place: place)
                     }
-                    .frame(height: Theme.Typography.body.lineHeight)
-                    .overlay(alignment: .trailing) {
-                        actions(shown: showActions, selected: selected).offset(x: Theme.rowActionsOverhang)
-                    }
-                    if !oneLine {
-                        words(line, selected: selected).frame(height: Theme.Typography.caption.lineHeight, alignment: .leading)
-                    }
+                } else {
+                    texts(name, line, dot: dot, seen: seen, selected: selected, showActions: showActions, oneLine: oneLine)
                 }
             } rail: {
                 RailTile(text: monogram(host ?? task.name), state: railMark(dot, seen: seen), selected: selected, hover: hover,
@@ -92,6 +75,47 @@ struct ChatRow: View {
         .accessibilityLabel(app.rowAccessibility(name, task: task, state: dot, now: now))
         .help(help(name, line, state: dot, now: now))
         .popoverContextMenu { menu }
+    }
+
+    /// `beside`: the project stands after the name, and the row asks for the width of both.
+    private func texts(_ name: String, _ line: ChatLine, dot: AgentState, seen: Bool, selected: Bool, showActions: Bool, oneLine: Bool,
+                       place: String? = nil, beside: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: Theme.rowEndGap) {
+                if app.renaming == target {
+                    RenameField(app: app, target: target)
+                } else {
+                    let unread = dot == .done && !seen && !asleep
+                    Text(verbatim: name).lineLimit(1).truncationMode(.tail)
+                        .font(Theme.Typography.body.font(unread ? .semibold : .regular))
+                        .foregroundStyle(selected || unread ? Theme.ui.text0 : asleep ? Theme.ui.text2 : Theme.ui.text1)
+                        .layoutPriority(1)
+                    if beside, let place {
+                        Text(verbatim: Self.short(place)).lineLimit(1).fixedSize()
+                            .font(Theme.Typography.caption.font())
+                            .foregroundStyle(selected ? Theme.ui.text2 : Theme.ui.text3)
+                            .opacity(showActions ? 0 : 1)
+                    }
+                }
+                Spacer(minLength: 0)
+                if let slot = line.slot, !oneLine {
+                    Text(verbatim: slot).lineLimit(1).fixedSize()
+                        .font(Theme.Typography.caption.font().monospacedDigit())
+                        .foregroundStyle(selected ? Theme.ui.text2 : Theme.ui.text3)
+                        .opacity(showActions ? 0 : 1)
+                }
+            }
+            .frame(height: Theme.Typography.body.lineHeight)
+            .overlay(alignment: .trailing) {
+                actions(shown: showActions, selected: selected).offset(x: Theme.rowActionsOverhang)
+            }
+            if !oneLine {
+                words(line, place: beside ? nil : place, selected: selected)
+                    // The words may be cut: only the first line decides what fits.
+                    .frame(minWidth: 0, idealWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .frame(height: Theme.Typography.caption.lineHeight)
+            }
+        }
     }
 
     private func railMark(_ dot: AgentState, seen: Bool) -> AgentState? {
@@ -117,13 +141,15 @@ struct ChatRow: View {
 
     // MARK: The second line
 
-    private func words(_ line: ChatLine, selected: Bool) -> some View {
+    /// Behind a project's name there is no room for «Ждёт разрешения»: what it is about says it in that colour (the icon has the state).
+    private func words(_ line: ChatLine, place: String?, selected: Bool) -> some View {
         let quiet = selected ? Theme.ui.text2 : Theme.ui.text3
         let base = line.dim ? quiet : Theme.ui.text2
         let lead = line.tone == .failed ? Theme.ui.failedText : Theme.ui.waiting
-        let place = self.place.map { Text(verbatim: Self.short($0) + " · ").foregroundStyle(quiet) } ?? Text(verbatim: "")
-        let prefix = line.prefix.map { $0 + " · " }.joined()
-        return Text("\(place)\(Text(verbatim: prefix).foregroundStyle(base))\(Text(verbatim: line.lead).foregroundStyle(lead))\(Text(verbatim: line.rest).foregroundStyle(base))")
+        let brief = place != nil && !line.lead.isEmpty && !line.text.isEmpty
+        let before = line.prefix.joined(separator: " · ") + (line.prefix.isEmpty || (line.lead + line.text).isEmpty ? "" : " · ")
+        let from = place.map { Self.short($0) + (line.plain.isEmpty ? "" : " · ") } ?? ""
+        return Text("\(Text(verbatim: from).foregroundStyle(quiet))\(Text(verbatim: before).foregroundStyle(base))\(Text(verbatim: brief ? line.text : line.lead).foregroundStyle(lead))\(Text(verbatim: brief ? "" : line.rest).foregroundStyle(base))")
             .font(Theme.Typography.caption.font())
             .lineLimit(1)
             .truncationMode(.tail)

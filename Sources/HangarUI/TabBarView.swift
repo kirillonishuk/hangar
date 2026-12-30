@@ -151,8 +151,14 @@ enum TabStrip {
         }
     }
 
-    /// The room a terminal's title keeps in its tab: a longer one widens it, a shorter one leaves it.
+    /// The room a terminal's title keeps in its tab: a longer one widens it, a shorter one leaves it. Only while nothing
+    /// in the bar gives way (`bar` for the tabs at those widths): one long command must not squeeze the rest for good.
     static func held(_ was: CGFloat?, _ natural: CGFloat) -> CGFloat { Swift.max(was ?? 0, natural) }
+
+    /// Every tab and name is whole in `bar`, shared for a strip of `tabs`.
+    static func roomy(_ bar: Bar, tabs: CGFloat, chat: CGFloat?, branch: CGFloat?, action: CGFloat?) -> Bool {
+        bar.strip >= tabs && bar.chat == chat && bar.branch == branch && bar.action == (action != nil)
+    }
 
     struct Bar: Equatable {
         /// The chat's name before the tabs; nil without the rail or without room.
@@ -273,6 +279,8 @@ struct TabBarView: View {
     var ctx: ActionContext
     /// How many tabs are scrolled past (clamped on use); the dragged tab with its translation and where in the bar it was.
     @State private var scroll: CGFloat = 0
+    /// The row keeps the active tab in view by itself: until the user scrolls away from it.
+    @State private var follows = true
     @State private var drag: (tab: UUID, dx: CGFloat, from: CGFloat)?
     /// The dragged tab is below the bar, over the panes (`PaneDragController`): it stays in place, no insertion line.
     @State private var paneMode = false
@@ -289,11 +297,16 @@ struct TabBarView: View {
     @State private var still: TabStrip.Still?
 
     private struct ActiveKey: Equatable {
-        let task: UUID, tab: UUID?, diff: Bool, count: Int
+        let task: UUID, tab: UUID?, diff: Bool
     }
 
     private var activeKey: ActiveKey? {
-        app.selectedTask.map { ActiveKey(task: $0.id, tab: $0.activeTabId, diff: app.diffTabs[$0.id]?.active == true, count: $0.tabs.count) }
+        app.selectedTask.map { ActiveKey(task: $0.id, tab: $0.activeTabId, diff: app.diffTabs[$0.id]?.active == true) }
+    }
+
+    private struct Shares: Equatable {
+        var key: TabStrip.Still.Key
+        var items: [TabStrip.Still.Item]
     }
 
     private struct Titles: Equatable {
@@ -347,10 +360,12 @@ struct TabBarView: View {
             let same = old?.ids == now.ids
             let was = held
             held = Dictionary(uniqueKeysWithValues: zip(now.ids, now.widths).map { ($0, TabStrip.held(same ? was[$0] : nil, $1)) })
-            if same, held != was { reveal() }
+            // Tabs closed before those in view: the same ones stay in view.
+            if let old, !same { scroll = CGFloat(Swift.max(first - old.ids.prefix(first).count { !now.ids.contains($0) }, 0)) }
+            if !same || held != was, still == nil { follow() }
         }
-        // Tabs shared anew under the pointer (one opened, renamed) are held from here on.
-        .onChange(of: app.selectedTask.map(items)) { if pointerInside { hold() } }
+        // A bar shared anew under the pointer (a tab opened or renamed, another branch) is held from here on.
+        .onChange(of: app.selectedTask.map { Shares(key: key($0, width: barWidth), items: items($0)) }) { if pointerInside { hold() } }
         // `.hangar/actions.json` of the selected chat's folder: the run button shows its actions too (HD-133).
         .task(id: app.state.selectedTaskId) { if let task = app.selectedTask { await app.loadRepoActions(task) } }
     }
@@ -366,7 +381,7 @@ struct TabBarView: View {
             .frame(maxHeight: .infinity)
             .onChange(of: width, initial: true) { _, w in
                 room = w
-                reveal()
+                follow()
             }
             .onChange(of: geo.frame(in: .global).minX + Theme.tabTitleLeading, initial: true) { stripMinX = $1 }
         }
@@ -408,11 +423,23 @@ struct TabBarView: View {
     }
 
     private func bar(_ task: HangarTask, key: TabStrip.Still.Key) -> TabStrip.Bar {
-        // The strip that shows every tab at its own width, with «+».
-        let strip = shared(task, width: .infinity).content + Theme.tabGap + Theme.Height.controlRegular + Theme.tabTitleLeading + Theme.tabTitleTrailing
-        return TabStrip.bar(width: key.width, chat: key.chat.map(Self.chatNameWidth), tabs: strip,
-                            branch: key.branch.map(BranchButton.nameWidth), short: key.branch.map { BranchButton.nameWidth(branchShortName($0)) },
-                            action: key.action.map(RunActionButton.nameWidth))
+        sharing(task, key: key).bar
+    }
+
+    /// The bar and the tabs' natural widths: with the room held for terminal titles, while there is room for all of it.
+    private func sharing(_ task: HangarTask, key: TabStrip.Still.Key) -> (bar: TabStrip.Bar, natural: [CGFloat]) {
+        let chat = key.chat.map(Self.chatNameWidth), branch = key.branch.map(BranchButton.nameWidth), action = key.action.map(RunActionButton.nameWidth)
+        let short = key.branch.map { BranchButton.nameWidth(branchShortName($0)) }
+        func bar(_ natural: [CGFloat]) -> (bar: TabStrip.Bar, tabs: CGFloat) {
+            // The strip that shows every tab at its own width, with «+».
+            let tabs = TabStrip.layout(natural: natural, whole: whole(task), width: .infinity).content
+                + Theme.tabGap + Theme.Height.controlRegular + Theme.tabTitleLeading + Theme.tabTitleTrailing
+            return (TabStrip.bar(width: key.width, chat: chat, tabs: tabs, branch: branch, short: short, action: action), tabs)
+        }
+        let wide = natural(task, holding: true), held = bar(wide)
+        if TabStrip.roomy(held.bar, tabs: held.tabs, chat: chat, branch: branch, action: action) { return (held.bar, wide) }
+        let now = natural(task, holding: false)
+        return (bar(now).bar, now)
     }
 
     private func own(_ tab: Workspace.Tab) -> CGFloat { Self.natural(text: Self.textWidth(app.tabLabel(tab), italic: tab.preview)) }
@@ -422,18 +449,23 @@ struct TabBarView: View {
         return shared(task, width: width)
     }
 
-    /// By the names: only a terminal's own title is held.
+    /// By the names.
     private func shared(_ task: HangarTask, width: CGFloat) -> TabStrip.Layout {
+        TabStrip.layout(natural: sharing(task, key: key(task, width: barWidth)).natural, whole: whole(task), active: activeIndex(task), first: first, width: width)
+    }
+
+    private func whole(_ task: HangarTask) -> [Bool] { task.tabs.map(TabStrip.keepsWhole) + (app.diffTabs[task.id] == nil ? [] : [true]) }
+
+    /// Only a terminal's own title is held.
+    private func natural(_ task: HangarTask, holding: Bool) -> [CGFloat] {
         var natural = task.tabs.map { tab in
             if app.renaming == .tab(task: task.id, tab: tab.id) { return Self.natural(text: Theme.tabRenameWidth) }
-            return tab.customTitle == nil && !TabStrip.keepsWhole(tab) ? TabStrip.held(held[tab.id], own(tab)) : own(tab)
+            return holding && tab.customTitle == nil && !TabStrip.keepsWhole(tab) ? TabStrip.held(held[tab.id], own(tab)) : own(tab)
         }
-        var whole = task.tabs.map(TabStrip.keepsWhole)
         if let diff = app.diffTabs[task.id] {
             natural.append(Self.natural(text: Self.textWidth((diff.path as NSString).lastPathComponent, italic: true)))
-            whole.append(true)
         }
-        return TabStrip.layout(natural: natural, whole: whole, active: activeIndex(task), first: first, width: width)
+        return natural
     }
 
     private var first: Int { Int(scroll.rounded()) }
@@ -453,12 +485,11 @@ struct TabBarView: View {
         still = TabStrip.Still(key: key, bar: bar, items: items, widths: widths)
     }
 
-    /// The pointer left: the tabs share the room anew; the active one stays in view if it was.
+    /// The pointer left: the tabs share the room anew.
     private func release() {
-        guard still != nil, let task = app.selectedTask else { return still = nil }
-        let shown = layout(task, width: room).shown
+        guard still != nil else { return }
         still = nil
-        if let i = activeIndex(task), shown.contains(i) { reveal() }
+        follow()
     }
 
     /// Index of the active tab in the strip (the diff tab is last).
@@ -467,8 +498,12 @@ struct TabBarView: View {
         return task.tabs.firstIndex { $0.id == task.activeTabId }
     }
 
+    /// The room or the titles changed, not the user's choice.
+    private func follow() { if follows { reveal() } }
+
     /// Scrolls the active tab into view; another task starts from the left.
     private func reveal() {
+        follows = true
         guard let task = app.selectedTask, room > 0 else { return }
         let switched = shownTask != task.id
         shownTask = task.id
@@ -491,6 +526,8 @@ struct TabBarView: View {
     private func scrollBy(_ points: CGFloat, _ l: TabStrip.Layout) {
         let last = CGFloat(l.last)
         scrollTo(Swift.min(Swift.max(Swift.min(scroll, last) + points / Self.scrollStep, 0), last))
+        guard let task = app.selectedTask, let i = activeIndex(task) else { return }
+        follows = layout(task, width: room).shown.contains(i)
     }
 
     private static let scrollStep = Theme.tabMinWidth + Theme.tabGap

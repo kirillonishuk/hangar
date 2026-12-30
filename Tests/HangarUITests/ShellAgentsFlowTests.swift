@@ -237,6 +237,53 @@ import Workspace
         #expect(await waitUntil { h.app.statuses.status(s.leaf).attention?.command == "make" })
     }
 
+    /// The selection in the dialog may have moved while it was held: «Разрешить» must not press ↩ after the hand-over.
+    @Test func aHandedOverRequestIsNotAllowedBlindly() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try shell(h, "dev")
+        send(h, s, .prompt, "s1", pid: getpid())
+        send(h, s, .prompt, "s2", pid: 9)
+        send(h, s, .permissionRequest, "s2", pid: 9, tool: "Bash", command: "make")
+        h.app.typed(leafId: s.leaf)
+        send(h, s, .sessionEnd, "s1", pid: getpid(), source: "prompt_input_exit")
+        let status = h.app.statuses.status(s.leaf)
+        #expect(status.shellSession == "s2" && status.attention?.command == "make" && !status.canAllow(status.attention?.requestKey))
+    }
+
+    /// The leader's own unseen answer is not replaced by that of a `claude -p` that came and went.
+    @Test(arguments: [true, false]) func anEndedChildDoesNotHideTheLeadersResult(killed: Bool) async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        if killed { #expect(await h.remote.connect("dev") == .connected) }
+        let s = try shell(h, "dev"), leader = killed ? try await deadPid() : getpid()
+        for kind in [HookKind.prompt, .stop] { send(h, s, kind, "s1", pid: leader) }
+        let key = try #require(h.app.statuses.status(s.leaf).attention?.requestKey)
+        for kind in [HookKind.prompt, .stop, .sessionEnd] { send(h, s, kind, "child", pid: 9, source: "other") }
+        if killed {
+            for _ in 0..<5 where h.app.heldHooks[s.leaf] != nil {
+                #expect(await waitUntil { h.app.heldHooks[s.leaf]?.asking != true })
+                if h.app.heldHooks[s.leaf] != nil { send(h, s, .sessionEnd, "child", pid: 9, source: "other") }
+            }
+        } else {
+            send(h, s, .sessionEnd, "s1", pid: leader, source: "other")
+        }
+        let status = h.app.statuses.status(s.leaf)
+        #expect(h.app.heldHooks[s.leaf] == nil && status.attention?.requestKey == key)
+        #expect(status.state == .done && status.unseen && status.shellSession == nil)
+    }
+
+    /// Full: who ended goes before who only has no question.
+    @Test func endedHeldAgentsGiveWayFirst() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try shell(h, "dev")
+        send(h, s, .prompt, "s1", pid: getpid())
+        for n in 0..<Int32(HeldHooks.agentLimit) { send(h, s, .prompt, "q\(n)", pid: 100 + n) }
+        send(h, s, .sessionEnd, "q3", pid: 103, source: "other")
+        send(h, s, .prompt, "new", pid: 200)
+        #expect(h.app.heldHooks[s.leaf]?.agents.map(\.pid) == [100, 101, 102, 104, 105, 106, 107, 200])
+        send(h, s, .prompt, "next", pid: 201)
+        #expect(h.app.heldHooks[s.leaf]?.agents.map(\.pid) == [101, 102, 104, 105, 106, 107, 200, 201])
+    }
+
     /// The leader speaks while the server is still being asked: the answer is no longer needed.
     @Test func aLeaderHeardMeanwhileStaysKnown() async throws {
         let h = try await Harness(); defer { h.cleanup() }

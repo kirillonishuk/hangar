@@ -11,6 +11,8 @@ struct HeldAgent {
     var events: [EventMessage] = []
     /// What all its events add up to: a question stays open here however many come after it.
     var status = StatusBoard()
+
+    func ended(_ leaf: UUID) -> Bool { status.status(leaf).shellSession == nil }
 }
 
 /// One rule (HD-200): nothing of the others is dropped until the server says the leader lives, or the leader itself speaks.
@@ -106,7 +108,8 @@ extension AppState {
         if !held.holds(pid) {
             if held.agents.count == HeldHooks.agentLimit {
                 // shortcut: with a question open in all eight the ninth is not heard, change if a shell ever has that many.
-                guard let quiet = held.agents.firstIndex(where: { $0.status.status(leaf).requests.isEmpty }) else { return }
+                guard let quiet = held.agents.firstIndex(where: { $0.ended(leaf) })
+                    ?? held.agents.firstIndex(where: { $0.status.status(leaf).requests.isEmpty }) else { return }
                 held.agents.remove(at: quiet)
             }
             held.agents.append(HeldAgent(pid: pid))
@@ -145,6 +148,11 @@ extension AppState {
         let before = statuses.status(leaf).attention
         replayingLeaf = leaf
         var rest = held.agents
+        // The leader's own unseen result is not replaced by that of a `claude -p` that came and went.
+        if statuses.status(leaf).leavesResult {
+            rest.removeAll { $0.ended(leaf) }
+            if rest.isEmpty { signal(.agentGone, leaf: leaf) }
+        }
         repeat {
             guard !rest.isEmpty else { break }
             let next = rest.removeFirst()

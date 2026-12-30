@@ -118,10 +118,13 @@ public struct LeafStatus: Equatable, Sendable {
         return r.source == .permissionRequest && r.sure && r.attention.reason == .permission && r.tool != nil && r.attention.command != nil
     }
 
+    /// What outlives the shell's claude until it is seen.
+    public var leavesResult: Bool { unseen || turn == .failed || turn == .limit }
+
     /// The shell after its claude: `claude -p` run by hand ends right after its answer, so a result stays until it is seen.
     func withoutAgent() -> LeafStatus {
         var s = LeafStatus()
-        if unseen || turn == .failed || turn == .limit {
+        if leavesResult {
             (s.turn, s.turnAttention, s.unseen, s.leftover) = (turn, turnAttention, true, true)
         }
         return s
@@ -603,7 +606,12 @@ public struct StatusBoard: Equatable, Sendable {
     }
 
     /// The shell is this agent's from now on, as its own events (`other`) left it: its requests keep their time and key.
-    public mutating func adopt(_ leaf: UUID, from other: StatusBoard) { leaves[leaf] = other.status(leaf) }
+    /// None is `sure`: while it was held, input in the terminal may have moved its dialog's selection.
+    public mutating func adopt(_ leaf: UUID, from other: StatusBoard) {
+        var s = other.status(leaf)
+        for i in s.requests.indices { s.requests[i].sure = false }
+        leaves[leaf] = s
+    }
 
     public mutating func retain(_ live: Set<UUID>) {
         leaves = leaves.filter { live.contains($0.key) }

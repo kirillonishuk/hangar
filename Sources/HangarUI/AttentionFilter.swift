@@ -24,10 +24,10 @@ struct AttentionGroup: Equatable, Identifiable {
 }
 
 /// «Ждут в других вкладках» (HD-185): everyone of `groups` whose row is not on the selected tab. «Чаты» list the pinned
-/// chats of every project themselves.
-func waitingElsewhere(_ groups: [AttentionGroup], selected: WindowTab) -> [HangarTask] {
-    groups.filter { $0.tab != selected }.flatMap { group in
-        group.tasks.filter { selected != .chats || group.tab == .servers || !$0.pinned }
+/// chats of every project themselves. `hidden`: chats of the selected tab whose rows are scrolled out of sight (HD-204).
+func waitingElsewhere(_ groups: [AttentionGroup], selected: WindowTab, hidden: Set<UUID> = []) -> [HangarTask] {
+    groups.flatMap { group in
+        group.tasks.filter { !(group.tab == selected || selected == .chats && group.tab != .servers && $0.pinned) || hidden.contains($0.id) }
     }
 }
 
@@ -41,10 +41,32 @@ extension AppState {
         return needsAction(own) ? own : .idle
     }
 
+    func setOutOfSight(_ row: UUID, _ out: Bool) {
+        if out != outOfSight.contains(row) { if out { outOfSight.insert(row) } else { outOfSight.remove(row) } }
+    }
+
+    /// Whose row is out of sight; a folded sub-chat's is its parent's.
+    private var hiddenCallers: Set<UUID> {
+        guard !outOfSight.isEmpty else { return [] }
+        return Set(state.tasks.filter { task in
+            var row = task, at = task, steps = 0
+            while !at.pinned, let up = at.parentTaskId.flatMap({ id in state.tasks.first { $0.id == id } }), steps < Theme.subChatMaxDepth {
+                if up.subsCollapsed { row = up }
+                (at, steps) = (up, steps + 1)
+            }
+            return outOfSight.contains(row.id)
+        }.map(\.id))
+    }
+
+    /// «Ждут в других вкладках», or «Ждут» while a chat of this tab is among them.
+    func waitingTitle(_ waiting: [HangarTask]) -> String {
+        !hiddenCallers.isDisjoint(with: waiting.map(\.id)) ? L10n.waitingHere : L10n.waitingElsewhere
+    }
+
     /// Who waits first, then who stopped on the limit, then who failed; in each the longest wait first: «Ещё N» hides a
     /// waiting chat only behind other waiting ones.
     func waitingElsewhere() -> [HangarTask] {
-        let tasks = HangarUI.waitingElsewhere(attentionGroups(), selected: state.selectedTab)
+        let tasks = HangarUI.waitingElsewhere(attentionGroups(), selected: state.selectedTab, hidden: hiddenCallers)
         func key(_ i: Int) -> (Int, Date, Int) {
             let urgency = [AgentState.waiting, .limit, .failed].firstIndex(of: callingState(of: tasks[i])) ?? 0
             return (urgency, callingSince(tasks[i]) ?? .distantFuture, i)
@@ -93,9 +115,9 @@ struct WaitingElsewhere: View {
         let all = { app.perform { $0.attentionOnly = true } }
         let help = L10n.help(L10n.allWaiting, .attentionFilter)
         return VStack(spacing: 0) {
-            SectionHeader(title: L10n.waitingElsewhere, collapsed: false, top: 0, buttonIcon: .chevronUp, buttonHelp: help, buttonAlwaysVisible: true, button: all)
+            SectionHeader(title: app.waitingTitle(waiting), collapsed: false, top: 0, buttonIcon: .chevronUp, buttonHelp: help, buttonAlwaysVisible: true, button: all)
             ForEach(waiting.prefix(rows)) { task in
-                let place = app.placeName(of: task)  // a server's terminal has none: no room kept for it
+                let place = app.state.tab(of: task) == app.state.selectedTab ? "" : app.placeName(of: task)  // a server's terminal has none
                 ChatRow(ctx: ctx, task: task, place: place.isEmpty ? nil : place, nests: false, collapsed: false)
             }
             if waiting.count > rows {
@@ -112,7 +134,7 @@ struct WaitingElsewhere: View {
         let rows = shown.map { task in
             [app.placeName(of: task), task.name].filter { !$0.isEmpty }.joined(separator: " › ") + " · " + L10n.rowStatus(app.displayState(of: task))
         }
-        return ([L10n.waitingElsewhere] + rows + (waiting.count > shown.count ? [L10n.waitingMore(waiting.count - shown.count)] : [])).joined(separator: "\n")
+        return ([app.waitingTitle(waiting)] + rows + (waiting.count > shown.count ? [L10n.waitingMore(waiting.count - shown.count)] : [])).joined(separator: "\n")
     }
 }
 

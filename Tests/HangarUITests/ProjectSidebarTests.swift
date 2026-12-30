@@ -252,7 +252,7 @@ import Workspace
         let tabs = { (id: UUID) in app.state.tasks.first { $0.id == id }!.tabs }
         app.handle(.event(EventMessage(tab: tabs(b)[0].id, leaf: tabs(b)[0].root.leaves[0].id, kind: .stopFailure, error: "rate_limit")))
         app.exited(leafId: tabs(a)[1].root.leaves[0].id, code: 1)
-        #expect(app.displayState(of: app.state.tasks.first { $0.id == a }!) == .limit)
+        #expect(app.displayState(of: app.state.tasks.first { $0.id == a }!) == .idle)
         #expect(app.attentionGroups().flatMap(\.tasks).map(\.id) == [b])
     }
 

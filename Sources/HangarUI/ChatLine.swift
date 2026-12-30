@@ -33,7 +33,7 @@ extension AppState {
     func chatLine(of task: HangarTask, nests: Bool = true, now: Date) -> ChatLine {
         let state = task.archived ? AgentState.idle : displayState(of: task)
         let folded = nests ? foldedSubChats(of: task) : nil
-        if let folded, let calls = folded.state, !ChatRow.showsOwnWord(state, own: ownState(of: task), folded: calls) {
+        if let folded, let calls = folded.state, ChatRow.subChatSpeaks(calls, own: state) {
             return ChatLine(lead: folded.text.prefix(1).uppercased() + folded.text.dropFirst(), tone: calls == .failed ? .failed : .waiting)
         }
         var line = ChatLine()

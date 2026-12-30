@@ -382,8 +382,12 @@ import TestSupport
         await archiveTask(id, ctx: ctx)
         #expect(await app.wipeNow())
         #expect(!exists(wt))
-        await restoreArchivedTask(id, ctx: ctx, reselect: true)
-        #expect(!archived(app, id))
+        // A second click while it comes back (seconds with its own copy) does nothing (HD-204).
+        let first = Task { await restoreArchivedTask(id, ctx: ctx, reselect: true) }
+        #expect(await waitUntil { app.restoring == [id] })
+        #expect(await app.restoreFromArchive(id) == .underWay)
+        await first.value
+        #expect(!archived(app, id) && app.restoring.isEmpty)
         #expect(exists(wt + "/work.txt"))
         let leaf = try #require(app.state.tasks.first { $0.id == id }?.tabs.flatMap(\.root.leaves).first { $0.id == claude })
         #expect(leaf.agentSessionId == sid && leaf.cwd == wt)

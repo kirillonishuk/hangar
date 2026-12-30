@@ -28,6 +28,7 @@ extension AppState {
     /// «Убрать»: only a done record goes; the tab keeps its done dot.
     func dismissDone(leafId: UUID) {
         guard statuses.dismissDone(leafId) else { return }
+        activitySeen([leafId])
         onAttention?(leafId, nil)
     }
 

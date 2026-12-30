@@ -5,6 +5,7 @@ import Exec
 import Foundation
 import SwiftUI
 import Testing
+import TestSupport
 @testable import HangarUI
 import Usage
 import Workspace
@@ -142,13 +143,18 @@ import Workspace
         #expect(w.app.chatLine(of: w.task, now: start).plain == "Ждёт разрешения: make")
     }
 
-    @Test func theAccountLimitSaysUntilWhen() {
+    /// The limit is said by the chat whose turn it stopped; the others keep their last result (HD-204).
+    @Test func onlyTheStoppedChatIsAtTheLimit() {
         let w = World(at: start); defer { w.end() }
+        w.hook(.prompt)
+        w.hook(.stop) { $0.message = "Всё собрано" }
         _ = w.app.usage.update(.claude, windows: [UsageWindow(kind: .session, usedPercent: 100, resetsAt: after(60), updatedAt: start)], plan: nil, now: start)
         w.app.refreshUsageClock()
+        #expect(w.app.chatLine(of: w.task, now: start).plain == "Всё собрано")
+        w.hook(.prompt)
+        w.hook(.stopFailure) { $0.error = "rate_limit" }
         let line = w.app.chatLine(of: w.task, now: start)
-        #expect(line.plain == "На лимите до \(rowClock(after(60), now: start))")
-        #expect(line.tone == .waiting)
+        #expect(line.plain == "На лимите до \(rowClock(after(60), now: start))" && line.tone == .waiting)
     }
 
     /// The saved end speaks after a restart, in the quiet colour; an older state has only what it has.
@@ -157,6 +163,7 @@ import Workspace
         #expect(w.app.chatLine(of: w.task, now: start).plain.isEmpty)
         w.hook(.prompt)
         w.hook(.stopFailure) { $0.error = "server_error" }
+        w.app.activitySeen([w.leaf()])  // looked at before the quit
         let saved = try JSONDecoder().decode(WorkspaceState.self, from: JSONEncoder().encode(w.app.state))
         let again = World(state: saved, at: start); defer { again.end() }
         var line = again.app.chatLine(of: again.task, now: after(60 * 24))
@@ -181,6 +188,9 @@ import Workspace
         w.app.handle(.event(e))
         let line = w.app.chatLine(of: w.task, now: start)
         #expect(line.plain == "1 подчат ждёт" && line.tone == .waiting && line.slot == nil)
+        // The parent's own error is less urgent.
+        w.hook(.stopFailure) { $0.error = "server_error" }
+        #expect(w.app.chatLine(of: w.task, now: start).plain == "1 подчат ждёт" && w.app.railState(of: w.task) == .waiting)
     }
 
     // MARK: Heights
@@ -257,15 +267,90 @@ import Workspace
         #expect(w.task.activity?.text == "Готово, тесты зелёные")
     }
 
+    /// Ended unseen before the quit: new again after it — mark, inbox, the Dock's rule — with no notification; the agent's start
+    /// does not end it, looking does, for the next launch too.
+    @Test(arguments: [AgentState.done, .failed]) func anUnseenEndIsNewAfterARestart(_ end: AgentState) throws {
+        let w = World(at: start); defer { w.end() }
+        w.hook(.prompt)
+        w.hook(end == .done ? .stop : .stopFailure) { $0.message = "Итог"; $0.error = end == .done ? nil : "server_error" }
+        let saved = try JSONDecoder().decode(WorkspaceState.self, from: JSONEncoder().encode(w.app.state))
+        let again = World(state: saved, at: after(60)); defer { again.end() }
+        var told = 0
+        again.app.onAttention = { _, a in if a != nil { told += 1 } }
+        func isNew() -> Bool { again.app.displayState(of: again.task) == end && again.app.attentionItems.map(\.attention.since) == [start] }
+        #expect(isNew() && again.app.doneSeen(again.task) == (end != .done))
+        #expect(attentionCount(again.app.attentionItems) == (end == .failed ? 1 : 0))
+        again.hook(.sessionStart) { $0.source = "resume" }
+        #expect(isNew() && told == 0)
+        again.app.perform { $0.select(taskId: again.chat) }
+        again.app.screenShown = { true }
+        again.app.refreshSeen()
+        #expect(again.task.activity?.unseen == nil && again.app.doneSeen(again.task))
+        again.hook(.sessionStart) { $0.source = "resume" }
+        #expect(again.app.displayState(of: again.task) == .idle && again.app.chatLine(of: again.task, now: start).dim)
+        let third = World(state: again.app.state, at: start); defer { third.end() }
+        #expect(third.app.displayState(of: third.task) == .idle && third.app.attentionItems.isEmpty)
+    }
+
+    @Test func anEndInViewIsNoNews() {
+        let w = World(at: start); defer { w.end() }
+        w.app.perform { $0.select(taskId: w.chat) }
+        w.app.screenShown = { true }
+        w.app.refreshSeen()
+        w.hook(.prompt)
+        w.hook(.stop)
+        #expect(w.task.activity?.end == .done && w.task.activity?.unseen == nil)
+        w.app.markUnread(taskId: w.chat)
+        #expect(w.task.activity?.unseen == w.leaf())
+    }
+
+    /// A chat of this tab that waits is in the block only while its row is out of sight; a folded sub-chat counts by its parent's.
+    @Test func aWaitingRowOutOfSightIsInTheBlock() {
+        let w = World(at: start); defer { w.end() }
+        w.hook(.permissionRequest)
+        #expect(w.app.waitingElsewhere().isEmpty)
+        w.app.setOutOfSight(w.chat, true)
+        #expect(w.app.waitingElsewhere().map(\.id) == [w.chat] && w.app.waitingTitle(w.app.waitingElsewhere()) == "Ждут")
+        w.app.setOutOfSight(w.chat, false)
+        #expect(w.app.waitingElsewhere().isEmpty && w.app.waitingTitle([]) == "Ждут в других вкладках")
+        w.hook(.prompt)
+        var child = UUID()
+        w.app.perform { child = $0.addSubSession(parent: w.chat, name: "sub", kind: .claude)!.task; $0.setSubsCollapsed(taskId: w.chat, true) }
+        let tab = w.app.state.tasks.first { $0.id == child }!.tabs[0]
+        w.app.handle(.event(EventMessage(tab: tab.id, leaf: tab.root.leaves[0].id, kind: .permissionRequest)))
+        #expect(w.app.waitingElsewhere().isEmpty)
+        w.app.setOutOfSight(w.chat, true)
+        #expect(w.app.waitingElsewhere().map(\.id) == [child])
+    }
+
+    /// The chat's own row reports it: scrolled away in the real sidebar, back when it is picked.
+    @Test func theSidebarNoticesARowScrolledAway() async throws {
+        let w = World(at: start); defer { w.end() }
+        w.app.perform { s in for i in 0..<20 { s.addTask(projectId: w.project, name: "c\(i)") }; let last = s.addTask(projectId: w.project, name: "last"); s.addTab(taskId: last, kind: .claude) }
+        let last = w.app.state.tasks.first { $0.name == "last" }!
+        w.app.handle(.event(EventMessage(tab: last.tabs[0].id, leaf: last.tabs[0].root.leaves[0].id, kind: .permissionRequest)))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 280, height: 500), styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = NSHostingView(rootView: SidebarView(app: w.app, ctx: ActionContext(app: w.app)).frame(width: 280, height: 500))
+        defer { window.contentView = nil; window.close() }
+        #expect(await waitUntil { window.contentView?.layoutSubtreeIfNeeded(); return w.app.waitingElsewhere().map(\.id) == [last.id] })
+        w.app.perform { $0.select(taskId: last.id) }
+        #expect(await waitUntil { window.contentView?.layoutSubtreeIfNeeded(); return w.app.waitingElsewhere().isEmpty })
+    }
+
     /// Everything fits — the waiting block has its height, «Новый чат» is right under the last chat; else the block shrinks first,
     /// then the list scrolls; «Новый чат» and what is below never leave.
     @Test func theListAndTheWaitingOnesShareTheHeight() {
         func block(_ room: CGFloat) -> CGFloat { [150, 110, 70].first { $0 <= room } ?? 70 }
         func h(_ list: CGFloat) -> [CGFloat] {
-            let r = SidebarColumn.heights(total: 600, list: list, add: 32, rest: 140, waiting: block)
+            let r = SidebarColumn.heights(total: 600, list: list, add: 32, waiting: block, rest: { _ in 140 })
             return [r.list, r.waiting]
         }
         #expect(h(200) == [200, 150] && h(300) == [300, 110] && h(350) == [350, 70] && h(900) == [358, 70])
-        #expect(SidebarColumn.heights(total: 100, list: 50, add: 32, rest: 140, waiting: { _ in 0 }).list == 0)
+        // A low window: the open archive (140 with 5 rows, 28 less each) gives way, nothing overlaps.
+        for total in stride(from: CGFloat(320), through: 700, by: 20) {
+            let r = SidebarColumn.heights(total: total, list: 400, add: 32, waiting: block, rest: { room in [250, 194, 166, 138].first { $0 <= room } ?? 110 })
+            #expect(r.list + 32 + r.waiting + r.rest <= total && r.list >= Theme.Height.cardRow)
+        }
     }
 }

@@ -40,6 +40,8 @@ enum RestoreOutcome: Equatable {
     case restoredLeaving(folder: String, orphan: String?)
     /// Restored from the branch: the folder had been removed by then, what was not committed is gone (HD-178).
     case restoredTooLate(branch: String)
+    /// Nothing done: it is being brought back already.
+    case underWay
 }
 
 extension AppState {
@@ -253,6 +255,8 @@ extension AppState {
     /// `withoutWorktree`: the branch is gone and the user agreed to restore the task in the project folder.
     func restoreFromArchive(_ id: UUID, withoutWorktree: Bool = false) async -> RestoreOutcome {
         guard let task = state.tasks.first(where: { $0.id == id && $0.archived }) else { return .restored }
+        guard restoring.insert(id).inserted else { return .underWay }
+        defer { restoring.remove(id) }
         if withoutWorktree {
             perform { $0.detachWorktree(taskId: id) }
             guard state.tasks.contains(where: { $0.id == id && $0.archived }) else { return .restored }
@@ -281,7 +285,7 @@ extension AppState {
                 case .restoredKeeping(let orphan):
                     if case .leftAside(let folder) = cancelled { outcome = .restoredLeaving(folder: folder, orphan: orphan) }
                 case .restoredTooLate, .restoredLeaving: break
-                case .branchMissing, .failed, .otherRepository, .projectMissing, .heldBySession, .heldByRemoval: return outcome
+                case .branchMissing, .failed, .otherRepository, .projectMissing, .heldBySession, .heldByRemoval, .underWay: return outcome
                 }
                 guard state.tasks.contains(where: { $0.id == id && $0.archived }) else { return outcome }
                 restore(taskId: id)
@@ -352,7 +356,7 @@ extension AppState {
 /// What to tell about a restore; nil — it went as asked.
 @MainActor private func restoreProblem(_ outcome: RestoreOutcome) -> (title: String, info: String)? {
     switch outcome {
-    case .restored: nil
+    case .restored, .underWay: nil
     case .restoredKeeping(let orphan): (L10n.orphanKept, orphan)
     case let .restoredLeaving(folder, orphan):
         (L10n.restoredLeaving, L10n.restoredLeavingInfo(folder) + (orphan.map { "\n\n" + L10n.orphanKept + " " + $0 } ?? ""))

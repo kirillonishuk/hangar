@@ -345,7 +345,7 @@ import Workspace
     }
 
     /// The account's limit is reached (HD-196): what a chat knows of itself stays — waiting, failed, working, an unread answer —
-    /// and only one with nothing to say is «на лимите».
+    /// and a quiet one stays quiet: the meter below says it once (HD-204).
     @Test func theAccountsLimitHidesNoStateOfTheChatItself() throws {
         let app = makeApp([.claude, .claude, .claude, .claude, .claude, .codex])
         event(app, tab: 0, .permissionRequest)
@@ -356,12 +356,12 @@ import Workspace
         app.handle(.usage(UsageMessage(agent: "claude", windows: [WireWindow(name: "five_hour", usedPercent: 100, resetsAt: nil)])))
         #expect(app.usage.level(.claude, now: app.usageClock) == .full)
         func shown(_ n: Int) -> AgentState { app.displayState(of: app.state.tasks[0].tabs[n]) }
-        #expect([0, 1, 2, 3, 4, 5].map(shown) == [.waiting, .working, .failed, .done, .limit, .idle])
+        #expect([0, 1, 2, 3, 4, 5].map(shown) == [.waiting, .working, .failed, .done, .idle, .idle])
         #expect(app.displayState(of: app.state.tasks[0]) == .waiting)
         var board = app.statuses
         board.markSeen(leaf(app, 3).id)
         app.statuses = board
-        #expect(shown(3) == .limit)  // read: what matters now is that a new prompt can't run
+        #expect(shown(3) == .done)
     }
 
     /// Nobody waits because of the account's limit: a tab and «Ждут в других вкладках» name only the chat that stopped on it.
@@ -369,7 +369,7 @@ import Workspace
         let app = makeApp([.claude])
         let tab = app.state.tab(of: app.state.tasks[0])
         app.handle(.usage(UsageMessage(agent: "claude", windows: [WireWindow(name: "five_hour", usedPercent: 100, resetsAt: nil)])))
-        #expect(app.displayState(of: app.state.tasks[0]) == .limit)
+        #expect(app.displayState(of: app.state.tasks[0]) == .idle)
         #expect(app.tabBadge(tab) == nil && app.attentionGroups().isEmpty)
         event(app, tab: 0, .prompt)
         #expect(app.tabBadge(tab)?.state == .working)
@@ -433,7 +433,7 @@ import Workspace
 
     @Test func limitReachedMarksItsOwnAgentOnly() {
         let app = makeApp([.claude, .codex, .shell])
-        _ = app.usage.markLimitReached(.claude, now: Date())
+        event(app, tab: 0, .stopFailure)
         #expect(app.displayState(ofLeaf: leaf(app, 0).id, kind: .claude) == .limit)
         #expect(app.displayState(of: app.state.tasks[0].tabs[0]) == .limit)
         #expect(app.displayState(ofLeaf: leaf(app, 1).id, kind: .codex) == .idle)
@@ -452,9 +452,9 @@ import Workspace
         let app = makeApp([.claude])
         let t = Date(timeIntervalSince1970: 1_000_000)
         _ = app.usage.update(.claude, windows: [UsageWindow(kind: .session, usedPercent: 50, resetsAt: t.addingTimeInterval(60), updatedAt: t)], plan: nil, now: t)
-        _ = app.usage.markLimitReached(.claude, now: t)
         let tab = app.state.tasks[0].tabs[0]
-        app.usageClock = t
+        app.clock = { t }
+        event(app, tab: 0, .stopFailure)
         #expect(app.displayState(of: tab) == .limit)
         app.usageClock = t.addingTimeInterval(120)
         #expect(app.displayState(of: tab) == .idle)

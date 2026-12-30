@@ -158,15 +158,8 @@ extension AppState {
         taskState(allLeaves(of: task).map { chatState(ownState(ofLeaf: $0.id, kind: $0.kind), leaf: $0) })
     }
 
-    /// `own`, or «на лимите» when there is nothing more important to say and a new prompt could not run (HD-196).
-    private func withAccountLimit(_ own: AgentState, kinds: [LeafKind], seen: Bool) -> AgentState {
-        (own == .idle || own == .done && seen) && kinds.contains(where: atLimit) ? .limit : own
-    }
-
-    /// What a leaf shows: its own state, or the account's limit in its place (`withAccountLimit`).
-    func displayState(ofLeaf id: UUID, kind: LeafKind) -> AgentState {
-        withAccountLimit(ownState(ofLeaf: id, kind: kind), kinds: [kind], seen: !statuses.status(id).unseen)
-    }
+    /// What a leaf shows. The account's limit is no state of a chat: the meter at the sidebar's bottom has it (HD-204).
+    func displayState(ofLeaf id: UUID, kind: LeafKind) -> AgentState { ownState(ofLeaf: id, kind: kind) }
 
     /// When the reached limits of these leaves' agents reset (the latest), as «20:20» / «пн 20:20»; nil — unknown.
     func limitClock(of leaves: [Leaf]) -> String? {
@@ -205,14 +198,9 @@ extension AppState {
             + L10n.unknownLast(s.lastKnown, permission: s.attention?.reason == .permission, at: resetClock(lost.at, now: clock(), calendar: .current))
     }
 
-    func displayState(of tab: Tab) -> AgentState {
-        let leaves = tab.root.leaves
-        return withAccountLimit(taskState(leaves.map { ownState(ofLeaf: $0.id, kind: $0.kind) }), kinds: leaves.map(\.kind), seen: doneSeen(leaves))
-    }
+    func displayState(of tab: Tab) -> AgentState { taskState(tab.root.leaves.map { ownState(ofLeaf: $0.id, kind: $0.kind) }) }
 
-    func displayState(of task: HangarTask) -> AgentState {
-        withAccountLimit(ownState(of: task), kinds: allLeaves(of: task).map(\.kind), seen: doneSeen(task))
-    }
+    func displayState(of task: HangarTask) -> AgentState { ownState(of: task) }
 
     private func allLeaves(of task: HangarTask) -> [Leaf] { task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 } }
 
@@ -286,7 +274,7 @@ extension AppState {
         workingWaiters.removeValue(forKey: token)?.done.resume(returning: started)
     }
 
-    private func sessionAgent(_ kind: LeafKind) -> SessionAgent? {
+    func sessionAgent(_ kind: LeafKind) -> SessionAgent? {
         kind == .claude ? .claude : kind == .codex ? .codex : nil
     }
 
@@ -373,7 +361,7 @@ extension AppState {
 
     /// The leaf of an unarchived task; with `tab`, it must be in that tab or one it was launched under before a
     /// merge / move / detach (`formerTabs`) — a panel leaf is its own tab.
-    private func liveLeaf(_ id: UUID, tab: UUID?) -> Leaf? {
+    func liveLeaf(_ id: UUID, tab: UUID?) -> Leaf? {
         for task in state.tasks where !task.archived {
             if let leaf = task.drawer.leaf, leaf.id == id { return tab == nil || tab == id ? leaf : nil }
             for t in task.tabs {

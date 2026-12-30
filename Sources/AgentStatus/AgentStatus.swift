@@ -75,6 +75,8 @@ public struct LeafStatus: Equatable, Sendable {
     public var unseen = false
     /// The shell's claude is gone, only its unseen result is left: looked at, the shell has no agent state (HD-200).
     public internal(set) var leftover = false
+    /// An unseen result of the last run of Hangar: the tab's agent starting again does not end it, looking at it does (HD-204).
+    public internal(set) var recalled = false
     /// The main agent's turn is on: from its prompt or own tool until it ends. An approved long command still shows
     /// «ждёт» (no hook says «approved»), so everything that asks «does it work» reads this, not `state` (HD-181).
     public var inTurn: Bool { lost == nil && turnOn }
@@ -339,7 +341,7 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
         s.activeSubagents = 0
         s.forgetBackground()
         (s.shellSession, s.shellPid, s.shellRival, s.leftover) = (nil, nil, nil, false)
-    case .relaunched: s = LeafStatus()
+    case .relaunched: s = status.recalled ? status : LeafStatus()
     case .agentGone:
         guard s.shellSession != nil else { return status }
         s = s.withoutAgent()
@@ -355,6 +357,7 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
         s.unseenDialogs = true
         if s.lost == nil || s.lost?.reason == .noAnswer { s.lost = LostSight(reason: reason, at: now) }
     }
+    if ![.done, .failed, .limit].contains(s.turn) { s.recalled = false }
     if s.turn != .done, !s.leftover { s.unseen = false }
     return s
 }
@@ -393,7 +396,7 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
         }
         for i in kept.indices { kept[i].sure = false }
         if source == "startup" { s.forgetBackground() }
-        ends(.idle, nil)
+        if s.recalled, source == "startup" || source == "resume" { ends(s.turn, s.turnAttention) } else { ends(.idle, nil) }
         s.requests = kept
     case .prompt:
         guard !sub else { return }  // a prompt to a subagent
@@ -563,6 +566,28 @@ public struct StatusBoard: Equatable, Sendable {
         guard leaves[leaf]?.unseen == true else { return false }
         if leaves[leaf]?.leftover == true { leaves[leaf] = LeafStatus() } else { leaves[leaf]?.unseen = false }
         return true
+    }
+
+    /// At launch: a turn that ended before the last quit, not looked at since. No transition: it was told of then.
+    public mutating func recall(_ leaf: UUID, _ state: AgentState, text: String?, at: Date, agent: SessionAgent?) {
+        let reason: AttentionReason
+        switch state {
+        case .done: reason = .done
+        case .failed: reason = .failed
+        case .limit: reason = .limit
+        default: return
+        }
+        guard leaves[leaf] == nil else { return }
+        var s = LeafStatus()
+        (s.turn, s.unseen, s.recalled) = (state, state == .done, true)
+        if agent == nil { (s.unseen, s.leftover) = (true, true) }  // a claude run by hand: its shell keeps no agent state once seen (HD-200)
+        s.turnAttention = Attention(reason: reason, text: text, since: at, requestKey: UUID())
+        leaves[leaf] = s
+    }
+
+    /// Looked at: from now on it ends as any other result.
+    public mutating func forgetRecalled(_ leaf: UUID) {
+        if leaves[leaf]?.recalled == true { leaves[leaf]?.recalled = false }
     }
 
     /// «Отметить непрочитанным»: a done leaf is new again (its inbox record too, while it has one).

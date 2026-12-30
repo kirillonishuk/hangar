@@ -1501,6 +1501,8 @@
 "agentErrorCloud" = "cloud credentials rejected";
 "archiveRow" = "Archive";
 "archiveAll" = "All %d in History";
+"waitingHere" = "Waiting";
+"archiveReturning" = "Restoring…";
 "archiveReturn" = "Restore";
 "archiveShow" = "Show recently closed chats";
 "archiveHide" = "Hide the archive";

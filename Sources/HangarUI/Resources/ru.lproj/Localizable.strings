@@ -1501,6 +1501,8 @@
 "agentErrorCloud" = "не подошли облачные ключи";
 "archiveRow" = "Архив";
 "archiveAll" = "Все %d в Истории";
+"waitingHere" = "Ждут";
+"archiveReturning" = "Возвращаю…";
 "archiveReturn" = "Вернуть";
 "archiveShow" = "Показать недавно закрытые чаты";
 "archiveHide" = "Свернуть архив";

@@ -23,6 +23,7 @@ extension AppState {
         let shown = onScreenLeaves
         let fresh = shown.subtracting(shownLeaves)
         shownLeaves = shown
+        defer { activitySeen(fresh) }
         guard fresh.contains(where: { statuses.status($0).unseen }) else { return }
         let old = statuses
         var board = statuses
@@ -57,6 +58,10 @@ extension AppState {
         guard let task = state.tasks.first(where: { $0.id == taskId }) else { return }
         var board = statuses
         for leaf in leaves(of: task) { board.markUnseen(leaf.id) }
-        if board != statuses { statuses = board }
+        guard board != statuses else { return }
+        statuses = board
+        if task.activity?.end == .done, let leaf = leaves(of: task).first(where: { board.status($0.id).unseen }) {
+            perform { $0.setActivityUnseen(taskId: taskId, leaf.id) }
+        }
     }
 }

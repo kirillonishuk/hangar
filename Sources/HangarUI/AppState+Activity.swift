@@ -72,7 +72,28 @@ extension AppState {
         guard let task = state.tasks.first(where: { t in
             !t.archived && (t.tabs.contains { $0.root.leaf(id: leaf) != nil } || t.drawer.leaf?.id == leaf)
         }) else { return }
+        var activity = activity
+        let looksAtIt = shownLeaves.contains(leaf) && screenShown?() == true
+        if let end = activity.end, end != .interrupted, !looksAtIt { activity.unseen = leaf }
         perform { $0.setActivity(taskId: task.id, activity) }
+    }
+
+    /// At launch, before anything is heard: what ended unseen is new again — row, inbox and Dock count; no notification (HD-204).
+    func recallResults() {
+        let live = liveLeafIds
+        for task in state.tasks where !task.archived {
+            guard let last = task.activity, let id = last.unseen, live.contains(id), let leaf = liveLeaf(id, tab: nil) else { continue }
+            let state: AgentState = switch last.end { case .done: .done; case .failed: .failed; case .limit: .limit; default: .idle }
+            statuses.recall(id, state, text: last.text ?? last.error, at: last.at, agent: sessionAgent(leaf.kind))
+        }
+    }
+
+    /// Looked at (or «Убрать» in the inbox): old news for the next launch too.
+    func activitySeen(_ leaves: Set<UUID>) {
+        for id in leaves where statuses.leaves[id]?.recalled == true { statuses.forgetRecalled(id) }
+        for task in state.tasks where task.activity?.unseen.map(leaves.contains) == true {
+            perform { $0.setActivityUnseen(taskId: task.id, nil) }
+        }
     }
 }
 

@@ -31,6 +31,8 @@ extension Theme {
     /// Counts, not sizes: a project's name on a row of another tab is cut to so many characters; the open archive lists so many chats.
     public static let rowPlaceMax = 18
     public static let archiveRows = 5
+    /// The least of the words after «3 субагента · » worth showing.
+    public static let rowTailMin: CGFloat = 56
     /// «Ждут в других вкладках»: a count, not a size; the rest are «Ещё N».
     public static let waitingElsewhereRows = 3
     /// Footer (§3.3): 44 high, icon buttons 28 at 12 from the edges, 4 apart; in the rail they stack, 8 above and below.

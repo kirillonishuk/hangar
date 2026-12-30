@@ -217,7 +217,7 @@ import Workspace
         case rowInterrupted, rowSetupFailed, rowErrorUnknown, rowUnknown, rowUnknownWorked, rowUnknownPermission, rowUnknownQuestion
         case rowUnknownRelaunched, rowUnknownSilent, rowUnknownNoConnection, rowUnknownDeaf, stepEdit, stepEditAny, stepRead, stepReadAny, stepCommand, stepCommandAny
         case stepSearch, stepWeb, agentErrorServer, agentErrorLogin, agentErrorOrg, agentErrorHold, agentErrorBilling, agentErrorRequest
-        case agentErrorModel, agentErrorTokens, agentErrorCloud, archiveRow, archiveAll, archiveReturn, archiveShow, archiveHide
+        case agentErrorModel, agentErrorTokens, agentErrorCloud, archiveRow, archiveAll, archiveReturn, archiveReturning, waitingHere, archiveShow, archiveHide
         case subagentsShow, subagentsHide, subagentRunning, subagentDone, subagentFailed, subagentUnderMinute, subagentMinutes
         case subagentHours, subagentPrompt, subagentReport, subagentRemoteNote, subagentPendingNote, subagentUnavailableNote, subagentRow
         case subagentPanelTitle, subagentPanelClose
@@ -1469,6 +1469,8 @@ extension L10n {
     static var archiveRow: String { s(.archiveRow) }
     static func archiveAll(_ n: Int) -> String { f(.archiveAll, n) }
     static var archiveReturn: String { s(.archiveReturn) }
+    static var archiveReturning: String { s(.archiveReturning) }
+    static var waitingHere: String { s(.waitingHere) }
     static var archiveShow: String { s(.archiveShow) }
     static var archiveHide: String { s(.archiveHide) }
     static var subagentProgress: String { s(.subagentProgress) }

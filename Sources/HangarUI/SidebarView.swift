@@ -48,24 +48,28 @@ struct SidebarView: View {
             // The rail highlights a square around the tile, the expanded sidebar the whole row.
             let inset = collapsed ? (Theme.sidebarRailWidth - Theme.railHighlight) / 2 : Theme.rowInset
             SidebarColumn {
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if app.state.attentionOnly {
-                            WaitingList(ctx: ctx, collapsed: collapsed)
-                        } else if let project = app.selectedProject {
-                            ProjectSidebar(ctx: ctx, project: project, collapsed: collapsed)
-                        } else if app.state.selectedTab == .servers {
-                            ServersSidebar(ctx: ctx, collapsed: collapsed)
-                        } else {
-                            ChatsSidebar(ctx: ctx, collapsed: collapsed)
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            if app.state.attentionOnly {
+                                WaitingList(ctx: ctx, collapsed: collapsed)
+                            } else if let project = app.selectedProject {
+                                ProjectSidebar(ctx: ctx, project: project, collapsed: collapsed)
+                            } else if app.state.selectedTab == .servers {
+                                ServersSidebar(ctx: ctx, collapsed: collapsed)
+                            } else {
+                                ChatsSidebar(ctx: ctx, collapsed: collapsed)
+                            }
                         }
+                        .padding(.top, app.state.attentionOnly || app.selectedProject == nil ? 0 : Theme.sectionHeaderTop)
+                        .padding(.bottom, hasNewChatRow ? 0 : Theme.sectionGap)
                     }
-                    .padding(.top, app.state.attentionOnly || app.selectedProject == nil ? 0 : Theme.sectionHeaderTop)
-                    .padding(.bottom, hasNewChatRow ? 0 : Theme.sectionGap)
+                    .scrollIndicators(collapsed ? .never : .automatic)
+                    // Another tab is another list: it starts from its top.
+                    .id(app.state.attentionOnly ? nil : app.state.selectedTab)
+                    // Picked by a key, in the palette or in the block below: its row comes into sight.
+                    .onChange(of: app.state.selectedTaskId) { _, id in if let id { proxy.scrollTo(id) } }
                 }
-                .scrollIndicators(collapsed ? .never : .automatic)
-                // Another tab is another list: it starts from its top.
-                .id(app.state.attentionOnly ? nil : app.state.selectedTab)
                 VStack(spacing: 0) { if hasNewChatRow { newChatRow.padding(.bottom, Theme.sectionGap) } }
                 VStack(spacing: 0) { if !app.state.attentionOnly { WaitingElsewhere(ctx: ctx, collapsed: collapsed) } }
                 bottomBar

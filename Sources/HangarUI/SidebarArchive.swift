@@ -24,11 +24,12 @@ struct SidebarArchive: View {
             let open = app.archiveShown == project.id
             VStack(spacing: 0) {
                 if open {
-                    ForEach(chats.prefix(Theme.archiveRows)) { ArchivedChatRow(ctx: ctx, project: project, chat: $0) }
-                    if chats.count > Theme.archiveRows {
-                        SidebarLinkRow(title: L10n.archiveAll(chats.count), help: L10n.help(L10n.sessionsViewHelp, .sessions), collapsed: false) {
-                            app.showSessionsView(projectId: project.id)
-                        }
+                    ViewThatFits(in: .vertical) {
+                        rows(chats, Theme.archiveRows)
+                        rows(chats, 3)
+                        rows(chats, 2)
+                        rows(chats, 1)
+                        rows(chats, 0)
                     }
                 }
                 HoverRow(action: { app.toggleArchive(project.id) }) { _ in
@@ -51,6 +52,17 @@ struct SidebarArchive: View {
             .overlay(alignment: .top) { Rectangle().fill(Theme.ui.line).frame(height: 1) }
         }
     }
+
+    private func rows(_ chats: [ClosedSessionRow], _ count: Int) -> some View {
+        VStack(spacing: 0) {
+            ForEach(chats.prefix(count)) { ArchivedChatRow(ctx: ctx, project: project, chat: $0) }
+            if chats.count > count {
+                SidebarLinkRow(title: L10n.archiveAll(chats.count), help: L10n.help(L10n.sessionsViewHelp, .sessions), collapsed: false) {
+                    ctx.app.showSessionsView(projectId: project.id)
+                }
+            }
+        }
+    }
 }
 
 /// A closed chat: its name and when it was closed; on hover «Вернуть» takes the date's place. A click returns and opens it.
@@ -60,14 +72,14 @@ private struct ArchivedChatRow: View {
     let chat: ClosedSessionRow
 
     var body: some View {
-        let app = ctx.app, can = app.canRestore(in: project)
+        let app = ctx.app, comes = app.restoring.contains(chat.id), can = app.canRestore(in: project) && !comes
         HoverRow(action: can ? { Task { await restoreArchivedTask(chat.id, ctx: ctx, reselect: true) } } : nil, forceHover: forcedHover) { hover in
             GutterRow(collapsed: false, textX: Theme.chatTextX, indent: Theme.chatIndent, trailing: Theme.sessionRowTrailing) { EmptyView() } expanded: {
                 HStack(spacing: Theme.rowEndGap) {
                     Text(verbatim: chat.name).lineLimit(1).truncationMode(.tail).foregroundStyle(Theme.ui.text2)
                     Spacer(minLength: 0)
                     let back = hover && can
-                    Text(verbatim: back ? L10n.archiveReturn : chat.archivedAt.map { rowClock($0, now: Date()) } ?? "").lineLimit(1).fixedSize()
+                    Text(verbatim: comes ? L10n.archiveReturning : back ? L10n.archiveReturn : chat.archivedAt.map { rowClock($0, now: Date()) } ?? "").lineLimit(1).fixedSize()
                         .font(Theme.Typography.caption.font().monospacedDigit())
                         .foregroundStyle(back ? Theme.ui.accentText : Theme.ui.text3)
                 }
@@ -75,7 +87,7 @@ private struct ArchivedChatRow: View {
         }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .help(can ? chat.name : chat.name + "\n" + (project.host.map(L10n.hostOffline) ?? ""))
+        .help(can || comes ? chat.name : chat.name + "\n" + (project.host.map(L10n.hostOffline) ?? ""))
         .popoverContextMenu { actionMenu(for: .task(chat.id), ctx: ctx) }
     }
 

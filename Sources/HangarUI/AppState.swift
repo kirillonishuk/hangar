@@ -413,6 +413,10 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
     @ObservationIgnored var runningChecks: [UUID: () -> Void] = [:]
     /// Chats an «Отменить» or «Восстановить» is bringing back: an archive still checking their copies leaves those alone.
     @ObservationIgnored var returningTasks: Set<UUID> = []
+    /// Chats being brought back from the archive now: seconds with a copy of their own (HD-204).
+    var restoring: Set<UUID> = []
+    /// Rows of the sidebar's own list that call for the user but are scrolled out of sight.
+    var outOfSight: Set<UUID> = []
     /// Runs the block once after the seconds (tests run it by hand).
     @ObservationIgnored var removalTimer: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, run in
         Task {
@@ -557,6 +561,7 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
         // Socket, backups and update files follow the store's folder: a test or debug store never reaches the real one.
         self.socketPath = socketPath ?? store.directory.appendingPathComponent("hangar.sock").path
         markRestored(state.tasks.filter { !$0.archived })
+        recallResults()
         recallAgents()
         codexRead = lazyCodexRead()
         onCodexTurn = { [weak self] in Task { await self?.refreshCodexUsage(afterTurn: true) } }

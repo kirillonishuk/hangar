@@ -90,6 +90,7 @@ extension AppState {
             case let .heldByRemoval(name, branch):
                 return fail(ControlError(code: .busy, message: "this session's folder is the worktree of the archived session \"\(name)\" (\(branch.map { "branch \"\($0)\"" } ?? "detached HEAD")) "
                                          + "and is not deleted yet; restore again once it is gone"))
+            case .underWay: return fail(ControlError(code: .busy, message: "this session is being restored already"))
             case .failed(let details): return fail(ControlError(code: .failed, message: details))
             }
 

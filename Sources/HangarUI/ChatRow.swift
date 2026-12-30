@@ -29,9 +29,13 @@ struct ChatRow: View {
 
     var body: some View {
         let ticks = !collapsed && app.rowTicks(task)
+        // The block below says who waits out of sight.
+        let calls = nests && needsAction(app.railState(of: task))
         // The clock at drawing time: the schedule only says when to redraw.
         TimelineView(MinutesWhile(active: ticks && inSight && app.windowOnScreen)) { _ in row(now: Date()) }
-            .background { if ticks { InSight(shown: $inSight) } }
+            .background { if ticks || calls { InSight(shown: $inSight) } }
+            .onChange(of: calls && !inSight, initial: true) { _, out in app.setOutOfSight(task.id, out) }
+            .onDisappear { app.setOutOfSight(task.id, false) }
     }
 
     private func row(now: Date) -> some View {
@@ -50,7 +54,7 @@ struct ChatRow: View {
                       markerDY: oneLine ? 0 : Theme.chatMarkerDY) {
                 ZStack {
                     // A seen answer is no news: no mark (HD-204).
-                    if !asleep, !(dot == .done && seen) { StatusDot(state: dot) }
+                    if let mark = railMark(dot, seen: seen) { StatusDot(state: mark) }
                     if nests {
                         subsChevron
                         subagentsChevron.offset(y: Theme.chatSecondLineDY)
@@ -81,7 +85,22 @@ struct ChatRow: View {
                         actions(shown: showActions, selected: selected).offset(x: Theme.rowActionsOverhang)
                     }
                     if !oneLine {
-                        words(line, selected: selected).frame(height: Theme.Typography.caption.lineHeight, alignment: .leading)
+                        Group {
+                            if line.prefix.isEmpty || place != nil {
+                                words(line, .all, selected: selected)
+                            } else {
+                                // «3 субагента» whole and a readable piece of the rest, else «3 субагента» alone: never «… · З…».
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(spacing: 0) {
+                                        words(line, .before, selected: selected).fixedSize()
+                                        words(line, .after, selected: selected)
+                                            .frame(minWidth: 0, idealWidth: Theme.rowTailMin, maxWidth: .infinity, alignment: .leading)
+                                    }
+                                    words(line, .prefix, selected: selected)
+                                }
+                            }
+                        }
+                        .frame(height: Theme.Typography.caption.lineHeight, alignment: .leading)
                     }
                 }
             } rail: {
@@ -118,15 +137,24 @@ struct ChatRow: View {
 
     // MARK: The second line
 
+    private enum Part { case all, before, prefix, after }
+
     /// Behind a project's name there is no room for «Ждёт разрешения»: what it is about says it in that colour (the icon has the state).
-    private func words(_ line: ChatLine, selected: Bool) -> some View {
+    private func words(_ line: ChatLine, _ part: Part, selected: Bool) -> some View {
         let quiet = selected ? Theme.ui.text2 : Theme.ui.text3
         let base = line.dim ? quiet : Theme.ui.text2
         let lead = line.tone == .failed ? Theme.ui.failedText : Theme.ui.waiting
         let brief = place != nil && !line.lead.isEmpty && !line.text.isEmpty
         let before = line.prefix.joined(separator: " · ") + (line.prefix.isEmpty || (line.lead + line.text).isEmpty ? "" : " · ")
         let from = place.map { Self.short($0) + (line.plain.isEmpty ? "" : " · ") } ?? ""
-        return Text("\(Text(verbatim: from).foregroundStyle(quiet))\(Text(verbatim: before).foregroundStyle(base))\(Text(verbatim: brief ? line.text : line.lead).foregroundStyle(lead))\(Text(verbatim: brief ? "" : line.rest).foregroundStyle(base))")
+        let prefix = Text(verbatim: part == .prefix ? line.prefix.joined(separator: " · ") : before).foregroundStyle(base)
+        let said = Text("\(Text(verbatim: brief ? line.text : line.lead).foregroundStyle(lead))\(Text(verbatim: brief ? "" : line.rest).foregroundStyle(base))")
+        let text = switch part {
+        case .all: Text("\(Text(verbatim: from).foregroundStyle(quiet))\(prefix)\(said)")
+        case .before, .prefix: prefix
+        case .after: said
+        }
+        return text
             .font(Theme.Typography.caption.font())
             .lineLimit(1)
             .truncationMode(.tail)
@@ -137,10 +165,8 @@ struct ChatRow: View {
         place.count > Theme.rowPlaceMax ? place.prefix(Theme.rowPlaceMax - 1).trimmingCharacters(in: .whitespaces) + "…" : place
     }
 
-    /// The account's limit alone gives way to what a folded sub-chat needs (HD-196).
-    static func showsOwnWord(_ state: AgentState, own: AgentState, folded: AgentState?) -> Bool {
-        needsAction(state) && (folded == nil || needsAction(own))
-    }
+    /// A folded sub-chat's need takes the line when it is worse than the chat's own: who waits is never behind an error (HD-204).
+    static func subChatSpeaks(_ folded: AgentState, own: AgentState) -> Bool { taskState([folded, own]) == folded && folded != own }
 
     // MARK: Tooltip, menu
 
@@ -218,7 +244,7 @@ struct InSight: View {
 
     var body: some View {
         GeometryReader { geo in
-            let visible = geo.bounds(of: .scrollView)?.intersects(CGRect(origin: .zero, size: geo.size)) ?? true
+            let visible = geo.bounds(of: .scrollView)?.intersects(CGRect(origin: .zero, size: geo.size).insetBy(dx: 0, dy: geo.size.height / 4)) ?? true
             Color.clear.onChange(of: visible, initial: true) { _, now in if shown != now { shown = now } }
         }
     }

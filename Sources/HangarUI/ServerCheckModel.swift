@@ -141,6 +141,7 @@ printf '%s\n' "$b"
         guard let info = remote.hosts[host], let r = info.report else { return [] }
         return (r.socketClient == nil ? [L10n.noStatusClient] : [])
             + (info.socket == .late ? [L10n.forwardLate] : info.socket == .refused ? [L10n.forwardFailed] : [])
+            + (info.hooksMissing ? [L10n.serverHooksMissing] : [])
     }
 
     /// «Установить»: the shown steps are confirmed. With nothing for a terminal the writes run at once.

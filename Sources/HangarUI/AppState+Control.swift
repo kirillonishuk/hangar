@@ -564,6 +564,7 @@ func remoteAddWarnings(_ info: HostInfo) -> [String] {
     case .refused?: out.append("socket forwarding refused by server, agent statuses unavailable")
     case .late?, nil: out.append("socket forwarding not ready in time, agent statuses unavailable for now")
     }
+    if info.hooksMissing { out.append("agent hooks could not be installed on server, agent statuses unavailable; see Hangar → Settings → Integrations") }
     return out
 }
 

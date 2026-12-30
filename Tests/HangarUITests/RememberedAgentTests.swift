@@ -180,4 +180,37 @@ import Workspace
     private func saved(_ app: AppState) throws -> String {
         String(decoding: try JSONEncoder().encode(app.savedState), as: UTF8.self)
     }
+
+    // MARK: Hooks
+
+    /// Hooks that could not be put on the server are one warning at the server, no status in its rows.
+    @Test func missingHooksAreTheServersWarning() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        try h.app.setConfig("claude_integration", flag: true) { $0.claudeIntegration = true }
+        try h.app.setConfig("claude_hooks", flag: true) { $0.claudeHooks = true }
+        h.app.setHostDecision("dev", connect: true)
+        for (tool, says) in [("claude", "2.1.300 (Claude Code)"), ("tmux", "tmux 3.4")] {
+            try writeScript("#!/bin/sh\necho '\(says)'\n", to: h.bin + "/" + tool)
+        }
+        let settings = h.home + "/.claude/settings.json"
+        try FileManager.default.createDirectory(atPath: h.home + "/.claude", withIntermediateDirectories: true)
+        try "{ not json".write(toFile: settings, atomically: true, encoding: .utf8)
+        #expect(await h.remote.connect("dev") == .connected)
+        #expect(await soon { if case .failed = h.app.integrations.marks[.claude]?["dev"] { true } else { false } })
+        #expect(await soon { remoteAddWarnings(h.remote.hosts["dev"]!).contains { $0.contains("hooks") } })
+        await h.remote.recheck("dev")  // the script is there by now: nothing else is wrong
+        #expect(h.remote.hosts["dev"]?.needsAttention == true)
+        #expect(h.app.state(ofLeaf: h.leaf("dev").leaf) == .idle)
+        // Mended there: the check puts the hooks in and the warning goes.
+        try "{}".write(toFile: settings, atomically: true, encoding: .utf8)
+        await h.app.applyHost("dev")
+        #expect(h.remote.hosts["dev"]?.needsAttention == false)
+        // Hooks turned off are the user's choice, no warning.
+        try "{ not json".write(toFile: settings, atomically: true, encoding: .utf8)
+        await h.app.applyHost("dev")
+        #expect(h.remote.hosts["dev"]?.needsAttention == true)
+        try h.app.setConfig("claude_hooks", flag: false) { $0.claudeHooks = false }
+        await h.app.applyHost("dev")
+        #expect(h.remote.hosts["dev"]?.needsAttention == false)
+    }
 }

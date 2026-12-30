@@ -22,6 +22,8 @@ public struct HostInfo: Equatable {
     public var canHear: Bool { forwarding && report?.socketClient != nil }
     /// `canHear` of the last connection, kept after its loss.
     public var hears = false
+    /// The agents' hooks are wanted there but could not be installed: nothing would tell their statuses.
+    public var hooksMissing = false
     public var authFailed = false
     /// The login shell (path) is csh/tcsh: given up with a readable reason, no retry.
     public var unsupportedShell: String?
@@ -31,7 +33,7 @@ public struct HostInfo: Equatable {
     /// Something on the server is missing or stale (sidebar warning, HD-047).
     public var needsAttention: Bool {
         guard state == .connected, let r = report else { return false }
-        return !r.missingRequired.isEmpty || r.remoteOutdated(current: hangarRemoteVersion) || r.socketClient == nil || !forwarding
+        return !r.missingRequired.isEmpty || r.remoteOutdated(current: hangarRemoteVersion) || r.socketClient == nil || !forwarding || hooksMissing
     }
 
     /// The dot on the server's row and on the «Серверы» tab, the row at the bottom of its projects: `needsAttention`, or the connection was given up.
@@ -147,6 +149,11 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         guard state(host) == .connected, let link = links[host] else { return }
         if case let .success(r) = await check(host, link.master), state(host) == .connected { set(host) { $0.report = r; $0.hears = $0.canHear } }
         await forwardAgain(host)
+    }
+
+    func setHooksMissing(_ host: String, _ missing: Bool) {
+        guard state(host) == .connected else { return }
+        set(host) { $0.hooksMissing = missing }
     }
 
     private func forwardAgain(_ host: String) async {

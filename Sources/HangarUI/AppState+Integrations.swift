@@ -424,6 +424,7 @@ extension AppState {
             for agent in [MCPAgent.claude, .codex] where integrationOn(agent) != nil {
                 integrations.marks[agent, default: [:]][host] = .failed(L10n.intRemoteMissing)
             }
+            noteHooks(host)
             return
         }
         for agent in [MCPAgent.claude, .codex] {
@@ -433,6 +434,21 @@ extension AppState {
             if case .done(nil, nil) = mark, case .done? = integrations.marks[agent]?[host] { continue }
             integrations.marks[agent, default: [:]][host] = mark
         }
+        noteHooks(host)
+    }
+
+    /// One warning at the server, not a status in every row (HD-202). Hooks turned off or refused for this server are no fault.
+    private func noteHooks(_ host: String) {
+        remote.setHooksMissing(host, hostDecision(host) == true && [MCPAgent.claude, .codex].contains { agent in
+            guard integrationOn(agent) == true, agent == .claude ? config.claudeHooks : config.codexNotify,
+                  case .failed = integrations.marks[agent]?[host] else { return false }
+            return true
+        })
+    }
+
+    /// «Проверить сервер»: hooks that could not be installed are tried again.
+    func retryHooks(_ host: String) async {
+        if remote.hosts[host]?.hooksMissing == true { await applyHost(host) }
     }
 
     func setHostDecision(_ host: String, connect: Bool) {
@@ -451,6 +467,7 @@ extension AppState {
             uiLog.error("integration hosts: \(String(describing: error), privacy: .public)")
             integrations.sessionHosts[host] = connect
         }
+        noteHooks(host)
     }
 
     // MARK: Questions

@@ -14,6 +14,7 @@ func sshFailure(status: Int32, stderr: String) -> SSHFailure {
     let auth = lines.contains { l in
         // ssh's own form: `[user@host: ]Permission denied (publickey,password).`, not e.g. `(os error 13)`.
         l.wholeMatch(of: /(\S+@\S+: )?Permission denied \([a-z,-]+\)\./) != nil || l.hasPrefix("Host key verification failed")
+            || (l.hasPrefix("Received disconnect from") && l.hasSuffix("Too many authentication failures"))
             || ((l.hasPrefix("Load key") || l.hasPrefix("Enter passphrase")) && l.contains("passphrase"))
     }
     if auth { return .auth(line) }

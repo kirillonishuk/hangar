@@ -50,7 +50,8 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
 }
 
 /// Every ssh host: its master, the events-only host socket and bounded reconnect (HD-047). No timers while idle:
-/// a retry is scheduled only while the app is active or the host had working agents.
+/// a retry is scheduled only while the app is active or the host had working agents; a host given up on gets one more
+/// attempt when something may have changed: activation, wake, another network (HD-202).
 @MainActor @Observable public final class RemoteHosts {
     public private(set) var hosts: [String: HostInfo] = [:]
     @ObservationIgnored public var onConnected: ((String) -> Void)?
@@ -82,6 +83,10 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
     /// Kept across `remove`: a re-added host's `connect` then waits for the old master's pending `-O exit`.
     @ObservationIgnored private var masters: [String: SSHMaster] = [:]
 
+    /// Given-up hosts to try once more, at most `maxDialing` at a time.
+    @ObservationIgnored private var toDial: [String] = []
+    @ObservationIgnored private var dialing = 0
+    static let maxDialing = 3
     @ObservationIgnored private var networkChanges = 0
     @ObservationIgnored private var cancelSettling: (() -> Void)?
 
@@ -99,6 +104,10 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         var reconnecting = false
         /// Lost while inactive and idle: the next attempt waits for `appBecameActive`.
         var waiting = false
+        /// Given up on for a reason that may pass (not a refused login, not its shell): an event tries once more.
+        var gaveUp = false
+        /// When an event last did.
+        var retried: ContinuousClock.Instant?
         /// A probe is on its way: one at a time.
         var probing = false
         /// The master exited while an attempt was still running.
@@ -219,11 +228,39 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
             set(host) { $0.state = .reconnecting(attempt: link.attempts); $0.retryPaused = false }
             startAttempt(host)
         }
+        retryGivenUp(spaced: true)
+    }
+
+    /// One attempt each, no backoff behind it. `spaced`: not more than once a minute, for switching to and fro is no news.
+    private func retryGivenUp(spaced: Bool) {
+        let now = ContinuousClock.now
+        for (host, link) in links.sorted(by: { $0.key < $1.key }) where link.gaveUp && !toDial.contains(host) {
+            if spaced, let last = link.retried, now - last < .seconds(60) { continue }
+            link.retried = now
+            toDial.append(host)
+        }
+        dialNext()
+    }
+
+    private func dialNext() {
+        while dialing < Self.maxDialing, !toDial.isEmpty {
+            let host = toDial.removeFirst()
+            guard let link = links[host], link.gaveUp, link.inFlight == nil else { continue }
+            set(host) { $0.state = .connecting }
+            let attempt = startAttempt(host)
+            dialing += 1
+            Task {
+                await attempt.value
+                dialing -= 1
+                dialNext()
+            }
+        }
     }
 
     /// After sleep a master may look alive but be dead.
     public func didWake() {
         probeAll()
+        retryGivenUp(spaced: false)
     }
 
     /// The Mac's network changed (a system event, no polling): Wi-Fi, VPN, a cable. A change comes as a burst, so it settles first.
@@ -234,6 +271,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         cancelSettling = schedule(.seconds(2)) { [weak self] in
             guard let self, networkChanges == n else { return }
             probeAll()
+            if available { retryGivenUp(spaced: false) }
         }
     }
 
@@ -256,6 +294,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
     public func stopAll() {
         cancelSettling?()
         networkChanges += 1
+        toDial = []
         for (host, link) in links {
             close(link, host)
             set(host) { $0.state = .disconnected }
@@ -289,7 +328,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         link.generation += 1
         link.inFlight = nil
         link.cancelTimer?(); link.cancelTimer = nil
-        link.attempts = 0; link.reconnecting = false; link.waiting = false
+        link.attempts = 0; link.reconnecting = false; link.waiting = false; link.gaveUp = false
         link.master.exit()
         link.server?.stop()  // unlinks the host socket
         link.server = nil
@@ -301,6 +340,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         let link = self.link(host)
         if let t = link.inFlight { return t }
         link.attemptID += 1
+        link.gaveUp = false
         // Captured now: a disconnect before the body runs must still cancel it.
         let id = link.attemptID, gen = link.generation
         let t = Task {
@@ -376,6 +416,7 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
 
     private func giveUp(_ host: String, _ link: Link, _ message: String, auth: Bool, shell: String? = nil) {
         link.attempts = 0; link.reconnecting = false; link.waiting = false
+        link.gaveUp = !auth && shell == nil
         link.server?.stop()
         link.server = nil
         set(host) {

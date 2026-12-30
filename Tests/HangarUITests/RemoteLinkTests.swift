@@ -17,6 +17,10 @@ import TestSupport
         remoteAddWarnings(h.remote.hosts["dev"] ?? HostInfo()).contains { $0.contains(text) }
     }
 
+    private func unreachable(_ h: Harness, _ host: String = "dev") -> Bool {
+        if case .unreachable = h.state(host) { true } else { false }
+    }
+
     // MARK: Forwarding
 
     /// Not in time is not «refused», and coming back to Hangar tries again over the same master.
@@ -87,5 +91,86 @@ import TestSupport
         h.scheduled[2].body()
         #expect(await soon { h.lost == ["dev"] })
         #expect(h.state() == .reconnecting(attempt: 1))
+    }
+
+    // MARK: A host given up on
+
+    enum Event: CaseIterable { case activation, wake, network }
+
+    private func send(_ e: Event, _ h: Harness) {
+        switch e {
+        case .activation: h.remote.appBecameActive()
+        case .wake: h.remote.didWake()
+        case .network:
+            h.remote.networkChanged(available: true)
+            h.scheduled.last?.body()
+        }
+    }
+
+    @Test(arguments: Event.allCases) func aFailedFirstConnectionIsTriedAgain(event: Event) async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        try h.flag("fail", "refused")
+        _ = await h.remote.connect("dev")
+        #expect(unreachable(h))
+        try FileManager.default.removeItem(atPath: h.fakeDir + "/fail")
+        send(event, h)
+        #expect(await soon { h.state() == .connected })
+        #expect(h.masterCalls() == 2)
+    }
+
+    /// One attempt per event: still dead, it is given up on again, and switching to and fro does not dial each time.
+    @Test func oneAttemptAMinute() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        try h.flag("fail", "refused")
+        _ = await h.remote.connect("dev")
+        h.remote.appBecameActive()
+        #expect(await soon { h.masterCalls() == 2 && unreachable(h) })
+        #expect(h.scheduled.isEmpty)
+        for _ in 0..<3 { h.remote.appBecameActive() }
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(h.masterCalls() == 2)
+        // Another network is news.
+        send(.network, h)
+        #expect(await soon { h.masterCalls() == 3 && unreachable(h) })
+        // No network at all is not.
+        h.remote.networkChanged(available: false)
+        h.scheduled.last?.body()
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(h.masterCalls() == 3)
+    }
+
+    /// A refused login (also an unknown host key) or an unsupported shell needs the user; a disconnect was the user's.
+    @Test func whatNeedsTheUserIsLeftAlone() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        try h.flag("fail", "auth")
+        _ = await h.remote.connect("dev")
+        try FileManager.default.removeItem(atPath: h.fakeDir + "/fail")
+        try (h.bin + "/tcsh").write(toFile: h.root + "/shell", atomically: true, encoding: .utf8)
+        _ = await h.remote.connect("other")
+        try FileManager.default.removeItem(atPath: h.root + "/shell")
+        #expect(await h.remote.connect("third") == .connected)
+        h.remote.disconnect("third")
+        let before = h.masterCalls()
+        for e in Event.allCases { send(e, h) }
+        try await Task.sleep(nanoseconds: 500_000_000)
+        #expect(h.masterCalls() == before)
+        #expect(unreachable(h) && unreachable(h, "other") && h.state("third") == .disconnected)
+    }
+
+    /// Many dead servers are dialed three at a time.
+    @Test func onlyAFewAreDialedAtOnce() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        try h.flag("fail", "refused")
+        let hosts = (1...5).map { "h\($0)" }
+        for host in hosts { _ = await h.remote.connect(host) }
+        try FileManager.default.removeItem(atPath: h.fakeDir + "/fail")
+        try h.flag("hang")
+        h.remote.didWake()
+        #expect(await soon { h.masterCalls() == 5 + 3 })
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(h.masterCalls() == 5 + 3)
+        // One goes: the next takes its place.
+        h.remote.disconnect(hosts.first { h.state($0) == .connecting } ?? "")
+        #expect(await soon { h.masterCalls() == 5 + 4 })
     }
 }

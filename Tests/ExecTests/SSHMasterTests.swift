@@ -292,6 +292,8 @@ import TestSupport
             ("kex_exchange_identification: Connection closed by remote host", .unreachable("kex_exchange_identification: Connection closed by remote host")),
             ("packet_write_wait: Connection to 10.0.0.5 port 22: Broken pipe", .unreachable("packet_write_wait: Connection to 10.0.0.5 port 22: Broken pipe")),
             ("client_loop: send disconnect: Broken pipe", .unreachable("client_loop: send disconnect: Broken pipe")),
+            ("Received disconnect from 10.0.0.5 port 22:2: Too many authentication failures",
+             .auth("Received disconnect from 10.0.0.5 port 22:2: Too many authentication failures")),
             ("Connection to box closed by remote host.", .exited(255, "Connection to box closed by remote host.")),
         ]
         for (line, want) in table {

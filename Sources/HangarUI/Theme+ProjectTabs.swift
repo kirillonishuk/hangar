@@ -12,6 +12,8 @@ extension Theme {
         public static let minWidth: CGFloat = tabMinWidth
         /// Both sides of a name. The right one holds the state or «×»: names keep an even rhythm with and without a state.
         public static let side: CGFloat = Space.s6
+        /// A tighter disc of «?» than elsewhere: air to the name and to the line.
+        public static let halo: CGFloat = 1
         /// «Чаты» and «Серверы»: as wide as the bar's buttons.
         public static let iconWidth: CGFloat = Height.controlRegular
         /// Room of «⌄» with a number of one digit, kept without it too: a number never moves the tabs. A longer one takes from `dragGap`.

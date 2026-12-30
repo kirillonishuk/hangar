@@ -397,6 +397,7 @@ struct StatusDot: View {
     /// A disc of this color behind the icon (a badge on a rail tile's or a tab icon's corner); the halo sits outside it.
     var border: Color?
     var borderWidth: CGFloat = 0
+    var halo = Theme.haloWidth
     @State private var scale: CGFloat = 1
 
     var body: some View {
@@ -415,7 +416,7 @@ struct StatusDot: View {
         }
         .background {
             if state == .waiting {
-                Circle().fill(Theme.ui.waiting.opacity(Theme.Opacity.ring)).padding(-(borderWidth + Theme.haloWidth))
+                Circle().fill(Theme.ui.waiting.opacity(Theme.Opacity.ring)).padding(-(borderWidth + halo))
             }
         }
         .scaleEffect(scale)

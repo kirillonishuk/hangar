@@ -361,7 +361,7 @@ private struct ProjectTabItem: View {
         .overlay(alignment: .trailing) {
             if !renaming {
                 ZStack {
-                    if let mark { StatusDot(state: mark.state, seen: mark.seen) }
+                    if let mark { StatusDot(state: mark.state, seen: mark.seen, halo: Theme.ProjectTabs.halo) }
                     Button { Action.closeProjectTab.perform(target, ctx) } label: {
                         IconView(icon: .close, active: lit, size: Theme.Icon.inline).frame(width: Theme.ProjectTabs.closeBox, height: Theme.ProjectTabs.closeBox)
                     }

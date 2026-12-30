@@ -33,6 +33,8 @@ public enum AgentSignal: Equatable, Sendable {
     case desktopNotification(text: String? = nil)
     case exited(code: Int32)
     case relaunched
+    /// The process of the claude run by hand in this shell is gone; the shell lives on. No SessionEnd came (`kill -9`).
+    case agentGone
     case focused
     /// «Убрать из списка»: whatever that subagent asked is settled for the user; it may still run.
     case subagentHidden(agentId: String)
@@ -70,6 +72,8 @@ public struct LeafStatus: Equatable, Sendable {
     public var attention: Attention? { requests.last?.attention ?? turnAttention }
     /// A finished turn nobody has looked at yet (HD-135): set by every done, cleared once the leaf is on screen.
     public var unseen = false
+    /// The shell's claude is gone, only its unseen result is left: looked at, the shell has no agent state (HD-200).
+    public internal(set) var leftover = false
     /// The main agent's turn is on: from its prompt or own tool until it ends. An approved long command still shows
     /// «ждёт» (no hook says «approved»), so everything that asks «does it work» reads this, not `state` (HD-181).
     public var inTurn: Bool { lost == nil && turnOn }
@@ -111,6 +115,15 @@ public struct LeafStatus: Equatable, Sendable {
     public func canAllow(_ requestKey: UUID?) -> Bool {
         guard requests.count == 1, let r = requests.first, r.attention.requestKey == requestKey else { return false }
         return r.source == .permissionRequest && r.sure && r.attention.reason == .permission && r.tool != nil && r.attention.command != nil
+    }
+
+    /// The shell after its claude: `claude -p` run by hand ends right after its answer, so a result stays until it is seen.
+    func withoutAgent() -> LeafStatus {
+        var s = LeafStatus()
+        if unseen || turn == .failed || turn == .limit {
+            (s.turn, s.turnAttention, s.unseen, s.leftover) = (turn, turnAttention, true, true)
+        }
+        return s
     }
 
     /// A new process: whatever ran behind the old one is gone.
@@ -260,6 +273,7 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
                 if kind == .prompt { s.shellRival = session }
                 return s
             }
+            s.leftover = false
             if let id = validSessionId(session) {
                 s.shellSession = id
                 if let pid = detail.claudePid { s.shellPid = pid }
@@ -272,12 +286,7 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
         if ownsSessionId(kind, agent: agent), let id = validSessionId(session), status.agentPid == nil { s.sessionId = id }
         foldHook(&s, kind, type: type, source: source, detail: detail, attention: { attention($0, tool: $1, command: $2, text: $3) })
         if agent == nil, kind == .sessionEnd, !["clear", "resume"].contains(source) {
-            // `claude -p` run by hand ends right after its answer: that result stays until it is seen.
-            let last = s
-            s = LeafStatus()
-            if last.unseen || last.turn == .failed || last.turn == .limit {
-                (s.turn, s.turnAttention, s.unseen) = (last.turn, last.turnAttention, last.unseen)
-            }
+            s = s.withoutAgent()
         }
     case .bell, .desktopNotification:
         // Without an agent in the leaf a signal is just a sound of some program (HD-200).
@@ -306,8 +315,11 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
         }
         s.activeSubagents = 0
         s.forgetBackground()
-        (s.shellSession, s.shellPid, s.shellRival) = (nil, nil, nil)
+        (s.shellSession, s.shellPid, s.shellRival, s.leftover) = (nil, nil, nil, false)
     case .relaunched: s = LeafStatus()
+    case .agentGone:
+        guard s.shellSession != nil else { return status }
+        s = s.withoutAgent()
     case let .subagentHidden(id):
         guard s.requests.contains(where: { $0.owner == id }) else { return status }
         s.requests.removeAll { $0.owner == id }
@@ -320,7 +332,7 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
         s.unseenDialogs = true
         if s.lost == nil { s.lost = LostSight(reason: reason, at: now) }
     }
-    if s.turn != .done { s.unseen = false }
+    if s.turn != .done, !s.leftover { s.unseen = false }
     return s
 }
 
@@ -512,14 +524,14 @@ public struct StatusBoard: Equatable, Sendable {
     public mutating func dismissDone(_ leaf: UUID) -> Bool {
         guard leaves[leaf]?.attention?.reason == .done else { return false }
         leaves[leaf]?.turnAttention = nil
-        leaves[leaf]?.unseen = false
+        markSeen(leaf)
         return true
     }
 
     /// The leaf was on screen: its finished turn is seen. False — nothing to mark.
     @discardableResult public mutating func markSeen(_ leaf: UUID) -> Bool {
         guard leaves[leaf]?.unseen == true else { return false }
-        leaves[leaf]?.unseen = false
+        if leaves[leaf]?.leftover == true { leaves[leaf] = LeafStatus() } else { leaves[leaf]?.unseen = false }
         return true
     }
 

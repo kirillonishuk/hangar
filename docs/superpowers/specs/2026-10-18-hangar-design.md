@@ -99,7 +99,7 @@ Swift (AppKit + SwiftUI), один Swift Package с модулями и Xcode-п
 - **Claude Code**: Hangar предлагает (с подтверждением и показом diff) добавить hooks в `~/.claude/settings.json`. Статус = состояние хода главного агента + открытые запросы (HD-181):
   - ход: `UserPromptSubmit`, `PostToolUse` / `PostToolUseFailure` (matcher `*`) и `PreToolUse` (`Task|Agent`) → working; `Stop` → done; `StopFailure` → limit (`rate_limit`, плюс `limitReached`) или failed; `Interrupt` (Esc) → idle; события субагента ход не меняют (HD-149);
   - запрос: `PermissionRequest` → waiting сразу; `Notification` (`permission_prompt`, `elicitation_dialog`, `elicitation_url_dialog`, в ходе — `agent_needs_input`) — только если запроса ещё нет; `idle_prompt` статус не трогает. Закрывает запрос его собственный инструмент, `ElicitationResult`, `SubagentStop` или конец хода;
-  - `SessionStart` — id сессии и простой (`compact` ничего не меняет); `SessionEnd` освобождает shell, где claude запускали руками.
+  - `SessionStart` — id сессии и простой (`compact` ничего не меняет); `SessionEnd` освобождает shell, где claude запускали руками; локально — и конец его процесса (событие ядра, `kill -9`). Оставшийся результат (готово, ошибка, лимит) живёт до первого взгляда на вкладку (HD-200).
 
   Таймаут — 5 с, у `Interrupt` 2 с, у `SessionEnd` 1 с. Хук ставится только версии Claude, которая его знает. `session_id` из payload hook сохраняется в листе. «Работает» для сна, ⌘Q и переподключения — это ход, а не показанный статус.
 - **Codex**: `notify` в `~/.codex/config.toml` → done (+ session id). `waiting` — по bell/OSC-уведомлению от surface, до фокуса или ввода в эту вкладку (HD-200). Точность проверяется на практике и дорабатывается.

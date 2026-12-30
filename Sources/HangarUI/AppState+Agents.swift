@@ -104,7 +104,7 @@ extension AppState {
         wakeTabWaiters(leaf.id)  // an exit may leave the status as it was
         subSessionSignal(leaf: leaf.id)
         switch signal {
-        case .exited: updateSubagents(leaf.id, .exited)
+        case .exited, .agentGone: updateSubagents(leaf.id, .exited)
         case .relaunched:
             updateSubagents(leaf.id, .reset)
             // The new process starts in the tab's folder; a server's agent may live on in tmux where it was.
@@ -217,6 +217,7 @@ extension AppState {
         guard board != statuses else { return }
         let old = statuses.status(leaf.id)
         statuses = board
+        watchShellAgent(leaf.id)
         attentionChanged(leaf.id, from: old.attention, to: board.status(leaf.id).attention)
         wakeTabWaiters(leaf.id)
         if board.status(leaf.id).inTurn, !old.inTurn {

@@ -518,6 +518,9 @@ enum ProjectEndRow: Hashable {
     @ObservationIgnored var heldHooks: [UUID: HeldHooks] = [:]
     /// How long a server may take to say whether a shell's leader is alive; tests raise it.
     @ObservationIgnored var heldHooksWait: Duration = .seconds(5)
+    @ObservationIgnored var shellAgentWatches: [UUID: ShellAgentWatch] = [:]
+    /// Calls back once that process exited; returns what stops watching. Injectable for tests (their pids are made up).
+    @ObservationIgnored var watchExit: @MainActor (Int32, @escaping @MainActor () -> Void) -> () -> Void = watchProcessExit
     @ObservationIgnored var processAlive: (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }
     @ObservationIgnored var probeDetached: (Int32) -> Int? = detachedChildren(of:)
     /// What runs in the terminals of this Mac, looked up only when one is about to be closed (HD-194); tests replace it.
@@ -626,6 +629,7 @@ enum ProjectEndRow: Hashable {
         let dropped = statuses.leaves.filter { !live.contains($0.key) }
         if !dropped.isEmpty {
             statuses.retain(live)
+            for id in dropped.keys { shellAgentWatches.removeValue(forKey: id)?.cancel() }
             for (id, s) in dropped where s.attention != nil { onAttention?(id, nil) }
         }
         // Archived or deleted tasks drop their diff tab.

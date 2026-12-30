@@ -56,10 +56,10 @@ extension AppState {
         }
     }
 
-    /// «Нет соединения с dev: Host key verification failed.»; nil unless the host was given up on.
+    /// «Нет соединения с dev: Не удалось войти без пароля…»; nil unless the host was given up on.
     private func hostRefusal(_ host: String) -> String? {
-        guard let info = remote.hosts[host], case .unreachable(let message) = info.state else { return nil }
-        return L10n.hostRefused(host, info.unsupportedShell.map(L10n.unsupportedShell) ?? message)
+        guard let info = remote.hosts[host], case .unreachable = info.state else { return nil }
+        return L10n.hostRefused(host, hostFailure(host, info).text)
     }
 
     var selectedNotice: ChatNotice? {

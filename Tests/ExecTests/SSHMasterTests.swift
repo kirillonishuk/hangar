@@ -67,7 +67,7 @@ import TestSupport
         let m = f.master()
         defer { m.exit() }
         #expect(await m.connect(timeout: patient) == .success(f.home))
-        let call = try #require(FakeSSH.calls(f.log).first)
+        let call = try #require(FakeSSH.calls(f.log).first { $0.contains("-M") })
         #expect(call.contains("-M"))
         #expect(call.contains("ControlPersist=no"))
         #expect(call.contains("BatchMode=yes"))
@@ -75,6 +75,19 @@ import TestSupport
         let dd = try #require(call.firstIndex(of: "--"))
         #expect(call[dd + 1] == "dev")
         #expect(zip(call, call.dropFirst()).contains { $0 == ("-S", f.cp) })
+    }
+
+    /// A dead link ends the master within a minute, as a terminal's; what the user's ssh config sets stays the user's.
+    @Test(arguments: ["", "serveraliveinterval 0\nserveralivecountmax 3\n", "serveraliveinterval 30\nserveralivecountmax 3\n"])
+    func keepAlive(config: String) async throws {
+        let (f, cleanup) = try await fake(); defer { cleanup() }
+        try f.flag("config", config)
+        let m = f.master()
+        defer { m.exit() }
+        #expect(await m.connect(timeout: patient) == .success(f.home))
+        let call = try #require(FakeSSH.calls(f.log).first { $0.contains("-M") })
+        let ours = call.filter { $0.hasPrefix("ServerAlive") }
+        #expect(ours == (config.contains("30") ? [] : ["ServerAliveInterval=15", "ServerAliveCountMax=4"]))
     }
 
     /// A server that never answers the forward did not refuse it; asked again over the same master, the socket is bound anew.

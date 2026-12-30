@@ -5,6 +5,7 @@ import ControlServer
 import Exec
 import GhosttyBridge
 import HangarUI
+import Network
 import Workspace
 
 // Before anything reads the environment: every tab inherits it.
@@ -122,6 +123,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.appState?.remote.didWake() }
         }
+        network.pathUpdateHandler = { [weak self] path in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                defer { self.lastPath = path }
+                guard let last = self.lastPath, last != path else { return }  // the first one is the network as it is
+                self.appState?.remote.networkChanged(available: path.status == .satisfied)
+            }
+        }
+        network.start(queue: .main)
         if activateAllowed { NSApp.activate(ignoringOtherApps: true) }
         if let text = loadAlert(for: result), let window = wc.window {
             let alert = NSAlert()
@@ -150,6 +160,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     private var newerAlertUp = false
+    private let network = NWPathMonitor()
+    private var lastPath: NWPath?
     private var newerTold = false
     private var quitting = false
 

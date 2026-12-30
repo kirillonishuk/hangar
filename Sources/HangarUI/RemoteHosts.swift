@@ -82,6 +82,9 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
     /// Kept across `remove`: a re-added host's `connect` then waits for the old master's pending `-O exit`.
     @ObservationIgnored private var masters: [String: SSHMaster] = [:]
 
+    @ObservationIgnored private var networkChanges = 0
+    @ObservationIgnored private var cancelSettling: (() -> Void)?
+
     private final class Link {
         let master: SSHMaster
         var server: ControlServer?
@@ -96,6 +99,8 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         var reconnecting = false
         /// Lost while inactive and idle: the next attempt waits for `appBecameActive`.
         var waiting = false
+        /// A probe is on its way: one at a time.
+        var probing = false
         /// The master exited while an attempt was still running.
         var died = false
         /// Bumped by disconnect / stopAll: a running attempt must not resurrect the host.
@@ -216,20 +221,41 @@ public enum RemoteHostError: LocalizedError, Equatable, CustomStringConvertible 
         }
     }
 
-    /// After sleep a master may look alive but be dead: one probe per connected host.
+    /// After sleep a master may look alive but be dead.
     public func didWake() {
-        for (host, link) in links where state(host) == .connected {
-            let gen = link.generation, master = link.master, timeout = probeTimeout
+        probeAll()
+    }
+
+    /// The Mac's network changed (a system event, no polling): Wi-Fi, VPN, a cable. A change comes as a burst, so it settles first.
+    public func networkChanged(available: Bool) {
+        networkChanges += 1
+        let n = networkChanges
+        cancelSettling?()
+        cancelSettling = schedule(.seconds(2)) { [weak self] in
+            guard let self, networkChanges == n else { return }
+            probeAll()
+        }
+    }
+
+    /// One probe per connected host: a master that does not answer is a lost link.
+    private func probeAll() {
+        for (host, link) in links where state(host) == .connected && !link.probing {
+            let gen = link.generation, attempt = link.attemptID, master = link.master, timeout = probeTimeout
+            link.probing = true
             Task {
-                guard await !master.probe(timeout: timeout), link.generation == gen, state(host) == .connected else { return }
+                let alive = await master.probe(timeout: timeout)
+                link.probing = false
+                guard !alive, link.generation == gen, link.attemptID == attempt, state(host) == .connected else { return }
                 master.exit()
-                lost(host, .unreachable("no response after wake"))
+                lost(host, .unreachable("no response"))
             }
         }
     }
 
     /// App quit: every master gets `-O exit`, host sockets go, timers are cancelled; no reconnect.
     public func stopAll() {
+        cancelSettling?()
+        networkChanges += 1
         for (host, link) in links {
             close(link, host)
             set(host) { $0.state = .disconnected }

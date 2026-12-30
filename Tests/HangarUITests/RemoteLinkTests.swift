@@ -61,4 +61,31 @@ import TestSupport
         await h.remote.recheck("dev")
         #expect(h.remote.hosts["dev"]?.hears == true && !warned(h, "no socket client"))
     }
+
+    // MARK: A dead link
+
+    /// Another network: one probe once the changes settle, and a link that does not answer is lost.
+    @Test func aNetworkChangeProbesTheLink() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        #expect(await h.remote.connect("dev") == .connected)
+        h.remote.networkChanged(available: true)
+        h.remote.networkChanged(available: true)
+        #expect(h.scheduled.map(\.delay) == [.seconds(2), .seconds(2)])
+        guard h.scheduled.count == 2 else { return }
+        func probes() -> Int { FakeSSH.calls(h.log).filter { $0.last?.hasSuffix(" true") == true }.count }
+        h.scheduled[0].body()  // put off by the second change
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(probes() == 0)
+        h.scheduled[1].body()
+        #expect(await soon { probes() == 1 })
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(h.state() == .connected && h.lost.isEmpty)
+        h.remote.probeTimeout = 0.3
+        try h.flag("hang")
+        defer { try? FileManager.default.removeItem(atPath: h.fakeDir + "/hang") }
+        h.remote.networkChanged(available: false)
+        h.scheduled[2].body()
+        #expect(await soon { h.lost == ["dev"] })
+        #expect(h.state() == .reconnecting(attempt: 1))
+    }
 }

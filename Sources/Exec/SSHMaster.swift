@@ -61,16 +61,28 @@ public final class SSHMaster: @unchecked Sendable {
         set { lock.withLock { exitHandler = newValue } }
     }
 
+    /// A link that died (another Wi-Fi, a VPN gone) ends the master within a minute, as a terminal's ssh (`sshShellSpec`):
+    /// ssh alone would wait for hours. `-o` outweighs the config, so what the user set there is asked for first; an explicit
+    /// `ServerAliveInterval 0` looks like the default and is overridden.
+    static func keepAlive(_ config: [String: String]?) -> [String] {
+        guard ["0", nil].contains(config?["serveraliveinterval"]) else { return [] }
+        return ["-o", "ServerAliveInterval=15"] + (["3", nil].contains(config?["serveralivecountmax"]) ? ["-o", "ServerAliveCountMax=4"] : [])
+    }
+
     /// Starts the master; success is the server's `$HOME`. Timeout kills it and reports `.unreachable("timed out")`.
     public func connect(timeout: Double = 30) async -> Result<String, SSHFailure> {
         guard let host = validSSHHost(host) else { return .failure(.exited(255, "invalid host")) }
         let (epoch, old) = lock.withLock { (exits, current) }
+        let ssh = sshPath
+        let config = await withCheckedContinuation { c in
+            DispatchQueue.global().async { c.resume(returning: sshResolvedOptions(host: host, sshPath: ssh)) }
+        }
         // The old master unlinks its socket when it dies; it must not take the new one with it.
         await old?.stopAndWait(seconds: 3)
         unlink(controlPath)  // ssh -M with an existing socket silently runs without a master
         let script = #"printf 'HANGAR-READY %s\n' "$HOME"; exec cat >/dev/null"#
-        let args = ["-M", "-T", "-S", controlPath, "-o", "ControlPersist=no", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
-                    "--", host, remoteShellArgs(script: script, [])]
+        let args = ["-M", "-T", "-S", controlPath, "-o", "ControlPersist=no", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
+            + Self.keepAlive(config) + ["--", host, remoteShellArgs(script: script, [])]
         let p = MasterProcess(sshPath: sshPath, args: args, host: host, controlPath: controlPath)
         let stopped = lock.withLock { () -> Bool in
             guard exits == epoch else { return true }

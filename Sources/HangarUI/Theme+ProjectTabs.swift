@@ -10,10 +10,13 @@ extension Theme {
         /// A longer name is cut at the end; a tab is narrower than its name only when the bar has no room for one tab.
         public static let maxWidth: CGFloat = 200
         public static let minWidth: CGFloat = tabMinWidth
-        /// Both sides of a name. The right one holds the state or «×»: names keep an even rhythm with and without a state.
+        /// Both sides of a name alone. The icon of a state and its gap take half of their room from each, so the tab's width never
+        /// depends on the state (HD-206). «×» of a tab without a state stands in the left one.
         public static let side: CGFloat = Space.s6
-        /// A tighter disc of «?» than elsewhere: air to the name and to the line.
-        public static let halo: CGFloat = 1
+        /// The line of a state along the tab's top edge, between its rounded corners; «?» on the filled mark of who waits.
+        public static let stateLine: CGFloat = 2
+        public static let stateLineInset: CGFloat = Radius.control
+        public static let askGlyph: CGFloat = 8
         /// «Чаты» and «Серверы»: as wide as the bar's buttons.
         public static let iconWidth: CGFloat = Height.controlRegular
         /// Room of «⌄» with a number of one digit, kept without it too: a number never moves the tabs. A longer one takes from `dragGap`.

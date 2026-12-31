@@ -611,6 +611,9 @@
 "subagentsWorkingOne" = "%d subagent running";
 "subagentsWorkingFew" = "%d subagents running";
 "subagentsWorkingMany" = "%d subagents running";
+"subagentsBehindOne" = "%d subagent in background";
+"subagentsBehindFew" = "%d subagents in background";
+"subagentsBehindMany" = "%d subagents in background";
 "backgroundLine" = "running: %@";
 "backgroundCommandOne" = "%d command";
 "backgroundCommandFew" = "%d commands";

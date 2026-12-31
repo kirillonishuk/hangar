@@ -59,6 +59,8 @@ struct ProjectBadge: Equatable {
     var state: AgentState
     /// Only for done: every finished chat was looked at.
     var seen = false
+    /// Only for an unseen done: the same chat's subagents still run.
+    var works = false
 }
 
 /// waiting > limit > error > done unseen > working > unknown > done seen; nil when no chat is in any of them.
@@ -116,6 +118,6 @@ extension AppState {
 
     /// The rail has no words: a folded parent's tile carries what its sub-chats need, unless it needs something itself.
     func railState(of task: HangarTask) -> AgentState {
-        taskState([ownState(of: task), foldedSubChats(of: task)?.state].compactMap { $0 })
+        taskState([shownState(of: task), foldedSubChats(of: task)?.state].compactMap { $0 })
     }
 }

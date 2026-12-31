@@ -151,10 +151,23 @@ extension AppState {
         return statuses.status(leaf).requests.contains { $0.owner == id && !$0.stale }
     }
 
-    /// The chat's card in the expanded sidebar: folded, its height is always the same.
+    /// Subagents that work on behind the leaf's answer. Not those of a turn that a limit or an error ended: they may have died
+    /// of the same, and nothing would tell (HD-190). A dead one goes with the next Stop's list, the next process or «Убрать».
+    func subagentsWork(behind leaf: UUID) -> Bool {
+        subagents[leaf].map { !$0.shown.isEmpty } == true && ![.limit, .failed].contains(statuses.status(leaf).turn)
+    }
+
+    /// Whose task the row of an answered chat names, and how many run: the one at work longest, so the words stay as others come
+    /// and go; one that only waits for its own subagents gives way.
+    func workBehind(_ task: HangarTask) -> (lead: Subagent, count: Int)? {
+        let rows = agentLeaves(of: task).filter { subagentsWork(behind: $0.id) }.flatMap { subagents[$0.id]?.shown ?? [] }
+        return (rows.filter { !$0.waiting }.min { $0.started < $1.started } ?? rows.min { $0.started < $1.started }).map { ($0, rows.count) }
+    }
+
+    /// The chat's card in the expanded sidebar with the gap below it: folded, its height is always the same.
     func blockHeight(of task: HangarTask) -> CGFloat {
         let n = shownSubagents(of: task).count
-        return Theme.Height.cardRow + (n > 0 ? Theme.Height.rowList * CGFloat(n) + Theme.subagentRowsBottom : 0)
+        return Theme.Height.cardRow + Theme.chatGap + (n > 0 ? Theme.Height.rowList * CGFloat(n) + Theme.subagentRowsBottom : 0)
     }
 
     private func agentLeaves(of task: HangarTask) -> [Leaf] { task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 } }

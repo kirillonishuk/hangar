@@ -202,6 +202,15 @@ extension AppState {
 
     func displayState(of task: HangarTask) -> AgentState { ownState(of: task) }
 
+    /// The state the sidebar and the project tabs show (HD-206): an answered agent whose subagents still run works. Everything
+    /// that asks whether the agent itself is done — notifications, inbox, Dock, `sessions_list`, archive — keeps `ownState`.
+    func shownState(of task: HangarTask) -> AgentState {
+        taskState(allLeaves(of: task).map { leaf in
+            let own = chatState(ownState(ofLeaf: leaf.id, kind: leaf.kind), leaf: leaf)
+            return [.done, .idle].contains(own) && subagentsWork(behind: leaf.id) ? .working : own
+        })
+    }
+
     private func allLeaves(of task: HangarTask) -> [Leaf] { task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 } }
 
     /// Agent tabs always show a dot; other tabs only when something is going on.
@@ -223,7 +232,7 @@ extension AppState {
     /// and schedules do not: a dev server never ends. Nor do subagents of a turn that a limit or an error ended: they may have
     /// died of the same, and nothing would tell.
     var workingLeafCount: Int {
-        statuses.working.union(subagents.filter { !$0.value.shown.isEmpty && ![.limit, .failed].contains(statuses.status($0.key).turn) }.keys).count
+        statuses.working.union(subagents.keys.filter { subagentsWork(behind: $0) }).count
     }
 
     private func apply(_ signal: AgentSignal, leaf: Leaf) {

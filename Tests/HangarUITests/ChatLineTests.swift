@@ -193,6 +193,96 @@ import Workspace
         #expect(w.app.chatLine(of: w.task, now: start).plain == "1 подчат ждёт" && w.app.railState(of: w.task) == .waiting)
     }
 
+    // MARK: Outline and background work (HD-206)
+
+    /// Who works, failed or waits has a line round the card; the rest have none.
+    @Test func theOutlineOfEachState() {
+        let expected: [AgentState: StateOutline] = [.working: .working, .failed: .failed, .waiting: .waiting]
+        for state in AgentState.allCases { #expect(StateOutline(state) == expected[state], "\(state)") }
+        #expect(StateOutline.allCases.map { StateOutline.opacity($0, increaseContrast: false) } == [Theme.Opacity.outline, Theme.Opacity.outlineFailed, 1])
+        #expect(StateOutline.allCases.allSatisfy { StateOutline.opacity($0, increaseContrast: true) == 1 })
+        // Only who waits is filled, chosen or not.
+        #expect(StateOutline.allCases.filter { HoverPalette.rest($0, selected: false) != nil } == [.waiting])
+        #expect(HoverPalette.rest(nil, selected: false) == nil && HoverPalette.rest(.working, selected: true) == Theme.ui.selected)
+        #expect(HoverPalette.rest(.waiting, selected: true) != Theme.ui.selected)
+    }
+
+    private func stopWith(_ w: World, _ tasks: [AgentStatus.BackgroundTask]?, _ message: String = "Готово") { w.hook(.stop) { $0.message = message; $0.backgroundTasks = tasks } }
+    private func running(_ ids: Int...) -> [AgentStatus.BackgroundTask] { ids.map { BackgroundTask(id: "a\($0)", kind: .subagent) } }
+
+    /// The agent answered, its subagents run on: the row and the project work, the agent itself is done.
+    @Test func subagentsBehindAnAnswerAreWork() {
+        let w = World(at: start); defer { w.end() }
+        let tab = WindowTab.project(w.project)
+        w.hook(.prompt)
+        w.subagents(2)
+        w.app.clock = { self.after(6) }
+        stopWith(w, running(0, 1), "Жду проверку")
+        var line = w.app.chatLine(of: w.task, now: after(6))
+        #expect(line.plain == "Дело 0 · 2 субагента в фоне" && line.slot == "6 мин" && !line.dim && w.app.rowTicks(w.task))
+        #expect(w.app.shownState(of: w.task) == .working && w.app.outline(of: w.task, nests: true) == .working && w.app.outline(of: w.task, nests: false) == .working)
+        // Unseen: the tab shows the answer first and tells of the work in words.
+        #expect(w.app.tabBadge(tab) == ProjectBadge(state: .done, works: true) && w.app.tabStatusLine(tab).hasSuffix(" · работает"))
+        // The notification, the inbox and what asks about the agent itself: done.
+        #expect(w.app.displayState(of: w.task) == .done && w.app.state(of: w.task) == .done && w.app.attentionItems.map(\.attention.reason) == [.done])
+        w.app.statuses.markSeen(w.leaf())
+        #expect(w.app.tabBadge(tab) == ProjectBadge(state: .working))
+        // Unfolded they stand below by name: the row has the answer.
+        w.app.toggleSubagents(w.chat)
+        #expect(w.app.chatLine(of: w.task, now: after(6)).plain == "Жду проверку")
+        w.app.toggleSubagents(w.chat)
+        // One is done: the other's task. The next turn: the agent's own work again.
+        w.hook(.subagentStop) { $0.agentId = "a0" }
+        line = w.app.chatLine(of: w.task, now: after(6))
+        #expect(line.plain == "Дело 1 · 1 субагент в фоне")
+        w.hook(.prompt)
+        #expect(w.app.chatLine(of: w.task, now: after(6)).plain == "1 субагент · работает")
+    }
+
+    @Test func whoNeedsTheUserOutranksTheWorkBehind() {
+        let w = World([.claude, .claude], at: start); defer { w.end() }
+        w.hook(.prompt)
+        w.subagents(1)
+        stopWith(w, running(0))
+        w.hook(.prompt, tab: 1)
+        w.hook(.permissionRequest, tab: 1)
+        #expect(w.app.outline(of: w.task, nests: true) == .waiting && w.app.tabBadge(.project(w.project)) == ProjectBadge(state: .waiting))
+        w.hook(.stopFailure, tab: 1) { $0.error = "server_error" }
+        #expect(w.app.outline(of: w.task, nests: true) == .failed && w.app.tabBadge(.project(w.project)) == ProjectBadge(state: .failed))
+    }
+
+    /// A dev server or a schedule goes on for days: it is told, but it is not work.
+    @Test func aBackgroundCommandAloneIsNotWork() {
+        let w = World(at: start); defer { w.end() }
+        w.hook(.prompt)
+        w.hook(.stop) { $0.message = "ok"; $0.backgroundTasks = [BackgroundTask(id: "sh", kind: .command)]; $0.scheduled = 1 }
+        w.app.statuses.markSeen(w.leaf())
+        let line = w.app.chatLine(of: w.task, now: start)
+        #expect(line.plain == "В фоне: 1 команда, 1 по расписанию · ok" && line.dim)
+        #expect(w.app.shownState(of: w.task) == .done && w.app.outline(of: w.task, nests: true) == nil && !w.app.rowTicks(w.task))
+        #expect(w.app.tabBadge(.project(w.project)) == ProjectBadge(state: .done, seen: true))
+    }
+
+    /// Whatever ends a subagent without a word of its own ends the chat's work too.
+    @Test(arguments: ["list", "exit", "relaunch", "limit", "lost", "hidden"]) func aDeadSubagentNeverKeepsAChatWorking(_ end: String) {
+        let w = World(at: start); defer { w.end() }
+        w.hook(.prompt)
+        w.subagents(1)
+        stopWith(w, running(0))
+        #expect(w.app.shownState(of: w.task) == .working)
+        switch end {
+        case "list": w.hook(.prompt); stopWith(w, [])
+        case "exit": w.app.exited(leafId: w.leaf(), code: 0)
+        case "relaunch": w.app.signal(.relaunched, leaf: w.leaf())
+        case "limit": w.hook(.prompt); w.hook(.stopFailure) { $0.error = "rate_limit" }
+        case "lost": w.app.signal(.lost(.connection), leaf: w.leaf())
+        default: w.app.hideSubagents(w.app.subagentRows(of: w.task))
+        }
+        #expect(w.app.shownState(of: w.task) != .working && w.app.outline(of: w.task, nests: true) == nil, "\(end)")
+        #expect(w.app.tabBadge(.project(w.project))?.works != true && w.app.tabBadge(.project(w.project))?.state != .working)
+        #expect(w.app.workingLeafCount == 0)
+    }
+
     // MARK: Heights
 
     /// Subagents come and go without moving a row; unfolded they take what `blockHeight` tells the drag.
@@ -201,14 +291,19 @@ import Workspace
         func height() -> CGFloat {
             NSHostingView(rootView: ChatBlock(ctx: ActionContext(app: w.app), task: w.task, depth: 0, collapsed: false).frame(width: 280)).fittingSize.height
         }
-        #expect(height() == Theme.Height.cardRow)
+        // The gap to the next card is there in every state.
+        let folded = Theme.Height.cardRow + Theme.chatGap
+        #expect(Theme.dropLineWidth < Theme.chatGap)  // the line of a drag stands clear of the outlines
+        #expect(height() == folded)
         w.hook(.prompt)
         w.subagents(3)
-        #expect(height() == Theme.Height.cardRow && w.app.blockHeight(of: w.task) == Theme.Height.cardRow)
+        #expect(height() == folded && w.app.blockHeight(of: w.task) == folded)
+        w.hook(.permissionRequest)
+        #expect(height() == folded)
         w.app.toggleSubagents(w.chat)
-        #expect(height() == w.app.blockHeight(of: w.task) && height() == Theme.Height.cardRow + 3 * Theme.Height.rowList + Theme.subagentRowsBottom)
+        #expect(height() == w.app.blockHeight(of: w.task) && height() == folded + 3 * Theme.Height.rowList + Theme.subagentRowsBottom)
         w.hook(.stop) { $0.backgroundTasks = [] }
-        #expect(height() == Theme.Height.cardRow && w.task.subagentsShown)  // the next ones unfold again
+        #expect(height() == folded && w.task.subagentsShown)  // the next ones unfold again
     }
 
     @Test func theMinuteRunsOnlyForARowThatSaysHowLong() {

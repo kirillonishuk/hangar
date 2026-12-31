@@ -183,6 +183,13 @@ enum Icon: CaseIterable {
     /// All strokes as one path in the 16 grid (tests check the keylines on it).
     var outline: NSBezierPath { path(scale: 1) }
 
+    /// How to draw it so that its strokes, not its grid, fill a `box`: the size, the shift that centres it, how wide it then is.
+    /// Next to text unequal sides show, and each glyph leaves its own margins on the grid.
+    func fitted(_ box: CGFloat) -> (size: CGFloat, shift: CGSize, width: CGFloat) {
+        let b = outline.bounds, scale = (box - Theme.iconStroke) / max(b.width, b.height), middle = Theme.iconGrid / 2
+        return (scale * Theme.iconGrid, CGSize(width: (middle - b.midX) * scale, height: (middle - b.midY) * scale), b.width * scale + Theme.iconStroke)
+    }
+
     private func path(scale: CGFloat) -> NSBezierPath {
         let path = NSBezierPath()
         for stroke in glyph { stroke.append(to: path, scale: scale) }
@@ -397,7 +404,6 @@ struct StatusDot: View {
     /// A disc of this color behind the icon (a badge on a rail tile's or a tab icon's corner); the halo sits outside it.
     var border: Color?
     var borderWidth: CGFloat = 0
-    var halo = Theme.haloWidth
     @State private var scale: CGFloat = 1
 
     var body: some View {
@@ -416,7 +422,7 @@ struct StatusDot: View {
         }
         .background {
             if state == .waiting {
-                Circle().fill(Theme.ui.waiting.opacity(Theme.Opacity.ring)).padding(-(borderWidth + halo))
+                Circle().fill(Theme.ui.waiting.opacity(Theme.Opacity.ring)).padding(-(borderWidth + Theme.haloWidth))
             }
         }
         .scaleEffect(scale)
@@ -438,14 +444,14 @@ struct StatusDot: View {
 /// The working spinner, one turn per `Theme.spinDuration` (HD-144). A CoreAnimation layer turns it — the render server
 /// runs the loop, no SwiftUI body or app code per frame — and only while `StatusMark.spins` says so; it re-checks on
 /// window occlusion, minimising and the accessibility options.
-private struct Spinner: NSViewRepresentable {
+struct Spinner: NSViewRepresentable {
     let color: NSColor
 
     func makeNSView(context: Context) -> SpinnerView { SpinnerView() }
     func updateNSView(_ view: SpinnerView, context: Context) { view.color = color }
 }
 
-private final class SpinnerView: NSView {
+final class SpinnerView: NSView {
     private let arc = CAShapeLayer()
     private var observer: NSObjectProtocol?
     private static let spinKey = "spin"

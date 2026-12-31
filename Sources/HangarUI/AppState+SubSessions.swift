@@ -39,7 +39,7 @@ extension AppState {
         if waiting > 0 { return (L10n.subChatsWaiting(waiting), .waiting) }
         if states.contains(.limit) { return (L10n.subChatLimit, .limit) }
         if states.contains(.failed) { return (L10n.subChatError, .failed) }
-        return (L10n.subChatsCounter(subs.count, working: subs.filter { displayState(of: $0) == .working }.count), nil)
+        return (L10n.subChatsCounter(subs.count, working: subs.filter { shownState(of: $0) == .working }.count), nil)
     }
 
     // MARK: Creation

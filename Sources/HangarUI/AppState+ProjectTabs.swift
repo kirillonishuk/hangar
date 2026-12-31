@@ -10,19 +10,21 @@ extension AppState {
     func tabChats(_ tab: WindowTab) -> [HangarTask] { state.tasks.filter { !$0.archived && state.tab(of: $0) == tab } }
 
     /// Its chats' own states: the account's limit marks no tab, the meter shows it once (HD-196).
+    /// Subagents behind a seen answer are work; behind an unseen one the answer comes first and `works` tells of them (HD-206).
     func tabBadge(_ tab: WindowTab) -> ProjectBadge? {
-        projectBadge(tabChats(tab).map { (ownState(of: $0), doneSeen($0)) })
-    }
-
-    /// The state drawn on a tab: only what calls the user — waits, limit, error, an unseen answer. «Работает» needs nobody and
-    /// is in the tooltip; the selected tab's chats are in sight below it (HD-201).
-    func tabMark(_ tab: WindowTab) -> ProjectBadge? {
-        guard tab != state.selectedTab, let badge = tabBadge(tab), needsAction(badge.state) || badge.state == .done && !badge.seen else { return nil }
+        let chats = tabChats(tab).map { (own: ownState(of: $0), shown: shownState(of: $0), seen: doneSeen($0)) }
+        var badge = projectBadge(chats.map { ($0.own == .done && !$0.seen ? .done : $0.shown, $0.seen) })
+        if badge == ProjectBadge(state: .done) { badge?.works = chats.contains { $0.own == .done && !$0.seen && $0.shown == .working } }
         return badge
     }
 
+    /// The state drawn on a tab, chosen or not: everything but a seen answer (HD-206).
+    func tabMark(_ tab: WindowTab) -> ProjectBadge? { tabBadge(tab).flatMap { $0.seen ? nil : $0 } }
+
     /// The last line of a tab's tooltip: its state in words, «работает» too.
-    func tabStatusLine(_ tab: WindowTab) -> String { tabBadge(tab).map { "\n" + L10n.statusLabel($0.state, seen: $0.seen) } ?? "" }
+    func tabStatusLine(_ tab: WindowTab) -> String {
+        tabBadge(tab).map { "\n" + L10n.statusLabel($0.state, seen: $0.seen) + ($0.works ? " · " + L10n.statusLabel(.working) : "") } ?? ""
+    }
 
     /// The dot of «Серверы»: some server's row has it.
     var serversHaveProblem: Bool { sidebarHosts.contains { remote.hosts[$0]?.hasProblem == true } }
@@ -93,7 +95,7 @@ extension AppState {
 
     func projectItem(_ project: Project, now: Date = Date()) -> PopoverMenuItem {
         let badge = tabBadge(.project(project.id)), word = projectWord(project.id, now: now)
-        var item = PopoverMenuItem(title: project.name, note: word?.text ?? (project.id == state.selectedProjectId ? L10n.projectIsOpen : nil),
+        var item = PopoverMenuItem(title: project.name, note: word?.text ?? (project.id == state.selectedProjectId ? L10n.projectIsOpen : badge?.works == true ? L10n.statusLabel(.working) : nil),
                                    help: projectPlace(project)) { [weak self] in self?.selectProject(project.id) }
         item.status = badge ?? ProjectBadge(state: .idle)
         item.noteTone = word?.tone ?? .plain
@@ -122,15 +124,47 @@ extension AppState {
 
 /// Geometry of the project tabs; scrolling and reordering are `TabStrip`'s.
 enum ProjectStrip {
-    /// The name between two equal sides; the right one has the state or «×», so neither changes the width (HD-201).
+    /// The name between two equal sides, whatever the state: its icon and «×» change no width (HD-206).
     static func natural(name: String, server: Bool) -> CGFloat {
-        let text = ceil((name as NSString).size(withAttributes: [.font: Theme.Typography.body.nsFont()]).width)
-        return text + (server ? Theme.Space.s1 + Theme.Icon.inline : 0) + 2 * Theme.ProjectTabs.side
+        label(name, max: .greatestFiniteMagnitude).width + (server ? serverMark : 0) + 2 * Theme.ProjectTabs.side
     }
 
-    /// «×» under the pointer, in the place of the state: a tab that calls keeps its state there, so a click on «?» opens the
-    /// project and can't close it (HD-201).
-    static func closes(hover: Bool, lifted: Bool, mark: ProjectBadge?) -> Bool { hover && !lifted && mark == nil }
+    /// The server's mark after the name, with its gap.
+    static let serverMark: CGFloat = Theme.Space.iconGap + Theme.Icon.inline
+
+    /// A name as a tab draws it: `width` of its letters as seen, starting `left` in the text's own box. The font's box would
+    /// make the sides unequal to the eye.
+    struct Label: Equatable { var text: String, width: CGFloat, left: CGFloat }
+
+    /// Cut at the end, with «…», when wider than `max`.
+    static func label(_ name: String, max: CGFloat) -> Label {
+        let font = Theme.Typography.body.nsFont()
+        func measured(_ text: String) -> Label {
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [.font: font]))
+            let ink = CTLineGetBoundsWithOptions(line, .useGlyphPathBounds), full = CTLineGetTypographicBounds(line, nil, nil, nil)
+            // An emoji is a picture without an outline: no letter leaves that much at its side, so the font's box counts.
+            let left = ink.isNull || ink.minX > Theme.Space.s1 ? 0 : ink.minX
+            let right = ink.isNull || full - ink.maxX > Theme.Space.s1 ? full : ink.maxX
+            return Label(text: text, width: ceil(Swift.max(right - left, 0) * 2) / 2, left: left)
+        }
+        let whole = measured(name)
+        guard whole.width > max else { return whole }
+        let letters = Array(name)
+        func cut(_ n: Int) -> Label { measured(String(letters.prefix(n)).trimmingCharacters(in: .whitespaces) + "…") }
+        var (fits, over) = (0, letters.count)
+        while over - fits > 1 {
+            let n = (fits + over) / 2
+            if cut(n).width <= max { fits = n } else { over = n }
+        }
+        return cut(fits)
+    }
+
+    /// The line along a tab's top: who waits, stopped on the limit (the same colour role), failed, answered unseen, works. A lost
+    /// sight has only its icon.
+    static func hasLine(_ mark: ProjectBadge?) -> Bool { mark.map { $0.state != .unknown } ?? false }
+
+    /// «×» under the pointer: in the place of the state's icon, the line still tells the state (HD-206).
+    static func closes(hover: Bool, lifted: Bool) -> Bool { hover && !lifted }
 
     /// What is left for the tabs in a bar of `width` after the `fixed` icon tabs («Чаты», «Серверы»), «+» and «⌄». The empty place to drag the window by is
     /// kept too, unless a single narrow tab needs it.

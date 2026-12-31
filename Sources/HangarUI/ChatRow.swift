@@ -16,6 +16,8 @@ struct ChatRow: View {
     var nests = true
     /// The row of the chat in the tab's list tells when it is out of sight. The block of waiting ones shows the same chat again: that copy says nothing.
     var reports = true
+    /// Part of a `ChatBlock`, which draws the card.
+    var inBlock = false
     let collapsed: Bool
     /// Reordering: live translation, then the final one.
     var onDrag: ((CGFloat) -> Void)?
@@ -35,18 +37,23 @@ struct ChatRow: View {
     var body: some View {
         let ticks = !collapsed && app.rowTicks(task)
         // The block below says who waits out of sight.
-        let calls = reports && needsAction(nests ? app.railState(of: task) : app.displayState(of: task))
+        let calls = reports && needsAction(nests ? app.railState(of: task) : app.shownState(of: task))
+        let selected = app.isSelectedRow(task)
         // The clock at drawing time: the schedule only says when to redraw.
         TimelineView(MinutesWhile(active: ticks && inSight && app.windowOnScreen)) { _ in row(now: Date()) }
             .background { if ticks { InSight(shown: $inSight) } }
             .background { if calls { InSight(shown: $noticed, margin: Theme.rowNoticedMargin) } }
             .onChange(of: calls && !noticed, initial: true) { _, out in if reports { app.setOutOfSight(task.id, out, row: rowId) } }
             .onDisappear { if reports { app.setOutOfSight(task.id, false, row: rowId) } }
+            .modifier(OwnCard(card: inBlock ? nil : ChatCard(outline: collapsed ? nil : app.outline(of: task, nests: nests), selected: selected)))
     }
 
     private func row(now: Date) -> some View {
         let selected = app.isSelectedRow(task)
-        let dot = app.displayState(of: task), seen = app.doneSeen(task)
+        let dot = app.shownState(of: task), seen = app.doneSeen(task)
+        // An answer nobody has read stays bold while the subagents behind it run (HD-206).
+        let unread = app.displayState(of: task) == .done && !seen && !asleep
+        let outline = app.outline(of: task, nests: nests)
         let name = host.map(L10n.hostTerminal) ?? task.name
         let line = app.chatLine(of: task, nests: nests, now: now)
         // Nothing to say (an empty chat, a server's terminal on its tab): the name alone, in the middle.
@@ -72,7 +79,6 @@ struct ChatRow: View {
                         if app.renaming == target {
                             RenameField(app: app, target: target)
                         } else {
-                            let unread = dot == .done && !seen && !asleep
                             Text(verbatim: name).lineLimit(1).truncationMode(.tail)
                                 .font(Theme.Typography.body.font(unread ? .semibold : .regular))
                                 .foregroundStyle(selected || unread ? Theme.ui.text0 : asleep ? Theme.ui.text2 : Theme.ui.text1)
@@ -82,17 +88,26 @@ struct ChatRow: View {
                         if let slot = line.slot, !oneLine {
                             Text(verbatim: slot).lineLimit(1).fixedSize()
                                 .font(Theme.Typography.caption.font().monospacedDigit())
-                                .foregroundStyle(selected ? Theme.ui.text2 : Theme.ui.text3)
+                                .foregroundStyle(selected || outline == .waiting ? Theme.ui.text2 : Theme.ui.text3)
                                 .opacity(showActions ? 0 : 1)
                         }
                     }
                     .frame(height: Theme.Typography.body.lineHeight)
                     .overlay(alignment: .trailing) {
-                        actions(shown: showActions, selected: selected).offset(x: Theme.rowActionsOverhang)
+                        actions(shown: showActions, selected: selected, palette: .card(outline)).offset(x: Theme.rowActionsOverhang)
                     }
                     if !oneLine {
                         Group {
-                            if line.prefix.isEmpty || place != nil {
+                            if line.prefix.isEmpty, place == nil, !line.suffix.isEmpty {
+                                // A long task is cut, «1 субагент в фоне» stays whole; in a narrow sidebar the task goes first.
+                                ViewThatFits(in: .horizontal) {
+                                    HStack(spacing: 0) {
+                                        words(line, .task, selected: selected).frame(idealWidth: Theme.rowTailMin, alignment: .leading)
+                                        words(line, .suffix, selected: selected).fixedSize()
+                                    }
+                                    words(line, .all, selected: selected)
+                                }
+                            } else if line.prefix.isEmpty || place != nil {
                                 words(line, .all, selected: selected)
                             } else {
                                 // «3 субагента» whole and a readable piece of the rest, else «3 субагента» alone: never «… · З…».
@@ -110,7 +125,9 @@ struct ChatRow: View {
                     }
                 }
             } rail: {
-                RailTile(text: monogram(host ?? task.name), state: railMark(dot, seen: seen), selected: selected, hover: hover,
+                let mark = railMark(dot, seen: seen)
+                // No words here to be bold: an unread answer keeps its check, as on a project's tab.
+                RailTile(text: monogram(host ?? task.name), state: unread && mark == .working ? .done : mark, selected: selected, hover: hover,
                          style: asleep && !selected ? RailTileStyle(fill: Theme.ui.hover2, border: .clear, text: Theme.ui.text3) : nil)
             }
         }
@@ -143,7 +160,7 @@ struct ChatRow: View {
 
     // MARK: The second line
 
-    private enum Part { case all, before, prefix, after }
+    private enum Part { case all, before, prefix, after, task, suffix }
 
     /// Behind a project's name there is no room for «Ждёт разрешения»: what it is about says it in that colour (the icon has the state).
     private func words(_ line: ChatLine, _ part: Part, selected: Bool) -> some View {
@@ -155,10 +172,13 @@ struct ChatRow: View {
         let from = place.map { Self.short($0) + (line.plain.isEmpty ? "" : " · ") } ?? ""
         let prefix = Text(verbatim: part == .prefix ? line.prefix.joined(separator: " · ") : before).foregroundStyle(base)
         let said = Text("\(Text(verbatim: brief ? line.text : line.lead).foregroundStyle(lead))\(Text(verbatim: brief ? "" : line.rest).foregroundStyle(base))")
+        let suffix = Text(verbatim: line.suffix.isEmpty ? "" : " · " + line.suffix).foregroundStyle(base)
         let text = switch part {
-        case .all: Text("\(Text(verbatim: from).foregroundStyle(quiet))\(prefix)\(said)")
+        case .all: Text("\(Text(verbatim: from).foregroundStyle(quiet))\(prefix)\(said)\(suffix)")
         case .before, .prefix: prefix
-        case .after: said
+        case .after: Text("\(said)\(suffix)")
+        case .task: said
+        case .suffix: suffix
         }
         return text
             .font(Theme.Typography.caption.font())
@@ -180,7 +200,8 @@ struct ChatRow: View {
         if host != nil, nests { return collapsed ? name : L10n.plainSSHHint }
         // Waiting and unknown have more to say than the line: who asks, since when, what was last known.
         let status = [.waiting, .unknown].contains(state) ? app.sessionStatus(of: task, now: now).text : line.plain
-        let more = [app.backgroundLine(of: task), nests ? app.foldedSubChats(of: task)?.text : nil].compactMap { $0 }
+        let answer = state == .working && app.displayState(of: task) == .done ? task.activity?.text : nil
+        let more = [answer, line.suffix.isEmpty || !app.backgroundWork(of: task).isEmpty ? app.backgroundLine(of: task) : nil, nests ? app.foldedSubChats(of: task)?.text : nil].compactMap { $0 }
             .filter { !status.localizedCaseInsensitiveContains($0) }
         let from = place ?? (collapsed ? app.placeName(of: task) : "")
         return Self.help(name: from.isEmpty ? name : "\(from) › \(name)", status: ([status] + more).joined(separator: "\n"), note: task.note == status ? nil : task.note)
@@ -202,7 +223,7 @@ struct ChatRow: View {
 
     /// Pin and «⋯» (shown on hover, no animation); the pin is white while pinned. They cover the time and the name's tail on the
     /// row's own colour, so the name keeps the full width when not hovered (HD-160).
-    private func actions(shown: Bool, selected: Bool) -> some View {
+    private func actions(shown: Bool, selected: Bool, palette: HoverPalette) -> some View {
         HStack(spacing: 0) {
             if host == nil {
                 IconButton(icon: .pin, tint: task.pinned ? Theme.ui.text0 : nil, help: task.pinned ? L10n.unpin : L10n.pin) {
@@ -212,7 +233,7 @@ struct ChatRow: View {
             PopoverMenuButton { menu }
         }
         .padding(.leading, Theme.rowEndGap)
-        .background(HoverPalette.standard.background(selected: selected, hover: true, base: Theme.ui.bg1))
+        .background(palette.background(selected: selected, hover: true, base: Theme.ui.bg1))
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(shown)
     }
@@ -244,6 +265,15 @@ struct ChatRow: View {
     }
 }
 
+/// A row outside its own list is a card by itself.
+private struct OwnCard: ViewModifier {
+    let card: ChatCard?
+
+    func body(content: Content) -> some View {
+        if let card { content.modifier(card) } else { content }
+    }
+}
+
 /// Whether this view is inside its scroll view's visible part (always, outside one). A scroll changes only the answer.
 struct InSight: View {
     @Binding var shown: Bool
@@ -270,28 +300,26 @@ struct ChatBlock: View {
     let collapsed: Bool
     var onDrag: ((CGFloat) -> Void)?
     var onDragEnd: ((CGFloat) -> Void)?
-    @Environment(\.rowHighlight) private var highlight
 
     var body: some View {
         VStack(spacing: 0) {
-            ChatRow(ctx: ctx, task: task, depth: depth, collapsed: collapsed, onDrag: onDrag, onDragEnd: onDragEnd)
+            ChatRow(ctx: ctx, task: task, depth: depth, inBlock: true, collapsed: collapsed, onDrag: onDrag, onDragEnd: onDragEnd)
             if !collapsed {
                 SidebarSubagents(app: ctx.app, task: task, indent: Theme.chatIndent + ChatRow.indent(depth), open: { leaf, id in ctx.openSubagent(leaf, id) })
             }
         }
-        .background {
-            if ctx.app.isSelectedRow(task) {
-                RoundedRectangle(cornerRadius: highlight.radius).fill(HoverPalette.standard.selected)
-                    .padding(.leading, highlight.leading)
-                    .padding(.trailing, highlight.trailing)
-            }
-        }
+        .modifier(ChatCard(outline: collapsed ? nil : ctx.app.outline(of: task, nests: true), selected: ctx.app.isSelectedRow(task)))
     }
 }
 
 extension AppState {
     /// History is the selected row while shown.
     func isSelectedRow(_ task: HangarTask) -> Bool { !sessionsViewVisible && task.id == state.selectedTaskId }
+
+    /// What the card's outline says: the same as the icon, so a folded sub-chat that calls speaks here too.
+    func outline(of task: HangarTask, nests: Bool) -> StateOutline? {
+        task.archived ? nil : StateOutline(nests ? railState(of: task) : shownState(of: task))
+    }
 }
 
 /// A plain row in the chats' columns: «+ Новый чат», «Все чаты (N)…», «Ещё N». In the rail only with `inRail`, as its icon.

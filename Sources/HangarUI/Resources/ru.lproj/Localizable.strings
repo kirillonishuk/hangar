@@ -611,6 +611,9 @@
 "subagentsWorkingOne" = "%d субагент работает";
 "subagentsWorkingFew" = "%d субагента работают";
 "subagentsWorkingMany" = "%d субагентов работают";
+"subagentsBehindOne" = "%d субагент в фоне";
+"subagentsBehindFew" = "%d субагента в фоне";
+"subagentsBehindMany" = "%d субагентов в фоне";
 "backgroundLine" = "в фоне: %@";
 "backgroundCommandOne" = "%d команда";
 "backgroundCommandFew" = "%d команды";

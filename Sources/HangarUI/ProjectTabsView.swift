@@ -253,6 +253,42 @@ private struct TabOutline: Shape {
     }
 }
 
+/// The state on a project's tab: 12 to the strokes' edges, left of the name. Only who waits is a filled disc.
+private struct TabMark: View {
+    let state: AgentState
+
+    var body: some View {
+        let glyph = StatusMark.icon(state)?.fitted(Theme.Icon.inline)
+        ZStack {
+            if state == .waiting {
+                Circle().fill(Theme.ui.waiting)
+                IconView(icon: .questionMark, size: Theme.ProjectTabs.askGlyph, tint: Theme.ui.bg0)
+            } else if let icon = StatusMark.icon(state), let glyph {
+                if icon == .spinner {
+                    Spinner(color: NSColor(Theme.ui.status(state))).frame(width: glyph.size, height: glyph.size)
+                } else {
+                    IconView(icon: icon, size: glyph.size, tint: Theme.ui.status(state)).offset(glyph.shift)
+                }
+            }
+        }
+        .frame(width: state == .waiting ? Theme.Icon.inline : glyph?.width, height: Theme.Icon.inline)
+    }
+}
+
+/// The state's line, at one height on every tab, chosen or not; it never moves (HD-206).
+private struct StateLine: View {
+    let state: AgentState
+
+    var body: some View {
+        Capsule().fill(Theme.ui.status(state))
+            .frame(height: Theme.ProjectTabs.stateLine)
+            .padding(.horizontal, Theme.ProjectTabs.stateLineInset)
+            .padding(.top, Theme.ProjectTabs.top)
+            .frame(height: Theme.Height.barTabs, alignment: .top)
+            .allowsHitTesting(false)
+    }
+}
+
 /// The look of a tab on the `bg0` bar: selected — `bg1` with a `line2` edge down to the bar's bottom, over its line, so it
 /// opens into the sidebar and the chat's tabs (HD-201); hover — a `hover` box; lifted by a drag — the outline in `bg2`.
 private struct ProjectTabBox: ViewModifier {
@@ -290,10 +326,11 @@ private struct IconTab: View {
 
     var body: some View {
         let selected = app.state.selectedTab == tab
-        let fill = ProjectTabBox.fill(selected: selected, hover: hover)
+        let fill = ProjectTabBox.fill(selected: selected, hover: hover), mark = app.tabMark(tab)
         IconView(icon: tab == .servers ? .sshHost : .chats, active: selected || hover, size: Theme.Icon.toolbar)
             .overlay(alignment: .bottomTrailing) {
-                if let mark = app.tabMark(tab) {
+                // The line tells of work; the corner is for what calls.
+                if let mark, needsAction(mark.state) || mark.state == .done {
                     StatusDot(state: mark.state, seen: mark.seen, size: Theme.Icon.statusBadge, border: fill, borderWidth: Theme.railDotBorder)
                         .offset(Theme.ProjectTabs.statusOffset)
                 }
@@ -302,6 +339,7 @@ private struct IconTab: View {
             .overlay(alignment: .topTrailing) { if tab == .servers, !selected, app.serversHaveProblem { AttentionDot(border: fill) } }
             .frame(width: Theme.ProjectTabs.iconWidth)
             .modifier(ProjectTabBox(selected: selected, hover: hover, boxWidth: Theme.Height.controlRegular))
+            .overlay { if let mark, ProjectStrip.hasLine(mark) { StateLine(state: mark.state) } }
             // As the bar's buttons: what lights up is what a click hits.
             .contentShape(Rectangle().size(width: Theme.Height.controlRegular, height: Theme.Height.controlRegular)
                 .offset(x: (Theme.ProjectTabs.iconWidth - Theme.Height.controlRegular) / 2, y: (Theme.Height.barTabs - Theme.Height.controlRegular) / 2))
@@ -345,36 +383,28 @@ private struct ProjectTabItem: View {
         let renaming = app.renaming == target
         let lit = selected || hover || lifted
         let mark = app.tabMark(.project(project.id))
-        let closes = ProjectStrip.closes(hover: hover, lifted: lifted, mark: mark)
-        HStack(spacing: Theme.Space.s1) {
+        let closes = ProjectStrip.closes(hover: hover, lifted: lifted)
+        let server = project.host == nil ? nil : Icon.sshHost.fitted(Theme.Icon.inline)
+        HStack(spacing: Theme.Space.iconGap) {
             if renaming {
-                RenameField(app: app, target: target)
+                RenameField(app: app, target: target).padding(.horizontal, Theme.ProjectTabs.side)
             } else {
-                Text(verbatim: project.name).lineLimit(1).truncationMode(.tail).layoutPriority(-1)
-                if project.host != nil { IconView(icon: .sshHost, size: Theme.Icon.inline) }
+                let name = ProjectStrip.label(project.name, max: width - 2 * Theme.ProjectTabs.side - (server == nil ? 0 : ProjectStrip.serverMark))
+                if let mark {
+                    TabMark(state: mark.state).opacity(closes ? 0 : 1).overlay { if closes { closeButton(lit: lit) } }
+                }
+                Text(verbatim: name.text).fixedSize().offset(x: -name.left).frame(width: name.width, alignment: .leading)
+                if let server { IconView(icon: .sshHost, size: server.size).offset(server.shift).frame(width: server.width, height: Theme.Icon.inline) }
             }
         }
         .font(Theme.Typography.body.font())
-        .foregroundStyle(lit || mark.map { needsAction($0.state) } == true ? Theme.ui.text0 : Theme.ui.text2)
-        .frame(maxWidth: .infinity)
-        .padding(.horizontal, Theme.ProjectTabs.side)
-        .overlay(alignment: .trailing) {
-            if !renaming {
-                ZStack {
-                    if let mark { StatusDot(state: mark.state, seen: mark.seen, halo: Theme.ProjectTabs.halo) }
-                    Button { Action.closeProjectTab.perform(target, ctx) } label: {
-                        IconView(icon: .close, active: lit, size: Theme.Icon.inline).frame(width: Theme.ProjectTabs.closeBox, height: Theme.ProjectTabs.closeBox)
-                    }
-                    .buttonStyle(HoverButtonStyle(radius: Theme.Radius.control))
-                    .environment(\.hoverPalette, .raised)
-                    .opacity(closes ? 1 : 0)
-                    .help(L10n.closeProjectTabHelp)
-                }
-                .frame(width: Theme.ProjectTabs.side)
-            }
-        }
+        .foregroundStyle(lit ? Theme.ui.text0 : Theme.ui.text2)
         .frame(width: width)
+        .overlay(alignment: .leading) {
+            if closes, mark == nil, !renaming { closeButton(lit: lit).frame(width: Theme.ProjectTabs.side) }
+        }
         .modifier(ProjectTabBox(selected: selected, hover: hover, lifted: lifted))
+        .overlay { if let mark, ProjectStrip.hasLine(mark) { StateLine(state: mark.state) } }
         // What lights up is what a click hits; the bar's edge above it moves the window.
         .contentShape(Rectangle().size(width: width, height: selected || lifted ? Theme.Height.barTabs - Theme.ProjectTabs.top : Theme.ProjectTabs.height)
             .offset(y: Theme.ProjectTabs.top))
@@ -411,6 +441,17 @@ private struct ProjectTabItem: View {
         .help(help)
         .pointingHand(!renaming)
         .onHover { hovered = $0 }
+    }
+
+    /// Wider than the icon it stands for; its overlay takes no place, so the name never moves.
+    private func closeButton(lit: Bool) -> some View {
+        Button { Action.closeProjectTab.perform(target, ctx) } label: {
+            IconView(icon: .close, active: lit, size: Theme.Icon.inline).frame(width: Theme.ProjectTabs.closeBox, height: Theme.ProjectTabs.closeBox)
+        }
+        .buttonStyle(HoverButtonStyle(radius: Theme.Radius.control))
+        .environment(\.hoverPalette, .raised)
+        .fixedSize()
+        .help(L10n.closeProjectTabHelp)
     }
 
     private var help: String {

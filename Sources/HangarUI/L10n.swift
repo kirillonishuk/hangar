@@ -183,6 +183,7 @@ import Workspace
         case subagentsWorkingOne, subagentsWorkingFew, subagentsWorkingMany
         case statusUnknown, unknownNoConnection, unknownWasLost, unknownRelaunched, unknownNoAnswer, unknownDeaf, unknownLast, inboxNoConnection, inboxWasLost
         case lastWorking, lastPermission, lastQuestion, lastDone, lastFailed, lastLimit, lastIdle
+        case subagentsBehindOne, subagentsBehindFew, subagentsBehindMany
         case backgroundLine, backgroundCommandOne, backgroundCommandFew, backgroundCommandMany
         case backgroundProcessOne, backgroundProcessFew, backgroundProcessMany, backgroundScheduled
         case subagentProgress, subagentRemove, subagentRemoveAll, subagentRemoveHelp
@@ -1402,6 +1403,8 @@ extension L10n {
     static func subagentsCounter(_ running: Int) -> String {
         count(running, .subagentsWorkingOne, .subagentsWorkingFew, .subagentsWorkingMany)
     }
+    /// «1 субагент в фоне» after what it does (HD-206).
+    static func subagentsBehind(_ n: Int) -> String { count(n, .subagentsBehindOne, .subagentsBehindFew, .subagentsBehindMany) }
     /// «в фоне: 2 субагента, 1 команда, 1 по расписанию» under a chat whose agent answered (HD-190).
     static func backgroundLine(subagents: Int, _ w: BackgroundWork) -> String {
         var parts: [String] = []

@@ -20,7 +20,7 @@ struct ProjectSidebar: View {
                 .frame(height: Theme.railHeaderLineWidth)
                 .padding(.horizontal, collapsed ? (Theme.sidebarRailWidth - Theme.railHeaderLine) / 2 : Theme.sectionHeaderX)
                 .frame(maxWidth: collapsed ? Theme.sidebarRailWidth : .infinity)
-                .padding(.vertical, Theme.Space.s1)
+                .padding(.bottom, Theme.Space.s1)  // above it is the last card's own gap
         }
         ForEach(rows.rest, id: \.task.id) { row in
             let chat = row.task.id
@@ -44,7 +44,7 @@ struct ProjectSidebar: View {
         // A parent moves with its sub-chats: one slot per top-level row, as tall as the rows under it.
         var ids: [UUID] = [], heights: [CGFloat] = []
         for row in app.projectRows(project.id).rest {
-            let h = collapsed ? Theme.Height.rowSidebar : app.blockHeight(of: row.task)
+            let h = collapsed ? Theme.Height.rowSidebar + Theme.chatGap : app.blockHeight(of: row.task)
             if row.depth == 0 { ids.append(row.task.id); heights.append(h) } else if !heights.isEmpty { heights[heights.count - 1] += h }
         }
         guard let from = ids.firstIndex(of: drag.chat) else { return nil }
@@ -135,7 +135,11 @@ private struct DragLook: ViewModifier {
     func body(content: Content) -> some View {
         content
             .overlay(alignment: line == .bottom ? .bottom : .top) {
-                if line != nil { Rectangle().fill(Theme.ui.accent).frame(height: Theme.dropLineWidth) }
+                // In the middle of the gap, clear of the cards' outlines: `accent` and `working` are both blue in some themes.
+                if let line {
+                    Rectangle().fill(Theme.ui.accent).frame(height: Theme.dropLineWidth)
+                        .offset(y: line == .top ? -(Theme.chatGap + Theme.dropLineWidth) / 2 : -(Theme.chatGap - Theme.dropLineWidth) / 2)
+                }
             }
             .offset(y: dy)
             .zIndex(dy == 0 ? 0 : 1)

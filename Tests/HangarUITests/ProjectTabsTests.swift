@@ -112,8 +112,8 @@ import Workspace
         #expect(AgentState.allCases.filter(needsAction) == [.waiting, .failed, .limit])
     }
 
-    /// A tab of another project draws only what calls the user; «работает» is in its tooltip, the selected tab draws nothing (HD-201).
-    @Test func aTabDrawsOnlyWhatCallsTheUser() throws {
+    /// A tab, chosen or not, has the icon and the line of its most urgent chat; a seen answer leaves it quiet (HD-206).
+    @Test func aTabDrawsItsStateChosenOrNot() throws {
         let (app, shown, hidden, chat, leaf) = try makeApp()
         defer { cleanup() }
         let tab = app.state.tasks[0].tabs[0].id, own = WindowTab.project(hidden)
@@ -122,12 +122,11 @@ import Workspace
         }
         #expect(app.tabMark(own) == nil && app.tabStatusLine(own) == "")
         hook(.prompt)
-        #expect(app.tabMark(own) == nil && app.tabStatusLine(own) == "\n" + L10n.statusLabel(.working))
+        #expect(app.tabMark(own)?.state == .working && app.tabStatusLine(own) == "\n" + L10n.statusLabel(.working))
         hook(.notification, type: "permission_prompt")
         #expect(app.tabMark(own)?.state == .waiting)
-        // Selected: its chats are in sight. Another tab selected: it calls again.
         app.selectProject(hidden)
-        #expect(app.tabMark(own) == nil && app.tabStatusLine(own) != "")
+        #expect(app.tabMark(own)?.state == .waiting && app.tabStatusLine(own) != "")
         app.selectProject(shown)
         #expect(app.tabMark(own)?.state == .waiting)
         hook(.prompt)
@@ -139,13 +138,40 @@ import Workspace
         hook(.prompt)
         hook(.stop)
         #expect(app.tabMark(own) == ProjectBadge(state: .done))
-        // Under the pointer «×» only where no state stands.
-        #expect(!ProjectStrip.closes(hover: true, lifted: false, mark: app.tabMark(own)))
-        #expect(ProjectStrip.closes(hover: true, lifted: false, mark: nil) && !ProjectStrip.closes(hover: true, lifted: true, mark: nil))
+        #expect(ProjectStrip.closes(hover: true, lifted: false) && !ProjectStrip.closes(hover: true, lifted: true) && !ProjectStrip.closes(hover: false, lifted: false))
         app.select(taskId: chat)
         app.statuses.markSeen(leaf)
         app.selectProject(shown)
         #expect(app.tabMark(own) == nil)
+    }
+
+    /// The line: every colour role that says something; a lost sight has none, a quiet tab neither.
+    @Test func whichStatesHaveTheLine() {
+        for state in AgentState.allCases where state != .idle {
+            #expect(ProjectStrip.hasLine(ProjectBadge(state: state)) == (state != .unknown), "\(state)")
+        }
+        #expect(!ProjectStrip.hasLine(nil))
+    }
+
+    /// The width is the letters as seen and two sides; a cut name still fits, whatever it is made of.
+    @Test func aLongNameIsCutToItsRoom() {
+        #expect(ProjectStrip.label("api", max: 100).text == "api" && ProjectStrip.label("", max: 100).width == 0)
+        for name in ["warehouse-inventory-service", "Интернет-магазин инструментов", "🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀", String(repeating: "j", count: 400)] {
+            for max in [CGFloat(20), 62, 134, 152] {
+                let cut = ProjectStrip.label(name, max: max)
+                #expect(cut.width <= max && cut.text.hasSuffix("…"), "\(name) \(max) \(cut)")
+            }
+        }
+        #expect(ProjectStrip.natural(name: "api", server: true) == ProjectStrip.natural(name: "api", server: false) + ProjectStrip.serverMark)
+    }
+
+    /// The strokes of every icon fill the same 12, whatever margins the glyph has on its grid.
+    @Test func iconsAreFittedByTheirStrokes() {
+        for state in [AgentState.working, .failed, .done, .limit, .unknown] {
+            let icon = StatusMark.icon(state)!, fit = icon.fitted(Theme.Icon.inline), scale = fit.size / Theme.iconGrid
+            let high = icon.outline.bounds.height * scale + Theme.iconStroke
+            #expect(abs(max(fit.width, high) - Theme.Icon.inline) < 0.01 && fit.width <= Theme.Icon.inline + 0.01, "\(state) \(fit)")
+        }
     }
 
     /// A chat that waits in a closed tab counts on «⌄» also when every other tab fits, and leads the menu.
@@ -429,7 +455,8 @@ import Workspace
     }
 
     #if DEBUG
-    /// Names stand between equal sides, and a state only fills its place: nothing else in the bar moves. Nor does «×».
+    /// A state changes its own tab alone: icon and name stand between equal sides, the tab is as wide as before, nothing else in the bar
+    /// moves. Nor does «×».
     @Test func aStateMovesNothing() async throws {
         let (app, _, hidden, chat, leaf) = try makeApp()
         defer { cleanup() }
@@ -462,12 +489,32 @@ import Workspace
         let widths = app.shownProjects.map { ProjectStrip.natural(name: $0.name, server: false) }
         let start = 2 + 3 * Theme.Space.s1 + Theme.ProjectTabs.iconWidth
         let end = start + widths[0] + Theme.tabGap + widths[1]  // of the second tab
-        app.handle(.event(EventMessage(tab: app.state.tasks[0].tabs[0].id, leaf: leaf, kind: .prompt)))
-        #expect(columns(before, try await picture()).isEmpty)  // «работает» draws nothing
-        app.handle(.event(EventMessage(tab: app.state.tasks[0].tabs[0].id, leaf: leaf, kind: .stop)))
+        /// How far what is drawn in the second tab at the name's height stands from its sides.
+        func sides(_ rep: NSBitmapImageRep) throws -> (left: CGFloat, right: CGFloat) {
+            let scale = CGFloat(rep.pixelsWide) / view.bounds.width, middle = rep.pixelsHigh / 2, half = Int(6 * scale)
+            let empty = rep.colorAt(x: Int((end - 2) * scale), y: middle)
+            let drawn = (Int((end - widths[1] + 1) * scale)..<Int((end - 1) * scale)).filter { x in (middle - half..<middle + half).contains { rep.colorAt(x: x, y: $0) != empty } }
+            return (CGFloat(try #require(drawn.first)) / scale - (end - widths[1]), end - CGFloat(try #require(drawn.last) + 1) / scale)
+        }
+        let quiet = try sides(before)
+        #expect(abs(quiet.left - quiet.right) <= 1 && abs(quiet.left - Theme.ProjectTabs.side) <= 1, "\(quiet)")
+        func hook(_ kind: HookKind, type: String? = nil, error: String? = nil) {
+            app.handle(.event(EventMessage(tab: app.state.tasks[0].tabs[0].id, leaf: leaf, kind: kind, notificationType: type, error: error)))
+        }
+        for state in [AgentState.waiting, .failed, .limit, .done] {
+            hook(.prompt)
+            switch state {
+            case .waiting: hook(.notification, type: "permission_prompt")
+            case .done: hook(.stop)
+            default: hook(.stopFailure, error: state == .limit ? "rate_limit" : "boom")
+            }
+            #expect(app.tabMark(.project(hidden))?.state == state)
+            let now = try await picture(), changed = columns(before, now), side = try sides(now)
+            #expect(!changed.isEmpty && changed.allSatisfy { $0 >= end - widths[1] && $0 <= end }, "\(state) \(changed)")
+            #expect(abs(side.left - side.right) <= 1 && (state == .limit || abs(side.left - 15) <= 1), "\(state) \(side)")
+        }
         #expect(app.tabMark(.project(hidden)) == ProjectBadge(state: .done) && app.state.tasks[0].id == chat)
         let done = columns(before, try await picture())
-        #expect(!done.isEmpty && done.allSatisfy { $0 >= end - Theme.ProjectTabs.side && $0 <= end }, "\(done) \(end)")
         // Under the pointer: the third tab changes inside itself.
         app.debugHover = .project(third)
         let hovered = columns(before, try await picture()).filter { !done.contains($0) }

@@ -105,6 +105,7 @@ private enum ShortRoots {
                            configURL: dir.appendingPathComponent("c.toml"), socketPath: root + "/hangar.sock")
             app.codexRead = nil
             app.keepAwake = .inert()
+            app.watchExit = { _, _ in {} }  // the tests' claude pids are made up
             app.remote = app.makeRemoteHosts(paths: SSHPaths(stateDir: root), sshPath: ssh,
                                              schedule: { [weak self] d, body in self?.scheduled.append((d, body)); return {} },
                                              isActive: { [weak self] in self?.active ?? false })
@@ -157,6 +158,8 @@ private enum ShortRoots {
         func hangingGit() async throws {
             let git = bin + "/git"
             try writeScript("#!/bin/sh\n[ \"$1\" = warm ] && exit 0\nb=${0%/*}\necho $$ > \"${b%/*}/tool.pid\"\nexec sleep 300\n", to: git)
+            // The check must not cut it short itself: `timeout` as an old busybox has it.
+            try writeScript("#!/bin/sh\nexit 127\n", to: bin + "/timeout")
             // The first exec of a new script is slow on macOS (security scan): it would outlast the check deadline.
             try await RemoteHostsTests.run(git, ["warm"])
         }

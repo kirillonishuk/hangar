@@ -21,6 +21,7 @@ func terminalTitle(_ raw: String) -> String {
         switch u.value {
         // Only the agents' status glyphs: a real title's leading `*`, ★ or ☀ stays.
         case 0x2800...0x28FF,  // braille spinners
+             0x25D0...0x25D5,  // circle spinners: ◐ ◑ ◒ ◓ ◔ ◕
              0x2733, 0x273B, 0x2736, 0x2722, 0x273D, 0x273A, 0x2739, 0x2737, 0x2738,  // Claude: ✳ ✻ ✶ ✢ ✽ ✺ ✹ ✷ ✸
              0x2022, 0x00B7, 0x2219, 0x22C5:  // • · ∙ ⋅
             true
@@ -31,12 +32,6 @@ func terminalTitle(_ raw: String) -> String {
 }
 
 public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
-
-/// A row under a project's chats (`AppState.projectEndRows`).
-enum ProjectEndRow: Hashable {
-    case newChat
-    case archive(count: Int)
-}
 
 /// Single source of UI truth. Every model change goes through `perform`, which schedules a debounced save.
 @MainActor @Observable public final class AppState {
@@ -83,12 +78,17 @@ enum ProjectEndRow: Hashable {
             updateDockBadge()
         }
     }
+    /// The agents' last finished actions as the rows show them, at most one change a second (HD-204); in memory only.
+    var steps: [UUID: AgentStep] = [:]
+    @ObservationIgnored var stepQueue = StepQueue()
     /// Claude subagents per agent leaf, from hooks only (spec agent-subagents); in memory only.
     var subagents: [UUID: SubagentList] = [:] {
         didSet { updateKeepAwake() }
     }
-    /// Chats whose subagent list is unfolded (folded by default, not persisted).
-    var subagentsExpanded: Set<UUID> = []
+    /// The project whose «Архив» is open in the sidebar; another tab's stays closed.
+    var archiveShown: UUID?
+    /// The main window can be seen (set by `InspectorWatch`): otherwise the rows' minutes stand still.
+    var windowOnScreen = true
     /// The inspector's «Субагент» view (spec agent-subagents §5); nil — the inspector shows its segment.
     var subagentPanel: SubagentViewerModel?
     /// The panel was just opened by a click: Esc closes it until a key goes on to a terminal or field.
@@ -247,6 +247,9 @@ enum ProjectEndRow: Hashable {
     #if DEBUG
     /// Debug hook: the sidebar row drawn as hovered (snapshots can't hover).
     var debugHover: ActionTarget?
+    /// «⌄» of the window bar drawn as hovered.
+    var debugHoverMore = false
+    var debugHoverTabs = false
     /// Debug hook: a tab drag fed to the tab strip as its gesture would (tab, x translation, pointer; nil pointer = end).
     /// An inactive window drops synthetic clicks, so `mouse` can't start one.
     @ObservationIgnored var debugProjectDrag: ((UUID, CGFloat?) -> Void)?
@@ -410,6 +413,10 @@ enum ProjectEndRow: Hashable {
     @ObservationIgnored var runningChecks: [UUID: () -> Void] = [:]
     /// Chats an «Отменить» or «Восстановить» is bringing back: an archive still checking their copies leaves those alone.
     @ObservationIgnored var returningTasks: Set<UUID> = []
+    /// Chats being brought back from the archive now: seconds with a copy of their own (HD-204).
+    var restoring: Set<UUID> = []
+    /// Drawn rows of the sidebar's list that call for the user but are scrolled out of sight, and their chats.
+    var outOfSight: [UUID: UUID] = [:]
     /// Runs the block once after the seconds (tests run it by hand).
     @ObservationIgnored var removalTimer: @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = { delay, run in
         Task {
@@ -516,8 +523,13 @@ enum ProjectEndRow: Hashable {
     /// Detached tool shells of an agent pid (`detachedChildren`); tests replace it.
     /// Hooks of another session in a server's shell, held while the server says whether the leading claude is alive (HD-181).
     @ObservationIgnored var heldHooks: [UUID: HeldHooks] = [:]
+    /// The leaf whose held events are being applied.
+    @ObservationIgnored var replayingLeaf: UUID?
     /// How long a server may take to say whether a shell's leader is alive; tests raise it.
     @ObservationIgnored var heldHooksWait: Duration = .seconds(5)
+    @ObservationIgnored var shellAgentWatches: [UUID: ShellAgentWatch] = [:]
+    /// Calls back once that process exited; returns what stops watching. Injectable for tests (their pids are made up).
+    @ObservationIgnored var watchExit: @MainActor (Int32, @escaping @MainActor () -> Void) -> () -> Void = watchProcessExit
     @ObservationIgnored var processAlive: (Int32) -> Bool = { kill($0, 0) == 0 || errno == EPERM }
     @ObservationIgnored var probeDetached: (Int32) -> Int? = detachedChildren(of:)
     /// What runs in the terminals of this Mac, looked up only when one is about to be closed (HD-194); tests replace it.
@@ -549,6 +561,8 @@ enum ProjectEndRow: Hashable {
         // Socket, backups and update files follow the store's folder: a test or debug store never reaches the real one.
         self.socketPath = socketPath ?? store.directory.appendingPathComponent("hangar.sock").path
         markRestored(state.tasks.filter { !$0.archived })
+        recallResults()
+        recallAgents()
         codexRead = lazyCodexRead()
         onCodexTurn = { [weak self] in Task { await self?.refreshCodexUsage(afterTurn: true) } }
         inspector.onDiffApplied = { [weak self] in self?.pruneDiffSelection() }
@@ -619,13 +633,16 @@ enum ProjectEndRow: Hashable {
         plainLeaves.formIntersection(live)
         if !setupLeaves.isEmpty { setupLeaves.formIntersection(state.tasks.flatMap { $0.tabs.flatMap(\.root.leaves).map(\.id) }) }
         if formerTabs.keys.contains(where: { !live.contains($0) }) { formerTabs = formerTabs.filter { live.contains($0.key) } }
+        if heldHooks.keys.contains(where: { !live.contains($0) }) { heldHooks = heldHooks.filter { live.contains($0.key) } }
         if subagents.keys.contains(where: { !live.contains($0) }) { subagents = subagents.filter { live.contains($0.key) } }
+        if stepQueue.steps.keys.contains(where: { !live.contains($0) }) { stepQueue.retain(live); showSteps() }
         if lastAgentMessage.keys.contains(where: { !live.contains($0) }) { lastAgentMessage = lastAgentMessage.filter { live.contains($0.key) } }
         if turnEnds.keys.contains(where: { !live.contains($0) }) { turnEnds = turnEnds.filter { live.contains($0.key) } }
         wakeTabWaiters(nil)  // a closed tab's waiters answer «closed» now
         let dropped = statuses.leaves.filter { !live.contains($0.key) }
         if !dropped.isEmpty {
             statuses.retain(live)
+            for id in dropped.keys { shellAgentWatches.removeValue(forKey: id)?.cancel() }
             for (id, s) in dropped where s.attention != nil { onAttention?(id, nil) }
         }
         // Archived or deleted tasks drop their diff tab.
@@ -699,12 +716,6 @@ enum ProjectEndRow: Hashable {
     var archivedTasks: [HangarTask] { state.tasks.filter(\.archived) }
 
     var selectedProject: Project? { state.selectedProjectId.flatMap(project) }
-
-    /// After a project's chats: «+ Новый чат» while it has none, «Архив · N» when some are archived.
-    func projectEndRows(_ projectId: UUID) -> [ProjectEndRow] {
-        let archived = state.tasks.filter { $0.projectId == projectId && $0.archived }.count
-        return (state.tasks(in: projectId).isEmpty ? [.newChat] : []) + (archived > 0 ? [.archive(count: archived)] : [])
-    }
 
     /// The selected tab's chats as its sidebar lists them (⇧⌘[ and ⇧⌘]): a project's, or on «Чаты» those without a project.
     /// Pinned chats of projects are not its own, and an asleep chat is only woken by a click; so are servers' terminals,
@@ -894,6 +905,11 @@ enum ProjectEndRow: Hashable {
     /// Like `setAgentSessionIdQuietly`: saved, no redraw (a launch is under way).
     func clearRelinkedFromQuietly(_ leafId: UUID) {
         state.clearRelinkedFrom(leafId: leafId)
+        store.scheduleSave(savedState)
+    }
+
+    func setAgentRunsQuietly(_ leafId: UUID, _ runs: Bool) {
+        state.setAgentRuns(leafId: leafId, runs)
         store.scheduleSave(savedState)
     }
 

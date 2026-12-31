@@ -176,14 +176,17 @@ struct IconButton: View {
     }
 }
 
-/// The square box of an `IconButton`; also for icon-like labels (a glyph with a badge, «−» / «+»).
+/// The square box of an `IconButton`; also for icon-like labels (a glyph with a badge, «−» / «+»). `grows`: wider by what
+/// stands beside the glyph. `lit`: drawn as under the pointer.
 struct IconButtonStyle: ButtonStyle {
     var size: ControlSize = .small
     var tint: Color?
     var on = false
+    var grows = false
+    var lit = false
 
     func makeBody(configuration: Configuration) -> some View {
-        Body(label: configuration.label, size: size, tint: tint, on: on, pressed: configuration.isPressed)
+        Body(label: configuration.label, size: size, tint: tint, on: on, grows: grows, shown: lit, pressed: configuration.isPressed)
     }
 
     private struct Body<Label: View>: View {
@@ -191,16 +194,19 @@ struct IconButtonStyle: ButtonStyle {
         let size: ControlSize
         let tint: Color?
         let on: Bool
+        let grows: Bool
+        let shown: Bool
         let pressed: Bool
         @Environment(\.isEnabled) private var enabled
         @State private var hover = false
 
         var body: some View {
-            let lit = hover && enabled
+            let lit = (hover || shown) && enabled
             let shape = RoundedRectangle(cornerRadius: Theme.Radius.control)
             label
                 .foregroundStyle(tint ?? (lit || on ? Theme.ui.text0 : Theme.ui.text2))
-                .frame(width: size.height, height: size.height)
+                .padding(.horizontal, grows ? (size.height - size.icon) / 2 : 0)
+                .frame(width: grows ? nil : size.height, height: size.height)
                 .background(shape.fill(pressed || on ? Theme.ui.hover2 : lit ? Theme.ui.hover : .clear))
                 .contentShape(shape)
                 .opacity(enabled ? 1 : Theme.Opacity.inactive)

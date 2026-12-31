@@ -2,6 +2,8 @@ import Foundation
 
 public enum SSHFailure: Error, Equatable, Sendable {
     case auth(String), unreachable(String), exited(Int32, String)
+    /// Hangar itself stopped waiting, ssh said nothing: slow, or a person is asked (an agent's window, a security key's touch).
+    case timedOut(String)
     /// The login shell (path) is csh/tcsh: not supported in stage 6 (HD-047).
     case unsupportedShell(String)
 }
@@ -14,6 +16,7 @@ func sshFailure(status: Int32, stderr: String) -> SSHFailure {
     let auth = lines.contains { l in
         // ssh's own form: `[user@host: ]Permission denied (publickey,password).`, not e.g. `(os error 13)`.
         l.wholeMatch(of: /(\S+@\S+: )?Permission denied \([a-z,-]+\)\./) != nil || l.hasPrefix("Host key verification failed")
+            || (l.hasPrefix("Received disconnect from") && l.hasSuffix("Too many authentication failures"))
             || ((l.hasPrefix("Load key") || l.hasPrefix("Enter passphrase")) && l.contains("passphrase"))
     }
     if auth { return .auth(line) }
@@ -37,10 +40,15 @@ func readyHome(_ line: Substring) -> String? {
     return home
 }
 
+/// What became of asking the server to pass Hangar's socket on: `late` — no answer in time, `refused` — it said no.
+public enum SocketForward: Sendable { case ready, late, refused }
+
 /// The control master of one host: a child process of the app (HD-047). Ready = the marker on stdout, lost = the process
 /// exited; no polling. `connect()` right after `exit()` first waits for that `-O exit` (≤ 3 s): run later, it would
 /// stop the new master on the same socket.
 public final class SSHMaster: @unchecked Sendable {
+    /// The login did not end in time.
+    public static let loginTimedOut = "timed out; the key may be waiting for a confirmation"
     public let host: String, controlPath: String, sshPath: String
     private let lock = NSLock()
     private var exitHandler: (@Sendable (SSHFailure) -> Void)?
@@ -58,16 +66,28 @@ public final class SSHMaster: @unchecked Sendable {
         set { lock.withLock { exitHandler = newValue } }
     }
 
-    /// Starts the master; success is the server's `$HOME`. Timeout kills it and reports `.unreachable("timed out")`.
+    /// A link that died (another Wi-Fi, a VPN gone) ends the master within a minute, as a terminal's ssh (`sshShellSpec`):
+    /// ssh alone would wait for hours. `-o` outweighs the config, so what the user set there is asked for first; an explicit
+    /// `ServerAliveInterval 0` looks like the default and is overridden.
+    static func keepAlive(_ config: [String: String]?) -> [String] {
+        guard ["0", nil].contains(config?["serveraliveinterval"]) else { return [] }
+        return ["-o", "ServerAliveInterval=15"] + (["3", nil].contains(config?["serveralivecountmax"]) ? ["-o", "ServerAliveCountMax=4"] : [])
+    }
+
+    /// Starts the master; success is the server's `$HOME`. Timeout kills it and reports `.timedOut`.
     public func connect(timeout: Double = 30) async -> Result<String, SSHFailure> {
         guard let host = validSSHHost(host) else { return .failure(.exited(255, "invalid host")) }
         let (epoch, old) = lock.withLock { (exits, current) }
+        let ssh = sshPath
+        let config = await withCheckedContinuation { c in
+            DispatchQueue.global().async { c.resume(returning: sshResolvedOptions(host: host, sshPath: ssh)) }
+        }
         // The old master unlinks its socket when it dies; it must not take the new one with it.
         await old?.stopAndWait(seconds: 3)
         unlink(controlPath)  // ssh -M with an existing socket silently runs without a master
         let script = #"printf 'HANGAR-READY %s\n' "$HOME"; exec cat >/dev/null"#
-        let args = ["-M", "-T", "-S", controlPath, "-o", "ControlPersist=no", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
-                    "--", host, remoteShellArgs(script: script, [])]
+        let args = ["-M", "-T", "-S", controlPath, "-o", "ControlPersist=no", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15"]
+            + Self.keepAlive(config) + ["--", host, remoteShellArgs(script: script, [])]
         let p = MasterProcess(sshPath: sshPath, args: args, host: host, controlPath: controlPath)
         let stopped = lock.withLock { () -> Bool in
             guard exits == epoch else { return true }
@@ -78,24 +98,37 @@ public final class SSHMaster: @unchecked Sendable {
         return await p.start(timeout: timeout) { [weak self] failure in self?.onExit?(failure) }
     }
 
-    /// Links `remote` (a socket path on the server) to the local socket through the master; true = forwarded.
-    public func forward(remote: String, local: String, timeout: Double = 10) async -> Bool {
-        guard let host = validSSHHost(host), !remote.contains(":"), !local.contains(":") else { return false }
+    /// Links `remote` (a socket path on the server) to the local socket through the master. `again`: this master was asked
+    /// before. OpenSSH answers a repeated forward «done» without binding anew, so the old one is cancelled first.
+    public func forward(remote: String, local: String, again: Bool = false, timeout: Double = 10) async -> SocketForward {
+        guard let host = validSSHHost(host), !remote.contains(":"), !local.contains(":") else { return .refused }
         let runner = Runner.ssh(host: host, controlPath: controlPath, sshPath: sshPath)
         let (cp, ssh) = (controlPath, sshPath)
         return await withTimeout(timeout) {
+            let forward = { (op: String) in
+                try? await runProcess(ssh, ["-S", cp, "-O", op, "-R", remote + ":" + local, "--", host], cwd: "/", env: ProcessInfo.processInfo.environment)
+            }
+            if again { _ = await forward("cancel") }
             // sshd's StreamLocalBindUnlink defaults to no: a stale socket file would make -R fail.
             let prep = try? await runner.run(["sh", "-c", #"mkdir -p -m 700 "$HOME/.hangar/run" && rm -f "$1""#, "sh", remote], "")
-            guard prep?.status == 0 else { return false }
-            let argv = ["-S", cp, "-O", "forward", "-R", remote + ":" + local, "--", host]
-            return (try? await runProcess(ssh, argv, cwd: "/", env: ProcessInfo.processInfo.environment))?.status == 0
+            guard let prep, prep.status != 255, !Task.isCancelled else { return .late }  // the link, not the server's word
+            guard prep.status == 0 else { return .refused }
+            let r = await forward("forward")
+            if r?.status == 0 { return .ready }
+            return r == nil || Task.isCancelled ? .late : .refused
         }
     }
 
-    /// One `true` through the master (after wake); false on a non-zero exit or after `timeout` (the ssh is killed).
+    /// One `true` through the master (after wake, another network); false only when nothing answers within `timeout` (the ssh
+    /// is killed). A quick failure is an answer: at sshd's `MaxSessions` it refuses one more channel on a link that is alive,
+    /// and a master that ended tells of it itself. `ProxyCommand`: ssh would then log in anew past the master; it must not.
     public func probe(timeout: Double) async -> Bool {
-        let runner = Runner.ssh(host: host, controlPath: controlPath, sshPath: sshPath)
-        return await withTimeout(timeout) { (try? await runner.run(["true"], ""))?.status == 0 }
+        guard let host = validSSHHost(host) else { return false }
+        let args = sshBaseArgs(controlPath: controlPath) + ["-o", "ProxyCommand=/usr/bin/false", "-T", "--", host, "true"], ssh = sshPath
+        return await withTimeout(timeout) {
+            _ = try? await runProcess(ssh, args, cwd: "/", env: ProcessInfo.processInfo.environment)
+            return !Task.isCancelled
+        }
     }
 
     /// App quit or host removed: `-O exit` (fire-and-forget), close the master's stdin, terminate it; no `onExit`.
@@ -168,7 +201,7 @@ private final class MasterProcess: @unchecked Sendable {
             stdout.fileHandleForReading.readabilityHandler = { [self] h in readOut(h.availableData) }
             stderr.fileHandleForReading.readabilityHandler = { [self] h in readErr(h.availableData) }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout) { [self] in
-                if resolve(.failure(.unreachable("timed out"))) { stop(sendExit: false) }
+                if resolve(.failure(.timedOut(SSHMaster.loginTimedOut))) { stop(sendExit: false) }
             }
         }
     }

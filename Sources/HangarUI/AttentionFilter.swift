@@ -24,20 +24,11 @@ struct AttentionGroup: Equatable, Identifiable {
 }
 
 /// «Ждут в других вкладках» (HD-185): everyone of `groups` whose row is not on the selected tab. «Чаты» list the pinned
-/// chats of every project themselves.
-func waitingElsewhere(_ groups: [AttentionGroup], selected: WindowTab) -> [HangarTask] {
-    groups.filter { $0.tab != selected }.flatMap { group in
-        group.tasks.filter { selected != .chats || group.tab == .servers || !$0.pinned }
+/// chats of every project themselves. `hidden`: chats of the selected tab whose rows are scrolled out of sight (HD-204).
+func waitingElsewhere(_ groups: [AttentionGroup], selected: WindowTab, hidden: Set<UUID> = []) -> [HangarTask] {
+    groups.flatMap { group in
+        group.tasks.filter { !(group.tab == selected || selected == .chats && group.tab != .servers && $0.pinned) || hidden.contains($0.id) }
     }
-}
-
-/// Another chat of the sidebar's rows has the same name.
-func hasNamesake(_ task: HangarTask, in list: [HangarTask]) -> Bool { list.contains { $0.id != task.id && $0.name == task.name } }
-
-/// The chats the selected tab lists itself: «Чаты» have the pinned ones of every project and the sleeping ones too.
-func selectedTabChats(_ state: WorkspaceState) -> [HangarTask] {
-    let chats = state.selectedTab == .chats
-    return state.tasks.filter { state.tab(of: $0) == state.selectedTab ? chats || !$0.archived : chats && $0.pinned && !$0.archived }
 }
 
 extension AppState {
@@ -50,10 +41,35 @@ extension AppState {
         return needsAction(own) ? own : .idle
     }
 
+    /// `row`: that one drawn row. A pinned chat has a row on two tabs, and the one that goes away speaks after the one that came.
+    func setOutOfSight(_ chat: UUID, _ out: Bool, row: UUID) {
+        let now = out ? chat : nil
+        if outOfSight[row] != now { outOfSight[row] = now }
+    }
+
+    /// Whose row is out of sight; a folded sub-chat's is its parent's.
+    private var hiddenCallers: Set<UUID> {
+        guard !outOfSight.isEmpty else { return [] }
+        let hidden = Set(outOfSight.values)
+        return Set(state.tasks.filter { task in
+            var row = task, at = task, steps = 0
+            while !at.pinned, let up = at.parentTaskId.flatMap({ id in state.tasks.first { $0.id == id } }), steps < Theme.subChatMaxDepth {
+                if up.subsCollapsed { row = up }
+                (at, steps) = (up, steps + 1)
+            }
+            return hidden.contains(row.id)
+        }.map(\.id))
+    }
+
+    /// «Ждут в других вкладках», or «Ждут» while a chat of this tab is among them.
+    func waitingTitle(_ waiting: [HangarTask]) -> String {
+        !hiddenCallers.isDisjoint(with: waiting.map(\.id)) ? L10n.waitingHere : L10n.waitingElsewhere
+    }
+
     /// Who waits first, then who stopped on the limit, then who failed; in each the longest wait first: «Ещё N» hides a
     /// waiting chat only behind other waiting ones.
     func waitingElsewhere() -> [HangarTask] {
-        let tasks = HangarUI.waitingElsewhere(attentionGroups(), selected: state.selectedTab)
+        let tasks = HangarUI.waitingElsewhere(attentionGroups(), selected: state.selectedTab, hidden: hiddenCallers)
         func key(_ i: Int) -> (Int, Date, Int) {
             let urgency = [AgentState.waiting, .limit, .failed].firstIndex(of: callingState(of: tasks[i])) ?? 0
             return (urgency, callingSince(tasks[i]) ?? .distantFuture, i)
@@ -62,8 +78,8 @@ extension AppState {
     }
 }
 
-/// Above the limits, only while somebody waits: up to three rows, the rest a number. It grows upwards, so the chats above
-/// don't move under the pointer. A click opens the chat and its tab. In the rail: the first one's icon and how many; a
+/// Above the limits, only while somebody waits: up to three rows, fewer when the list has no room, the rest a number. It
+/// grows upwards, so the chats above don't move under the pointer. A click opens the chat and its tab. In the rail: the first one's icon and how many; a
 /// click opens that first one, and then the next.
 struct WaitingElsewhere: View {
     let ctx: ActionContext
@@ -71,7 +87,7 @@ struct WaitingElsewhere: View {
 
     var body: some View {
         let app = ctx.app
-        let waiting = app.waitingElsewhere(), listed = waiting + selectedTabChats(app.state)
+        let waiting = app.waitingElsewhere()
         if collapsed, let first = waiting.first {
             let state = app.displayState(of: first)
             HoverRow(action: { app.select(taskId: first.id) }) { _ in
@@ -88,21 +104,31 @@ struct WaitingElsewhere: View {
             .padding(.vertical, Theme.Space.s1)
             .overlay(alignment: .top) { Rectangle().fill(Theme.ui.line).frame(height: 1) }
         } else if !waiting.isEmpty {
-            let all = { app.perform { $0.attentionOnly = true } }
-            let help = L10n.help(L10n.allWaiting, .attentionFilter)
-            VStack(spacing: 0) {
-                SectionHeader(title: L10n.waitingElsewhere, collapsed: false, top: 0, buttonIcon: .chevronUp, buttonHelp: help, buttonAlwaysVisible: true, button: all)
-                ForEach(waiting.prefix(Theme.waitingElsewhereRows)) { task in
-                    let place = app.placeName(of: task)  // a server's terminal has none: no room kept for it
-                    ChatRow(ctx: ctx, task: task, place: place.isEmpty ? nil : place, namesake: hasNamesake(task, in: listed), nests: false, collapsed: false)
-                }
-                if waiting.count > Theme.waitingElsewhereRows {
-                    SidebarLinkRow(title: L10n.waitingMore(waiting.count - Theme.waitingElsewhereRows), help: help, collapsed: false, action: all)
-                }
+            // The list above needs the room: fewer rows, more in «Ещё N».
+            ViewThatFits(in: .vertical) {
+                block(waiting, rows: Theme.waitingElsewhereRows)
+                block(waiting, rows: 2)
+                block(waiting, rows: 1)
             }
-            .padding(.vertical, Theme.Space.s1)
-            .overlay(alignment: .top) { Rectangle().fill(Theme.ui.line).frame(height: 1) }
         }
+    }
+
+    private func block(_ waiting: [HangarTask], rows: Int) -> some View {
+        let app = ctx.app
+        let all = { app.perform { $0.attentionOnly = true } }
+        let help = L10n.help(L10n.allWaiting, .attentionFilter)
+        return VStack(spacing: 0) {
+            SectionHeader(title: app.waitingTitle(waiting), collapsed: false, top: 0, buttonIcon: .chevronUp, buttonHelp: help, buttonAlwaysVisible: true, button: all)
+            ForEach(waiting.prefix(rows)) { task in
+                let place = app.state.tab(of: task) == app.state.selectedTab ? "" : app.placeName(of: task)  // a server's terminal has none
+                ChatRow(ctx: ctx, task: task, place: place.isEmpty ? nil : place, nests: false, reports: false, collapsed: false)
+            }
+            if waiting.count > rows {
+                SidebarLinkRow(title: L10n.waitingMore(waiting.count - rows), help: help, collapsed: false, action: all)
+            }
+        }
+        .padding(.vertical, Theme.Space.s1)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.ui.line).frame(height: 1) }
     }
 
     /// The block's rows as text: the rail has no room for names.
@@ -111,7 +137,7 @@ struct WaitingElsewhere: View {
         let rows = shown.map { task in
             [app.placeName(of: task), task.name].filter { !$0.isEmpty }.joined(separator: " › ") + " · " + L10n.rowStatus(app.displayState(of: task))
         }
-        return ([L10n.waitingElsewhere] + rows + (waiting.count > shown.count ? [L10n.waitingMore(waiting.count - shown.count)] : [])).joined(separator: "\n")
+        return ([app.waitingTitle(waiting)] + rows + (waiting.count > shown.count ? [L10n.waitingMore(waiting.count - shown.count)] : [])).joined(separator: "\n")
     }
 }
 
@@ -134,7 +160,7 @@ struct WaitingList: View {
         }
         ForEach(groups) { group in
             SectionHeader(title: group.title, collapsed: collapsed)
-            ForEach(group.tasks) { task in ChatRow(ctx: ctx, task: task, nests: false, collapsed: collapsed) }
+            ForEach(group.tasks) { task in ChatRow(ctx: ctx, task: task, nests: false, reports: false, collapsed: collapsed) }
         }
     }
 }

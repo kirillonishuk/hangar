@@ -614,6 +614,7 @@ import Workspace
         #expect(app.runningPrograms(of: app.state.tasks) == ["claude"])  // no hooks: nobody else asks about it
         var start = EventMessage(tab: t, leaf: right, kind: .sessionStart, session: "s")
         start.claudePid = 7
+        app.watchExit = { _, _ in {} }  // a made-up pid
         app.handle(.event(start))
         #expect(app.runningPrograms(of: app.state.tasks).isEmpty)
         app.probePrograms = { [right: ForegroundProgram(name: "vim", pids: [8])] }

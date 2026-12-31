@@ -6,7 +6,8 @@ public enum AgentState: String, Sendable, CaseIterable { case working, waiting, 
 
 /// Since when the agent goes on unseen, and why (HD-191).
 public struct LostSight: Equatable, Sendable {
-    public enum Reason: Sendable { case connection, relaunch }
+    /// `noAnswer`: another claude spoke up in the shell and its server did not say whether the leading one is alive (HD-200).
+    public enum Reason: Sendable { case connection, relaunch, noAnswer }
     public var reason: Reason
     public var at: Date
 }
@@ -33,6 +34,8 @@ public enum AgentSignal: Equatable, Sendable {
     case desktopNotification(text: String? = nil)
     case exited(code: Int32)
     case relaunched
+    /// The process of the claude run by hand in this shell is gone; the shell lives on. No SessionEnd came (`kill -9`).
+    case agentGone
     case focused
     /// «Убрать из списка»: whatever that subagent asked is settled for the user; it may still run.
     case subagentHidden(agentId: String)
@@ -70,6 +73,10 @@ public struct LeafStatus: Equatable, Sendable {
     public var attention: Attention? { requests.last?.attention ?? turnAttention }
     /// A finished turn nobody has looked at yet (HD-135): set by every done, cleared once the leaf is on screen.
     public var unseen = false
+    /// The shell's claude is gone, only its unseen result is left: looked at, the shell has no agent state (HD-200).
+    public internal(set) var leftover = false
+    /// An unseen result of the last run of Hangar: the tab's agent starting again does not end it, looking at it does (HD-204).
+    public internal(set) var recalled = false
     /// The main agent's turn is on: from its prompt or own tool until it ends. An approved long command still shows
     /// «ждёт» (no hook says «approved»), so everything that asks «does it work» reads this, not `state` (HD-181).
     public var inTurn: Bool { lost == nil && turnOn }
@@ -78,6 +85,8 @@ public struct LeafStatus: Equatable, Sendable {
     /// The running prompt and the earlier ones: a late Interrupt names the prompt it ended.
     var promptId: String?
     var pastPrompts: [String] = []
+    /// When the running turn began (UserPromptSubmit); nil — not heard, so no elapsed time is claimed (HD-204).
+    public internal(set) var turnStart: Date?
     /// The prompt Esc ended: a tool that still finishes for it does not start the turn again.
     var interrupted: String?
     /// Subagents seen started, and those known to run in the background: Esc ends only the others.
@@ -104,6 +113,8 @@ public struct LeafStatus: Equatable, Sendable {
     public internal(set) var shellSession: String?
     public internal(set) var shellPid: Int32?
     var shellRival: String?
+    /// `shellSession` started where a claude not heard since Hangar's relaunch may still lead: it may be a `claude -p` of that one.
+    var maybeNested: LostSight?
     public init() {}
 
     /// «Разрешить» presses ↩ blindly, so only while this request's dialog is surely the one on screen: it is the leaf's only
@@ -111,6 +122,18 @@ public struct LeafStatus: Equatable, Sendable {
     public func canAllow(_ requestKey: UUID?) -> Bool {
         guard requests.count == 1, let r = requests.first, r.attention.requestKey == requestKey else { return false }
         return r.source == .permissionRequest && r.sure && r.attention.reason == .permission && r.tool != nil && r.attention.command != nil
+    }
+
+    /// What outlives the shell's claude until it is seen.
+    public var leavesResult: Bool { unseen || turn == .failed || turn == .limit }
+
+    /// The shell after its claude: `claude -p` run by hand ends right after its answer, so a result stays until it is seen.
+    func withoutAgent() -> LeafStatus {
+        var s = LeafStatus()
+        if leavesResult {
+            (s.turn, s.turnAttention, s.unseen, s.leftover) = (turn, turnAttention, true, true)
+        }
+        return s
     }
 
     /// A new process: whatever ran behind the old one is gone.
@@ -224,9 +247,13 @@ public enum ShellClaim: Equatable, Sendable {
     case ask(pid: Int32)
 }
 
+/// `claude -p` never ends so.
+private func quitByHand(_ source: String?) -> Bool { ["prompt_input_exit", "logout"].contains(source) }
+
 public func shellClaim(_ status: LeafStatus, kind: HookKind, session: String?, source: String?, claudePid: Int32?) -> ShellClaim {
     guard kind != .codexNotify, let id = validSessionId(session) else { return .own }
-    guard let leader = status.shellSession else { return kind == .sessionEnd ? .foreign : .own }
+    // Hangar relaunched, the leader is not known: this is its end only if a person quit it, not that of a `claude -p` it ran.
+    guard let leader = status.shellSession else { return kind == .sessionEnd && (status.lost == nil || !quitByHand(source)) ? .foreign : .own }
     if id == leader { return .own }
     if let claudePid, let pid = status.shellPid { return pid == claudePid ? .own : .ask(pid: pid) }
     // claude before 2.1.214 names no pid. A nested `claude -p` starts inside a turn and sends one prompt.
@@ -260,7 +287,11 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
                 if kind == .prompt { s.shellRival = session }
                 return s
             }
+            s.leftover = false
             if let id = validSessionId(session) {
+                if s.shellSession == nil {
+                    s.maybeNested = kind == .sessionStart && !["clear", "compact", "resume", "fork"].contains(source) ? s.lost : nil
+                }
                 s.shellSession = id
                 if let pid = detail.claudePid { s.shellPid = pid }
             }
@@ -270,27 +301,26 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
         if !detail.subagent, ![.subagentRun, .subagentStop, .notification].contains(kind), kind != .sessionStart || source != "compact" { s.lost = nil }
         // Once the tab's own agent has reported itself, only it moves the id.
         if ownsSessionId(kind, agent: agent), let id = validSessionId(session), status.agentPid == nil { s.sessionId = id }
+        let heardAgain = status.lost != nil && s.lost == nil
         foldHook(&s, kind, type: type, source: source, detail: detail, attention: { attention($0, tool: $1, command: $2, text: $3) })
+        if kind == .prompt, !detail.subagent {
+            s.turnStart = now
+        } else if s.turnOn, heardAgain || !status.turnOn, detail.promptId == nil || detail.promptId != status.promptId {
+            s.turnStart = nil  // the turn goes on after a gap: its own prompt may have been missed
+        }
         if agent == nil, kind == .sessionEnd, !["clear", "resume"].contains(source) {
-            // `claude -p` run by hand ends right after its answer: that result stays until it is seen.
-            let last = s
-            s = LeafStatus()
-            if last.unseen || last.turn == .failed || last.turn == .limit {
-                (s.turn, s.turnAttention, s.unseen) = (last.turn, last.turnAttention, last.unseen)
-            }
+            let unheard = quitByHand(source) ? nil : s.maybeNested
+            s = s.withoutAgent()
+            if let unheard { s = LeafStatus(); s.lost = unheard }
         }
-    case .bell:
-        if !s.claudeHooks {
-            s.turn = .waiting
-            s.lost = nil
-            s.turnAttention = attention(.question)
-        }
-    case let .desktopNotification(text):
-        if !s.claudeHooks {
-            s.turn = .waiting
-            s.lost = nil
-            s.turnAttention = attention(.question, text: text)
-        }
+    case .bell, .desktopNotification:
+        // Without an agent in the leaf a signal is just a sound of some program (HD-200).
+        guard agent != nil, !s.claudeHooks else { return status }
+        var text: String?
+        if case let .desktopNotification(body) = signal { text = body }
+        s.turn = .waiting
+        s.lost = nil
+        s.turnAttention = attention(.question, text: text)
     case .focused:
         if s.turn == .waiting && !s.claudeHooks {
             s.turn = .idle
@@ -310,8 +340,11 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
         }
         s.activeSubagents = 0
         s.forgetBackground()
-        (s.shellSession, s.shellPid, s.shellRival) = (nil, nil, nil)
-    case .relaunched: s = LeafStatus()
+        (s.shellSession, s.shellPid, s.shellRival, s.leftover) = (nil, nil, nil, false)
+    case .relaunched: s = status.recalled ? status : LeafStatus()
+    case .agentGone:
+        guard s.shellSession != nil else { return status }
+        s = s.withoutAgent()
     case let .subagentHidden(id):
         guard s.requests.contains(where: { $0.owner == id }) else { return status }
         s.requests.removeAll { $0.owner == id }
@@ -322,9 +355,10 @@ public func fold(_ status: LeafStatus, _ signal: AgentSignal, agent: SessionAgen
         for i in s.requests.indices { (s.requests[i].stale, s.requests[i].sure) = (true, false) }
         s.backgroundStale = true
         s.unseenDialogs = true
-        if s.lost == nil { s.lost = LostSight(reason: reason, at: now) }
+        if s.lost == nil || s.lost?.reason == .noAnswer { s.lost = LostSight(reason: reason, at: now) }
     }
-    if s.turn != .done { s.unseen = false }
+    if ![.done, .failed, .limit].contains(s.turn) { s.recalled = false }
+    if s.turn != .done, !s.leftover { s.unseen = false }
     return s
 }
 
@@ -362,7 +396,7 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
         }
         for i in kept.indices { kept[i].sure = false }
         if source == "startup" { s.forgetBackground() }
-        ends(.idle, nil)
+        if s.recalled, source == "startup" || source == "resume" { ends(s.turn, s.turnAttention) } else { ends(.idle, nil) }
         s.requests = kept
     case .prompt:
         guard !sub else { return }  // a prompt to a subagent
@@ -416,6 +450,13 @@ private func foldHook(_ s: inout LeafStatus, _ kind: HookKind, type: String?, so
         case "agent_needs_input":
             // Outside a turn it is about another session.
             if s.turnOn, !s.requests.contains(where: { $0.source == .question }) { ask(.question, .question, owner: owner) }
+        case "idle_prompt":
+            // About a minute at its prompt, no background agent running: a turn still on has lost its end (HD-200). A result,
+            // a request, a limit and whatever may still run are not its to end; one sent before the next prompt says nothing.
+            guard s.requests.isEmpty, s.alone, s.turn != .limit, detail.promptId.map(s.pastPrompts.contains) != true,
+                  s.turn != .working || s.background.isEmpty else { return }
+            s.lost = nil
+            if s.turn == .working { ends(.idle, nil) }
         case "quota_auto_resume_fired":
             if s.turn == .limit { works() }
         default: break
@@ -516,15 +557,37 @@ public struct StatusBoard: Equatable, Sendable {
     public mutating func dismissDone(_ leaf: UUID) -> Bool {
         guard leaves[leaf]?.attention?.reason == .done else { return false }
         leaves[leaf]?.turnAttention = nil
-        leaves[leaf]?.unseen = false
+        markSeen(leaf)
         return true
     }
 
     /// The leaf was on screen: its finished turn is seen. False — nothing to mark.
     @discardableResult public mutating func markSeen(_ leaf: UUID) -> Bool {
         guard leaves[leaf]?.unseen == true else { return false }
-        leaves[leaf]?.unseen = false
+        if leaves[leaf]?.leftover == true { leaves[leaf] = LeafStatus() } else { leaves[leaf]?.unseen = false }
         return true
+    }
+
+    /// At launch: a turn that ended before the last quit, not looked at since. No transition: it was told of then.
+    public mutating func recall(_ leaf: UUID, _ state: AgentState, text: String?, at: Date, agent: SessionAgent?) {
+        let reason: AttentionReason
+        switch state {
+        case .done: reason = .done
+        case .failed: reason = .failed
+        case .limit: reason = .limit
+        default: return
+        }
+        guard leaves[leaf] == nil else { return }
+        var s = LeafStatus()
+        (s.turn, s.unseen, s.recalled) = (state, state == .done, true)
+        if agent == nil { (s.unseen, s.leftover) = (true, true) }  // a claude run by hand: its shell keeps no agent state once seen (HD-200)
+        s.turnAttention = Attention(reason: reason, text: text, since: at, requestKey: UUID())
+        leaves[leaf] = s
+    }
+
+    /// Looked at: from now on it ends as any other result.
+    public mutating func forgetRecalled(_ leaf: UUID) {
+        if leaves[leaf]?.recalled == true { leaves[leaf]?.recalled = false }
     }
 
     /// «Отметить непрочитанным»: a done leaf is new again (its inbox record too, while it has one).
@@ -556,6 +619,41 @@ public struct StatusBoard: Equatable, Sendable {
         var s = LeafStatus()
         s.shellSession = session
         s.shellPid = pid
+        leaves[leaf] = s
+    }
+
+    /// Nobody knows whose shell it is: neither the leader's state nor the other session's is claimed, only what that one asks.
+    public mutating func doubtShell(_ leaf: UUID, asks: [OpenRequest], now: Date) {
+        var s = status(leaf)
+        s.requests.removeAll(where: \.rival)
+        if s.lost == nil {
+            s.lost = LostSight(reason: .noAnswer, at: now)
+            for i in s.requests.indices { (s.requests[i].stale, s.requests[i].sure) = (true, false) }
+        }
+        s.requests += asks.map {
+            var r = $0
+            (r.rival, r.sure) = (true, false)
+            return r
+        }
+        leaves[leaf] = s
+    }
+
+    /// The leader is alive: its state holds again, the other session was nested in it.
+    public mutating func trustShell(_ leaf: UUID) {
+        var s = status(leaf)
+        s.requests.removeAll(where: \.rival)
+        if s.lost?.reason == .noAnswer {
+            s.lost = nil
+            for i in s.requests.indices { s.requests[i].stale = false }
+        }
+        leaves[leaf] = s
+    }
+
+    /// The shell is this agent's from now on, as its own events (`other`) left it: its requests keep their time and key.
+    /// None is `sure`: while it was held, input in the terminal may have moved its dialog's selection.
+    public mutating func adopt(_ leaf: UUID, from other: StatusBoard) {
+        var s = other.status(leaf)
+        for i in s.requests.indices { s.requests[i].sure = false }
         leaves[leaf] = s
     }
 

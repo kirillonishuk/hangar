@@ -23,10 +23,22 @@ extension Theme {
     public static let sectionHeaderTop: CGFloat = Space.s2
     public static let sectionHeaderX: CGFloat = Space.s5
     public static let sectionHeaderTrailing: CGFloat = Space.s3
-    /// The project beside a chat's name is cut down to this, then it goes: the name comes first (HD-197); both are whole in the tooltip.
-    public static let rowPlaceMin: CGFloat = 48
+    /// Two-line chat row (HD-204, `card.row` 40): 4 + name 18 + words 14 + 4. Its icon stands on the first line, the subagents' triangle on the second.
+    public static let chatMarkerDY: CGFloat = Space.s1 + Typography.body.lineHeight / 2 - Height.cardRow / 2
+    public static let chatSecondLineDY: CGFloat = (Typography.body.lineHeight + Typography.caption.lineHeight) / 2
+    /// Below a chat's unfolded subagents, inside its card.
+    public static let subagentRowsBottom: CGFloat = Space.s1
+    /// Counts, not sizes: a project's name on a row of another tab is cut to so many characters; the open archive lists so many chats.
+    public static let rowPlaceMax = 18
+    public static let archiveRows = 5
+    /// The least of the words after «3 субагента · » worth showing.
+    public static let rowTailMin: CGFloat = 56
+    /// A share of a row: less than that in view is a row out of sight.
+    public static let rowNoticedMargin: CGFloat = 0.25
     /// «Ждут в других вкладках»: a count, not a size; the rest are «Ещё N».
     public static let waitingElsewhereRows = 3
+    /// The same block at its lowest: its title, one chat, «Ещё N».
+    public static let waitingBlockMin: CGFloat = 2 * Space.s1 + Height.barPane + Height.cardRow + Height.rowSidebar
     /// Footer (§3.3): 44 high, icon buttons 28 at 12 from the edges, 4 apart; in the rail they stack, 8 above and below.
     public static let sidebarFooterHeight: CGFloat = 44
 

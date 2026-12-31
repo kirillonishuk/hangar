@@ -799,22 +799,6 @@ import Workspace
         #expect(name.count <= 40 && name.hasPrefix("fix the"))
     }
 
-    /// Under a project's chats: «+ Новый чат» while it has none, «Архив · N» while some are archived (HD-185).
-    @Test func projectEndRows() {
-        let w = world()
-        #expect(w.app.projectEndRows(w.project) == [.archive(count: 1)])
-        w.app.perform { $0.archiveTask(id: w.main, at: Date()) }
-        #expect(w.app.projectEndRows(w.project) == [.archive(count: 2)])  // one chat still listed
-        w.app.perform { $0.archiveTask(id: w.feature, at: Date()) }
-        #expect(w.app.projectEndRows(w.project) == [.newChat, .archive(count: 3)])
-        var empty = UUID()
-        w.app.perform { empty = $0.addProject(name: "new", path: "/work/new") }
-        #expect(w.app.projectEndRows(empty) == [.newChat])  // never had a chat: nothing archived to point at
-        w.app.perform { $0.restoreTask(id: w.main) }
-        w.app.setPinned(w.main, true)
-        #expect(w.app.projectEndRows(w.project) == [.archive(count: 2)])  // a pinned chat is listed here too
-    }
-
     @Test func nestedProjectOwnsItsConversations() async throws {
         let (w, m) = try await loaded()
         let inner = "66666666-6666-4666-8666-666666666666"

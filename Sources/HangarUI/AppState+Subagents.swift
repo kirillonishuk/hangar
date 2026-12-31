@@ -134,7 +134,7 @@ extension AppState {
         agentLeaves(of: task).map { backgroundWork(ofLeaf: $0.id) }.reduce(BackgroundWork(), +)
     }
 
-    /// The line under the chat (HD-190): «2 субагента работают» while an agent of it works, else «в фоне: 2 субагента, 1 команда».
+    /// The chat's background work for its tooltip (HD-190): «2 субагента работают» while an agent of it works, else «в фоне: 2 субагента, 1 команда».
     func backgroundLine(of task: HangarTask) -> String? {
         let subagents = subagentRows(of: task).count, work = backgroundWork(of: task)
         guard subagents > 0 || !work.isEmpty else { return nil }
@@ -142,10 +142,19 @@ extension AppState {
         return L10n.backgroundLine(subagents: subagents, work)
     }
 
-    /// How many lines stand under the chat: that one, plus each subagent while unfolded.
-    func backgroundLines(of task: HangarTask) -> Int {
-        guard backgroundLine(of: task) != nil else { return 0 }
-        return 1 + (subagentsExpanded.contains(task.id) ? subagentRows(of: task).count : 0)
+    /// The rows under the chat: its running subagents while it is unfolded (remembered per chat, HD-204).
+    func shownSubagents(of task: HangarTask) -> [(leaf: UUID, item: Subagent)] { task.subagentsShown ? subagentRows(of: task) : [] }
+
+    /// This subagent waits for the user.
+    func subagentAsks(leaf: UUID, _ s: Subagent) -> Bool {
+        guard let id = s.agentId else { return false }
+        return statuses.status(leaf).requests.contains { $0.owner == id && !$0.stale }
+    }
+
+    /// The chat's card in the expanded sidebar: folded, its height is always the same.
+    func blockHeight(of task: HangarTask) -> CGFloat {
+        let n = shownSubagents(of: task).count
+        return Theme.Height.cardRow + (n > 0 ? Theme.Height.rowList * CGFloat(n) + Theme.subagentRowsBottom : 0)
     }
 
     private func agentLeaves(of task: HangarTask) -> [Leaf] { task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 } }
@@ -153,7 +162,8 @@ extension AppState {
     func subagent(leaf: UUID, id: String) -> Subagent? { subagents[leaf]?.items.first { $0.id == id } }
 
     func toggleSubagents(_ taskId: UUID) {
-        if subagentsExpanded.contains(taskId) { subagentsExpanded.remove(taskId) } else { subagentsExpanded.insert(taskId) }
+        guard let task = state.tasks.first(where: { $0.id == taskId }) else { return }
+        perform { $0.setSubagentsShown(taskId: taskId, !task.subagentsShown) }
     }
 
     /// The subagent's transcript on this Mac; nil — a remote chat, no session id or agent id yet, or no file (yet).

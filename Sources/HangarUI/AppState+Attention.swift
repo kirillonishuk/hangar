@@ -28,6 +28,7 @@ extension AppState {
     /// «Убрать»: only a done record goes; the tab keeps its done dot.
     func dismissDone(leafId: UUID) {
         guard statuses.dismissDone(leafId) else { return }
+        activitySeen([leafId])
         onAttention?(leafId, nil)
     }
 
@@ -45,6 +46,12 @@ extension AppState {
         guard statuses.leaves[leafId]?.requests.contains(where: \.sure) == true else { return }
         // The delivered banner stays, for the request still waits; its «Разрешить» only opens the chat from now on.
         statuses.typed(leafId)
+    }
+
+    /// Keys, paste or dictation, not the mouse nor a reattached ssh: a bell's «ждёт» (no hooks) ends as on focus. With the tab
+    /// already in focus nothing else would end it (HD-200).
+    func answered(leafId: UUID) {
+        if statuses.leaves[leafId]?.turn == .waiting { signal(.focused, leaf: leafId) }
     }
 
     func clearDone() {

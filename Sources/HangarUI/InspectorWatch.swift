@@ -48,6 +48,8 @@ import Workspace
 
     /// Call after any change of the inspector flag, the selection or the window state; cheap when nothing changed.
     func update() {
+        let onScreen = windowVisible()
+        if app.windowOnScreen != onScreen { app.windowOnScreen = onScreen }
         // The Git tab loads only while the inspector itself is on screen (a shown diff tab alone keeps the watch, not it).
         defer {
             app.gitPanel.setOnScreen(current != nil && app.inspectorShown)

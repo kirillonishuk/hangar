@@ -1,7 +1,7 @@
 import Foundation
 
 /// Bumped whenever the script below changes; the host check compares it with the installed copy's second line.
-public let hangarRemoteVersion = 8
+public let hangarRemoteVersion = 9
 
 /// `~/.hangar/bin/hangar-remote` on an ssh host: the same argv as `hangar event` / `hangar statusline`.
 /// No JSON in sh: a header line plus the raw payload bytes; the Mac parses them (RemoteMessage).
@@ -33,23 +33,26 @@ deliver() {
   t=${2:-2}
   case $t in 0.*) nw=1 ;; *) nw=$t ;; esac
   {
-    if command -v python3 >/dev/null 2>&1; then
-      { printf '%s\n' "$h"; printf %s "$p"; } | python3 -I -c '
+    # python3 fails only when it cannot run or knows no unix sockets: whatever becomes of the socket, nothing is sent twice.
+    if command -v python3 >/dev/null 2>&1 && { printf '%s\n' "$h"; printf %s "$p"; } | python3 -I -c '
 import socket, sys
 s = socket.socket(socket.AF_UNIX)
-s.settimeout(float(sys.argv[2]))
-s.connect(sys.argv[1])
-s.sendall(sys.stdin.buffer.read())
-out = b""
-while len(out) < 65536:
-    b = s.recv(4096)
-    if not b: break
-    out += b
-sys.stdout.buffer.write(out)' "$HANGAR_SOCKET" "$t"
-    elif command -v socat >/dev/null 2>&1; then
+try:
+    s.settimeout(float(sys.argv[2]))
+    s.connect(sys.argv[1])
+    s.sendall(sys.stdin.buffer.read())
+    out = b""
+    while len(out) < 65536:
+        b = s.recv(4096)
+        if not b: break
+        out += b
+    sys.stdout.buffer.write(out)
+except OSError: pass' "$HANGAR_SOCKET" "$t"; then
+      :
+    elif command -v socat >/dev/null 2>&1 && case $(socat -V </dev/null) in *"WITH_UNIX 1"*) ;; *) false ;; esac; then
       # shortcut: a socket path with `,` or `:` would be misread by socat, ~/.hangar/hangar.sock has neither
       { printf '%s\n' "$h"; printf %s "$p"; } | socat -T"$t" - "UNIX-CONNECT:$HANGAR_SOCKET"
-    elif command -v nc >/dev/null 2>&1; then
+    elif command -v nc >/dev/null 2>&1 && case $(nc -h </dev/null 2>&1) in *-U*) ;; *) false ;; esac; then
       { printf '%s\n' "$h"; printf %s "$p"; } | nc -U -w "$nw" "$HANGAR_SOCKET"
     fi
   } 2>/dev/null

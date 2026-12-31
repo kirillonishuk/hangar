@@ -32,7 +32,8 @@ import Workspace
         #expect(e.contains(.header(L10n.switcherRemote)))
         let current = items(e)[0]
         #expect(current.checked && current.note == L10n.branchCurrent && current.mono)
-        #expect(items(e).last?.title == L10n.branchNewFrom("feat/discount"))
+        #expect(items(e).suffix(2).map(\.title) == [L10n.branchCopyName, L10n.branchNewFrom("feat/discount")])
+        #expect(items(entries(choices(head: .detached("abc1234")))).suffix(2).first?.title == L10n.gitCopyHash)
     }
 
     @Test func searchFiltersCaseInsensitiveAndOffersToCreate() {

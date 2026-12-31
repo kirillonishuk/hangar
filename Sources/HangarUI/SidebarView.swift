@@ -47,25 +47,31 @@ struct SidebarView: View {
             // Row highlights keep their inset from the visible edges, also while laid out wider than shown.
             // The rail highlights a square around the tile, the expanded sidebar the whole row.
             let inset = collapsed ? (Theme.sidebarRailWidth - Theme.railHighlight) / 2 : Theme.rowInset
-            VStack(spacing: 0) {
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if app.state.attentionOnly {
-                            WaitingList(ctx: ctx, collapsed: collapsed)
-                        } else if let project = app.selectedProject {
-                            ProjectSidebar(ctx: ctx, project: project, collapsed: collapsed)
-                        } else if app.state.selectedTab == .servers {
-                            ServersSidebar(ctx: ctx, collapsed: collapsed)
-                        } else {
-                            ChatsSidebar(ctx: ctx, collapsed: collapsed)
+            SidebarColumn {
+                ScrollViewReader { proxy in
+                    ScrollView(.vertical) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            if app.state.attentionOnly {
+                                WaitingList(ctx: ctx, collapsed: collapsed)
+                            } else if let project = app.selectedProject {
+                                ProjectSidebar(ctx: ctx, project: project, collapsed: collapsed)
+                            } else if app.state.selectedTab == .servers {
+                                ServersSidebar(ctx: ctx, collapsed: collapsed)
+                            } else {
+                                ChatsSidebar(ctx: ctx, collapsed: collapsed)
+                            }
                         }
+                        .padding(.top, app.state.attentionOnly || app.selectedProject == nil ? 0 : Theme.sectionHeaderTop)
+                        .padding(.bottom, hasNewChatRow ? 0 : Theme.sectionGap)
                     }
-                    .padding(.top, app.state.attentionOnly || app.selectedProject == nil ? 0 : Theme.sectionHeaderTop)
-                    .padding(.bottom, Theme.sectionGap)
+                    .scrollIndicators(collapsed ? .never : .automatic)
+                    // Another tab is another list: it starts from its top.
+                    .id(app.state.attentionOnly ? nil : app.state.selectedTab)
+                    // Picked by a key, in the palette or in the block below: its row comes into sight.
+                    .onChange(of: app.state.selectedTaskId) { _, id in if let id { proxy.scrollTo(id) } }
                 }
-                .scrollIndicators(collapsed ? .never : .automatic)
-                // Another tab is another list: it starts from its top.
-                .id(app.state.attentionOnly ? nil : app.state.selectedTab)
+                VStack(spacing: 0) { if hasNewChatRow { newChatRow.padding(.bottom, Theme.sectionGap) } }
+                VStack(spacing: 0) { if !app.state.attentionOnly { WaitingElsewhere(ctx: ctx, collapsed: collapsed) } }
                 bottomBar
             }
             .environment(\.rowHighlight, RowHighlight(leading: inset, trailing: width - geo.size.width + inset, radius: Theme.rowRadius))
@@ -75,22 +81,37 @@ struct SidebarView: View {
             .clipped()
         }
         .font(Theme.Typography.body.font())
-        // The rail's selection is a quiet square (the tile itself carries the accent), not an `accent` block.
-        .environment(\.hoverPalette, collapsed ? .standard : .focus)
         .background(Theme.ui.bg1)
         .ignoresSafeArea()
     }
 
+    private var hasNewChatRow: Bool { !app.state.attentionOnly && app.state.selectedTab != .servers }
+
+    /// Under the last chat, in the rail its icon alone.
+    @ViewBuilder private var newChatRow: some View {
+        if let project = app.selectedProject {
+            let available = app.isAvailable(project)
+            SidebarLinkRow(icon: .add, title: L10n.newTask,
+                           help: available ? L10n.help(L10n.newTaskHelp, .newTask) : project.host.map(L10n.hostOffline) ?? L10n.folderMissing(project.path),
+                           collapsed: collapsed, inRail: true, action: available ? { app.newChat(in: project.id) } : nil)
+        } else {
+            SidebarLinkRow(icon: .add, title: L10n.newTask, help: L10n.help(L10n.newFreeChat, .newFreeChat), collapsed: collapsed, inRail: true) { app.newFreeChat() }
+        }
+    }
+
     // MARK: Footer
 
-    /// Limits (when any agent has data), then the footer 44 (§3.3): «Новый чат», «История» (lit while shown) and
-    /// «Настройки» as icons, their names and keys in the tooltips; stacked in the rail.
+    /// What is wrong with the project, its archive, the limits (when any agent has data), then the footer
+    /// 44 (§3.3): «История» (lit while shown) and «Настройки» as icons, their names and keys in the tooltips; stacked in the rail.
     private var bottomBar: some View {
         VStack(spacing: 0) {
-            if !app.state.attentionOnly { WaitingElsewhere(ctx: ctx, collapsed: collapsed) }
-            if let project = app.selectedProject { ProjectProblemRow(ctx: ctx, project: project, collapsed: collapsed) }
+            if let project = app.selectedProject {
+                ProjectProblemRow(ctx: ctx, project: project, collapsed: collapsed)
+                if !app.state.attentionOnly { SidebarArchive(ctx: ctx, project: project, collapsed: collapsed) }
+            }
             if !app.limitRows.isEmpty {
-                if collapsed { LimitsRailTile(app: app) } else { LimitsBlock(app: app) }
+                Group { if collapsed { LimitsRailTile(app: app) } else { LimitsBlock(app: app) } }
+                    .overlay(alignment: .top) { Rectangle().fill(Theme.ui.line).frame(height: 1) }
             }
             Group {
                 if collapsed {
@@ -110,7 +131,6 @@ struct SidebarView: View {
     }
 
     @ViewBuilder private func footerButtons(spacer: Bool) -> some View {
-        IconButton(icon: .add, size: .regular, help: L10n.help(L10n.newTaskHelp, .newTask)) { app.newChat() }
         IconButton(icon: .history, size: .regular, on: app.sessionsViewVisible, help: L10n.help(L10n.sessionsViewHelp, .sessions)) {
             app.showSessionsView()
         }

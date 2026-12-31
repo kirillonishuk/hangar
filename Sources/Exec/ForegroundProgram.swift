@@ -63,6 +63,8 @@ private func markedLeaf(_ args: [String]) -> UUID? {
 }
 
 private let shells: Set<String> = ["zsh", "bash", "sh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "elvish", "xonsh", "pwsh"]
+/// A shell at its prompt, as tmux names it (`zsh`, `-bash`): nothing else runs in that terminal.
+public func isShell(_ command: String) -> Bool { shells.contains(baseName(command)) }
 private let interpreters: Set<String> = shells.union(["node", "bun", "deno", "python", "python3", "ruby", "perl", "php"])
 
 /// "-/bin/zsh" (a login shell) → "zsh", "/opt/homebrew/bin/Python" → "Python".

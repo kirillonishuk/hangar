@@ -487,21 +487,6 @@ import Workspace
         listed()
     }
 
-    /// At the usual sidebar width every count is on the row, also for a sub-chat two levels in (HD-197).
-    @Test func backgroundCountsFitTheSidebar() {
-        defer { L10n.language = .system }
-        for language in [Language.ru, .en] {
-            L10n.language = language
-            for (depth, subagents, work) in [(0, 0, BackgroundWork(commands: 88, others: 4, scheduled: 12)), (0, 5, BackgroundWork(commands: 8, others: 4, scheduled: 12)),
-                                             (Theme.subChatMaxDepth, 5, BackgroundWork(commands: 2, others: 1, scheduled: 3))] {
-                let label = BackgroundLabel(line: L10n.backgroundLine(subagents: subagents, work), subagents: subagents, work: work)
-                let room = 256 - Theme.chatIndent - Theme.subChatIndent * CGFloat(1 + depth) - Theme.chatTextX - Theme.sessionRowTrailing
-                let short = NSHostingView(rootView: label.short.font(Theme.Typography.secondary.font()).fixedSize()).fittingSize.width
-                #expect(short > 40 && short <= room, "\(language) \(subagents): \(short) of \(room)")
-            }
-        }
-    }
-
     /// The line under the chat (HD-190): «работают» while the agent works, «в фоне» once it answered; commands of a running turn are history.
     @Test func backgroundLine() throws {
         defer { L10n.language = .system }
@@ -517,16 +502,16 @@ import Workspace
             $0.scheduled = 1
         }
         #expect(app.state(of: task) == .done && app.backgroundLine(of: task) == "в фоне: 2 субагента, 1 команда, 1 процесс, 1 по расписанию")
-        #expect(app.backgroundLines(of: task) == 1)
+        #expect(app.shownSubagents(of: task).isEmpty)
         app.toggleSubagents(task.id)
-        #expect(app.backgroundLines(of: task) == 3)
+        #expect(app.shownSubagents(of: try #require(app.state.tasks.first { $0.id == task.id })).count == 2)
         L10n.language = .en
         #expect(app.backgroundLine(of: task) == "running: 2 subagents, 1 command, 1 process, 1 scheduled")
         L10n.language = .ru
         hook(app, tab, leaf, .prompt)
         #expect(app.backgroundLine(of: task) == "2 субагента работают")
         hook(app, tab, leaf, .stop) { $0.backgroundTasks = [BackgroundTask(id: "sh", kind: .command)] }
-        #expect(app.subagentRows(of: task).isEmpty && app.backgroundLine(of: task) == "в фоне: 1 команда" && app.backgroundLines(of: task) == 1)
+        #expect(app.subagentRows(of: task).isEmpty && app.backgroundLine(of: task) == "в фоне: 1 команда")
         hook(app, tab, leaf, .prompt)
         #expect(app.backgroundLine(of: task) == nil)
         hook(app, tab, leaf, .stop)

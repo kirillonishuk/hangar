@@ -17,9 +17,11 @@ extension Theme {
     /// The strip of rows that stay (HD-192): 8 above and under them, the rest of the shadow's room goes over the edges.
     public static let toastStripOverlap: CGFloat = toastShadow.radius - Space.s2
 
-    /// The branch button right of the tabs: its name up to this; with less room than the least, only the icon.
-    public static let branchNameMax: CGFloat = 160
-    public static let branchNameMin: CGFloat = 40
+    /// The branch button right of the tabs (HD-203): its name up to this; crowded tabs cut it to `branchNameShort` (a
+    /// ticket number and a word); under the least only the icon is left: fewer letters lose the number.
+    public static let branchNameMax: CGFloat = tabMaxWidth
+    public static let branchNameShort: CGFloat = 112
+    public static let branchNameMin: CGFloat = 72
     /// The chat's name before the tabs while the sidebar is a rail: up to this; the least it is cut to.
     public static let chatNameMax: CGFloat = 200
     public static let chatNameMin: CGFloat = 64
@@ -29,14 +31,11 @@ extension Theme {
     /// Tab `×`: its hover box reaches this far around the 12 pt icon (into the tab's padding), corner radius.
     public static let tabCloseInset: CGFloat = Space.s1
     public static let tabCloseRadius: CGFloat = Radius.control
-    /// Tab widths (decision HD-069): a crowded bar shrinks tabs to `tabMinWidth` (icon, a few letters, `×`),
-    /// then scrolls; a roomy one stops them at `tabMaxWidth`.
+    /// Tab widths (HD-069, HD-203): as wide as the name, up to `tabMaxWidth`; a crowded bar shrinks tabs to `tabMinWidth`
+    /// (icon, a few letters, `×`), the active one to `tabActiveMin`, then scrolls.
     public static let tabMinWidth: CGFloat = 110
-    public static let tabMaxWidth: CGFloat = 200
-    /// A file (or diff) tab is as wide as its whole name, up to this; past it the name truncates in the middle.
-    public static let fileTabMaxWidth: CGFloat = 2 * tabMaxWidth
-    /// A scrolled-to tab stops this far from the bar's edge (an overflowing bar draws only whole tabs).
-    public static let tabRevealMargin: CGFloat = 24
+    public static let tabActiveMin: CGFloat = 200
+    public static let tabMaxWidth: CGFloat = 400
     /// A mouse wheel notch (line) scrolls the bar this far.
     public static let tabWheelLine: CGFloat = 16
     /// While dragging a tab this close to the bar's edge, each move scrolls the bar by `tabDragScrollStep`.

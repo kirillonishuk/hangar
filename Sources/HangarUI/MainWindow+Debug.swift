@@ -267,6 +267,7 @@ extension MainWindowController {
         case "cleanup": debugCleanup(arg)
         case "retryRemoval":  // as «Повторить» on the first failed worktree removal row (HD-132)
             app.worktreeRemovals.items.first { $0.failure != nil }.map { app.worktreeRemovals.retry($0.id) }
+        case "archiveRow": app.selectedProject.map { app.toggleArchive($0.id) }  // archiveRow: as a click on «Архив»
         case "closeSubagent": app.closeSubagentPanel()
         case "esc":  // esc: an Esc key press through the window's key routing (focus as it is)
             if let window, let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
@@ -282,7 +283,7 @@ extension MainWindowController {
                 if rows.indices.contains(n) { app.openSubagentPanel(leaf: rows[n].leaf, id: rows[n].item.id) }
             }
         case "hover", "menu":
-            // hover task|project <n> | hover none: the sidebar row drawn as hovered (snapshots can't hover).
+            // hover task|project|tab <n> | hover more («⌄» of the window bar) | hover tabs (the pointer over the chat's tab row) | hover none: the sidebar row drawn as hovered (snapshots can't hover).
             // menu task|project <n>: its «⋯» menu, 200/120 pt into the window.
             let f = arg.split(separator: " ").map(String.init)
             let n = f.count > 1 ? Int(f[1]) ?? -1 : -1
@@ -290,6 +291,7 @@ extension MainWindowController {
             case "task": debugChats.indices.contains(n) ? .task(debugChats[n].id) : nil
             case "project": app.state.projects.indices.contains(n) ? .project(app.state.projects[n].id) : nil
             case "leaf": debugLeafTarget(n)
+            case "tab": app.selectedTask.flatMap { t in t.tabs.indices.contains(n) ? .tab(task: t.id, tab: t.tabs[n].id) : nil }
             case "chat": app.state.freeChatTasks.indices.contains(n) ? .task(app.state.freeChatTasks[n].id) : nil
             default: nil
             }
@@ -314,6 +316,8 @@ extension MainWindowController {
             }
             if parts[0] == "hover" {
                 app.debugHover = target
+                app.debugHoverMore = arg == "more"
+                app.debugHoverTabs = arg == "tabs"
             } else if let target, let frame = window?.frame {
                 PopoverMenu.show(actionMenu(for: target, ctx: ctx), at: NSPoint(x: frame.minX + 200, y: frame.maxY - 120))
             }

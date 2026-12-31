@@ -90,10 +90,12 @@ import Workspace
         #expect(h.remote.hosts["dev"]?.state != .connected && h.app.newChat(in: dev.id) == nil)
         #expect(await waitUntil { said.count == 2 })
         guard case .unreachable(let reason) = h.remote.hosts["dev"]?.state else { Issue.record("not refused"); return }
-        #expect(reason.contains("Permission denied") && said == [L10n.hostNotConnected("dev"), L10n.hostRefused("dev", reason)])
+        // In Hangar's words, not ssh's.
+        let words = L10n.hostRefused("dev", L10n.sshAuthFailed("dev"))
+        #expect(reason.contains("Permission denied") && said == [L10n.hostNotConnected("dev"), words] && !words.contains("Permission denied"))
         try FileManager.default.removeItem(atPath: h.fakeDir + "/fail")
         #expect(h.app.newChat(in: dev.id) == nil)
-        #expect(h.app.state.tasks.count == before && said.count == 3 && said.last == L10n.hostRefused("dev", reason))
+        #expect(h.app.state.tasks.count == before && said.count == 3 && said.last == words)
         #expect(await waitUntil { h.remote.hosts["dev"]?.state == .connected })
         #expect(h.app.newChat(in: dev.id) != nil && said.count == 3)
     }

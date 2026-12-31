@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="graphite"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>Hangar — сайдбар и полоса окна, v3</title>
+<style>
+/* Роли и размеры — спека 2026-10-30-design-system.md §2; значения — ThemePalette. Новых цветов нет. */
+[data-theme=dplus]{--bg0:#1e1e1e;--bg1:#252526;--bg2:#2c2c2d;--field:#1e1e1e;--hover:#2a2d2e;--hover2:#37373d;--sel:#37373d;--selF:#04395e;--line:#303030;--line2:#3c3c3c;--t0:#fff;--t1:#ccc;--t2:#a3a3a3;--t3:#7a7a7a;--accT:#3794ff;--work:#4fc1ff;--wait:#e8a33d;--done:#89d185;--fail:#f14c4c;--failT:#f48771;--lim:#3794ff;--track:#3c3c3c}
+[data-theme=graphite]{--bg0:#232220;--bg1:#292826;--bg2:#302f2c;--field:#1f1e1c;--hover:#2e2d2a;--hover2:#3a3834;--sel:#3a3834;--selF:#5c361a;--line:#363430;--line2:#3d3b37;--t0:#fbf8f3;--t1:#e6e2dc;--t2:#aea79e;--t3:#7d7871;--accT:#f0975a;--work:#6cb0f0;--wait:#f0c048;--done:#8fcf7f;--fail:#f0605a;--failT:#ff8a80;--lim:#6cb0f0;--track:#3d3b37}
+:root{--claude:#d97757;--ui:-apple-system,BlinkMacSystemFont,system-ui,sans-serif;--mono:'SF Mono',ui-monospace,Menlo,monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg0);font:13px/18px var(--ui);-webkit-font-smoothing:antialiased}
+[data-theme]{color:var(--t1)}
+svg.i{width:12px;height:12px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;color:var(--t2);display:block}
+svg.s16{width:16px;height:16px}svg.s14{width:14px;height:14px}svg.s10{width:10px;height:10px}
+svg.brand{fill:var(--claude);stroke:none}
+.page{width:1864px;margin:0 auto}
+.shot{width:1864px;background:var(--bg0);padding:32px}
+h1{font-size:20px;line-height:26px;margin:0 0 8px;color:var(--t0)}
+h2{font-size:15px;line-height:20px;margin:0 0 4px;color:var(--t0)}
+h3{font-size:13px;line-height:18px;margin:16px 0 8px;color:var(--t0)}
+p{margin:0 0 8px;max-width:1100px;color:var(--t2)}
+.flex{display:flex;gap:24px;align-items:flex-start}
+.cap{font-size:12px;line-height:16px;color:var(--t2);margin:0 0 8px;height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+table{border-collapse:collapse;width:100%;max-width:1400px;font-size:12px;line-height:16px}td,th{padding:8px 12px 8px 0;border-top:1px solid var(--line);text-align:left;vertical-align:top;color:var(--t2)}th{color:var(--t3);font-weight:600;border-top:0}td:first-child{color:var(--t0);width:260px}
+ul{margin:0;padding-left:20px;color:var(--t2);max-width:1100px}li{margin:4px 0}
+.nd{text-decoration:underline dotted var(--accT);text-underline-offset:2px}
+.w{color:var(--wait)!important}.f{color:var(--failT)!important}
+/* сайдбар */
+.side{flex:none;background:var(--bg1);display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--line)}
+.win .side{border-width:0 1px 0 0}
+.list{flex:1;min-height:0;overflow:hidden;padding:8px 0 0}
+.blk{margin:0 8px;border-radius:6px}
+.row{height:28px;padding:0 8px 0 12px;display:flex;align-items:center;gap:8px;white-space:nowrap;color:var(--t1)}
+.ico{width:12px;height:12px;flex:none;display:block}
+.ico.big svg{width:14px;height:14px;margin:-1px}
+.nm{overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto}
+.pr{font-size:12px;color:var(--t3);overflow:hidden;text-overflow:ellipsis;flex:0 99 auto;min-width:32px}
+.en{margin-left:auto;font-size:11px;line-height:14px;color:var(--t3);flex:none;font-variant-numeric:tabular-nums}
+.old .blk.sel{background:var(--selF)}.old .blk.sel .nm{color:#fff}
+.new .blk.sel{background:var(--sel)}.new .blk.sel .r2 .nm,.new .blk.sel .row .nm{color:var(--t0)}
+.blk.hov{background:var(--hover)}
+.sel .en{color:var(--t2)}
+.unread{font-weight:600;color:var(--t0)}
+.quiet .nm{color:var(--t2)}
+/* строка в две линии: 4 + 18 + 14 + 4 = 40 (card.row) */
+.r2{height:40px;padding:4px 8px 4px 12px;display:grid;grid-template-columns:12px minmax(0,1fr) auto;column-gap:8px;white-space:nowrap;color:var(--t1)}
+.r2 .ico{grid-column:1;grid-row:1;align-self:center}.r2 .ico.ch{grid-row:2}.ch svg{color:var(--t3)}
+.r2 .top{grid-column:2;display:flex;gap:8px;min-width:0;align-items:baseline}
+.r2 .en{grid-column:3;grid-row:1;align-self:center}
+.r2 .l2{grid-column:2/4;grid-row:2;font-size:11px;line-height:14px;color:var(--t2);overflow:hidden;text-overflow:ellipsis}
+.r2 .l2.dim{color:var(--t3)}.sel .r2 .l2.dim{color:var(--t2)}
+.subs{padding-bottom:4px}
+.sub{height:24px;display:flex;align-items:center;gap:8px;padding:0 8px 0 32px;font-size:12px;line-height:16px;color:var(--t2);white-space:nowrap}
+.sub .nm{flex:1 1 auto}
+.sub.fold{height:28px;padding-left:28px}
+.sub.n{padding-left:12px}
+.sec{height:28px;display:flex;align-items:center;padding:0 16px 0 20px;font-size:11px;font-weight:600;color:var(--t3);white-space:nowrap}
+.sec .i{margin-left:auto;color:var(--t3)}
+.sec.sp{margin-top:8px}
+.away{border-top:1px solid var(--line);padding:4px 0;flex:none}
+.now{border-top:1px solid var(--line);padding:4px 0 8px;flex:none}
+.now .st{display:flex;gap:8px;padding:0 16px 4px 20px}
+.now .st .ico{margin-top:3px}
+.now .tx{color:var(--t1);font-size:12px;line-height:16px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;min-width:0;padding-bottom:1px}
+.now .li{height:24px;display:flex;align-items:center;gap:8px;padding:0 16px 0 40px;font-size:12px;line-height:16px;color:var(--t2);white-space:nowrap}
+.now .gh{padding:0 16px 0 40px;font-size:11px;line-height:20px;color:var(--t3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.limits{padding:8px 20px;display:grid;grid-template-columns:50px 24px 1fr 28px;gap:3px 4px;font-size:11px;line-height:14px;color:var(--t3);align-items:center;flex:none;border-top:1px solid var(--line)}
+.old .limits{border-top:0}
+.limits u{height:4px;border-radius:2px;background:linear-gradient(90deg,var(--lim) var(--p),var(--track) 0)}.limits span:nth-child(4n){text-align:right}
+.foot{height:44px;flex:none;border-top:1px solid var(--line);display:flex;align-items:center;gap:4px;padding:0 12px}
+.ib{width:28px;height:28px;display:flex;align-items:center;justify-content:center;flex:none;position:relative;border-radius:6px}
+.ib.cnt{width:auto;gap:4px;padding:0 6px;font-size:11px;color:var(--t3)}.ib.open{background:var(--hover2)}
+.grow{flex:1;min-width:0}
+/* окно */
+.win{border-radius:12px;overflow:hidden;border:1px solid var(--line2);background:var(--bg0);display:flex;flex-direction:column;flex:none}
+.win.fs{border-radius:0}
+.bar{height:36px;flex:none;display:flex;align-items:center;background:var(--bg1);border-bottom:1px solid var(--line);padding-right:12px}
+.lights{display:flex;gap:8px;padding:0 8px 0 20px;flex:none}.lights i{width:12px;height:12px;border-radius:50%;background:#ff5f57}.lights i:nth-child(2){background:#febc2e}.lights i:nth-child(3){background:#28c840}
+.fs .lights{width:8px;padding:0;overflow:hidden;visibility:hidden}
+.pts{display:flex;align-items:center;min-width:0;flex:0 1 auto;overflow:hidden}
+.drag{flex:1 0 40px}
+.vs{width:1px;height:16px;background:var(--line2);flex:none;margin:0 8px}
+.nmx{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.pt{display:flex;align-items:center;flex:none;max-width:200px;color:var(--t2);position:relative}
+.slot{width:16px;height:16px;display:flex;align-items:center;justify-content:center;position:relative;flex:none}
+.bdg{position:absolute;top:1px;right:0;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:var(--wait);color:var(--bg0);font-size:11px;line-height:14px;font-weight:600;text-align:center}
+.more{width:46px;gap:4px;justify-content:flex-start;padding-left:6px}.more .bdg{position:static}.bdg.r{background:#d93636;color:#fff}
+.corner{position:absolute;right:-6px;bottom:-3px;background:var(--bg1);border-radius:50%;padding:1.5px}
+/* сегодня */
+.t0bar .pts{margin-left:8px}.t0bar .pt{height:28px;gap:12px;padding:0 22px 0 8px;margin-right:4px;border:1px solid transparent;border-radius:6px}
+.t0bar .pt.on{background:var(--bg0);border-color:var(--line2);color:var(--t0);font-weight:600}.t0bar .on .corner{background:var(--bg0)}
+/* 1. Язычки: полоса bg0, выбранный — цвета хрома под ней и без нижней линии */
+.t1bar{background:var(--bg0);align-items:stretch}.t1bar>*{align-self:center}
+.t1bar .pts{align-self:stretch;align-items:flex-end;margin-bottom:-1px}
+/* поля имени равны, состояние стоит в правом: ритм ровный и с ним, и без него */
+.t1bar .pts{gap:4px;margin-right:4px}
+.t1bar .pt{height:32px;gap:4px;padding:0 23px 4px;border:1px solid transparent;border-bottom:0;border-radius:6px 6px 0 0}
+.t1bar .pt .slot{position:absolute;right:3px;top:5px}.t1bar .pt svg.st-wait{box-shadow:0 0 0 1px color-mix(in srgb,var(--wait) 25%,transparent)}
+.t1bar .pt+.pt::before,.t1bar .pts+.ib::before{content:"";position:absolute;left:-4px;top:6px;width:1px;height:16px;background:var(--line2)}
+.t1bar .pt.on::before,.t1bar .pt.on+.pt::before,.t1bar .pts:has(.pt.on:last-child)+.ib::before{visibility:hidden}
+.t1bar .vs{margin:0 4px 0 8px}.t1bar .pl+.vs{margin:0 4px}
+.t1bar .pt.on{background:var(--bg1);border-color:var(--line2);color:var(--t0)}
+.pt.need{color:var(--t0)}
+.t1bar .pl{height:31px;width:28px;align-self:flex-end;margin-bottom:-1px;padding-bottom:5px;display:flex;align-items:center;justify-content:center}
+/* 2. Капсулы: полоса bg1, места — в рамке, у проекта плитка-буква, статус встаёт на её место */
+.t2bar .pt{height:28px;gap:6px;padding:0 12px 0 6px;margin-right:4px;border:1px solid transparent;border-radius:6px}
+.t2bar .pt.on{background:var(--bg0);border-color:var(--line2);color:var(--t0)}
+.ini{width:16px;height:16px;border-radius:5px;background:var(--hover2);color:var(--t2);font-size:11px;line-height:16px;font-weight:600;text-align:center}
+.on .ini{color:var(--t0)}
+.tray{display:flex;height:26px;padding:1px;border:1px solid var(--line2);border-radius:6px;background:var(--field);margin:0 12px 0 8px;flex:none}.tray .ib{width:30px;height:22px}
+.body{flex:1;display:flex;min-height:0}.main{flex:1;min-width:0;display:flex;flex-direction:column}
+.tabs{height:36px;flex:none;display:flex;align-items:center;gap:4px;padding:0 8px;background:var(--bg1);border-bottom:1px solid var(--line)}
+.tab{height:26px;padding:0 12px;border-radius:6px;display:flex;align-items:center;gap:6px;background:var(--hover2);color:var(--t0);white-space:nowrap;flex:none}
+.tab .slot{width:14px;height:14px}.tab .corner{right:-5px;top:-5px;bottom:auto;background:var(--hover2)}
+.bb{height:22px;border:1px solid var(--line2);border-radius:6px;display:flex;align-items:center;gap:4px;padding:0 6px;font:12px/16px var(--mono);color:var(--t1);white-space:nowrap}
+.term{flex:1;overflow:hidden;padding:12px 16px;font:12px/18px var(--mono);white-space:pre-wrap;color:var(--t1)}.term i{font-style:normal;color:var(--t3)}
+.drawer{height:28px;flex:none;border-top:1px solid var(--line);background:var(--bg1);display:flex;align-items:center;gap:6px;padding:0 12px;font-size:12px;color:var(--t2)}
+/* статусы */
+svg.st-work{color:var(--work);animation:sp 1.1s linear infinite}svg.st-wait{color:var(--wait);border-radius:50%;box-shadow:0 0 0 2px color-mix(in srgb,var(--wait) 25%,transparent);background:color-mix(in srgb,var(--wait) 25%,transparent)}
+svg.st-limit{color:var(--wait)}svg.st-fail{color:var(--fail)}svg.st-done{color:var(--done)}svg.st-seen{color:var(--done);opacity:.4}svg.st-unk{color:var(--t2)}
+@keyframes sp{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){svg{animation:none!important}}
+.still svg{animation:none!important}
+</style></head><body>
+<svg width="0" height="0" style="position:absolute">
+<symbol id="g-sidebarLeft" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M6 2.75v10.5"/></symbol>
+<symbol id="g-sidebarRight" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M10 2.75v10.5"/></symbol>
+<symbol id="g-add" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
+<symbol id="g-folder" viewBox="0 0 16 16"><path d="M1.75 4.75a2 2 0 0 1 2-2h2.6l1.6 1.75h4.3a2 2 0 0 1 2 2v4.75a2 2 0 0 1-2 2h-8.5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="g-folderOpen" viewBox="0 0 16 16"><path d="M3.25 11 L4.76 7.95 A1.25 1.25 0 0 1 5.88 7.25 L12.86 7.25 A1.25 1.25 0 0 1 14.07 8.83 L13.15 12.15 A1.5 1.5 0 0 1 11.71 13.25 L3.75 13.25 A2 2 0 0 1 1.75 11.25 L1.75 4.75 A2 2 0 0 1 3.75 2.75 L6.35 2.75 L7.95 4.5 L10.75 4.5 A1.5 1.5 0 0 1 12.25 6 L12.25 6.5"/></symbol>
+<symbol id="g-branch" viewBox="0 0 16 16"><path d="M4 2.25v8"/><circle cx="4" cy="12" r="1.75"/><circle cx="12" cy="4" r="1.75"/><path d="M12 5.75A6.25 6.25 0 0 1 5.75 12"/></symbol>
+<symbol id="g-server" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="4.5" rx="2"/><rect x="1.75" y="8.75" width="12.5" height="4.5" rx="2"/><path d="M4.75 5h.01M4.75 11h.01"/></symbol>
+<symbol id="g-terminal" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2"/><path d="M4.75 6.25 6.75 8l-2 1.75M8.75 10h2.5"/></symbol>
+<symbol id="g-cup" viewBox="0 0 16 16"><path d="M2.75 7h8v3.25a3 3 0 0 1-3 3h-2a3 3 0 0 1-3-3z"/><path d="M10.75 8h.75a1.75 1.75 0 0 1 0 3.5h-.75M5.25 2.75v1.75M8.25 2.75v1.75"/></symbol>
+<symbol id="g-gear" viewBox="0 0 16 16"><path d="M12.59 6.58 L14.31 6.92 L14.31 9.08 L12.59 9.42 L12.25 10.24 L13.23 11.69 L11.69 13.23 L10.24 12.25 L9.42 12.59 L9.08 14.31 L6.92 14.31 L6.58 12.59 L5.76 12.25 L4.31 13.23 L2.77 11.69 L3.75 10.24 L3.41 9.42 L1.69 9.08 L1.69 6.92 L3.41 6.58 L3.75 5.76 L2.77 4.31 L4.31 2.77 L5.76 3.75 L6.58 3.41 L6.92 1.69 L9.08 1.69 L9.42 3.41 L10.24 3.75 L11.69 2.77 L13.23 4.31 L12.25 5.76Z"/><circle cx="8" cy="8" r="2"/></symbol>
+<symbol id="g-archive" viewBox="0 0 16 16"><rect x="1.75" y="2.75" width="12.5" height="3.25" rx="1"/><path d="M3.25 6v5.25a2 2 0 0 0 2 2h5.5a2 2 0 0 0 2-2V6M6.5 8.75h3"/></symbol>
+<symbol id="g-close" viewBox="0 0 16 16"><path d="m4 4 8 8M12 4l-8 8"/></symbol>
+<symbol id="g-chevronDown" viewBox="0 0 16 16"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></symbol>
+<symbol id="g-chevronUp" viewBox="0 0 16 16"><path d="M4.5 9.75 8 6.25l3.5 3.5"/></symbol>
+<symbol id="g-chevronRight" viewBox="0 0 16 16"><path d="M6.25 4.5 9.75 8l-3.5 3.5"/></symbol>
+<symbol id="g-spinner" viewBox="0 0 16 16"><path d="M8 1.75A6.25 6.25 0 1 1 1.75 8"/></symbol>
+<symbol id="g-questionMark" viewBox="0 0 16 16"><path d="M4.75 5.25a3.25 3.25 0 0 1 6.5 0C11.25 7.5 8 7.5 8 9.75M8 13.25h.01"/></symbol>
+<symbol id="g-exclamation" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M8 4.5v4M8 11.25h.01"/></symbol>
+<symbol id="g-hourglass" viewBox="0 0 16 16"><path d="M3.75 2.25h8.5M3.75 13.75h8.5M5 2.25h6L8 8zM8 8l3 5.75H5z"/></symbol>
+<symbol id="g-history" viewBox="0 0 16 16"><path d="M1.75 8a6.25 6.25 0 1 0 1.83-4.42L1.75 5.4M1.75 2.25V5.4H4.9M8 4.75V8l2.25 1.5"/></symbol>
+<symbol id="g-bell" viewBox="0 0 16 16"><path d="M2.75 11.25 4.25 9.5V6.75a3.75 3.75 0 0 1 7.5 0V9.5l1.5 1.75zM6.5 13.75h3"/></symbol>
+<symbol id="g-check" viewBox="0 0 16 16"><path d="m3 8.5 3.25 3.25L13 4.75"/></symbol>
+<symbol id="g-unknown" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" stroke-dasharray="2.6 2.1"/></symbol>
+<symbol id="b-claude" viewBox="0 0 24 24"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></symbol>
+<symbol id="g-chat" viewBox="0 0 16 16"><path d="M4.25 2.75h7.5a2.5 2.5 0 0 1 2.5 2.5v3.5a2.5 2.5 0 0 1-2.5 2.5H7.5L4.5 13.75v-2.5h-.25a2.5 2.5 0 0 1-2.5-2.5v-3.5a2.5 2.5 0 0 1 2.5-2.5z"/></symbol>
+</svg>
+<div id="root"></div>
+<script>
+const ic=(n,z='',c='')=>`<svg class="i ${z} ${c}"><use href="#${n[1]=='-'?n:'g-'+n}"/></svg>`;
+const ST={work:'spinner',wait:'questionMark',fail:'exclamation',limit:'hourglass',done:'check',seen:'check',unk:'unknown'};
+const st=(s,z='')=>ST[s]?ic(ST[s],z,'st-'+s):'';
+const ico=(s,old)=>`<span class="ico">${s=='seen'&&!old?'':st(s)}</span>`, ib=(n,x='')=>`<span class="ib">${ic(n,'s16')}${x}</span>`;
+const plural=(n,a,b,c)=>n+' '+(n%10==1&&n%100!=11?a:n%10>1&&n%10<5&&(n%100<10||n%100>20)?b:c);
+const subN=n=>plural(n,'субагент','субагента','субагентов');
+/* s — состояние, t — справа, w — слово, x — вторая линия, nd — нужны данные, которых сейчас нет, fold — субагенты свёрнуты */
+const PAY={n:'Новая оплата',s:'work',t:'12 мин',x:'Правит checkout.ts',nd:1,subs:[['Проверить форму карты','4 мин'],['Найти старые вызовы','4 мин'],['Тесты чеков','2 мин']],todo:'Шаг 2 из 5: подключить форму карты'};
+const PROMO={n:'Скидочные коды',s:'wait',t:'4 мин',w:'Ждёт разрешения',x:'npm run migrate'};
+const FIND={n:'Поиск по каталогу',s:'done',t:'14:02',x:'Сортировка исправлена, тесты проходят'};
+const AWAY=[{n:'Страница установки',p:'docs-site',s:'wait',t:'8 мин',w:'Спрашивает',x:'какой раздел первый?'}], AWORK=[{n:'Экран входа',p:'mobile-app',s:'work',t:'3 мин'}];
+const idle=(n,x)=>({n,s:'',t:'',x,nd:1});
+const SIT=[
+ {k:'1 чат, агент ответил и свободен',chats:[{n:'Страница настроек',s:'seen',t:'14:02',x:'Поля выровнены, сборка проходит',sel:1}],arch:1,away:AWAY,awork:AWORK},
+ {k:'1 чат работает, 3 субагента раскрыты',chats:[{...PAY,sel:1}],arch:8},
+ {k:'3 чата: ждёт, работает, готово',chats:[PROMO,{...PAY,sel:1},FIND],arch:8,away:AWAY,awork:AWORK},
+ {k:'10 чатов, субагенты свёрнуты',chats:[PROMO,{...PAY,fold:1},{...FIND,sel:1,s:'seen'},{n:'Округление цен',s:'done',t:'13:40',x:'Нашёл три места, исправил'},{n:'Переезд на новый API',s:'work',t:'1 ч',x:'Запускает тесты заказов',nd:1},{n:'Проверка на стенде',s:'fail',t:'13:12',w:'Ошибка',x:'сервер агента не ответил'},idle('Иконки','вчера'),idle('Релиз 2.4','вчера'),idle('Письма покупателям','пн'),idle('Чистка стилей','12 дек.')],arch:21},
+ {k:'Чатов нет',chats:[],arch:3},
+ {k:'Сервер недоступен',host:'build-01',chats:[{n:'Миграция заказов',s:'unk',t:'14:02',w0:'Неизвестно',x:'работал'},{n:'Проверка очереди',s:'unk',t:'14:02',w0:'Неизвестно',x:'ждал разрешения',sel:1},{n:'Логи запросов',s:'seen',t:'13:20',x:'Ошибок за сутки нет'}],arch:2}];
+const OPEN={...SIT[2],k:'Архив раскрыт, курсор на второй строке',away:0,awork:0,aopen:1};
+const ARCH=[['Старая корзина','28 дек.'],['Баннер акции',''],['Обновление зависимостей','20 дек.'],['Печать чека','18 дек.'],['Черновик меню','11 дек.']];
+const limits=()=>`<div class="limits"><span>claude</span><span>5 ч</span><u style="--p:31%"></u><span>31%</span><span></span><span>нед</span><u style="--p:27%"></u><span>27%</span></div>`;
+const foot=(v,o)=>`<div class="foot">${v=='now'?ib('add'):''}${ib('history')}${v=='b'?`<span class="ib cnt ${o.aopen?'open':''}">${ic('archive','s16')}${o.arch}</span>`:''}<span class="grow"></span>${ib('gear')}</div>`;
+const link=(i,t,e='',c='',h='')=>`<div class="blk ${h}"><div class="row quiet"><span class="ico big ${c}">${i?ic(i,'s14'):''}</span><span class="nm">${t}</span>${e}</div></div>`;
+const add=link('add','Новый чат');
+const host=o=>o.host?`<div class="away">${link('server',o.host,'<span class="en f">нет связи</span>')}</div>`:'';
+const alist=o=>o.aopen?ARCH.map(([n,t],i)=>link('',n,`<span class="en" ${i==1?'style="color:var(--accT)"':''}>${i==1?'Вернуть':t}</span>`,'',i==1?'hov':'')).join('')+link('','Все 8 в Истории'):'';
+const archRow=o=>o.arch?`<div class="away">${alist(o)}${link('archive','Архив',`<span class="en">${o.arch}</span><span class="ch">${ic(o.aopen?'chevronDown':'chevronUp')}</span>`)}</div>`:'';
+const sec=(t,c='',i='')=>`<div class="sec ${c}">${t}${i?ic(i):''}</div>`;
+const l2=c=>{const n=c.fold&&c.subs?subN(c.subs.length)+' · ':'',x=n?c.x[0].toLowerCase()+c.x.slice(1):c.x;
+  const w=c.w?`<span class="${c.s=='fail'?'f':'w'}">${c.w}</span>: `:c.w0?c.w0+' · ':'';
+  return `<span class="l2 ${['seen','','unk'].includes(c.s)?'dim':''}">${c.p?`<span style="color:var(--t3)">${c.p} · </span>`:''}${w}${n}<span class="${c.nd?'nd':''}">${x}</span></span>`};
+const nm=c=>`<span class="nm ${c.s=='done'?'unread':''}">${c.n}</span>${c.p?`<span class="pr">${c.p}</span>`:''}`;
+const chev=c=>`<span class="ico ch">${ic(c.fold?'chevronRight':'chevronDown')}</span>`;
+const r2=c=>`<div class="r2">${ico(c.s)}<span class="top">${nm({...c,p:''})}</span><span class="en">${c.t}</span>${c.subs?chev(c):''}${l2(c)}</div>`;
+const r1=(c,en,old)=>`<div class="row">${ico(c.s,old)}${nm(c)}${en??`<span class="en">${c.t}</span>`}</div>`;
+const subs=c=>c.subs&&!c.fold?`<div class="subs">${c.subs.map(([n,t])=>`<div class="sub"><span class="nm">${n}</span><span class="en">${t}</span></div>`).join('')}</div>`:'';
+const blk=(c,h)=>`<div class="blk ${c.sel?'sel':''}">${h}</div>`;
+const waitW=c=>`<span class="en w">ждёт${c.t=='8 мин'?' 8 м':''}</span>`;
+const word=c=>c.s=='wait'?waitW(c):c.s=='fail'?`<span class="en f">ошибка</span>`:c.s=='unk'?`<span class="en">неизвестно</span>`:'';
+const away=(o,f,t='Ждут в других вкладках')=>o.away?`<div class="away">${sec(t,'','chevronUp')}${o.away.map(c=>blk({},f(c))).join('')}</div>`:'';
+const old=o=>`<div class="list">${o.chats.map(c=>blk(c,r1(c,word(c),1))+(c.subs?`<div class="blk sub fold"><span class="ico">${ic('chevronRight')}</span><span class="nm">${subN(c.subs.length)} работают</span></div>`:'')).join('')}${o.chats.length?'':add}${link('archive','Архив · '+o.arch)}</div>${away(o,c=>r1(c,waitW(c)))}${host(o)}`;
+const V={now:old,
+ a:o=>`<div class="list">${o.chats.map(c=>blk(c,r2(c)+subs(c))).join('')}${add}</div>${away(o,r2)}${host(o)}${archRow(o)}`,
+ b(o){const g=f=>o.chats.filter(f),need=[...g(c=>['wait','fail','limit'].includes(c.s)),...(o.away||[])],gr=[
+   ['Нужны вы',need,r2],['Работают',g(c=>c.s=='work'),c=>r1(c)+(c.subs?`<div class="sub n"><span class="ico ch">${ic(c.fold?'chevronRight':'chevronDown')}</span><span class="nm">${subN(c.subs.length)}</span></div>`:'')+subs(c)],['Готово, не смотрели',g(c=>c.s=='done'),c=>r1(c)],
+   ['Неизвестно',g(c=>c.s=='unk'),c=>r1(c)],['Остальные',g(c=>c.s=='seen'||!c.s),c=>r1(c,`<span class="en ${c.nd?'nd':''}">${c.t||c.x}</span>`)],
+   ['Работают в других проектах',o.awork||[],c=>r1(c)]].filter(x=>x[1].length);
+   return `<div class="list" style="padding-top:4px">${gr.map(([t,cs,f],i)=>sec(t,i?'sp':'')+cs.map(c=>blk(c,f(c))).join('')).join('')}${gr.length?'<div style="height:8px"></div>':''}${add}</div>${host(o)}${o.aopen?`<div class="away">${sec('Архив')}${alist(o)}</div>`:''}`},
+ c(o){const s=o.chats.find(c=>c.sel),en=c=>word(c)||`<span class="en ${c.s?'':'nd'}">${c.s?c.t:c.x}</span>`;
+   const p=s?`<div class="now">${sec(`Сейчас<span class="en" style="font-weight:400">${s.t}</span>`)}<div class="st">${ico(s.s)}<span class="tx ${s.nd?'nd':''}">${s.w0?'Неизвестно. Последнее: '+s.x:s.x}</span></div>${s.todo?`<div class="gh"><span class="nd">${s.todo}</span></div>`:''}${s.subs?`<div class="gh">${subN(s.subs.length)}</div>`+s.subs.map(([n,t])=>`<div class="li"><span class="nm">${n}</span><span class="en">${t}</span></div>`).join(''):''}</div>`:'';
+   return `<div class="list">${o.chats.map(c=>blk(c,r1(c,en(c)))).join('')}${add}</div>${away(o,c=>r1(c,waitW(c)))}${o.aopen?'':p}${host(o)}${archRow(o)}`}};
+const side=(v,o,w,h)=>`<div class="side ${v=='now'?'old':'new'}" style="width:${w}px;${h?`height:${h}px`:''}">${V[v](o)}${limits()}${foot(v,o)}</div>`;
+/* полоса окна */
+const P=(n,s='',h=0)=>({n,s,h});
+const P2=[P('shop-web'),P('docs-site','wait')];
+const P5=[P('shop-web','wait'),P('docs-site','wait'),P('mobile-app','work'),P('api','done',1),P('design-kit','seen')];
+const PL=[P('shop-web','wait'),P('warehouse-inventory-service','wait'),P('mobile-app-for-couriers-and-stores','work'),P('api','done',1),P('design-kit','seen')];
+const P12=[...P5,P('payments'),P('landing','fail'),P('analytics','work'),P('search-service'),P('admin-panel','wait'),P('mailer'),P('importer','wait')];
+const needs=s=>['wait','fail','limit'].includes(s);
+function pt(p,on,v){const r=p.h?ic('server'):'';
+  if(v==0)return `<span class="pt ${on?'on':''}" data-s="${p.s}"><span class="slot">${ic(on?'folderOpen':'folder','s16')}${p.s?`<span class="corner">${st(p.s,'s10')}</span>`:''}</span><span class="nmx">${p.n}</span>${r}</span>`;
+  const s=on||p.s=='seen'||p.s=='work'?'':p.s, m=st(s);
+  return `<span class="pt ${on?'on':''} ${needs(s)?'need':''}" data-s="${s}">`+(v==1?`<span class="nmx">${p.n}</span>${r}<span class="slot">${m}</span>`:`<span class="slot">${m||`<span class="ini">${p.n[0].toUpperCase()}</span>`}</span><span class="nmx">${p.n}</span>${r}`)+`</span>`}
+const bar=(v,ps,o={})=>`<div class="bar t${v}bar"><span class="lights"><i></i><i></i><i></i></span>${ib('sidebarLeft')}${o.nopl?'<span class="vs"></span>':v==0?ib('chat')+ib('server'):v==1?`<span class="vs"></span><span class="pl">${ic('chat','s16')}</span><span class="pl">${ic('server','s16')}</span><span class="vs"></span>`:`<span class="tray">${ib('chat')}${ib('server')}</span>`}<span class="pts">${ps.map((p,i)=>pt(p,i==(o.on||0),v)).join('')}</span>${v?ib('add')+'<span class="ib more">'+ic('chevronDown','s16')+'</span>':ib('chevronDown')+ib('add')}<span class="drag"></span>${ib('cup')}${ib('bell','<span class="bdg r">2</span>')}${ib('sidebarRight')}</div>`;
+const tabs=old=>`<div class="tabs"><span class="tab"><span class="slot">${ic('b-claude','s14','brand')}${old?`<span class="corner">${st('work','s10')}</span>`:''}</span>${old?'◐ ':''}Форма карты и чеки</span><span class="ib">${ic('add','s14')}</span><span class="grow"></span><span class="bb">${ic('branch')}feat/pay</span></div>`;
+const TERM=`<i>›</i> Добавь оплату картой и чеки
+
+● Запустил трёх субагентов: форма карты,
+  старые вызовы, тесты чеков.
+
+● Правлю src/checkout/checkout.ts
+  <i>+48 −12</i>
+
+<i>✻ Думаю… (12 мин · esc — прервать)</i>
+
+<i>›</i> ▏`;
+const win=v=>`<div class="win" style="width:880px;height:620px">${bar(v=='now'?0:1,P5)}<div class="body">${side(v,SIT[2],280)}<div class="main">${tabs(v=='now')}<div class="term">${TERM}</div><div class="drawer">${ic('terminal','s14')}Терминал</div></div></div></div>`;
+/* верх окна: видно стык с сайдбаром и второй уровень вкладок */
+const strip=(k,v,ps,w,o={})=>`<div><p class="cap">${k}</p><div class="win ${o.fs?'fs':''}" style="width:${w}px;height:${o.h||112}px">${bar(v,ps,o)}<div class="body"><div class="side ${v?'new':'old'}" style="width:${w>640?280:200}px">${o.head||''}<div class="list">${blk({sel:1},v?r2({...PAY,fold:1}):r1(PAY,''))}</div></div><div class="main">${tabs(!v)}<div class="term">● Правлю checkout.ts</div></div></div></div></div>`;
+const set=v=>`<div style="display:flex;flex-direction:column;gap:16px;margin-top:8px"><div class="flex">${strip('640, 2 проекта',v,P2,640)}${strip('640, 5 проектов',v,P5,640)}</div><div class="flex">${strip('640, 12 проектов: остальные за «⌄»',v,P12,640)}${strip('1100, длинные имена',v,PL,1100)}</div>${strip('1440, 12 проектов, выбран третий',v,P12,1440,{on:2})}${strip('Полный экран, 5 проектов: светофора нет',v,P5,1800,{fs:1})}</div>`;
+const altHead=`<div style="padding-top:8px">${link('chat','Чаты','<span class="en">4</span>')}${link('server','Серверы','<span class="en">2</span>')}</div><div style="height:1px;background:var(--line);margin:4px 20px 0"></div>`;
+const NAME={now:'Сегодня (0.26.0)',a:'A. Строка с делом — рекомендую',b:'B. Кому я нужен',c:'C. Список и «Сейчас»'};
+const LEAD={now:'Имя без дела: чем занят агент, сколько и чего ждёт — не видно. Состояние стоит трижды: вкладка проекта, строка, вкладка агента. Заливка выбора ярче статуса.',
+ a:'У каждого чата вторая линия: чем занят, чего ждёт или чем закончил. Справа — время. Порядок ручной: кто ждёт, выделен, а не переставлен. Субагенты по умолчанию свёрнуты в слово на второй линии — приходят и уходят без сдвига; клик по треугольнику раскрывает, Hangar это помнит. Ждущий чат, уехавший за край списка, тоже встаёт в «Ждут» внизу.',
+ b:'Чаты разложены по тому, что от вас нужно. «Нужны вы» собирает и другие проекты. Цена: чат переезжает между группами. Смягчение: пока курсор над списком, перестановка ждёт, а внутри группы порядок ручной; совсем прыжки не убрать. «Архив» — иконкой с числом в подвале.',
+ c:'Список самый короткий, строка 28, порядок ручной. Внизу — подробности выбранного чата. Цена: про остальные чаты сказано мало, а выбранный и так открыт справа; блок меняет высоту при каждом выборе.'};
+const theme=(t,v)=>`<div data-theme="${t}" class="shot" style="padding:0 32px 16px"><h3>${t=='graphite'?'Графит (тёплый акцент)':'Dark+ (по умолчанию)'}</h3>${[280,200].map(w=>`<div class="flex" style="gap:23px;margin-bottom:16px">${SIT.map(o=>`<div><p class="cap" style="width:${w}px">${w==280?o.k:w+' pt'}</p>${side(v,o,w,620)}</div>`).join('')}${w==200&&v!='now'?`<div style="margin-left:auto"><p class="cap" style="width:280px">${OPEN.k}</p>${side(v,OPEN,280,620)}</div>`:''}</div>`).join('')}</div>`;
+const variant=v=>`<section id="${v}" class="shot"><h2>${NAME[v]}</h2><p>${LEAD[v]}</p>${v=='now'?'':'<p style="font-size:12px"><span class="nd">Пунктир</span> — данных пока нет, их надо добавить. Остальное Hangar уже получает.</p>'}<div style="margin:0 -32px">${theme('graphite',v)}${theme('dplus',v)}</div></section>`;
+const tb=(h,rs)=>`<table><tr>${h.map(x=>`<th>${x}</th>`).join('')}</tr>${rs.map(r=>`<tr>${r.map(c=>`<td>${c}</td>`).join('')}</tr>`).join('')}</table>`;
+document.getElementById('root').innerHTML=`<div class="page"><div class="shot" style="padding-bottom:0"><h1>Сайдбар и полоса окна, v3</h1><p>Предложение, не решение. Имена и тексты выдуманы.</p></div>
+<section id="overview" class="shot"><div class="flex" style="flex-wrap:wrap;row-gap:32px;justify-content:space-between">${['now','a','b','c'].map(v=>`<div style="width:880px"><h2 style="margin-bottom:8px">${NAME[v]}</h2>${win(v)}</div>`).join('')}</div></section>
+<section id="top" class="shot"><h2>Полоса окна</h2><p>Группы слева направо: окно (светофор, сайдбар), места без проекта («Чаты», «Серверы»), проекты, сразу за ними «+» и «⌄» (число — сколько спрятанных проектов вас ждут), место для перетаскивания, справа — чашка, колокольчик, инспектор. На вкладке другого проекта — только то, что зовёт: ждёт, ошибка, лимит, непросмотренное «готово». «Работает» — в подсказке вкладки: делать с ним нечего, а когда агент закончит, появится галочка.</p>
+${strip('Сегодня: 640, 5 проектов',0,P5,640)}
+<h3>1. Язычки — рекомендую</h3><p>Полоса темнее (bg0), выбранный проект — цвета сайдбара и полосы вкладок под ним и без нижней линии: он открыт в то, что ниже. Вкладки чата остаются капсулами — это второй уровень. Папки нет: у всех одна и та же, она ничего не различает. Состояние — в одном месте, справа от имени; там же под курсором «×», пока состояния нет: клик по «?» открывает проект. Поля у имени равные, по 24, и состояние встаёт в правое: расстояния между именами одинаковы, и вкладки не сдвигаются, когда оно появляется. Группы и вкладки разделяет одна и та же линия.</p>${set(1)}
+<div data-theme="dplus" style="background:var(--bg0);margin:16px -32px 0;padding:0 32px 16px"><h3>Она же в Dark+</h3>${strip('1440, 12 проектов, выбран третий',1,P12,1440,{on:2})}</div>
+<h3>2. Капсулы</h3><p>Полоса прежнего цвета, «Чаты» и «Серверы» — в одной рамке. Вместо папки — буква проекта; состояние встаёт на её место. Плитки серые: цвет занят статусами. Минусы: буква повторяет имя, капсулы похожи на вкладки чата под ними.</p>${set(2)}
+<h3>Другое место для «Чатов» и «Серверов»: в сайдбаре</h3><p>Полоса чище, есть слова. Но две строки повторяются в каждом проекте и отнимают место у чатов — это уже отвергали (HD-184). Не рекомендую.</p>${strip('1100, 5 проектов',1,P5,1100,{nopl:1,head:altHead,h:180})}</section>
+${['a','b','c','now'].map(variant).join('')}
+<div id="text" class="shot"><h2>Кто что говорит</h2><p>Главное место состояния — строка чата. Остальные молчат, когда она видна.</p>${tb(['Место','Говорит','Больше не говорит'],[
+['Строка чата','состояние иконкой, дело словами, время, субагенты','просмотренное «готово» — без галочки, только время'],
+['Вкладка другого проекта','ждёт, ошибка, лимит, непросмотренное «готово»','«работает» и просмотренное «готово»; папка'],
+['Вкладка выбранного проекта','имя','состояние: его чаты видны ниже. Сайдбар в рейке — состояние на плитках'],
+['Вкладка агента','логотип и имя; иконка состояния — только если вкладок с агентами в чате больше одной','состояние единственного агента; значок из заголовка терминала (◐, ✳) срезается'],
+['Строка субагента','задача и сколько идёт; иконка — только если он сам ждёт разрешения','«работает»: других в списке нет'],
+['Лимиты','лимит аккаунта, один раз','—']])}
+<p style="margin-top:12px">Выбор — нейтральный selected на всю карточку вместе с субагентами, вместо selectedFocus. Жирное имя — только непросмотренное «готово».</p>
+<h3>Архив и История</h3><p>«Архив» прибит к низу и раскрывается вверх: до пяти последних убранных чатов этого проекта, под курсором — «Вернуть». Ниже — «Все N в Истории»: История, отобранная по проекту. «История» (⌘Y) — разговоры всех проектов. Строка со словом понятнее иконки в подвале: рядом с часами «Истории» коробка читается как то же самое. Архив пуст — строки нет, чаты от этого не сдвигаются.</p><p>«Новый чат» — тихой строкой после последнего чата, поэтому «+» в подвале больше нет.</p>
+<h3>Откуда данные</h3>${tb(['Что','Источник','Есть сейчас'],[
+['Чего ждёт: команда, вопрос, файл; с какого времени','PermissionRequest','да'],
+['Чем закончил, когда','Stop, начало последнего ответа','да, в памяти: после перезапуска нет'],
+['Ошибка, лимит','StopFailure','да'],
+['Субагенты: задача, сколько идут','PreToolUse Agent, SubagentStart / SubagentStop, background_tasks у Stop','да, только Claude Code'],
+['Команды и расписание в фоне','background_tasks и session_crons у Stop','да, числом и только после ответа: «2 субагента, 1 команда» на второй линии'],
+['Сколько идёт ход','UserPromptSubmit','хук приходит, время начала надо запоминать'],
+['Последнее действие («Правит checkout.ts»)','PostToolUse, tool_input','хук приходит, поле отбрасывается. Это последнее законченное действие: пока идёт долгая команда, видно предыдущее. Точное «сейчас» — PreToolUse на каждый инструмент, лишний процесс на вызов. Без поля — «Работает» или заметка агента'],
+['Шаги плана (только C)','PostToolUse инструментов списка дел','хук приходит, поле отбрасывается; формат зависит от версии Claude Code, не проверен'],
+['Когда чат использовали («вчера»)','—','есть только у чатов без проекта; у чатов проекта надо хранить'],
+['Codex','notify в конце хода','только «готово» и ответ']])}
+<h3>Пустое место</h3><ul><li>Один чат — одна карточка, и пустота под ней правильная. Намеренной её делают два якоря: чаты и «Новый чат» держатся верха; «Ждут в других вкладках», сервер, архив и лимиты — низа.</li><li>Не добавляем: изменённые файлы (они в инспекторе), статистику, советы, журнал законченных субагентов.</li><li>Нет чатов — «Новый чат», без рисунка.</li></ul></div></div>`;
+/* ?only=a — один блок для снимка; ?still — спиннеры стоят */
+const q=new URLSearchParams(location.search),only=q.get('only');if(q.has('still'))document.body.classList.add('still');
+if(only)document.getElementById('root').replaceChildren(document.getElementById(only));
+/* только целые вкладки: лишние уходят за «⌄», число — сколько из них зовут */
+document.querySelectorAll('.pts').forEach(b=>{let n=0;while(b.scrollWidth>b.clientWidth){const c=[...b.children].filter(x=>!x.classList.contains('on')).pop();if(!c)break;if(needs(c.dataset.s))n++;c.remove()}
+  if(n)(b.parentNode.querySelector('.more')||b.nextElementSibling).insertAdjacentHTML('beforeend',`<span class="bdg">${n}</span>`)});
+document.documentElement.dataset.h=Math.ceil(document.getElementById('root').getBoundingClientRect().height);
+</script></body></html>

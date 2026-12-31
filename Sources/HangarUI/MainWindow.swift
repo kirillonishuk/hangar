@@ -108,9 +108,11 @@ final class TaskColumnController: NSViewController {
     private var overTerminals: [NSLayoutConstraint] = [], inStrip: [NSLayoutConstraint] = []
 
     private func trackRows() {
-        let stay = withObservationTracking { app.hasStayingRows } onChange: { [weak self] in
+        let (stay, away) = withObservationTracking { (app.hasStayingRows, app.selectedServerAway) } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.trackRows() } }
         }
+        // Above «Нет соединения с … Enter — переподключиться» of its panes.
+        overTerminals[1].constant = -(Theme.Height.barPane + Theme.toastBottom + (away ? Theme.Height.barPane : 0))
         guard stay != inStrip[0].isActive else { return }
         NSLayoutConstraint.deactivate(stay ? overTerminals : inStrip)
         NSLayoutConstraint.activate(stay ? inStrip : overTerminals)
@@ -1545,7 +1547,10 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             self.serverModel = nil
         }
         serverModel = model
-        Task { await model.refresh() }
+        Task { [app] in
+            await model.refresh()
+            await app.retryHooks(host)
+        }
         begin(sheet, ServerCheckSheet(model: model, windowHeight: window.contentLayoutRect.height, onClose: close), on: window)
     }
 

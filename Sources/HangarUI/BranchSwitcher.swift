@@ -155,7 +155,7 @@ func branchSwitcherRows(_ c: BranchChoices, query: String) -> (local: [Branch], 
 
 /// The menu's entries (spec §3.2): «Локальные» / «Удалённые» with the current one checked («текущая»), the age or the
 /// chat that has the branch on the right; a taken branch is inactive, and every switch is while there are uncommitted
-/// changes or an action runs. Last: «Новая ветка от <текущей>…» (empty field), or «Создать ветку <текст>» when no
+/// changes or an action runs. Then «Скопировать имя ветки» (the button may show only a part of it). Last: «Новая ветка от <текущей>…» (empty field), or «Создать ветку <текст>» when no
 /// local branch is called so. In the new-branch step: where it starts and «Создать ветку <имя>».
 @MainActor func branchSwitcherEntries(_ c: BranchChoices?, query: String, creating: Bool, busy: Bool, now: Date,
                                       switchTo: @escaping (Branch) -> Void, startCreating: @escaping () -> Void,
@@ -188,6 +188,14 @@ func branchSwitcherRows(_ c: BranchChoices, query: String) -> (local: [Branch], 
     }
     if name.isEmpty || !branchNameTaken(c, name) {
         if !entries.isEmpty { entries.append(.separator) }
+        if name.isEmpty {
+            var detached = false
+            if case .detached = head { detached = true }
+            entries.append(.item(PopoverMenuItem(title: detached ? L10n.gitCopyHash : L10n.branchCopyName, icon: .copy, enabled: !busy) {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(head.title, forType: .string)
+            }))
+        }
         let title = name.isEmpty ? L10n.branchNewFrom(head.title) : L10n.branchCreateNamed(name)
         var item = PopoverMenuItem(title: title, icon: .add, enabled: !busy, keepsOpen: true) {
             if name.isEmpty { startCreating() } else { create(name) }

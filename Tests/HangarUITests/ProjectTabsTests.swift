@@ -112,6 +112,42 @@ import Workspace
         #expect(AgentState.allCases.filter(needsAction) == [.waiting, .failed, .limit])
     }
 
+    /// A tab of another project draws only what calls the user; «работает» is in its tooltip, the selected tab draws nothing (HD-201).
+    @Test func aTabDrawsOnlyWhatCallsTheUser() throws {
+        let (app, shown, hidden, chat, leaf) = try makeApp()
+        defer { cleanup() }
+        let tab = app.state.tasks[0].tabs[0].id, own = WindowTab.project(hidden)
+        func hook(_ kind: HookKind, type: String? = nil, error: String? = nil) {
+            app.handle(.event(EventMessage(tab: tab, leaf: leaf, kind: kind, notificationType: type, message: "m", error: error)))
+        }
+        #expect(app.tabMark(own) == nil && app.tabStatusLine(own) == "")
+        hook(.prompt)
+        #expect(app.tabMark(own) == nil && app.tabStatusLine(own) == "\n" + L10n.statusLabel(.working))
+        hook(.notification, type: "permission_prompt")
+        #expect(app.tabMark(own)?.state == .waiting)
+        // Selected: its chats are in sight. Another tab selected: it calls again.
+        app.selectProject(hidden)
+        #expect(app.tabMark(own) == nil && app.tabStatusLine(own) != "")
+        app.selectProject(shown)
+        #expect(app.tabMark(own)?.state == .waiting)
+        hook(.prompt)
+        hook(.stopFailure, error: "boom")
+        #expect(app.tabMark(own)?.state == .failed)
+        hook(.prompt)
+        hook(.stopFailure, error: "rate_limit")
+        #expect(app.tabMark(own)?.state == .limit)
+        hook(.prompt)
+        hook(.stop)
+        #expect(app.tabMark(own) == ProjectBadge(state: .done))
+        // Under the pointer «×» only where no state stands.
+        #expect(!ProjectStrip.closes(hover: true, lifted: false, mark: app.tabMark(own)))
+        #expect(ProjectStrip.closes(hover: true, lifted: false, mark: nil) && !ProjectStrip.closes(hover: true, lifted: true, mark: nil))
+        app.select(taskId: chat)
+        app.statuses.markSeen(leaf)
+        app.selectProject(shown)
+        #expect(app.tabMark(own) == nil)
+    }
+
     /// A chat that waits in a closed tab counts on «⌄» also when every other tab fits, and leads the menu.
     @Test func closedTabThatWaitsIsCountedAndListed() throws {
         L10n.language = .ru
@@ -370,16 +406,74 @@ import Workspace
                 guard room >= Theme.ProjectTabs.iconWidth else { continue }
                 var offset: CGFloat = 0
                 for i in widths.indices.reversed() {
-                    offset = TabStrip.reveal(index: i, widths: widths, offset: offset, viewport: port, margin: 0)
+                    offset = TabStrip.reveal(index: i, widths: widths, offset: offset, viewport: port)
                     #expect(TabStrip.whole(widths: widths, offset: offset, viewport: port)[i], "bar \(bar), \(count) tabs, \(i)")
                 }
             }
         }
         // The empty place for dragging the window is there unless one tab needs it.
-        let fixed = 2 * Theme.ProjectTabs.iconWidth + Theme.ProjectTabs.moreWidth + Theme.Height.controlRegular + 4 * Theme.tabGap
+        let fixed = ProjectStrip.controls(2)
         #expect(ProjectStrip.room(width: fixed + 300, fixed: 2) == 300 - Theme.ProjectTabs.dragGap)
         #expect(ProjectStrip.room(width: fixed + 120, fixed: 2) == Theme.ProjectTabs.minWidth)
     }
+
+    /// The window at its least, 12 projects, «Серверы» there: the first two tabs of usual names show whole, 40 is left to drag by.
+    @Test func twoTabsFitTheNarrowestWindow() {
+        let names = ["shop-web", "docs-site", "mobile-app", "api", "design-kit", "payments", "landing", "analytics", "search-service", "admin-panel", "mailer", "importer"]
+        let button = Theme.Height.controlRegular + Theme.Space.s2, lights: CGFloat = 84
+        let bar = 640 - lights - Theme.Space.s3 - 4 * button
+        let room = ProjectStrip.room(width: bar, fixed: 2)
+        let widths = ProjectStrip.widths(natural: names.map { ProjectStrip.natural(name: $0, server: $0 == "api") }, room: room)
+        #expect(TabStrip.whole(widths: widths, offset: 0, viewport: room).filter { $0 }.count == 2, "\(widths.prefix(2)) in \(room)")
+        #expect(bar - ProjectStrip.controls(2) - room + Theme.Space.s2 >= 40)
+    }
+
+    #if DEBUG
+    /// Names stand between equal sides, and a state only fills its place: nothing else in the bar moves. Nor does «×».
+    @Test func aStateMovesNothing() async throws {
+        let (app, _, hidden, chat, leaf) = try makeApp()
+        defer { cleanup() }
+        app.perform { $0.showTab(hidden) }
+        let third = app.addProject(path: try folder("third"), select: false)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        let view = NSHostingView(rootView: ProjectTabsView(app: app, ctx: ActionContext(app: app)))
+        window.contentView = view
+        defer { window.contentView = nil; window.close() }
+        /// The bar's picture, once two in a row are the same.
+        func picture() async throws -> NSBitmapImageRep {
+            var last: NSBitmapImageRep?
+            for _ in 0..<40 {
+                try await Task.sleep(for: .milliseconds(30))
+                view.layoutSubtreeIfNeeded()
+                let rep = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: rep)
+                if let last, columns(last, rep).isEmpty { return rep }
+                last = rep
+            }
+            return try #require(last)
+        }
+        /// The points across where two pictures differ.
+        func columns(_ a: NSBitmapImageRep, _ b: NSBitmapImageRep) -> [CGFloat] {
+            (0..<a.pixelsWide).filter { x in (0..<a.pixelsHigh).contains { a.colorAt(x: x, y: $0) != b.colorAt(x: x, y: $0) } }
+                .map { CGFloat($0) * view.bounds.width / CGFloat(a.pixelsWide) }
+        }
+        let before = try await picture()
+        let widths = app.shownProjects.map { ProjectStrip.natural(name: $0.name, server: false) }
+        let start = 2 + 3 * Theme.Space.s1 + Theme.ProjectTabs.iconWidth
+        let end = start + widths[0] + Theme.tabGap + widths[1]  // of the second tab
+        app.handle(.event(EventMessage(tab: app.state.tasks[0].tabs[0].id, leaf: leaf, kind: .prompt)))
+        #expect(columns(before, try await picture()).isEmpty)  // «работает» draws nothing
+        app.handle(.event(EventMessage(tab: app.state.tasks[0].tabs[0].id, leaf: leaf, kind: .stop)))
+        #expect(app.tabMark(.project(hidden)) == ProjectBadge(state: .done) && app.state.tasks[0].id == chat)
+        let done = columns(before, try await picture())
+        #expect(!done.isEmpty && done.allSatisfy { $0 >= end - Theme.ProjectTabs.side && $0 <= end }, "\(done) \(end)")
+        // Under the pointer: the third tab changes inside itself.
+        app.debugHover = .project(third)
+        let hovered = columns(before, try await picture()).filter { !done.contains($0) }
+        #expect(!hovered.isEmpty && hovered.allSatisfy { $0 >= end + Theme.tabGap && $0 <= end + Theme.tabGap + widths[2] }, "\(hovered)")
+    }
+    #endif
 
     /// Renames and other tabs' «×» or additions: the selected tab stays in sight if it was, and a bar scrolled away
     /// from it stays where it is. A choice, of the selected tab too, always brings it into sight.
@@ -461,14 +555,22 @@ import Workspace
         let bar = root.titleBar
         let moves = { (x: CGFloat) in bar.hitTest(NSPoint(x: x, y: bar.frame.midY)) is WindowDragArea.DragView }
         func places() -> (tabs: [CGFloat], empty: [CGFloat]) {
-            let toggle = root.metrics.leading, common = toggle + Theme.Height.controlRegular + Theme.Space.s2
-            let first = common + Theme.ProjectTabs.iconWidth + Theme.tabGap
+            let toggle = root.metrics.leading, common = toggle + Theme.Height.controlRegular + Theme.Space.s2 + 1 + Theme.Space.s1
+            let first = common + 2 * Theme.ProjectTabs.iconWidth + 1 + 2 * Theme.Space.s1
             return ([toggle + 14, common + 4, common + 28, first + 4, first + 40, first + 70, 802, 830, 880], [toggle - 6, 600, 700, 780, 896])
         }
         // SwiftUI lays the bar out some turns later.
         _ = await waitUntil { root.view.layoutSubtreeIfNeeded(); return !places().tabs.contains(where: moves) && places().empty.allSatisfy(moves) }
         for x in places().tabs { #expect(!moves(x), "\(x)") }
         for x in places().empty { #expect(moves(x), "\(x)") }
+        // Over the tabs, the selected one (the first) too, the bar's top edge still moves the window; between it and the
+        // bottom the tab takes the press.
+        let y = { (down: CGFloat) in root.view.isFlipped ? bar.frame.minY + down : bar.frame.maxY - down }
+        let first = places().tabs[3], second = first + ProjectStrip.natural(name: "shown", server: false) + Theme.tabGap
+        for x in [first + 20, second + 20] {
+            #expect(bar.hitTest(NSPoint(x: x, y: y(2))) is WindowDragArea.DragView, "\(x)")
+            for down in [6, 30] as [CGFloat] { #expect(!(bar.hitTest(NSPoint(x: x, y: y(down))) is WindowDragArea.DragView), "\(x) \(down)") }
+        }
         window.contentViewController = nil
         window.close()
     }

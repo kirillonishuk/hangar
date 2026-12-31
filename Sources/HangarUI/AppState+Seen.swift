@@ -23,10 +23,14 @@ extension AppState {
         let shown = onScreenLeaves
         let fresh = shown.subtracting(shownLeaves)
         shownLeaves = shown
+        defer { activitySeen(fresh) }
         guard fresh.contains(where: { statuses.status($0).unseen }) else { return }
+        let old = statuses
         var board = statuses
         for id in fresh { board.markSeen(id) }
         statuses = board
+        // What an ended claude left in a shell goes whole, its banner too.
+        for id in fresh { attentionChanged(id, from: old.status(id).attention, to: board.status(id).attention) }
     }
 
     /// A done that arrives on a leaf in view is seen at once.
@@ -54,6 +58,15 @@ extension AppState {
         guard let task = state.tasks.first(where: { $0.id == taskId }) else { return }
         var board = statuses
         for leaf in leaves(of: task) { board.markUnseen(leaf.id) }
-        if board != statuses { statuses = board }
+        guard board != statuses else { return }
+        statuses = board
+        guard var unseen = task.activity?.unseen else { return }
+        for leaf in leaves(of: task) where !unseen.contains(where: { $0.leaf == leaf.id }) {
+            let status = board.status(leaf.id)
+            if status.unseen, let done = status.attention, done.reason == .done {
+                unseen.append(.init(leaf: leaf.id, at: done.since, end: .done, text: done.text.flatMap(endingLine)))
+            }
+        }
+        perform { $0.setActivityUnseen(taskId: taskId, unseen) }
     }
 }

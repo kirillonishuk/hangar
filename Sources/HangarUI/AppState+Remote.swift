@@ -43,13 +43,13 @@ extension AppState {
             guard let self else { return }
             for id in liveLeafIds where remoteLeafHost(id) == host {
                 // Without hooks nothing would ever end «неизвестно»; what is unknown already is no idle for all that.
-                let unknown = statuses.status(id).lost != nil || leaf(id: id).map { self.hooksTell($0, host: host) } == true
+                let unknown = statuses.status(id).lost != nil || leaf(id: id).map { $0.agentRuns || self.hooksTell($0, host: host) } == true
                 signal(unknown ? .lost(.connection) : .relaunched, leaf: id)
             }
         }
         hosts.onLost = { [weak self] host in
             guard let self else { return }
-            for id in liveLeafIds where remoteLeafHost(id) == host && leaf(id: id).map({ self.hooksTell($0, host: host) }) == true {
+            for id in liveLeafIds where remoteLeafHost(id) == host && leaf(id: id).map({ $0.agentRuns || self.hooksTell($0, host: host) }) == true {
                 signal(.lost(.connection), leaf: id)
             }
         }
@@ -68,21 +68,53 @@ extension AppState {
         }
     }
 
+    /// What the next launch starts from (HD-202): an agent heard of in a server's tmux runs on after quit. Without tmux it ends
+    /// with the connection. `unknown`: after the signal the leaf still is; an end was not its agent's.
+    func rememberAgent(_ signal: AgentSignal, leaf: Leaf, unknown: Bool) {
+        let runs: Bool
+        switch signal {
+        case let .hook(kind, _, _, source, _): runs = kind != .sessionEnd || unknown || ["clear", "resume"].contains(source)
+        case .exited, .agentGone, .relaunched: runs = false
+        default: return
+        }
+        guard runs != leaf.agentRuns, !runs || remoteLeafHost(leaf.id).map({ remote.hosts[$0]?.report?.tmux == true }) == true else { return }
+        setAgentRunsQuietly(leaf.id, runs)
+    }
+
+    /// At launch: a server's agent known to run is «неизвестно» from the start, whether its server answers or not.
+    func recallAgents() {
+        for id in liveRemoteLeaves().keys where leaf(id: id)?.agentRuns == true {
+            _ = statuses.apply(.lost(.relaunch), leaf: id, agent: nil)
+        }
+    }
+
     /// After a relaunch of Hangar: agents that lived on in the server's tmux are «неизвестно» until heard. Restored tabs not
-    /// heard of in this run only, one command per connect while there are any.
+    /// heard of in this run only, one command per connect while there are any. A known one whose session is gone has no status.
     func findSurvivors(host: String) async {
+        func recalled(_ id: UUID) -> Bool { statuses.status(id).lost?.reason == .relaunch && leaf(id: id)?.agentRuns == true }
         func unheard() -> [UUID] {
             liveLeafIds.filter { id in
-                restoredLeaves.contains(id) && statuses.leaves[id] == nil && remoteLeafHost(id) == host
-                    && leaf(id: id).map { hooksTell($0, host: host) } == true
+                restoredLeaves.contains(id) && remoteLeafHost(id) == host
+                    && (recalled(id) || statuses.leaves[id] == nil && leaf(id: id).map { hooksTell($0, host: host) } == true)
             }
         }
-        guard remote.hosts[host]?.report?.tmux == true, !unheard().isEmpty else { return }
+        guard let report = remote.hosts[host]?.report, !unheard().isEmpty else { return }
+        guard report.tmux else {
+            for id in unheard() where recalled(id) { signal(.relaunched, leaf: id) }
+            return
+        }
         let runner = remote.runner(host)
         // The tabs wait for it. Unread, `handleRemote` finds the survivors by their hooks.
-        guard let r = await withTimeout(survivorsTimeout, { try? await runner.run(listSessionsArgs, "") }), r.status == 0 else { return }
-        let alive = Set(r.stdout.split(separator: "\n").map(String.init))
-        for id in unheard() where alive.contains(remoteSessionName(id)) { signal(.lost(.relaunch), leaf: id) }
+        guard let r = await withTimeout(survivorsTimeout, { try? await runner.run(listSessionsArgs, "") }), let live = liveSessions(r) else { return }
+        for id in unheard() {
+            let command = live[remoteSessionName(id)]
+            // A claude run by hand may have quit meanwhile, its shell lives on.
+            if let command, leaf(id: id)?.kind.integrationAgent != nil || !isShell(command) {
+                signal(.lost(.relaunch), leaf: id)
+            } else if recalled(id) {
+                signal(.relaunched, leaf: id)
+            }
+        }
     }
 
     /// Where the project's commands run: this Mac, or its host (failing fast while not connected).
@@ -120,15 +152,17 @@ extension AppState {
     }
 
     /// Trust boundary: any process of that account on the server can write the forwarded socket, so an event
-    /// must name a leaf of this host's own projects (`handle` then checks the tab).
+    /// must name a leaf of this host's own projects. Its tab is not checked: tmux keeps the `HANGAR_TAB_ID` the agent was
+    /// started with, also after the pane moved and Hangar was relaunched (HD-200), and it is as known there as the leaf's id.
     func handleRemote(host: String, _ m: ControlMessage) {
         switch m {
-        case let .event(e):
+        case var .event(e):
             guard remoteLeafHost(e.leaf) == host else { return }
+            e.tab = location(ofLeaf: e.leaf)?.tab ?? e.leaf  // a bottom terminal is its own tab
             // The first word of a restored tab is not a start: its agent lived on in tmux, and a dialog may be open (HD-191).
             if restoredLeaves.contains(e.leaf), statuses.leaves[e.leaf] == nil,
                e.kind != .sessionStart || ["compact", "clear"].contains(e.source) { signal(.lost(.relaunch), leaf: e.leaf) }
-            handle(m)
+            handle(.event(e))
         case .usage: handle(m)
         case .request: break
         }
@@ -208,6 +242,11 @@ extension AppState {
         case .reconnecting where info.retryPaused: return L10n.hostPausedBar(host)
         default: return nil
         }
+    }
+
+    /// The selected chat is a server's and there is no connection: each of its panes has a bar at the bottom that says so.
+    var selectedServerAway: Bool {
+        selectedTask.flatMap { project($0.projectId)?.host }.map { remote.hosts[$0]?.state != .connected } ?? false
     }
 
     /// A new leaf view learns its host and how to reconnect it from its bar.

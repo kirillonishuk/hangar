@@ -129,6 +129,8 @@ public struct Leaf: Codable, Identifiable, Equatable, Sendable {
     public var url: URL?
     /// An HTML file's «Код · Просмотр» in this tab (HD-176): true — the source.
     public var asCode = false
+    /// A server's agent was running here when last heard of (HD-202): the next launch shows «неизвестно» until it speaks.
+    public var agentRuns = false
 
     /// `openLine`: the new editor's cursor line in `openFile`.
     public init(id: UUID = UUID(), kind: LeafKind, cwd: String, agentSessionId: String? = nil,
@@ -141,7 +143,7 @@ public struct Leaf: Codable, Identifiable, Equatable, Sendable {
         if kind == .editor, let openFile { editorFiles = [EditorFile(path: openFile, line: openLine ?? 1, column: 1)] }
     }
 
-    private enum CodingKeys: String, CodingKey { case id, kind, cwd, agentSessionId, openFile, editorFiles, openLine, customTitle, relinkedFrom, action, url, asCode }
+    private enum CodingKeys: String, CodingKey { case id, kind, cwd, agentSessionId, openFile, editorFiles, openLine, customTitle, relinkedFrom, action, url, asCode, agentRuns }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -160,6 +162,7 @@ public struct Leaf: Codable, Identifiable, Equatable, Sendable {
         // state.json is editable: only a local address is ever loaded.
         if kind == .browser { url = try c.decodeIfPresent(URL.self, forKey: .url).flatMap(LocalPage.serverURL) }
         asCode = try c.decodeIfPresent(Bool.self, forKey: .asCode) ?? false
+        agentRuns = try c.decodeIfPresent(Bool.self, forKey: .agentRuns) ?? false
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -176,6 +179,7 @@ public struct Leaf: Codable, Identifiable, Equatable, Sendable {
         try c.encodeIfPresent(action, forKey: .action)
         try c.encodeIfPresent(url, forKey: .url)
         if asCode { try c.encode(true, forKey: .asCode) }
+        if agentRuns { try c.encode(true, forKey: .agentRuns) }
     }
 }
 
@@ -339,6 +343,10 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
     public var openFolders: [String]?
     /// Its agent's progress note (`sessions_note`, one sanitised line); kept until the agent replaces or clears it.
     public var note: String?
+    /// Its agent's last turn (HD-204); nil — none since this is recorded.
+    public internal(set) var activity: ChatActivity?
+    /// Its running subagents are unfolded in the sidebar (HD-204).
+    public internal(set) var subagentsShown = false
     /// The conversations the user talked in here (HD-192); always saved, also empty: no key means a chat from before.
     public internal(set) var conversations: [ChatConversation] = []
     /// It was saved before HD-192: conversations of its tabs closed until then are unknown for good.
@@ -369,6 +377,7 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, projectId, name, mode, order, archived, tabs, activeTabId, pinned, drawer, port, archivedAt, archivedChanges, muted
         case autoNamed, parentTaskId, subsCollapsed, note, openFolders, conversations, conversationsPartial
+        case activity, subagentsShown
     }
 
     /// `pinned`, `drawer`, `port` and the `archived…` details were added later; older files decode with the default.
@@ -390,6 +399,9 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
         subsCollapsed = try c.decodeIfPresent(Bool.self, forKey: .subsCollapsed) ?? false
         note = try c.decodeIfPresent(String.self, forKey: .note)
         openFolders = try c.decodeIfPresent([String].self, forKey: .openFolders)
+        // A detail: an unreadable one must not cost the whole state.
+        activity = (try? c.decodeIfPresent(ChatActivity.self, forKey: .activity)) ?? nil
+        subagentsShown = (try? c.decodeIfPresent(Bool.self, forKey: .subagentsShown)) ?? false
         if let list = try? c.decode([ChatConversation].self, forKey: .conversations) {
             conversations = list
             conversationsPartial = (try? c.decodeIfPresent(Bool.self, forKey: .conversationsPartial)) ?? false
@@ -577,6 +589,11 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         tasks[i].archivedAt = date
         tasks[i].archivedChanges = nil
         tasks[i].openFolders = nil
+        // Its sessions on the server go with it.
+        tasks[i].drawer.leaf?.agentRuns = false
+        for t in tasks[i].tabs.indices {
+            tasks[i].tabs[t].root = tasks[i].tabs[t].root.mapLeaves { var l = $0; l.agentRuns = false; return l }
+        }
         if selectedTaskId == id { select(taskId: nil) }
     }
 
@@ -1031,6 +1048,20 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
                 tasks[i].tabs[t].root = tasks[i].tabs[t].root.mapLeaves { leaf in
                     var leaf = leaf
                     if leaf.id == leafId { leaf.relinkedFrom = nil }
+                    return leaf
+                }
+                return
+            }
+        }
+    }
+
+    public mutating func setAgentRuns(leafId: UUID, _ runs: Bool) {
+        for i in tasks.indices {
+            if tasks[i].drawer.leaf?.id == leafId { tasks[i].drawer.leaf?.agentRuns = runs; return }
+            for t in tasks[i].tabs.indices where tasks[i].tabs[t].root.leaf(id: leafId) != nil {
+                tasks[i].tabs[t].root = tasks[i].tabs[t].root.mapLeaves { leaf in
+                    var leaf = leaf
+                    if leaf.id == leafId { leaf.agentRuns = runs }
                     return leaf
                 }
                 return

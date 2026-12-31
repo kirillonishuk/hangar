@@ -136,8 +136,13 @@ printf '%s\n' "$b"
         return installTerminalSpec(target: target, steps: steps)
     }
 
-    /// The host socket reaches the server (agent statuses arrive).
-    var forwarding: Bool { remote.hosts[host]?.forwarding == true }
+    /// Why no agent statuses arrive from the server; empty — they do.
+    var statusProblems: [String] {
+        guard let info = remote.hosts[host], let r = info.report else { return [] }
+        return (r.socketClient == nil ? [L10n.noStatusClient] : [])
+            + (info.socket == .late ? [L10n.forwardLate] : info.socket == .refused ? [L10n.forwardFailed] : [])
+            + (info.hooksMissing ? [L10n.serverHooksMissing] : [])
+    }
 
     /// «Установить»: the shown steps are confirmed. With nothing for a terminal the writes run at once.
     func startInstall() {
@@ -370,6 +375,7 @@ func lastLine(_ text: String) -> String? {
 @MainActor func hostFailure(_ host: String, _ info: HostInfo?) -> (text: String, mono: Bool) {
     guard let info else { return (L10n.hostDisconnected, false) }
     if info.authFailed { return (L10n.sshAuthFailed(host), false) }
+    if info.loginTimedOut { return (L10n.sshLoginTimedOut, false) }
     if let shell = info.unsupportedShell { return (L10n.unsupportedShell(shell), false) }
     if case let .unreachable(message) = info.state { return (message, true) }
     return (hostStatusLabel(info), false)

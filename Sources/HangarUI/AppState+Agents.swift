@@ -18,11 +18,7 @@ extension AppState {
         case let .event(e):
             guard let leaf = liveLeaf(e.leaf, tab: e.tab) else { return }
             var status = statuses.status(leaf.id)
-            var detail = HookDetail(tool: e.tool, command: e.command, text: e.message, error: e.error, agentPid: e.agentPid,
-                                    tabAgent: e.tabAgent == true, subagent: e.inSubagent == true, owner: e.fromAgent,
-                                    agentId: e.agentId, backgrounded: e.backgrounded == true, promptId: e.promptId,
-                                    fingerprint: e.fingerprint, going: e.backgroundTasks?.filter { $0.kind != .command }.map(\.id),
-                                    claudePid: e.claudePid, background: e.backgroundTasks.map { BackgroundWork($0, scheduled: e.scheduled ?? 0) })
+            var detail = hookDetail(e)
             guard acceptsHook(status, kind: e.kind, session: e.session, source: e.source, detail: detail,
                               agent: sessionAgent(leaf.kind), known: leaf.agentSessionId),
                   leadsShell(e, leaf: leaf, status: status) else { return }
@@ -59,11 +55,13 @@ extension AppState {
                isFreeChatTask(task) {
                 perform { $0.touchFreeChat(taskId: task) }
             }
+            noteWork(leaf: leaf.id, e, after: after, interrupted: interrupted)
             subSessionHook(leaf: leaf.id, kind: e.kind, background: e.background, message: message, interrupted: interrupted)
             if leaf.kind != .codex { subagentHook(leaf: leaf.id, e, before: status, interrupted: interrupted) }
             if e.kind != .stopFailure || e.inSubagent != true {
                 noteAgentTurn(leaf: leaf.id, kind: e.kind, message: message, asked: asked, interrupted: interrupted)
             }
+            if e.kind == .sessionEnd { leaderEnded(leaf.id) }
             switch e.kind {
             case .stopFailure where e.error == nil || e.error == "rate_limit":
                 tickUsageClock()
@@ -83,6 +81,14 @@ extension AppState {
         }
     }
 
+    func hookDetail(_ e: EventMessage) -> HookDetail {
+        HookDetail(tool: e.tool, command: e.command, text: e.message, error: e.error, agentPid: e.agentPid,
+                   tabAgent: e.tabAgent == true, subagent: e.inSubagent == true, owner: e.fromAgent,
+                   agentId: e.agentId, backgrounded: e.backgrounded == true, promptId: e.promptId,
+                   fingerprint: e.fingerprint, going: e.backgroundTasks?.filter { $0.kind != .command }.map(\.id),
+                   claudePid: e.claudePid, background: e.backgroundTasks.map { BackgroundWork($0, scheduled: e.scheduled ?? 0) })
+    }
+
     /// A «Чат N» chat (HD-116) is named once by its agent's first prompt: the prompt's first visible line, else (a slash
     /// command, only an image) the agent's terminal title if it set one («Claude Code» is claude's own, no name). The branch
     /// keeps its name.
@@ -97,21 +103,18 @@ extension AppState {
         perform { $0.renameTask(id: task.id, name: name) }
     }
 
-    /// Terminal-side signals; bell/OSC notifications mean "waiting" only for agent leaves,
-    /// and for a host terminal's ssh shell when `ssh_terminal_bell` is on.
+    /// Terminal-side signals; bell/OSC notifications mean "waiting" only for agent leaves (`fold`).
     func signal(_ signal: AgentSignal, leaf leafId: UUID) {
         guard let leaf = liveLeaf(leafId, tab: nil) else { return }
-        switch signal {
-        case .bell, .desktopNotification:
-            let hostBell = leaf.kind == .shell && config.sshTerminalBell && hostShellHost(ofLeaf: leaf.id) != nil
-            if (leaf.kind == .shell || leaf.kind == .editor || leaf.kind == .browser) && !hostBell { return }
-        default: break
-        }
+        // What another session said waited for an answer about the process that is gone now.
+        if [.relaunched, .agentGone].contains(signal) { heldHooks[leaf.id] = nil }
+        if case .exited = signal { heldHooks[leaf.id] = nil }
         apply(signal, leaf: leaf)
+        if [.lost(.connection), .relaunched, .agentGone].contains(signal) || !statuses.status(leaf.id).inTurn { clearStep(leaf.id) }
         wakeTabWaiters(leaf.id)  // an exit may leave the status as it was
         subSessionSignal(leaf: leaf.id)
         switch signal {
-        case .exited: updateSubagents(leaf.id, .exited)
+        case .exited, .agentGone: updateSubagents(leaf.id, .exited)
         case .relaunched:
             updateSubagents(leaf.id, .reset)
             // The new process starts in the tab's folder; a server's agent may live on in tmux where it was.
@@ -155,15 +158,8 @@ extension AppState {
         taskState(allLeaves(of: task).map { chatState(ownState(ofLeaf: $0.id, kind: $0.kind), leaf: $0) })
     }
 
-    /// `own`, or «на лимите» when there is nothing more important to say and a new prompt could not run (HD-196).
-    private func withAccountLimit(_ own: AgentState, kinds: [LeafKind], seen: Bool) -> AgentState {
-        (own == .idle || own == .done && seen) && kinds.contains(where: atLimit) ? .limit : own
-    }
-
-    /// What a leaf shows: its own state, or the account's limit in its place (`withAccountLimit`).
-    func displayState(ofLeaf id: UUID, kind: LeafKind) -> AgentState {
-        withAccountLimit(ownState(ofLeaf: id, kind: kind), kinds: [kind], seen: !statuses.status(id).unseen)
-    }
+    /// What a leaf shows. The account's limit is no state of a chat: the meter at the sidebar's bottom has it (HD-204).
+    func displayState(ofLeaf id: UUID, kind: LeafKind) -> AgentState { ownState(ofLeaf: id, kind: kind) }
 
     /// When the reached limits of these leaves' agents reset (the latest), as «20:20» / «пн 20:20»; nil — unknown.
     func limitClock(of leaves: [Leaf]) -> String? {
@@ -183,30 +179,44 @@ extension AppState {
         return L10n.limitUntil(clock)
     }
 
+    enum Unheard { case noConnection, deaf }
+
+    /// Why a server's agent cannot be heard now; nil — it can (or runs on this Mac).
+    func unheard(_ leaf: Leaf) -> Unheard? {
+        guard let host = remoteLeafHost(leaf.id).map({ remote.hosts[$0] ?? HostInfo() }) else { return nil }
+        return host.state != .connected ? .noConnection : host.canHear ? nil : .deaf
+    }
+
     /// «неизвестно: нет связи», below «Последнее: ждал разрешения, 14:02» (after a relaunch nothing earlier is known).
     func unknownText(_ leaves: [Leaf]) -> String {
         guard let leaf = leaves.first(where: { state(ofLeaf: $0.id) == .unknown }) else { return L10n.statusLabel(.unknown) }
         let s = statuses.status(leaf.id)
-        guard let lost = s.lost, lost.reason == .connection else { return L10n.unknownRelaunched }
-        let connected = remoteLeafHost(leaf.id).map { remote.hosts[$0]?.state == .connected } ?? true
-        return (connected ? L10n.unknownWasLost : L10n.unknownNoConnection) + "\n"
+        if s.lost?.reason == .noAnswer { return L10n.unknownNoAnswer }
+        let why = unheard(leaf).map { $0 == .noConnection ? L10n.unknownNoConnection : L10n.unknownDeaf }
+        guard let lost = s.lost, lost.reason == .connection else { return why ?? L10n.unknownRelaunched }
+        return (why ?? L10n.unknownWasLost) + "\n"
             + L10n.unknownLast(s.lastKnown, permission: s.attention?.reason == .permission, at: resetClock(lost.at, now: clock(), calendar: .current))
     }
 
-    func displayState(of tab: Tab) -> AgentState {
-        let leaves = tab.root.leaves
-        return withAccountLimit(taskState(leaves.map { ownState(ofLeaf: $0.id, kind: $0.kind) }), kinds: leaves.map(\.kind), seen: doneSeen(leaves))
-    }
+    func displayState(of tab: Tab) -> AgentState { taskState(tab.root.leaves.map { ownState(ofLeaf: $0.id, kind: $0.kind) }) }
 
-    func displayState(of task: HangarTask) -> AgentState {
-        withAccountLimit(ownState(of: task), kinds: allLeaves(of: task).map(\.kind), seen: doneSeen(task))
-    }
+    func displayState(of task: HangarTask) -> AgentState { ownState(of: task) }
 
     private func allLeaves(of task: HangarTask) -> [Leaf] { task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 } }
 
     /// Agent tabs always show a dot; other tabs only when something is going on.
     func showsDot(_ tab: Tab, state: AgentState) -> Bool {
         state != .idle || tab.root.leaves.contains { $0.kind == .claude || $0.kind == .codex }
+    }
+
+    /// The state on a tab of the chat's strip. The only agent tab has none while the chat's row says the same (HD-201); a failed
+    /// command or shell, which the row leaves out (HD-166), always shows here.
+    func tabDot(_ tab: Tab, of taskId: UUID) -> AgentState? {
+        func hasAgent(_ t: Tab) -> Bool { t.root.leaves.contains { $0.kind == .claude || $0.kind == .codex } }
+        let state = displayState(of: tab)
+        guard showsDot(tab, state: state), let task = self.state.tasks.first(where: { $0.id == taskId }) else { return nil }
+        let onlyAgent = hasAgent(tab) && !task.tabs.contains { $0.id != tab.id && hasAgent($0) }
+        return onlyAgent && state == displayState(of: task) ? nil : state
     }
 
     /// Agents that keep the Mac awake: in a turn, or answered with listed subagents still running (HD-190). Background commands
@@ -219,22 +229,31 @@ extension AppState {
     private func apply(_ signal: AgentSignal, leaf: Leaf) {
         var board = statuses
         let t = board.apply(signal, leaf: leaf.id, agent: sessionAgent(leaf.kind), now: clock())
+        rememberAgent(signal, leaf: leaf, unknown: board.status(leaf.id).lost != nil)
         seenOnArrival(&board, leaf: leaf.id)
-        // Writing `statuses` notifies observers even when nothing changed.
-        guard board != statuses else { return }
-        let old = statuses.status(leaf.id)
-        statuses = board
-        attentionChanged(leaf.id, from: old.attention, to: board.status(leaf.id).attention)
-        wakeTabWaiters(leaf.id)
-        if board.status(leaf.id).inTurn, !old.inTurn {
-            for (token, w) in workingWaiters where w.leaf == leaf.id { finishWaiter(token, started: true) }
-        }
+        guard commit(board, leaf: leaf.id) else { return }
         if let t {
             if t.to == .done {
                 onLeafDone?(t.leaf)
                 refreshHead(ofLeaf: t.leaf)
             }
         }
+    }
+
+    /// Everyone who follows the leaf's status learns of the new one. False — nothing changed.
+    @discardableResult func commit(_ board: StatusBoard, leaf: UUID) -> Bool {
+        // Writing `statuses` notifies observers even when nothing changed.
+        guard board != statuses else { return false }
+        let old = statuses.status(leaf)
+        statuses = board
+        watchShellAgent(leaf)
+        // Held events are told as one change (`handOver`).
+        if replayingLeaf != leaf { attentionChanged(leaf, from: old.attention, to: board.status(leaf).attention) }
+        wakeTabWaiters(leaf)
+        if board.status(leaf).inTurn, !old.inTurn {
+            for (token, w) in workingWaiters where w.leaf == leaf { finishWaiter(token, started: true) }
+        }
+        return true
     }
 
     /// `tabs send --wait`: true once the leaf's turn is on, false after `sendWaitTimeout` (no polling: `apply` wakes it).
@@ -255,7 +274,7 @@ extension AppState {
         workingWaiters.removeValue(forKey: token)?.done.resume(returning: started)
     }
 
-    private func sessionAgent(_ kind: LeafKind) -> SessionAgent? {
+    func sessionAgent(_ kind: LeafKind) -> SessionAgent? {
         kind == .claude ? .claude : kind == .codex ? .codex : nil
     }
 
@@ -342,7 +361,7 @@ extension AppState {
 
     /// The leaf of an unarchived task; with `tab`, it must be in that tab or one it was launched under before a
     /// merge / move / detach (`formerTabs`) — a panel leaf is its own tab.
-    private func liveLeaf(_ id: UUID, tab: UUID?) -> Leaf? {
+    func liveLeaf(_ id: UUID, tab: UUID?) -> Leaf? {
         for task in state.tasks where !task.archived {
             if let leaf = task.drawer.leaf, leaf.id == id { return tab == nil || tab == id ? leaf : nil }
             for t in task.tabs {

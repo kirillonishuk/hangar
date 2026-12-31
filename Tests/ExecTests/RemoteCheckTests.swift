@@ -236,11 +236,36 @@ import TestSupport
             #expect(rep.remoteVersion == 3)
             #expect(rep.claudeDir == "/cfg/claude")
             #expect(rep.codexHome == f.home + "/.codex")
-            // Read-only: tools only asked for their version, nothing written under HOME, sudo / package managers never run.
+            // Read-only: tools only asked for their version, the socket client whether it knows unix sockets, nothing written under HOME, sudo / package managers never run.
             let calls = (try String(contentsOfFile: f.root + "/calls", encoding: .utf8)).split(separator: "\n").sorted()
-            #expect(calls == ["claude --version", "curl --version", "git --version", "tmux -V"], "\(sh)")
+            #expect(calls == ["claude --version", "curl --version", "git --version", "python3 -I -c import socket; socket.socket(socket.AF_UNIX)", "tmux -V"], "\(sh)")
             #expect(try FileManager.default.subpathsOfDirectory(atPath: f.home).sorted() == before)
         }
+    }
+
+    /// A hanging `--version` must not outlive the check: `timeout`, where the server has one that takes seconds first.
+    @Test(arguments: [true, false]) func versionsAreBounded(modern: Bool) async throws {
+        let f = try fixture(); defer { f.cleanup() }
+        try writeScript("#!/bin/sh\n\(modern ? "" : "exit 127\n")b=${0%/*}\necho \"$1 ${2##*/}\" >> \"${b%/*}/bounds\"\nshift; exec \"$@\"\n", to: f.bin + "/timeout")
+        let r = try await Runner.local.run(["/usr/bin/env", "-i", "PATH=" + f.bin, "HOME=" + f.home, "/bin/sh", "-c", serverCheckScript], "/")
+        #expect(try #require(parseServerReport(r.stdout)).tools[.git]?.version == "git version 2.43.0")
+        let bounds = ((try? String(contentsOfFile: f.root + "/bounds", encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+        #expect(bounds == (modern ? ["1 sh", "10 git", "10 tmux", "10 claude", "10 curl"] : []))
+    }
+
+    /// A client is named only if it can open a unix socket: a `python3` that is only a stub and an `nc` without `-U` cannot.
+    @Test(arguments: [(true, true, "python3"), (false, true, "nc"), (false, false, nil)] as [(Bool, Bool, String?)])
+    func theClientMustWork(python: Bool, nc: Bool, want: String?) async throws {
+        let root = NSTemporaryDirectory() + "hangar-client-\(UUID().uuidString)", bin = root + "/bin"
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
+        for t in ["tr", "id", "uname", "head", "sed", "cut"] {
+            try FileManager.default.createSymbolicLink(atPath: bin + "/" + t, withDestinationPath: (t == "tr" ? "/usr/bin/" : FileManager.default.fileExists(atPath: "/usr/bin/" + t) ? "/usr/bin/" : "/bin/") + t)
+        }
+        try writeScript("#!/bin/sh\nexit \(python ? 0 : 1)\n", to: bin + "/python3")
+        try writeScript("#!/bin/sh\necho 'usage: nc [-hlnruvz]\(nc ? " [-U path]" : "") host port' >&2\nexit 1\n", to: bin + "/nc")
+        let r = try await Runner.local.run(["/usr/bin/env", "-i", "PATH=" + bin, "HOME=" + root, "/bin/sh", "-c", serverCheckScript], "/")
+        #expect(try #require(parseServerReport(r.stdout)).socketClient == want)
     }
 
     @Test func scriptIsPOSIX() async throws {

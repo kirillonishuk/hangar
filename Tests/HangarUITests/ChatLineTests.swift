@@ -198,13 +198,47 @@ import Workspace
     /// Who works, failed or waits has a line round the card; the rest have none.
     @Test func theOutlineOfEachState() {
         let expected: [AgentState: StateOutline] = [.working: .working, .failed: .failed, .waiting: .waiting]
-        for state in AgentState.allCases { #expect(StateOutline(state) == expected[state], "\(state)") }
-        #expect(StateOutline.allCases.map { StateOutline.opacity($0, increaseContrast: false) } == [Theme.Opacity.outline, Theme.Opacity.outlineFailed, 1])
+        for state in AgentState.allCases {
+            #expect(StateOutline(state, seen: true) == expected[state], "\(state)")
+            #expect(StateOutline(state, seen: false) == (state == .done ? .done : expected[state]), "\(state)")
+        }
+        #expect(StateOutline.allCases.map { StateOutline.opacity($0, increaseContrast: false) } == [Theme.Opacity.outline, Theme.Opacity.outline, Theme.Opacity.outlineFailed, 1])
         #expect(StateOutline.allCases.allSatisfy { StateOutline.opacity($0, increaseContrast: true) == 1 })
         // Only who waits is filled, chosen or not.
         #expect(StateOutline.allCases.filter { HoverPalette.rest($0, selected: false) != nil } == [.waiting])
         #expect(HoverPalette.rest(nil, selected: false) == nil && HoverPalette.rest(.working, selected: true) == Theme.ui.selected)
         #expect(HoverPalette.rest(.waiting, selected: true) != Theme.ui.selected)
+    }
+
+    /// A new answer is framed until the chat is viewed; while its subagents run it is work (HD-206).
+    @Test func aNewAnswerIsFramedUntilViewed() {
+        let w = World(at: start); defer { w.end() }
+        func outlines() -> [StateOutline?] { [true, false].map { w.app.outline(of: w.task, nests: $0) } }
+        #expect(outlines() == [nil, nil])
+        w.hook(.prompt)
+        w.subagents(1)
+        stopWith(w, running(0))
+        #expect(outlines() == [.working, .working] && !w.app.doneSeen(w.task))
+        w.hook(.subagentStop) { $0.agentId = "a0" }
+        #expect(outlines() == [.done, .done])
+        w.app.statuses.markSeen(w.leaf())
+        #expect(outlines() == [nil, nil])
+        w.app.markUnread(taskId: w.chat)
+        #expect(outlines() == [.done, .done])
+    }
+
+    /// A folded sub-chat's new answer is no news of the parent: no check there, no frame.
+    @Test func aFoldedSubChatsAnswerDoesNotFrameTheParent() throws {
+        var s = WorkspaceState()
+        let p = s.addProject(name: "p", path: "/tmp"), parent = s.addTask(projectId: p, name: "Чат")
+        let added = s.addSubSession(parent: parent, name: "Подчат", kind: .claude), sub = try #require(added).task
+        s.select(tab: .project(p))
+        s.setSubsCollapsed(taskId: parent, true)
+        let w = World(state: s, at: start); defer { w.end() }
+        let task = try #require(w.app.state.tasks.first { $0.id == sub }), tab = task.tabs[0], leaf = tab.root.leaves[0].id
+        w.app.handle(.event(EventMessage(tab: tab.id, leaf: leaf, kind: .prompt)))
+        w.app.handle(.event(EventMessage(tab: tab.id, leaf: leaf, kind: .stop)))
+        #expect(w.app.outline(of: task, nests: true) == .done && w.app.outline(of: w.task, nests: true) == nil)
     }
 
     private func stopWith(_ w: World, _ tasks: [AgentStatus.BackgroundTask]?, _ message: String = "Готово") { w.hook(.stop) { $0.message = message; $0.backgroundTasks = tasks } }
@@ -278,7 +312,7 @@ import Workspace
         case "lost": w.app.signal(.lost(.connection), leaf: w.leaf())
         default: w.app.hideSubagents(w.app.subagentRows(of: w.task))
         }
-        #expect(w.app.shownState(of: w.task) != .working && w.app.outline(of: w.task, nests: true) == nil, "\(end)")
+        #expect(w.app.shownState(of: w.task) != .working && w.app.outline(of: w.task, nests: true) != .working, "\(end)")
         #expect(w.app.tabBadge(.project(w.project))?.works != true && w.app.tabBadge(.project(w.project))?.state != .working)
         #expect(w.app.workingLeafCount == 0)
     }

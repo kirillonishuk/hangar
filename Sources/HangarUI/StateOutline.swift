@@ -1,17 +1,19 @@
 import AgentStatus
 import SwiftUI
 
-/// The thin line round a chat's card that says what goes on in it (HD-206): the owner sees who works, failed or waits without
-/// reading. It never moves and takes no place. `limit` and `unknown` have none: nothing runs and nothing is broken, the icon
-/// and the words tell; done and quiet need none. Not in the rail: the icon on the tile's corner would lie on the line.
+/// The thin line round a chat's card that says what goes on in it (HD-206): the owner sees who works, failed, waits or has
+/// a new answer without reading. It never moves and takes no place. `limit` and `unknown` have none: nothing runs and nothing
+/// is broken, the icon and the words tell; a seen answer and a quiet chat need none. Not in the rail: the icon on the tile's corner would lie on the line.
 enum StateOutline: CaseIterable, Equatable {
-    case working, failed, waiting
+    case working, done, failed, waiting
 
-    init?(_ state: AgentState) {
+    /// `seen`: the answer was looked at; only «done» asks.
+    init?(_ state: AgentState, seen: Bool) {
         switch state {
         case .working: self = .working
         case .failed: self = .failed
         case .waiting: self = .waiting
+        case .done where !seen: self = .done
         case .limit, .unknown, .done, .idle: return nil
         }
     }
@@ -19,7 +21,7 @@ enum StateOutline: CaseIterable, Equatable {
     /// «Increase contrast»: every line at full strength; who waits still has the fill to itself.
     static func opacity(_ outline: StateOutline, increaseContrast: Bool) -> CGFloat {
         switch outline {
-        case .working: increaseContrast ? 1 : Theme.Opacity.outline
+        case .working, .done: increaseContrast ? 1 : Theme.Opacity.outline
         case .failed: increaseContrast ? 1 : Theme.Opacity.outlineFailed
         case .waiting: 1
         }
@@ -28,6 +30,7 @@ enum StateOutline: CaseIterable, Equatable {
     var color: Color {
         let role = switch self {
         case .working: Theme.ui.working
+        case .done: Theme.ui.done
         case .failed: Theme.ui.failed
         case .waiting: Theme.ui.waiting
         }

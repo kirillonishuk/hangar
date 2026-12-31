@@ -318,7 +318,7 @@ extension AppState {
 
     /// What the card's outline says: the same as the icon, so a folded sub-chat that calls speaks here too.
     func outline(of task: HangarTask, nests: Bool) -> StateOutline? {
-        task.archived ? nil : StateOutline(nests ? railState(of: task) : shownState(of: task))
+        task.archived ? nil : StateOutline(nests ? railState(of: task) : shownState(of: task), seen: doneSeen(task))
     }
 }
 

@@ -108,7 +108,7 @@ extension Theme {
         public static let ring: CGFloat = 0.25
         /// The dimming under a sheet or a drop.
         public static let scrim: CGFloat = 0.35
-        /// The outline of a chat that works; one that failed is louder (HD-206).
+        /// The outline of a chat that works or has a new answer; one that failed is louder (HD-206).
         public static let outline: CGFloat = 0.4
         public static let outlineFailed: CGFloat = 0.6
     }

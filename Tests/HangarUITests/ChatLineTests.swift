@@ -292,6 +292,37 @@ import Workspace
         #expect(third.app.displayState(of: third.task) == .idle && third.app.attentionItems.isEmpty)
     }
 
+    /// An error without a text keeps only its code: words in the row and in «Входящие», before and after a restart, also once
+    /// another agent's turn replaced the record.
+    @Test(arguments: ["server_error", "rate_limit"], [false, true]) func anErrorsCodeIsNeverShown(_ code: String, _ replaced: Bool) throws {
+        let w = World([.claude, .claude], at: start); defer { w.end() }
+        w.hook(.prompt)
+        w.hook(.stopFailure) { $0.error = code }
+        if replaced { w.hook(.prompt, tab: 1); w.hook(.interrupt, tab: 1) }
+        let saved = try JSONDecoder().decode(WorkspaceState.self, from: JSONEncoder().encode(w.app.state))
+        let again = World(state: saved, at: after(60)); defer { again.end() }
+        for world in [w, again] {
+            let item = try #require(world.app.attentionItems.first { $0.leafId == w.leaf() })
+            let shown = [world.app.chatLine(of: world.task, now: start).plain, notice(for: item, app: world.app).body]
+            #expect(shown.allSatisfy { !$0.contains(code) }, "\(shown)")
+            if code == "server_error" { #expect(shown.allSatisfy { $0.contains("сервер агента не ответил") }, "\(shown)") }
+        }
+    }
+
+    /// 0.27.0 saved a limit's code as its text.
+    @Test func aSavedLimitCodeIsDropped() throws {
+        let w = World(at: start); defer { w.end() }
+        let leaf = w.leaf()
+        w.app.perform { s in
+            var ended = ChatActivity(at: start, end: .limit, error: "rate_limit")
+            ended.unseen = [.init(leaf: leaf, at: start, end: .limit, text: "rate_limit")]
+            s.setActivity(taskId: w.chat, ended)
+        }
+        let again = World(state: w.app.state, at: after(60)); defer { again.end() }
+        let item = try #require(again.app.attentionItems.first)
+        #expect(item.attention.reason == .limit && item.attention.text == nil && !notice(for: item, app: again.app).body.contains("rate_limit"))
+    }
+
     /// Two agents in one chat: what one ended unseen stays new, whatever the other does after it.
     @Test(arguments: [HookKind.prompt, .stop, .interrupt]) func anotherAgentDoesNotHideAnUnseenEnd(_ next: HookKind) throws {
         let w = World([.claude, .claude], at: start); defer { w.end() }

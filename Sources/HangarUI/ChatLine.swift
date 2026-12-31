@@ -145,9 +145,9 @@ extension AppState {
     return endingLine(text) ?? noticeBody(text)
 }
 
-/// StopFailure's `error` in words; one Hangar does not know — what the agent says itself.
+/// StopFailure's `error` in words; one Hangar does not know — what the agent says itself. An error without a text has its code there.
 @MainActor private func failureText(error: String?, text: String?) -> String {
-    error.flatMap(L10n.agentError) ?? text.flatMap(endingLine) ?? L10n.rowErrorUnknown
+    error.flatMap(L10n.agentError) ?? text.flatMap { L10n.agentError($0) ?? endingLine($0) } ?? L10n.rowErrorUnknown
 }
 
 /// «<1 мин», «12 мин», «3 ч»: one figure, the row's end is narrow.

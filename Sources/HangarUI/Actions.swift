@@ -179,6 +179,9 @@ enum Action: CaseIterable {
     @MainActor func isEnabled(for target: ActionTarget, app: AppState) -> Bool {
         // Keyboard actions on a host's terminal: only its TERMINAL drawer (another ssh shell); ⇧⌘W, F2 and the rest do nothing.
         if case .task(let id) = target, app.isHostShellTask(id) { return self == .toggleDrawer }
+        // No folder to work in yet (HD-205).
+        if case .task(let id) = target, self == .toggleDrawer || self == .newSubSession,
+           app.state.tasks.first(where: { $0.id == id })?.awaitsCopy == true { return false }
         if case .leaf(let task, let tab, let leaf) = target {
             // The diff tab or «Сессии» covers the panes (ruling R3): nothing acts on one unseen.
             guard let loc = app.location(ofLeaf: leaf), loc.task == task, loc.tab == tab, !app.sessionsViewVisible,

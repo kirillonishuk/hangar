@@ -20,6 +20,7 @@ import Workspace
     private func make(_ repo: TempRepo) -> (AppState, project: UUID, old: UUID, leaf: UUID) {
         var s = WorkspaceState()
         let p = s.addProject(name: "app", path: repo.repo)
+        s.setNewChatsInCopy(projectId: p, false)  // HD-183 as it was; with copies — ChatCopyTests
         let old = s.addTask(projectId: p, name: "old")
         s.addTab(taskId: old, kind: .claude)
         s.select(taskId: old)
@@ -37,7 +38,7 @@ import Workspace
         defer { t.cleanup() }
         let (app, p, _, _) = make(t)
         app.perform { s in
-            s.rememberNewTaskChoice(projectId: p, worktree: true, base: "origin/dev")
+            s.rememberBaseBranch(projectId: p, "origin/dev")
             s.select(taskId: nil)
         }
         app.showSessionsView()
@@ -46,7 +47,7 @@ import Workspace
         #expect(chat.id == id && chat.projectId == p && chat.mode == .mainFolder && chat.autoNamed && chat.name == L10n.chatNumbered(1))
         #expect(chat.tabs.map(\.root.leaves.first?.kind) == [app.config.defaultAgent] && !app.sessionsViewVisible)
         // The sheet's memory is the sheet's.
-        #expect(app.project(p)?.worktreeByDefault == true && app.project(p)?.lastBaseBranch == "origin/dev")
+        #expect(app.project(p)?.lastBaseBranch == "origin/dev")
         // Two presses, two chats.
         #expect(app.newChat(in: p) != id && app.selectedTask?.name == L10n.chatNumbered(2))
     }
@@ -203,6 +204,7 @@ import Workspace
         hook(app, old, .prompt, message: "work")
         let id = try #require(app.newChat(in: p))
         #expect(await app.probeRepository(app.project(p)!)?.availability == .notRepository)
+        #expect(await waitUntil { app.freshChats[id] != nil })
         #expect(app.selectedNotice == .folderBusy(app.selectedTask!, copy: false) && app.freshChats[id] == false)
     }
 

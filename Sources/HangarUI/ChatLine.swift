@@ -41,6 +41,10 @@ extension AppState {
             if let background = backgroundPrefix(of: task, unfolded: nests && !shownSubagents(of: task).isEmpty) { line.prefix.append(background) }
             if let folded { line.prefix.append(folded.text) }
         }
+        if !task.archived, let phase = copyPhase(of: task) {
+            if case .failed = phase { line.put(L10n.copyNotMade, ownWords: true) } else { line.put(L10n.copyBeingMade, ownWords: true) }
+            return line
+        }
         let leaves = chatLeaves(of: task)
         switch state {
         case .waiting:

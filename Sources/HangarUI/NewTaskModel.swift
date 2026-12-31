@@ -69,6 +69,8 @@ import Workspace
     /// Every copy the app knows of on the project's machine: all its projects' chats, archived ones too (HD-182).
     @ObservationIgnored private let copyPaths: @MainActor () -> [String]
     @ObservationIgnored private let copyQueue: CopyQueue
+    /// The folder git is about to make; called again when another number is tried.
+    @ObservationIgnored var willMake: (String) -> Void = { _ in }
     /// What was in the copies folder when it was last read (load, fetch, create).
     @ObservationIgnored private var folderNames: [String] = []
     @ObservationIgnored private let project: Project
@@ -104,7 +106,7 @@ import Workspace
         self.copyQueue = copyQueue
         self.git = git
         self.taskBranches = taskBranches
-        worktree = project.worktreeByDefault
+        worktree = project.newChatsInCopy
         // A repository loads its branches as before (`.loading`); the rest is final until `load` says otherwise.
         head = known?.head
         if let known, known.availability != .ready, known.availability != .loading {
@@ -143,7 +145,8 @@ import Workspace
         return Probe(availability: await git.hasCommits() ? .ready : .noCommits, head: head)
     }
 
-    func load() async {
+    /// `fetching: false`: the branches as they are here.
+    func load(fetching: Bool = true) async {
         let isRepository: Bool
         do { isRepository = try await git.isRepository() } catch RemoteHostError.notConnected(let host) {
             availability = .hostOffline(host)
@@ -176,7 +179,7 @@ import Workspace
         availability = .ready
         suggestBranch()
         // The sheet closed while loading: its fetch would outlive it (`runFetch`'s task doesn't inherit cancellation).
-        guard !Task.isCancelled else { return }
+        guard fetching, !Task.isCancelled else { return }
         await refresh()
     }
 
@@ -270,6 +273,7 @@ import Workspace
                 guard branchError == nil else { return nil }
             }
             let path = copyPath(in: copiesRoot, name: copyName(number)), branch = target.name
+            willMake(path)
             do {
                 switch target {
                 case .new: try await git.addWorktree(path: path, newBranch: branch, base: base)

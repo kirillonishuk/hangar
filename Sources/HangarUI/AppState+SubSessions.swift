@@ -51,6 +51,7 @@ extension AppState {
         guard let parent = state.tasks.first(where: { $0.id == parentId && !$0.archived }) else {
             return .failure(ControlError(code: .notFound, message: "parent is gone"))
         }
+        guard !parent.awaitsCopy else { return .failure(noCopyYet) }
         let free = state.isFreeChatTask(parent)
         var mode: TaskMode?, setup: String?
         if worktree {

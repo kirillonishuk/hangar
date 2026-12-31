@@ -1580,7 +1580,8 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
             }
             // The visible task's diff base may be this project's default.
             if self?.app.selectedTask?.projectId == id { self?.app.inspector.baseChanged() }
-        }, onNotifications: { [weak self] in self?.app.setProjectNotifications(id, $0) }, onKeepWorktreesBeside: { [weak self] in
+        }, onNotifications: { [weak self] in self?.app.setProjectNotifications(id, $0) },
+        onNewChatsInCopy: { [weak self] on in self?.app.perform { $0.setNewChatsInCopy(projectId: id, on) } }, onKeepWorktreesBeside: { [weak self] in
             self?.app.perform { s in s.projects.firstIndex { $0.id == id }.map { s.projects[$0].worktreeRoot = nil } }
         }, onActions: { [weak self] actions, hidden in self?.app.perform { $0.setActions(projectId: id, actions, hidden: hidden) } },
         loadRepo: { [weak self] in await self?.app.loadRepoActions(folder: project.path, project: project) ?? RepoActions() },

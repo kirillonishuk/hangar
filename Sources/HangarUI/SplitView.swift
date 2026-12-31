@@ -680,6 +680,7 @@ final class PaneFrameView: NSView {
             self?.diffHosts.values.forEach { $0.editor.page.send(.appearance(look)) }
             self?.spareDiffPage?.send(.appearance(look))
         }
+        app.typesInField = { [weak self] in self?.window?.firstResponder is NSText }
         app.diffUnsaved = { [weak self] in self?.diffHosts.values.filter(\.editor.hasUnsaved).count ?? 0 }
         app.diffUnsavedPaths = { [weak self] in self?.diffHosts.values.compactMap(\.editor.unsavedPath) ?? [] }
         app.diffUnsavedPath = { [weak self] task in self?.diffHosts[task]?.editor.unsavedPath }
@@ -769,6 +770,7 @@ final class PaneFrameView: NSView {
 
     /// ⌘J (⌃`) and the bar: expand (focus goes into the shell) or collapse (focus returns to the tab if it was in the shell).
     func toggleDrawer(taskId: UUID) {
+        if let task = app.state.tasks.first(where: { $0.id == taskId }), app.refusesTabs(task) { return }
         let focusWasInDrawer = drawer.focusedLeaf != nil
         app.perform { $0.toggleDrawer(taskId: taskId) }
         if app.state.tasks.first(where: { $0.id == taskId })?.drawer.visible == true {

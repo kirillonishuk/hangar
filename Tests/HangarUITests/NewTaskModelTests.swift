@@ -9,11 +9,11 @@ import TestSupport
 
 /// Real temp repositories (bare origin + clone); no mocked git output.
 @MainActor @Suite struct NewTaskModelTests {
-    private func model(_ t: TempRepo, path: String? = nil, worktreeByDefault: Bool = false, lastBase: String? = nil,
+    private func model(_ t: TempRepo, path: String? = nil, newChatsInCopy: Bool = false, lastBase: String? = nil,
                        root: String? = nil) -> NewTaskModel {
         let dir = path ?? t.repo
         let project = Project(name: "p", location: .local(path: dir), lastBaseBranch: lastBase,
-                              worktreeByDefault: worktreeByDefault, worktreeRoot: root)
+                              newChatsInCopy: newChatsInCopy, worktreeRoot: root)
         return NewTaskModel(project: project, git: Git(repo: dir), taskBranches: [])
     }
 
@@ -67,7 +67,7 @@ import TestSupport
         defer { t.cleanup() }
         L10n.language = .ru
         defer { L10n.language = .system }
-        let project = Project(name: "p", location: .local(path: t.repo), worktreeByDefault: true)
+        let project = Project(name: "p", location: .local(path: t.repo), newChatsInCopy: true)
         let names = OSAllocatedUnfairLock(initialState: ["Чат 1"])
         let m = NewTaskModel(project: project, git: Git(repo: t.repo), taskBranches: [], chatNames: { names.withLock { $0 } })
         await m.load()
@@ -86,7 +86,7 @@ import TestSupport
         defer { t.cleanup() }
         try await t.git("branch", "release", in: t.repo)
         try await t.pushBranch("release")
-        let m = model(t, worktreeByDefault: true, lastBase: "origin/release")
+        let m = model(t, newChatsInCopy: true, lastBase: "origin/release")
         #expect(m.worktree == true)
         await m.load()
         #expect(m.availability == .ready)
@@ -135,7 +135,7 @@ import TestSupport
         let t = try await repo()
         defer { t.cleanup() }
         try await t.git("branch", "fix", in: t.repo)
-        let m = model(t, worktreeByDefault: true)
+        let m = model(t, newChatsInCopy: true)
         await m.load()
         m.name = "n"
         m.branch = "fix"
@@ -173,7 +173,7 @@ import TestSupport
             try FileManager.default.createDirectory(atPath: t.repo + ".worktrees/" + folder, withIntermediateDirectories: true)
         }
         let chats = [t.repo + ".worktrees/worktree-6", t.root + "/elsewhere/worktree-7"]
-        let project = Project(name: "p", location: .local(path: t.repo), worktreeByDefault: true)
+        let project = Project(name: "p", location: .local(path: t.repo), newChatsInCopy: true)
         let m = NewTaskModel(project: project, git: Git(repo: t.repo), taskBranches: [], copyPaths: { chats })
         await m.load()
         #expect(m.branch == "worktree-7")
@@ -198,7 +198,7 @@ import TestSupport
         try await t.git("worktree", "add", "-q", "--detach", folder + "/worktree-2", "main", in: t.repo)
         try await t.git("worktree", "add", "-q", "--detach", t.root + "/other/worktree-3", "main", in: t.repo)
         try FileManager.default.removeItem(atPath: folder)
-        let project = Project(name: "p", location: .local(path: t.repo), worktreeByDefault: true, worktreeRoot: root)
+        let project = Project(name: "p", location: .local(path: t.repo), newChatsInCopy: true, worktreeRoot: root)
         let m = NewTaskModel(project: project, git: Git(repo: t.repo), taskBranches: [])
         await m.load()
         #expect(m.branch == "worktree-3")
@@ -211,7 +211,7 @@ import TestSupport
     @Test func numberIsRecountedBeforeCreate() async throws {
         let t = try await repo()
         defer { t.cleanup() }
-        let m = model(t, worktreeByDefault: true)
+        let m = model(t, newChatsInCopy: true)
         await m.load()
         #expect(m.branch == "worktree-1")
         try await t.git("branch", "worktree-1", in: t.repo)
@@ -232,7 +232,7 @@ import TestSupport
     @Test func numberTakenInTheLastMomentGivesTheNext() async throws {
         let t = try await repo()
         defer { t.cleanup() }
-        let project = Project(name: "p", location: .local(path: t.repo), worktreeByDefault: true)
+        let project = Project(name: "p", location: .local(path: t.repo), newChatsInCopy: true)
         let tries = OSAllocatedUnfairLock(initialState: 0)
         let m = NewTaskModel(project: project, git: racing(t, every: false, tries: tries), taskBranches: [])
         await m.load()
@@ -259,7 +259,7 @@ import TestSupport
         let t = try await repo()
         defer { t.cleanup() }
         try t.failingPostCheckoutHook()
-        let m = model(t, worktreeByDefault: true)
+        let m = model(t, newChatsInCopy: true)
         await m.load()
         #expect(await m.create(skipFetch: false) == nil)
         #expect(m.createError?.contains("hook says no") == true)
@@ -274,7 +274,7 @@ import TestSupport
         defer { a.cleanup(); b.cleanup() }
         let root = a.root + "/shared", queue = CopyQueue()
         func model(_ t: TempRepo) async -> NewTaskModel {
-            let m = NewTaskModel(project: Project(name: "p", location: .local(path: t.repo), worktreeByDefault: true, worktreeRoot: root),
+            let m = NewTaskModel(project: Project(name: "p", location: .local(path: t.repo), newChatsInCopy: true, worktreeRoot: root),
                                  git: Git(repo: t.repo), taskBranches: [], copyQueue: queue)
             await m.load()
             return m
@@ -299,7 +299,7 @@ import TestSupport
         try await t.pushBranch("JS-14914")
         try await t.git("checkout", "-q", "main", in: t.repo)
         try await t.git("branch", "-q", "-D", "JS-14914", in: t.repo)
-        let m = model(t, worktreeByDefault: true)
+        let m = model(t, newChatsInCopy: true)
         await m.load()
         m.name = "Dubai"
         m.pickBranch("origin/JS-14914")
@@ -318,7 +318,7 @@ import TestSupport
         let t = try await repo()
         defer { t.cleanup() }
         try await t.git("worktree", "add", "-q", "-b", "busy", t.repo + ".worktrees/busy", "main", in: t.repo)
-        let project = Project(name: "p", location: .local(path: t.repo), worktreeByDefault: true)
+        let project = Project(name: "p", location: .local(path: t.repo), newChatsInCopy: true)
         let m = NewTaskModel(project: project, git: Git(repo: t.repo), taskBranches: [],
                              branchHolder: { $1.hasSuffix(".worktrees/busy") ? L10n.branchCheckedOutInChat($0, "Чужой чат") : nil })
         await m.load()
@@ -331,7 +331,7 @@ import TestSupport
 
     /// A host that isn't connected is «not connected», not «not a repository».
     @Test func offlineHostIsNotNotARepository() async {
-        let project = Project(name: "p", location: .ssh(host: "dev", path: "/srv/app"), worktreeByDefault: true)
+        let project = Project(name: "p", location: .ssh(host: "dev", path: "/srv/app"), newChatsInCopy: true)
         let git = Git(repo: "/srv/app", runner: Runner { _, _ in throw RemoteHostError.notConnected("dev") })
         let m = NewTaskModel(project: project, git: git, taskBranches: [])
         await m.load()
@@ -342,7 +342,7 @@ import TestSupport
     @Test func createMakesWorktreeFromBase() async throws {
         let t = try await repo()
         defer { t.cleanup() }
-        let m = model(t, worktreeByDefault: true)
+        let m = model(t, newChatsInCopy: true)
         await m.load()
         m.name = "Починить логин"
         let path = t.repo + ".worktrees/worktree-1"
@@ -356,7 +356,7 @@ import TestSupport
         let t = try await repo()
         defer { t.cleanup() }
         let root = t.root + "/wt root"
-        let m = model(t, worktreeByDefault: true, root: root)
+        let m = model(t, newChatsInCopy: true, root: root)
         await m.load()
         m.name = "a b"
         #expect(await m.create(skipFetch: false) == .worktree(path: root + "/worktree-1", branch: "worktree-1", base: "origin/main"))
@@ -367,7 +367,7 @@ import TestSupport
         let t = try await repo()
         defer { t.cleanup() }
         try await t.git("remote", "set-url", "origin", "/nonexistent", in: t.repo)
-        let m = model(t, worktreeByDefault: true)
+        let m = model(t, newChatsInCopy: true)
         await m.load()
         m.name = "task"
         #expect(await m.create(skipFetch: false) == nil)
@@ -391,7 +391,7 @@ import TestSupport
             }
             return try await Runner.local.run(args, cwd)
         })
-        let m = NewTaskModel(project: Project(name: "p", location: .local(path: t.repo), worktreeByDefault: true), git: git, taskBranches: [])
+        let m = NewTaskModel(project: Project(name: "p", location: .local(path: t.repo), newChatsInCopy: true), git: git, taskBranches: [])
         await m.load()
         #expect(await m.create(skipFetch: false) == nil)
         #expect(m.createError?.isEmpty == false)
@@ -404,7 +404,7 @@ import TestSupport
         let t = try await emptyRepo()
         defer { t.cleanup() }
         try await t.commit(file: "a.txt", on: "main")
-        let m = model(t, worktreeByDefault: true)
+        let m = model(t, newChatsInCopy: true)
         await m.load()
         #expect(m.fetch == .noRemote)
         #expect(m.base == "main")
@@ -415,7 +415,7 @@ import TestSupport
     @Test func emptyRepoDisablesWorktree() async throws {
         let t = try await emptyRepo()
         defer { t.cleanup() }
-        let m = model(t, worktreeByDefault: true)
+        let m = model(t, newChatsInCopy: true)
         await m.load()
         #expect(m.availability == .noCommits)
         // The switch shows off (and disabled): the remembered «worktree» can't block creating.
@@ -429,7 +429,7 @@ import TestSupport
         let dir = NSTemporaryDirectory() + "hangar-plain-\(UUID().uuidString)"
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: dir) }
-        let project = Project(name: "p", location: .local(path: dir), worktreeByDefault: true)
+        let project = Project(name: "p", location: .local(path: dir), newChatsInCopy: true)
         let m = NewTaskModel(project: project, git: Git(repo: dir), taskBranches: [])
         await m.load()
         #expect(m.availability == .notRepository)
@@ -445,7 +445,7 @@ import TestSupport
         defer { try? FileManager.default.removeItem(atPath: dir) }
         let known = await NewTaskModel.probe(Git(repo: dir))
         #expect(known == NewTaskModel.Probe(availability: .notRepository))
-        let project = Project(name: "p", location: .local(path: dir), worktreeByDefault: true)
+        let project = Project(name: "p", location: .local(path: dir), newChatsInCopy: true)
         let m = NewTaskModel(project: project, git: Git(repo: dir), taskBranches: [], known: known)
         #expect(m.availability == .notRepository && !m.worktree)
         await m.load()
@@ -455,7 +455,7 @@ import TestSupport
         defer { t.cleanup() }
         let ready = await NewTaskModel.probe(Git(repo: t.repo))
         #expect(ready == NewTaskModel.Probe(availability: .ready, head: .branch("main")))
-        let r = NewTaskModel(project: Project(name: "r", location: .local(path: t.repo), worktreeByDefault: true),
+        let r = NewTaskModel(project: Project(name: "r", location: .local(path: t.repo), newChatsInCopy: true),
                              git: Git(repo: t.repo), taskBranches: [], known: ready)
         #expect(r.availability == .loading && r.worktree && r.head == .branch("main"))
         // A remote project's remembered answer is shown but doesn't turn the copy off: `load` decides.
@@ -472,7 +472,7 @@ import TestSupport
         // A remote that never answers (the helper just sleeps).
         try await t.git("config", "protocol.ext.allow", "always", in: t.repo)
         try await t.git("remote", "set-url", "origin", "ext::sleep 120", in: t.repo)
-        let m = model(t, worktreeByDefault: true)
+        let m = model(t, newChatsInCopy: true)
         let loading = Task { await m.load() }
         // Long deadlines: under a full parallel run load() and create's first awaits wait for busy git spawns.
         try await wait(polls: 4500) { m.fetch == .running }
@@ -547,7 +547,6 @@ import TestSupport
         app.createTask(projectId: p, name: "t", firstMessage: "",
                        mode: .worktree(path: "/tmp/p.worktrees/t", branch: "t", base: "origin/dev"))
         let project = try #require(app.project(p))
-        #expect(project.worktreeByDefault == true)
         #expect(project.lastBaseBranch == "origin/dev")
         let task = try #require(app.state.tasks.first)
         #expect(app.state.selectedTaskId == task.id)
@@ -555,7 +554,7 @@ import TestSupport
         #expect(app.taskBranches(p) == ["t"])
 
         app.createTask(projectId: p, name: "u", firstMessage: "", mode: .mainFolder)
-        #expect(app.project(p)?.worktreeByDefault == false)
+        #expect(app.project(p)?.newChatsInCopy == true)  // a choice in the sheet is for that chat only
         #expect(app.project(p)?.lastBaseBranch == "origin/dev")
     }
 

@@ -165,7 +165,7 @@ import Workspace
         #expect(app.controlCreating == 0)
         // The sheet's remembered choice is the user's, not the CLI's.
         let repoProject = try #require(app.state.projects.first { $0.name == "repo" })
-        #expect(!repoProject.worktreeByDefault && repoProject.lastBaseBranch == nil)
+        #expect(repoProject.newChatsInCopy && repoProject.lastBaseBranch == nil)
 
         // Wire messages are English, never L10n.
         let taken = await error(app, .tasksCreate(project: "repo", name: "Again", worktree: true, base: nil, branch: "feat/JS-13333", prompt: nil))

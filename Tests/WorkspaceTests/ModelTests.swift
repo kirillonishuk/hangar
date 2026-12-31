@@ -349,7 +349,7 @@ import Testing
          "selectedTaskId":"\(t)","inspectorVisible":true}
         """
         let s = try JSONDecoder().decode(WorkspaceState.self, from: Data(json.utf8))
-        #expect(s.projects.map(\.name) == ["app"] && s.projects[0].worktreeByDefault && !s.projects[0].tabHidden)
+        #expect(s.projects.map(\.name) == ["app"] && !s.projects[0].tabHidden)
         #expect(s.selectedTaskId == t && s.tasks.map(\.id) == [t])
         #expect(!String(decoding: try JSONEncoder().encode(s), as: UTF8.self).contains("\"collapsed\""))
     }
@@ -585,11 +585,11 @@ import Testing
         let id = UUID().uuidString
         let json = #"{"id":"\#(id)","name":"a","location":{"local":{"path":"/r"}}}"#
         let p = try JSONDecoder().decode(Project.self, from: Data(json.utf8))
-        #expect(p.worktreeByDefault == false && p.worktreeRoot == nil)
+        #expect(p.newChatsInCopy && p.worktreeRoot == nil)
         #expect(p.worktreeCopy == nil && p.setupCommand == nil)
         var s = WorkspaceState(projects: [p])
         s.projects[0].worktreeRoot = "/wt"
-        s.projects[0].worktreeByDefault = true
+        s.projects[0].newChatsInCopy = false
         #expect(try JSONDecoder().decode(WorkspaceState.self, from: JSONEncoder().encode(s)) == s)
     }
 
@@ -613,14 +613,29 @@ import Testing
         #expect(s.tasks[0].drawer.leaf?.cwd == "/repo/app")
     }
 
-    @Test func rememberNewTaskChoice() {
-        var (s, p) = makeState()
-        s.projects[0].lastBaseBranch = "origin/main"
-        s.rememberNewTaskChoice(projectId: p, worktree: true, base: nil)
-        #expect(s.projects[0].worktreeByDefault && s.projects[0].lastBaseBranch == "origin/main")
-        s.rememberNewTaskChoice(projectId: p, worktree: false, base: "origin/dev")
-        #expect(!s.projects[0].worktreeByDefault && s.projects[0].lastBaseBranch == "origin/dev")
+    /// HD-205: the sheet's last choice, saved by older versions, is not the owner turning copies off.
+    @Test(arguments: ["", #","worktreeByDefault":false"#, #","worktreeByDefault":true"#]) func copiesAreOnForOlderProjects(_ old: String) throws {
+        let json = #"{"id":"\#(UUID())","name":"app","location":{"local":{"path":"/repo"}}\#(old)}"#
+        var project = try JSONDecoder().decode(Project.self, from: Data(json.utf8))
+        #expect(project.newChatsInCopy)
+        project.newChatsInCopy = false
+        #expect(try JSONDecoder().decode(Project.self, from: JSONEncoder().encode(project)) == project)
     }
+
+    @Test func aChatWithoutItsCopySettles() throws {
+        var (s, p) = makeState()
+        let t = s.addTask(projectId: p, name: "x")
+        s.awaitCopy(taskId: t)
+        s = try JSONDecoder().decode(WorkspaceState.self, from: JSONEncoder().encode(s))
+        #expect(s.tasks[0].awaitsCopy && s.tasks[0].tabs.isEmpty)
+        s.settle(taskId: t, in: .worktree(path: "/w/worktree-1", branch: "worktree-1", base: "main"))
+        s.addTab(taskId: t, kind: .claude)
+        #expect(!s.tasks[0].awaitsCopy && s.tasks[0].tabs[0].root.leaves[0].cwd == "/w/worktree-1")
+        s.awaitCopy(taskId: t)
+        s.settle(taskId: t, in: .mainFolder)
+        #expect(!s.tasks[0].awaitsCopy && s.tasks[0].branch == "worktree-1")
+    }
+
     @Test func setAgentSessionId() {
         var (s, p) = makeState()
         let t = s.addTask(projectId: p, name: "x")

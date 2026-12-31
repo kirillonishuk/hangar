@@ -79,6 +79,7 @@ import Workspace
         case remoteFilesNoAccess, remoteFilesMissing, remoteFilesFailed, uploadUnreadable, uploadOffline, uploadNoAccess
         case uploadKindClash, uploadNoTar, uploadIncomplete, uploadFailed, uploadNameTooLong
         case sectionPinned, sectionArchived, sectionSSHHosts, newTask, newTaskHelp
+        case newChatsInCopy, newChatsInCopyNote, copyBeingMade, copyFetching, copyNotMade, copyInterrupted, copyGitRefused, copyGitFailed, copyNoBase, startInProjectFolder, inspectorNoCopyYet, copyNotMadeFor, copyBaseGone
         case newTaskIn, newTaskSheet, newChatNoFolder, folderBusy, newChatInCopy, newChatInCopyHelp, addProject, addProjectEllipsis, restore, rename
         case pin, unpin, archive, folderMissing
         case statusWorking, statusWaiting, statusDone, statusFailed, statusIdle, statusLimit, limitUntil, rowWithStatus
@@ -140,7 +141,7 @@ import Workspace
         case terminalFont, terminalFontHint, terminalFontNoFile, openFile
         case riskProgram, programRunning, programUnknown, programUnknownInfo, tabProgramInfo, paneProgramInfo, programsQuit, programsQuitInfo
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
-        case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptForgotten, restoreFolderLost, keptDeclined, restoredLeaving, restoredLeavingInfo, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
+        case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptForgotten, restoreFolderLost, keptDeclined, keptHalfMade, restoredLeaving, restoredLeavingInfo, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
         case agentInCopy, agentInCopyDetached, adoptCopy, adoptCopyHelp, adoptCopyDetached, hideAgentBar, worktreesNotIgnoredNotice, excludeWillAdd, hideFromGitButtonLong
         case diffBinary, diffImageBefore, diffImageAfter, diffTooLarge, diffModeChange, diffRenamedFrom, diffNotChanged, diffNotAFile, diffTabHelp, diffNoChanges, diffChangeCounter, diffPrevChange, diffNextChange
         case terminalFindPlaceholder, terminalFindCounter, terminalFindNone, terminalFindUp, terminalFindDown, terminalFindClose
@@ -389,6 +390,19 @@ import Workspace
     static var folderBusy: String { s(.folderBusy) }
     static var newChatInCopy: String { s(.newChatInCopy) }
     static var newChatInCopyHelp: String { s(.newChatInCopyHelp) }
+    static var newChatsInCopy: String { s(.newChatsInCopy) }
+    static var newChatsInCopyNote: String { s(.newChatsInCopyNote) }
+    static var copyBeingMade: String { s(.copyBeingMade) }
+    static var copyFetching: String { s(.copyFetching) }
+    static var copyNotMade: String { s(.copyNotMade) }
+    static var copyInterrupted: String { s(.copyInterrupted) }
+    static var copyGitRefused: String { s(.copyGitRefused) }
+    static var copyGitFailed: String { s(.copyGitFailed) }
+    static var copyNoBase: String { s(.copyNoBase) }
+    static var startInProjectFolder: String { s(.startInProjectFolder) }
+    static var inspectorNoCopyYet: String { s(.inspectorNoCopyYet) }
+    static func copyBaseGone(_ branch: String) -> String { f(.copyBaseGone, branch) }
+    static func copyNotMadeFor(_ chat: String) -> String { f(.copyNotMadeFor, chat) }
     static var addProject: String { s(.addProject) }
     static var addProjectEllipsis: String { s(.addProjectEllipsis) }
     static var restore: String { s(.restore) }
@@ -962,6 +976,7 @@ import Workspace
     static var keptNoMark: String { s(.keptNoMark) }
     static func restoreFolderLost(_ branch: String, _ path: String) -> String { f(.restoreFolderLost, branch, path, shellQuote(path)) }
     static var keptDeclined: String { s(.keptDeclined) }
+    static var keptHalfMade: String { s(.keptHalfMade) }
     static func keptForgotten(_ folder: String) -> String { f(.keptForgotten, folder) }
     static var keptChanged: String { s(.keptChanged) }
     static func keptChangedFile(_ file: String) -> String { f(.keptChangedFile, file) }

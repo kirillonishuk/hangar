@@ -149,6 +149,7 @@ extension AppState {
             case .success(let t): taskId = t
             case .failure(let e): return fail(e)
             }
+            guard state.tasks.first(where: { $0.id == taskId })?.awaitsCopy != true else { return fail(noCopyYet) }
             var tabId = UUID()
             perform { s in
                 guard let i = s.tasks.firstIndex(where: { $0.id == taskId }) else { return }
@@ -506,8 +507,7 @@ extension AppState {
         if let branch, branch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .failure(ControlError(code: .badParams, message: "branch is empty"))
         }
-        let model = NewTaskModel(project: project, git: git(for: project), taskBranches: taskBranches(project.id),
-                                 copyPaths: { [weak self] in self?.copyPaths(host: project.host) ?? [] }, copyQueue: copyQueue)
+        let model = copyModel(project)
         await model.load()
         switch model.availability {
         case .notRepository: return failed("not a git repository")

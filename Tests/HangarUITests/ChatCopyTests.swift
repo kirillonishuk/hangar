@@ -1,0 +1,259 @@
+import AgentStatus
+import ControlServer
+import Foundation
+import Git
+import Testing
+import TestSupport
+@testable import HangarUI
+import Workspace
+
+/// ⌘N and «+» make the chat a copy of its own (HD-205), on real repositories.
+@MainActor @Suite struct ChatCopyTests {
+    @MainActor private final class World {
+        let repo: TempRepo
+        let app: AppState
+        let project: UUID
+        var said: [String] = []
+
+        init(_ repo: TempRepo, state: WorkspaceState? = nil, change: (inout WorkspaceState) -> Void = { _ in }) {
+            self.repo = repo
+            var s = state ?? WorkspaceState()
+            if state == nil { s.addProject(name: "app", path: repo.repo) }
+            project = s.projects[0].id
+            change(&s)
+            let dir = URL(fileURLWithPath: repo.root + "/state")
+            app = AppState(state: s, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("config.toml"))
+            app.keepAwake = .inert()
+            app.beep = {}
+            app.showToast = { [weak self] in self?.said.append($0) }
+        }
+
+        func chat(_ id: UUID) throws -> HangarTask { try #require(app.state.tasks.first { $0.id == id }) }
+        func failure(_ id: UUID) throws -> ChatCopy.Failure? {
+            if case .failed(let f) = app.copyPhase(of: try chat(id)) { f } else { nil }
+        }
+        /// In its copy, or told that there is none.
+        func settled(_ id: UUID) async throws {
+            #expect(await waitUntil { self.app.chatCopies[id].map { $0.failure != nil } ?? true })
+        }
+        func copy(_ n: Int) -> String { repo.repo + ".worktrees/worktree-\(n)" }
+        func branches() async throws -> [String] {
+            let repo = repo
+            return try await onThread { Result { try repo.git("branch", "--format=%(refname:short)", in: repo.repo) } }.get().split(separator: "\n").map(String.init)
+        }
+    }
+
+    /// `post-checkout` runs in the middle of `git worktree add`: it waits while `wait` is there, refuses with `fail`, leaves a file with `litter`.
+    private func hook(_ t: TempRepo, _ flags: String...) throws {
+        let dir = t.repo + "/.git/hooks"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        try writeScript("""
+        #!/bin/sh
+        d=${0%/*}
+        touch "$d/ran"
+        n=0; while [ -e "$d/wait" ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n + 1)); done
+        [ -e "$d/litter" ] && echo x > made-by-hook
+        if [ -e "$d/fail" ]; then echo "the hook says no" >&2; exit 1; fi
+        exit 0
+        """, to: dir + "/post-checkout")
+        for f in flags { try Data().write(to: URL(fileURLWithPath: dir + "/" + f)) }
+    }
+    private func unhook(_ t: TempRepo, _ flag: String) throws { try FileManager.default.removeItem(atPath: t.repo + "/.git/hooks/" + flag) }
+    private func hookRan(_ t: TempRepo) -> Bool { FileManager.default.fileExists(atPath: t.repo + "/.git/hooks/ran") }
+
+    @Test func theAgentStartsInTheCopyOnly() async throws {
+        let t = try await TempRepo.offMain()
+        defer { t.cleanup() }
+        try hook(t, "wait")
+        let w = World(t)
+        var beeps = 0
+        w.app.beep = { beeps += 1 }
+        let id = try #require(w.app.newChat(in: w.project))
+        #expect(w.app.selectedTask?.id == id && w.app.selectedTask?.autoNamed == true)
+        try #require(await waitUntil(polls: 600) { self.hookRan(t) })
+        // Half-way: it is there, says so, and nothing can open in the project's folder on its behalf.
+        #expect(w.app.copyPhase(of: try w.chat(id)) == .creating(entry: nil) && w.app.controlCreating == 1)
+        w.app.addTab(.claude)
+        w.app.openInEditor(path: t.repo + "/a.txt", line: nil)
+        #expect(beeps == 2 && !Action.toggleDrawer.isEnabled(for: .task(id), app: w.app) && !Action.newSubSession.isEnabled(for: .task(id), app: w.app))
+        #expect(w.app.inspectorRoot(of: try w.chat(id)) == nil && w.app.gitFolder(of: id) == nil && w.app.path(of: .task(id)) == nil)
+        guard case .failure(let tab) = await w.app.respond(1, .tabsOpen(task: id.uuidString, kind: .claude, prompt: nil)).body else { Issue.record("a tab opened"); return }
+        #expect(tab.code == .busy)
+        guard case .failure(let sub) = await w.app.spawnSubSession(parent: id, name: "s", prompt: "p", kind: .claude, worktree: false, base: nil) else { Issue.record("a sub-chat opened"); return }
+        #expect(sub.code == .busy)
+        #expect(try w.chat(id).tabs.isEmpty)
+        try unhook(t, "wait")
+        try await w.settled(id)
+        let chat = try w.chat(id)
+        #expect(chat.mode == .worktree(path: w.copy(1), branch: "worktree-1", base: "origin/main") && !chat.awaitsCopy)
+        try #require(chat.tabs.count == 1)
+        #expect(chat.tabs[0].root.leaves.map(\.kind) == [.claude] && chat.tabs[0].root.leaves[0].cwd == w.copy(1))
+        #expect(w.app.controlCreating == 0 && w.app.chatCopies.isEmpty && w.app.freshChats.isEmpty)
+        #expect(w.app.project(w.project)?.lastBaseBranch == nil)
+    }
+
+    @Test func twoAtOnceGetTheirOwn() async throws {
+        let t = try await TempRepo.offMain()
+        defer { t.cleanup() }
+        let w = World(t)
+        let ids = [try #require(w.app.newChat(in: w.project)), try #require(w.app.newChat(in: w.project)), try #require(w.app.newChat(in: w.project))]
+        for id in ids { try await w.settled(id) }
+        #expect(Set(try ids.map { try w.chat($0).branch }) == ["worktree-1", "worktree-2", "worktree-3"])
+        #expect(try ids.allSatisfy { try w.chat($0).tabs.count == 1 } && Set(try ids.map { try w.chat($0).name }).count == 3)
+        #expect(w.app.selectedTask?.id == ids[2])
+    }
+
+    /// The project's folder for copies, base, files and command, as from the sheet.
+    @Test func theProjectsSettingsHold() async throws {
+        let t = try await TempRepo.offMain {
+            let t = try TempRepo()
+            try t.git("branch", "dev", in: t.repo)
+            try ".env\n".write(toFile: t.repo + "/.git/info/exclude", atomically: true, encoding: .utf8)
+            try "KEY=1".write(toFile: t.repo + "/.env", atomically: true, encoding: .utf8)
+            return t
+        }
+        defer { t.cleanup() }
+        let root = t.root + "/copies"
+        let w = World(t) { s in
+            s.updateProject(id: s.projects[0].id, name: "app", path: t.repo, baseBranch: "dev", worktreeRoot: root)
+            s.setWorktreeSetup(id: s.projects[0].id, copy: [".env"], command: "make deps")
+        }
+        let id = try #require(w.app.newChat(in: w.project))
+        try await w.settled(id)
+        let chat = try w.chat(id)
+        #expect(chat.mode == .worktree(path: root + "/worktree-1", branch: "worktree-1", base: "dev"))
+        #expect(FileManager.default.contents(atPath: root + "/worktree-1/.env") == Data("KEY=1".utf8))
+        #expect(chat.tabs.map { $0.root.leaves[0].kind } == [.claude, .shell] && chat.activeTabId == chat.tabs[0].id)
+        try #require(chat.tabs.count == 2)
+        let shell = chat.tabs[1].root.leaves[0].id
+        #expect(w.app.setupLeaves == [shell] && w.app.pendingPrompts[shell] == "make deps")
+    }
+
+    /// git's refusal is told with its words; nothing is left, the project's folder is not taken by itself.
+    @Test func aFailureWaitsForTheUser() async throws {
+        let t = try await TempRepo.offMain()
+        defer { t.cleanup() }
+        try hook(t, "fail")
+        let w = World(t)
+        let id = try #require(w.app.newChat(in: w.project)), other = try #require(w.app.newChat(in: w.project))
+        for id in [id, other] {
+            try await w.settled(id)
+            #expect(try w.failure(id)?.reason == L10n.copyGitFailed && w.failure(id)?.details?.contains("the hook says no") == true)
+            #expect(try w.chat(id).tabs.isEmpty)
+        }
+        #expect(try await w.branches() == ["main"] && !FileManager.default.fileExists(atPath: w.copy(1)))
+        #expect(w.said == [L10n.copyNotMadeFor(try w.chat(id).name)])  // the one out of sight
+        #expect(w.app.chatLine(of: try w.chat(id), now: Date()).plain == L10n.copyNotMade)
+        try unhook(t, "fail")
+        w.app.makeCopy(for: id)
+        #expect(try w.failure(id) == nil)
+        try await w.settled(id)
+        #expect(try w.chat(id).branch == "worktree-1" && w.chat(id).tabs.count == 1)
+        w.app.startInProjectFolder(other)
+        try #require(try w.chat(other).tabs.count == 1)
+        #expect(try w.chat(other).mode == .mainFolder && w.chat(other).tabs[0].root.leaves[0].cwd == t.repo && w.app.freshChats[other] != nil)
+    }
+
+    @Test func noCommitsNoBaseNoGitAreSaid() async throws {
+        let empty = try await TempRepo.offMain { try TempRepo(emptyWithBranch: "main") }, t = try await TempRepo.offMain()
+        defer { empty.cleanup(); t.cleanup() }
+        let e = World(empty)
+        let first = try #require(e.app.newChat(in: e.project))
+        try await e.settled(first)
+        #expect(try e.failure(first)?.reason == L10n.copyNeedsCommit)
+
+        let w = World(t) { $0.rememberBaseBranch(projectId: $0.projects[0].id, "origin/gone") }
+        let gone = try #require(w.app.newChat(in: w.project))
+        try await w.settled(gone)
+        #expect(try w.failure(gone)?.reason == L10n.copyBaseGone("origin/gone"))
+
+        // A `.git` git can't read is not «not in git».
+        try "nonsense".write(toFile: t.repo + "/.git/HEAD", atomically: true, encoding: .utf8)
+        let broken = try #require(w.app.newChat(in: w.project))
+        try await w.settled(broken)
+        #expect(try w.failure(broken)?.reason == L10n.copyGitRefused && w.failure(broken)?.details?.isEmpty == false)
+        #expect(try w.chat(broken).tabs.isEmpty)
+    }
+
+    @Test func withoutTheServerFromWhatIsHere() async throws {
+        let t = try await TempRepo.offMain()
+        defer { t.cleanup() }
+        try FileManager.default.moveItem(atPath: t.origin, toPath: t.origin + "-away")
+        let w = World(t)
+        let id = try #require(w.app.newChat(in: w.project))
+        try await w.settled(id)
+        #expect(try w.failure(id)?.reason == L10n.fetchFailed && w.failure(id)?.withoutFetch == true)
+        w.app.makeCopy(for: id, fetching: false)
+        try await w.settled(id)
+        #expect(try w.chat(id).branch == "worktree-1")
+    }
+
+    /// Archived half-way: the copy goes again; back from the archive, the chat offers to make it.
+    @Test func closedHalfWay() async throws {
+        let t = try await TempRepo.offMain()
+        defer { t.cleanup() }
+        try hook(t, "wait")
+        let w = World(t)
+        let id = try #require(w.app.newChat(in: w.project))
+        try #require(await waitUntil(polls: 600) { self.hookRan(t) })
+        #expect(await w.app.archiveRemovingWorktree(id, force: false) == .archived(worktreeRemoved: false))
+        try unhook(t, "wait")
+        #expect(await waitUntil { w.app.chatCopies.isEmpty })
+        #expect(try await w.branches() == ["main"] && !FileManager.default.fileExists(atPath: w.copy(1)) && w.app.controlCreating == 0)
+        #expect(await w.app.restoreFromArchive(id) == .restored)
+        #expect(try w.failure(id)?.reason == L10n.copyInterrupted && w.chat(id).tabs.isEmpty)
+        w.app.makeCopy(for: id)
+        try await w.settled(id)
+        #expect(try w.chat(id).branch == "worktree-1" && w.chat(id).tabs.count == 1)
+    }
+
+    /// What a hook left in it is not Hangar's to delete: the copy stays, with a row until the user closes it.
+    @Test func aCopyWithFilesOfItsOwnStays() async throws {
+        let t = try await TempRepo.offMain()
+        defer { t.cleanup() }
+        try hook(t, "wait", "litter")
+        let w = World(t)
+        let id = try #require(w.app.newChat(in: w.project))
+        try #require(await waitUntil(polls: 600) { self.hookRan(t) })
+        w.app.perform { $0.archiveTask(id: id); $0.deleteTask(id: id) }
+        #expect(w.app.state.tasks.isEmpty)
+        try unhook(t, "wait")
+        #expect(await waitUntil { w.app.chatCopies.isEmpty })
+        #expect(FileManager.default.fileExists(atPath: w.copy(1) + "/made-by-hook"))
+        #expect(w.app.state.pendingRemovals.map(\.path) == [w.copy(1)] && w.app.worktreeRemovals.items.map(\.failure) == [L10n.keptHalfMade])
+    }
+
+    /// Hangar went away half-way: no agent anywhere, the chat says so and makes another copy; the half-made one is named and stays.
+    @Test func relaunchedHalfWay() async throws {
+        let t = try await TempRepo.offMain()
+        defer { t.cleanup() }
+        try hook(t, "wait")
+        let before = World(t)
+        let id = try #require(before.app.newChat(in: before.project))
+        try #require(await waitUntil(polls: 600) { self.hookRan(t) })
+        // As on disk: the folder is saved before git starts.
+        guard case .loaded(let saved) = StateStore(directory: URL(fileURLWithPath: t.root + "/state")).load() else { Issue.record("not saved"); return }
+        #expect(saved.tasks.first { $0.id == id }?.halfCopy == before.copy(1))
+        try unhook(t, "wait")
+        try await before.settled(id)  // the git of the dead one ends too
+        let w = World(t, state: saved)
+        #expect(try w.failure(id)?.reason == L10n.copyInterrupted && w.chat(id).tabs.isEmpty)
+        w.app.resumeRemovals(host: nil)
+        #expect(await waitUntil { w.app.worktreeRemovals.items.map(\.failure) == [L10n.keptHalfMade] && w.app.state.pendingRemovals.map(\.path) == [w.copy(1)] })
+        w.app.makeCopy(for: id)
+        try await w.settled(id)
+        #expect(try w.chat(id).branch == "worktree-2" && w.chat(id).tabs.count == 1 && w.chat(id).halfCopy == nil)
+        #expect(FileManager.default.fileExists(atPath: w.copy(1)) && w.app.state.pendingRemovals.count == 1)
+    }
+
+    @Test func aFolderOutsideGitIsAsBefore() async throws {
+        let t = try await TempRepo.offMain()
+        defer { t.cleanup() }
+        let plain = t.root + "/plain"
+        try FileManager.default.createDirectory(atPath: plain, withIntermediateDirectories: true)
+        let w = World(t) { $0.updateProject(id: $0.projects[0].id, name: "plain", path: plain, baseBranch: nil, worktreeRoot: nil) }
+        let id = try #require(w.app.newChat(in: w.project))
+        try await w.settled(id)
+        #expect(try w.chat(id).mode == .mainFolder && w.chat(id).tabs.map { $0.root.leaves[0].cwd } == [plain] && w.app.freshChats[id] == false)
+    }
+}

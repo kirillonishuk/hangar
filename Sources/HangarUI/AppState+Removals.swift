@@ -211,6 +211,7 @@ extension AppState {
         if host == nil {
             for r in state.pendingRemovals where r.host != nil && r.keptReason != nil { showKept(r.id) }
         }
+        for task in state.tasks where task.halfCopy != nil && project(task.projectId)?.host == host { Task { await noteHalfCopy(task.id) } }
         for r in state.pendingRemovals where r.host == host {
             // One asked back goes to its place now if it can.
             if r.stage == .removing || (r.isAside && r.keptReason != nil) {
@@ -364,6 +365,7 @@ extension AppState {
     func keptText(_ why: KeptReason, at path: String) -> String {
         switch why {
         case .declined: L10n.keptDeclined
+        case .halfMade: L10n.keptHalfMade
         case .notACopy: L10n.keptNotACopy
         case .noMark: L10n.keptNoMark
         case .changed: L10n.keptChanged

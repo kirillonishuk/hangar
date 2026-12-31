@@ -72,10 +72,12 @@ public struct PendingRemoval: Codable, Identifiable, Equatable, Sendable {
 public enum KeptReason: Codable, Equatable, Sendable {
     /// The chat was deleted without its copy, or the project removed.
     case declined
+    /// Making it for a new chat was cut short, or the chat was closed meanwhile and something of its own is in it (HD-205).
+    case halfMade
     case notACopy, noMark, changed, changedFile(String), forgotten, restoreFailed
     case unknown(String)
 
-    private static let plain: [String: KeptReason] = ["declined": .declined, "notACopy": .notACopy, "noMark": .noMark, "changed": .changed,
+    private static let plain: [String: KeptReason] = ["declined": .declined, "halfMade": .halfMade, "notACopy": .notACopy, "noMark": .noMark, "changed": .changed,
                                                       "forgotten": .forgotten, "restoreFailed": .restoreFailed]
     private static let file = "changedFile:"
 

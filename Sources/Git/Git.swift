@@ -47,6 +47,17 @@ public struct Git: Sendable {
         return r.status == 0 && r.stdout.trimmed == "true"
     }
 
+    /// `isRepository`, but a folder with a `.git` that git refuses (another owner, damaged) throws what git said: such a
+    /// folder is not «not in git».
+    public func isReadableRepository() async throws -> Bool {
+        let args = ["--no-optional-locks", "rev-parse", "--is-inside-work-tree"]
+        let r = try await runner.run(["git"] + args, repo)
+        if r.status == 0 { return r.stdout.trimmed == "true" }
+        let find = #"d=$1; while [ -n "$d" ]; do [ -e "$d/.git" ] && exit 0; case $d in */*) d=${d%/*} ;; *) d= ;; esac; done; [ -e /.git ]"#
+        guard try await runner.run(["sh", "-c", find, "sh", repo], "/").status == 0 else { return false }
+        throw GitError(args: args, status: r.status, stderr: r.stderr.trimmed)
+    }
+
     public func hasCommits() async -> Bool {
         let r = try? await runner.run(["git", "--no-optional-locks", "rev-parse", "--verify", "--quiet", "HEAD"], repo)
         return r?.status == 0
@@ -173,6 +184,14 @@ public struct Git: Sendable {
 
     public func removeWorktree(path: String, force: Bool) async throws {
         try await exec(["worktree", "remove"] + (force ? ["--force"] : []) + ["--", path])
+    }
+
+    /// Takes back a copy made a moment ago that nobody worked in. Without force: git keeps a folder with anything of its own in
+    /// it, and then this throws. The branch goes only while `base` has all its commits.
+    public func discardNewWorktree(path: String, branch: String, base: String) async throws {
+        try await removeWorktree(path: path, force: false)
+        try await exec(["merge-base", "--is-ancestor", "refs/heads/" + branch, base])
+        try await exec(["branch", "-D", "--", branch])
     }
 
     /// Fixes the links between a worktree and the main repo (the worktree's `.git` file, the admin dir's `gitdir`).

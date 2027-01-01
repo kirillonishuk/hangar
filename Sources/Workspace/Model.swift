@@ -95,7 +95,7 @@ public enum TaskMode: Codable, Equatable, Sendable {
     case worktree(path: String, branch: String, base: String)
 }
 
-/// A branch Hangar created for a chat's copy, as it was then (HD-205): only such a one may ever go with the copy.
+/// A branch Hangar created and named for a chat's copy, as it was then (HD-205): only such a one may ever go with the copy.
 public struct MadeBranch: Codable, Equatable, Sendable {
     public var name: String
     /// The commit it was created from.

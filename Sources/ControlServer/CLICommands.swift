@@ -14,7 +14,7 @@ usage:
   hangar sessions list [--project P] [--git] [--json]   (--git: +added −removed lines and files vs the base, dirty, ↑ahead ↓behind)
   hangar sessions create --project P --name N [--worktree [--base B] [--branch NAME]] [--prompt TEXT] [--json]
     (--worktree: a separate copy named worktree-N, on a new branch of that name; --branch: another new branch, or an existing one as it is)
-  hangar sessions archive --session S --yes [--force] [--json]   (a worktree is removed after 2 minutes, its branch stays unless Hangar made it and nothing was done on it; --force: even if files are lost, or an agent or a program in a terminal stops, but never unsaved text or a locked worktree)
+  hangar sessions archive --session S --yes [--force] [--json]   (a worktree is removed after 2 minutes, its branch stays unless Hangar made and named it and nothing was done on it; --force: even if files are lost, or an agent or a program in a terminal stops, but never unsaved text or a locked worktree)
   hangar sessions spawn --name N --prompt TEXT [--agent claude|codex] [--worktree [--base B] [--branch NAME]] [--parent S] [--json]
     (a sub-session of the calling chat, from HANGAR_LEAF_ID, or of --parent, shown under it in the sidebar; works in the
     parent's folder, --worktree: in a new worktree; nothing reaches the parent, the user is notified when it finishes)
@@ -22,7 +22,7 @@ usage:
     default: all open sub-sessions of the calling chat; prints still-running on timeout, default \(ControlMethod.waitDefaultSeconds) s)
   hangar sessions note [TEXT…] [--session S] [--json]   (a short progress note on the calling chat, from HANGAR_LEAF_ID,
     or on S; one line, up to \(ControlMethod.maxNoteChars) characters; "" clears it)
-  hangar sessions restore --session S [--json]   (an archived session; re-creates its worktree from the kept branch)
+  hangar sessions restore --session S [--json]   (an archived session; re-creates its worktree from its branch, and an unused branch that was removed from its recorded commit)
   hangar tabs open --session S --kind claude|codex|editor|shell [--prompt TEXT] [--json]
   hangar tabs send --tab T [TEXT…] [--key K]… [--enter] [--wait] [--json]   (keys: \(SendKey.allCases.map(\.rawValue).joined(separator: ", ")))
   hangar tabs read --tab T [--lines N] [--json]

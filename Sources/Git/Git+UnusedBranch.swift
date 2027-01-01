@@ -4,7 +4,8 @@ import Foundation
 extension Git {
     /// The commit `name` is on, if it can go with nothing lost; nil — keep it. `madeAt`: the commit it was created from. Kept when
     /// it has a commit of its own beyond `base`, when a commit it is or was on (its reflog) is on no other branch or tag, when it is
-    /// in use in any worktree (an unfinished rebase or bisect too), has an upstream, a description or a remote branch of its name.
+    /// in use in any worktree (an unfinished rebase or bisect too), has an upstream, a description or a remote branch of its name, or is
+    /// the upstream of another local branch.
     /// Throws when git could not tell.
     public func unusedBranch(_ name: String, madeAt commit: String, base: String) async throws -> String? {
         let script = #"""
@@ -29,6 +30,8 @@ extension Git {
           git config --get "branch.$b.$k" >/dev/null
           case $? in 0) exit 0 ;; 1) ;; *) exit 1 ;; esac
         done
+        up=$(git for-each-ref --format='%(upstream)' refs/heads) || exit 1
+        printf '%s\n' "$up" | grep -qxF "$r" && exit 0
         remote=$(git for-each-ref --format='%(refname)' refs/remotes) || exit 1
         printf '%s\n' "$remote" | awk -v n="/$b" 'substr($0, length($0) - length(n) + 1) == n { f = 1 } END { exit !f }' && exit 0
         was=

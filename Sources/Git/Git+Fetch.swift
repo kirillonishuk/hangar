@@ -9,7 +9,7 @@ extension GitError {
 
     public static func slowFetch(_ remote: String) -> GitError { GitError(args: ["fetch", remote], status: fetchTimedOut, stderr: "") }
 
-    /// Of a failed fetch: it runs with `LC_ALL=C`, so the texts are git's, curl's and ssh's own.
+    /// Of a failed `fetch(remote:within:)`: it runs with `LC_ALL=C`, so the texts are git's, curl's and ssh's own.
     public var fetchTrouble: FetchTrouble {
         if status == Self.fetchTimedOut { return .slow }
         func says(_ texts: String...) -> Bool { texts.contains { stderr.localizedCaseInsensitiveContains($0) } }
@@ -24,11 +24,16 @@ extension GitError {
 }
 
 extension Git {
-    /// Nothing can ask: a password, a passphrase or an unknown host key fails at once (keychains, agents and credential helpers
+    /// The user's own fetch («Git», the sheet): as git is set up, whatever it asks for.
+    public func fetch(remote: String) async throws {
+        try await exec(["fetch", "--quiet", "--", remote])
+    }
+
+    /// The fetch nobody asked for, before a new chat's copy. Nothing can ask: a password, a passphrase or an unknown host key fails at once (keychains, agents and credential helpers
     /// still answer). `within`: after that many seconds git and every program it started are stopped, and it ends `.slow`; the
     /// limit holds on the repository's own machine, also when the connection to it is lost. A failed fetch empties `FETCH_HEAD`;
     /// the former one is put back, so that the time of the last fetch is still known.
-    public func fetch(remote: String, within limit: Int? = nil) async throws {
+    public func fetch(remote: String, within limit: Int) async throws {
         let script = #"""
         GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=false SSH_ASKPASS=false SSH_ASKPASS_REQUIRE=force GCM_INTERACTIVE=never LC_ALL=C
         export GIT_TERMINAL_PROMPT GIT_ASKPASS SSH_ASKPASS SSH_ASKPASS_REQUIRE GCM_INTERACTIVE LC_ALL
@@ -37,7 +42,6 @@ extension Git {
         back() { [ -z "$old" ] || if [ -s "$f" ]; then rm -f -- "$old"; else mv -f -- "$old" "$f"; fi; }
         trap back EXIT
         trap 'exit 143' TERM HUP INT
-        if [ -z "$2" ]; then git fetch --quiet -- "$1"; exit; fi
         tree() { for c in $(ps -A -o pid= -o ppid= | awk -v p="$1" '$2 == p { print $1 }'); do tree "$c"; done; echo "$1"; }
         alive() { for q in $all; do kill -0 "$q" 2>/dev/null && return 0; done; return 1; }
         git fetch --quiet -- "$1" & p=$!
@@ -58,8 +62,8 @@ extension Git {
         [ $? -ne 9 ] || [ "$s" -eq 0 ] || s=124
         exit "$s"
         """#
-        let r = try await runner.run(["sh", "-c", script, "sh", remote, limit.map(String.init) ?? ""], repo)
-        if r.status == GitError.fetchTimedOut, limit != nil { throw GitError.slowFetch(remote) }
+        let r = try await runner.run(["sh", "-c", script, "sh", remote, String(limit)], repo)
+        if r.status == GitError.fetchTimedOut { throw GitError.slowFetch(remote) }
         guard r.status == 0 else { throw GitError(args: ["fetch", "--quiet", "--", remote], status: r.status, stderr: r.stderr.trimmed) }
     }
 

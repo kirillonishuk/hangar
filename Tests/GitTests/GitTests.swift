@@ -58,15 +58,17 @@ import Exec
         #expect(last >= before.addingTimeInterval(-1))
     }
 
-    /// git empties FETCH_HEAD when a fetch fails; the former one comes back.
+    /// git empties FETCH_HEAD when a fetch fails; after the one before a new chat's copy the former one comes back.
     @Test func failedFetchKeepsTheLastOne() async throws {
         let t = try TempRepo(); defer { t.cleanup() }
         let g = Git(repo: t.repo)
         try await g.fetch(remote: "origin")
         let before = try #require(await g.lastFetch())
         try t.git("remote", "set-url", "origin", "/nonexistent/x.git", in: t.repo)
-        _ = try? await g.fetch(remote: "origin")
+        _ = try? await g.fetch(remote: "origin", within: 30)
         #expect(await g.lastFetch() == before)
+        _ = try? await g.fetch(remote: "origin")
+        #expect(await g.lastFetch() == nil)
     }
 
     @Test func fetchFailureCarriesStderr() async throws {

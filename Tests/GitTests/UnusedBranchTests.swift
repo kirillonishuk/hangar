@@ -39,7 +39,7 @@ import TestSupport
         #expect(try await git.unusedBranch("worktree-1", madeAt: commit, base: "origin/main") == tip)
     }
 
-    enum Kept: CaseIterable { case commit, undoneCommit, lastHolder, checkedOut, inProject, rebase, upstream, description, onServer, base, symbolic }
+    enum Kept: CaseIterable { case commit, undoneCommit, lastHolder, checkedOut, inProject, rebase, upstream, description, tracked, onServer, base, symbolic }
 
     @Test(arguments: Kept.allCases) func itStays(why: Kept) async throws {
         let (t, git, made) = try await make(); defer { t.cleanup() }
@@ -65,6 +65,9 @@ import TestSupport
             try "refs/heads/worktree-1\n".write(toFile: admin + "/head-name", atomically: true, encoding: .utf8)
         case .upstream: try t.git("branch", "--set-upstream-to=origin/main", "worktree-1", in: t.repo)
         case .description: try t.git("config", "branch.worktree-1.description", "mine", in: t.repo)
+        case .tracked:
+            try t.git("branch", "--track", "child", "worktree-1", in: t.repo)
+            #expect(try t.git("config", "branch.child.remote", in: t.repo) == ".")
         case .onServer: try t.git("push", "-q", "origin", "worktree-1", in: t.repo)
         case .base: base = "worktree-1"
         case .symbolic:

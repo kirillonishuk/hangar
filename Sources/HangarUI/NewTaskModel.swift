@@ -64,7 +64,7 @@ import Workspace
     var setupSuggested: Bool { project.setupCommand == nil && setupCommand != nil }
     /// After a create that ran a suggestion: save it to the project (the user's opt-in).
     private(set) var commandToSave: String?
-    /// After a create that made a new branch.
+    /// After a create that made a new branch under a name of Hangar's own: one the user typed never goes by itself (HD-205).
     private(set) var madeBranch: MadeBranch?
     let taskBranches: Set<String>
 
@@ -286,7 +286,8 @@ import Workspace
             do {
                 switch target {
                 case .new:
-                    madeBranch = MadeBranch(name: branch, commit: try await git.addWorktree(path: path, newBranch: branch, base: base), base: base)
+                    let commit = try await git.addWorktree(path: path, newBranch: branch, base: base)
+                    if typed == nil { madeBranch = MadeBranch(name: branch, commit: commit, base: base) }
                 case .local: try await git.addWorktree(path: path, existingBranch: branch, undoing: true)
                 case .remote(_, let upstream): try await git.addWorktree(path: path, newBranch: branch, base: upstream, track: true)
                 case .checkedOut: return nil

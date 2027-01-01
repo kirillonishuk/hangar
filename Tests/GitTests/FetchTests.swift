@@ -3,7 +3,7 @@ import Testing
 @testable import Git
 import TestSupport
 
-/// A fetch that can neither hang nor ask (HD-205), on real repositories; git's ssh is a fake one.
+/// The fetch before a new chat's copy can neither hang nor ask (HD-205), the user's own is git's; on real repositories; git's ssh is a fake one.
 @Suite struct FetchTests {
     private func make(_ mode: String) throws -> (TempRepo, Git, GitSSH) {
         let t = try TempRepo()
@@ -12,7 +12,7 @@ import TestSupport
         return (t, Git(repo: t.repo), ssh)
     }
     private func away(_ t: TempRepo) throws { try t.git("remote", "set-url", "origin", "ssh://git@dev/app.git", in: t.repo) }
-    private func trouble(_ git: Git, within limit: Int?) async throws -> FetchTrouble? {
+    private func trouble(_ git: Git, within limit: Int) async throws -> FetchTrouble? {
         do { try await git.fetch(remote: "origin", within: limit) } catch let e as GitError { return e.fetchTrouble }
         return nil
     }
@@ -43,7 +43,7 @@ import TestSupport
     /// No answer at all: stopped at the limit with everything git started; no lock stays, the former fetch is still known.
     @Test func aHangingFetchIsStopped() async throws {
         let (t, git, ssh) = try make("hang"); defer { t.cleanup() }
-        #expect(try await trouble(git, within: nil) == nil)
+        try await git.fetch(remote: "origin")
         let before = try #require(await git.baseFetched("origin/main", remote: "origin"))
         try away(t)
         #expect(try await trouble(git, within: 1) == .slow)
@@ -67,12 +67,23 @@ import TestSupport
         #expect(await git.baseFetched("origin/main", remote: "origin") != nil)
     }
 
-    /// Nobody can be asked: it ends at once, with or without the limit, and says what it was.
-    @Test(arguments: [("refused", .refused), ("ask", .refused), ("unknown", .unknownHost), ("down", .unreachable)] as [(mode: String, why: FetchTrouble)], [nil, 30] as [Int?])
-    func theReasonIsTold(_ answer: (mode: String, why: FetchTrouble), limit: Int?) async throws {
+    /// Nobody can be asked: it ends at once and says what it was.
+    @Test(arguments: [("refused", .refused), ("ask", .refused), ("unknown", .unknownHost), ("down", .unreachable)] as [(mode: String, why: FetchTrouble)])
+    func theReasonIsTold(_ answer: (mode: String, why: FetchTrouble)) async throws {
         let (t, git, _) = try make(answer.mode); defer { t.cleanup() }
         try away(t)
-        #expect(try await trouble(git, within: limit) == answer.why)
+        #expect(try await trouble(git, within: 30) == answer.why)
+    }
+
+    /// The button in «Git» and the sheet: git and ssh get the environment as it is, and may ask.
+    @Test func theUsersOwnFetchMayAsk() async throws {
+        let (t, git, ssh) = try make("env"); defer { t.cleanup() }
+        try away(t)
+        await #expect(throws: GitError.self) { try await git.fetch(remote: "origin") }
+        let own = ProcessInfo.processInfo.environment
+        #expect(ssh.asks == [own["SSH_ASKPASS"] ?? "", own["SSH_ASKPASS_REQUIRE"] ?? "", own["GIT_ASKPASS"] ?? ""])
+        _ = try await trouble(git, within: 30)
+        #expect(ssh.asks == ["false", "force", "false"])
     }
 
     @Test func otherReasons() async throws {

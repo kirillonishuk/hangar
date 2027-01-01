@@ -62,10 +62,11 @@ import Workspace
         }
     }
 
-    enum Kept: CaseIterable { case commit, renamed, uncommitted, otherChatFromIt, settingsBase, older, existing }
+    enum Kept: CaseIterable { case commit, renamed, uncommitted, otherChatFromIt, settingsBase, older, existing, typed, typedLikeOurs }
 
     @Test(arguments: Kept.allCases) func itStays(why: Kept) async throws {
-        let w = try await make(branch: why == .existing ? "mine" : nil) { if why == .existing { try $0.git("branch", "mine", in: $0.repo) } }
+        let typed: [Kept: String] = [.existing: "mine", .typed: "fix/map", .typedLikeOurs: "worktree-1"]
+        let w = try await make(branch: typed[why]) { if why == .existing { try $0.git("branch", "mine", in: $0.repo) } }
         defer { w.t.cleanup() }
         var name = "worktree-1", force = false
         switch why {
@@ -75,7 +76,7 @@ import Workspace
         case .otherChatFromIt: w.app.perform { _ = $0.addTask(projectId: w.project, name: "y", mode: .worktree(path: w.copy + "-y", branch: "y", base: "worktree-1")) }
         case .settingsBase: w.app.perform { $0.rememberBaseBranch(projectId: w.project, "worktree-1") }
         case .older: w.app.perform { $0.setMadeBranch(taskId: w.id, nil) }
-        case .existing: name = "mine"; #expect(w.chat.madeBranch == nil)
+        case .existing, .typed, .typedLikeOurs: name = try #require(typed[why]); #expect(w.chat.madeBranch == nil)
         }
         try await leave(w, force: force)
         #expect(try await w.git.hasBranch(name))

@@ -505,7 +505,7 @@ public struct ScreenResult: Codable, Equatable, Sendable {
 public struct ArchiveResult: Codable, Equatable, Sendable {
     public var task: UUID
     public var archived: Bool
-    /// The worktree folder was removed (its branch is kept unless Hangar made it and nothing was done on it).
+    /// The worktree folder was removed (its branch is kept unless Hangar made and named it and nothing was done on it).
     public var worktreeRemoved: Bool
     public init(task: UUID, archived: Bool, worktreeRemoved: Bool = false) {
         self.task = task

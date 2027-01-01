@@ -9,6 +9,9 @@ extension AppState {
     /// An accepted claude hook (a tab's, or of one run by hand in a shell); any other leaves the lists (and the sidebar) alone.
     /// `before`: the status it found; `interrupted`: it ended the turn (Esc).
     func subagentHook(leaf: UUID, _ e: EventMessage, before: LeafStatus, interrupted: Bool) {
+        if e.kind != .stopFailure, let id = e.fromAgent, subagents[leaf]?.items.contains(where: { $0.errored && $0.agentId == id }) == true {
+            updateSubagents(leaf, .heard(agentId: id))
+        }
         if let event = subagentEvent(e, before: before, interrupted: interrupted) { updateSubagents(leaf, event) }
         // Its transcript may be written after SubagentStart: the shown subagent's own next event looks again.
         if let panel = subagentPanel, panel.leaf == leaf, panel.url == nil, let id = panel.item?.agentId, e.fromAgent == id || e.agentId == id {
@@ -51,7 +54,8 @@ extension AppState {
         // The tab's own hook (HD-119) tells of the same prompt first: the rows wait for the installed one, as the status does.
         case .prompt where e.inSubagent != true && e.agentPid == nil: return .turnStart
         case .stop: return .turnEnd(tasks: e.backgroundTasks)
-        case .stopFailure where e.inSubagent != true: return .turnEnd(tasks: nil)  // a subagent's error ends no turn (HD-166)
+        // A subagent's error ends no turn (HD-166), only its own row: the event names it (HD-206).
+        case .stopFailure: return e.inSubagent == true ? e.fromAgent.map { .errored(agentId: $0) } : .turnEnd(tasks: nil)
         case .interrupt where interrupted: return .turnInterrupted
         case .sessionStart:
             // compact keeps the conversation and its subagents.

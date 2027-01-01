@@ -26,6 +26,8 @@ public struct Subagent: Equatable, Sendable, Identifiable {
     public var hidden = false
     /// Its agent went out of sight (HD-191): not shown until a Stop lists it or it starts again.
     public var unchecked = false
+    /// Its own API error or limit ended it (StopFailure with its id); heard from again, it goes on.
+    public var errored = false
     /// The conversation it was launched in, once another one took over (`/clear`): its transcript stays in that folder.
     public var session: String?
     public var started: Date
@@ -64,6 +66,10 @@ public enum SubagentEvent: Equatable, Sendable {
     case turnEnd(tasks: [BackgroundTask]?)
     /// Interrupt (Esc): the foreground subagents end with the turn.
     case turnInterrupted
+    /// StopFailure from inside it: SubagentStop may never come.
+    case errored(agentId: String)
+    /// Any other hook from inside it: one that `errored` was retried.
+    case heard(agentId: String)
     /// Its transcript ends with «[Request interrupted by user]» (read only while its view is on screen).
     case interrupted(agentId: String)
     /// The agent exited: whatever ran is gone.
@@ -124,6 +130,7 @@ public struct SubagentList: Equatable, Sendable {
                 items[i].waiting = false
                 items[i].hidden = false
                 items[i].unchecked = false
+                items[i].errored = false
                 break
             }
             // shortcut: parallel launches of one type are paired in arrival order; the tool's result corrects a wrong guess.
@@ -147,6 +154,7 @@ public struct SubagentList: Equatable, Sendable {
         case let .stopped(agentId, result):
             if let i = items.firstIndex(where: { $0.agentId == agentId }) {
                 if let result { items[i].result = result }
+                if items[i].errored { break }
                 // Its stop raced a Stop that no longer listed it: it finished, not interrupted.
                 if items[i].state == .failed { items[i].state = .done }
                 if items.contains(where: { $0.state == .running && $0.parent == agentId }) { items[i].waiting = true; break }
@@ -170,11 +178,21 @@ public struct SubagentList: Equatable, Sendable {
         case .turnInterrupted:
             endForeground(now: now)
             lastTurnEnd = now
+        case let .errored(agentId):
+            guard let i = items.firstIndex(where: { $0.agentId == agentId && $0.state == .running }) else { break }
+            finish(i, .failed, now: now)
+            items[i].errored = true
+        case let .heard(agentId):
+            guard let i = items.firstIndex(where: { $0.agentId == agentId && $0.errored }) else { break }
+            goOn(i)
         case let .interrupted(agentId):
             guard let i = items.firstIndex(where: { $0.agentId == agentId }) else { break }
             finish(i, .failed, now: now)
         case .exited:
-            for i in items.indices where items[i].state == .running { finish(i, .failed, now: now) }
+            for i in items.indices {
+                finish(i, .failed, now: now)
+                items[i].errored = false
+            }
             lastTurnEnd = now
         case let .cleared(session):
             endForeground(now: now)
@@ -219,6 +237,7 @@ public struct SubagentList: Equatable, Sendable {
             items[i].agentId = t.id
         }
         let going = Set(tasks.map(\.id))
+        for i in items.indices where items[i].errored && items[i].agentId.map(going.contains) == true { goOn(i) }
         var alive = Set(items.indices.filter { i in items[i].state == .running && items[i].agentId.map(going.contains) == true })
         for i in alive { items[i].background = true }
         // One that waits for its own subagents is not in the list.
@@ -248,6 +267,12 @@ public struct SubagentList: Equatable, Sendable {
         items[i].state = state
         items[i].ended = now
         items[i].waiting = false
+    }
+
+    private mutating func goOn(_ i: Int) {
+        items[i].state = .running
+        items[i].ended = nil
+        items[i].errored = false
     }
 
     /// A stop that came before the row knew its agent id.

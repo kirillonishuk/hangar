@@ -106,6 +106,39 @@ import Testing
         #expect(l.items.first?.state == .done && l.items.first?.result == "ok" && l.items.first?.ended == at(10))
     }
 
+    /// Its own API error or limit ends the row: SubagentStop may never come, and a late one changes nothing. Retried, it is back.
+    @Test func aSubagentsOwnErrorEndsItUntilItIsHeard() {
+        func failed() -> SubagentList {
+            var l = list([(.launch(toolUseId: "t1", type: nil, title: "A", prompt: nil), 0), (.returned(toolUseId: "t1", agentId: "a1", background: true), 1),
+                          (.launch(toolUseId: "t2", type: nil, title: "B", prompt: nil), 2), (.returned(toolUseId: "t2", agentId: "a2", background: true), 3)])
+            l.apply(.errored(agentId: "a1"), now: at(5))
+            return l
+        }
+        var l = failed()
+        #expect(l.shown.map(\.title) == ["B"] && l.items[0].state == .failed && l.items[0].ended == at(5))
+        #expect(!l.apply(.errored(agentId: "a1"), now: at(6)) && !l.apply(.errored(agentId: "gone"), now: at(6)) && !l.apply(.heard(agentId: "a2"), now: at(6)))
+        l.apply(.stopped(agentId: "a1", result: "API Error"), now: at(7))
+        #expect(l.shown.map(\.title) == ["B"] && l.items[0].state == .failed && l.items[0].ended == at(5))
+        // Its next hook, its next start, or Stop's list: it goes on, and ends as any other.
+        for event in [SubagentEvent.heard(agentId: "a1"), .started(agentId: "a1", type: nil), .turnEnd(tasks: [sub("a1"), sub("a2")])] {
+            var l = failed()
+            l.apply(event, now: at(8))
+            #expect(l.shown.map(\.title) == ["A", "B"] && l.items[0].ended == nil, "\(event)")
+            l.apply(.stopped(agentId: "a1", result: nil), now: at(9))
+            #expect(l.shown.map(\.title) == ["B"] && l.items[0].state == .done)
+        }
+        // Not named by the list, or the agent is gone: nothing brings it back.
+        for event in [SubagentEvent.turnEnd(tasks: [sub("a2")]), .exited] {
+            var l = failed()
+            l.apply(event, now: at(8))
+            #expect(l.items[0].state == .failed)
+        }
+        var gone = failed()
+        gone.apply(.exited, now: at(8))
+        gone.apply(.heard(agentId: "a1"), now: at(9))
+        #expect(gone.shown.isEmpty)
+    }
+
     private func sub(_ id: String, _ title: String? = nil, _ type: String? = nil) -> BackgroundTask {
         BackgroundTask(id: id, kind: .subagent, title: title, type: type)
     }

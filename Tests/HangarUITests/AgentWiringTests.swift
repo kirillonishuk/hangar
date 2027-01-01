@@ -27,10 +27,12 @@ import Workspace
     }
 
     private func event(_ app: AppState, tab n: Int, _ kind: HookKind, session: String? = nil, type: String? = nil, message: String? = nil,
-                       source: String? = nil, pid: Int32? = nil) {
+                       source: String? = nil, pid: Int32? = nil, _ change: (inout EventMessage) -> Void = { _ in }) {
         let tab = app.state.tasks[0].tabs[n]
-        app.handle(.event(EventMessage(tab: tab.id, leaf: tab.root.leaves[0].id, kind: kind, session: session,
-                                       notificationType: type, message: message, source: source, agentPid: pid)))
+        var e = EventMessage(tab: tab.id, leaf: tab.root.leaves[0].id, kind: kind, session: session,
+                             notificationType: type, message: message, source: source, agentPid: pid)
+        change(&e)
+        app.handle(.event(e))
     }
 
     private func leaf(_ app: AppState, _ n: Int) -> Leaf { app.state.tasks[0].tabs[n].root.leaves[0] }
@@ -405,6 +407,13 @@ import Workspace
         #expect(app.state.selectedTaskId == app.state.tasks[0].id)
         app.selectNextWorking()
         #expect(app.state.selectedTaskId == app.state.tasks[0].id)  // the only working one: stays
+        // Answered, but its subagent works on (HD-206).
+        event(app, tab: 0, .subagentStart) { $0.toolUseId = "t"; $0.title = "x" }
+        event(app, tab: 0, .subagentRun) { $0.agentId = "a" }
+        event(app, tab: 0, .stop) { $0.backgroundTasks = [BackgroundTask(id: "a", kind: .subagent)] }
+        app.select(taskId: second)
+        app.selectNextWorking()
+        #expect(app.state.selectedTaskId == app.state.tasks[0].id)
     }
 
     /// The limit is over (its reset passed): the leaf that stopped on it is no longer «лимит».

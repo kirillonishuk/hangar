@@ -297,6 +297,46 @@ import Workspace
         #expect(w.app.tabBadge(.project(w.project)) == ProjectBadge(state: .done, seen: true))
     }
 
+    /// A subagent's own API error or limit names it (`agent_id`): its row ends without SubagentStop, the retry brings it back.
+    @Test(arguments: ["server_error", "rate_limit"]) func aSubagentThatFailedIsNotWork(_ error: String) {
+        let w = World(at: start); defer { w.end() }
+        func inside(_ kind: HookKind) { w.hook(kind) { ($0.fromAgent, $0.inSubagent, $0.tool) = ("a0", true, "Read"); if kind == .stopFailure { $0.error = error } } }
+        w.hook(.prompt)
+        w.subagents(1)
+        stopWith(w, running(0))
+        inside(.stopFailure)
+        #expect(w.app.shownState(of: w.task) == .done && w.app.outline(of: w.task, nests: true) == .done && w.app.workingLeafCount == 0)
+        inside(.tool)
+        #expect(w.app.shownState(of: w.task) == .working && w.app.outline(of: w.task, nests: true) == .working)
+        inside(.stopFailure)
+        w.hook(.subagentStop) { $0.agentId = "a0" }
+        #expect(w.app.shownState(of: w.task) == .done && w.app.workingLeafCount == 0)
+    }
+
+    /// The word of a folded parent and of a project in «⌄» count the subagents behind an answer too.
+    @Test func workBehindAnAnswerIsToldByTheParentAndTheMenu() throws {
+        var s = WorkspaceState()
+        let p = s.addProject(name: "p", path: "/tmp"), other = s.addProject(name: "other", path: "/tmp/o")
+        let parent = s.addTask(projectId: p, name: "Чат")
+        let added = s.addSubSession(parent: parent, name: "Подчат", kind: .claude), sub = try #require(added).task
+        s.setSubsCollapsed(taskId: parent, true)
+        s.select(tab: .project(other))
+        let w = World(state: s, at: start); defer { w.end() }
+        let tab = try #require(w.app.state.tasks.first { $0.id == sub }).tabs[0], leaf = tab.root.leaves[0].id
+        func hook(_ kind: HookKind, _ change: (inout EventMessage) -> Void = { _ in }) {
+            var e = EventMessage(tab: tab.id, leaf: leaf, kind: kind)
+            change(&e)
+            w.app.handle(.event(e))
+        }
+        hook(.prompt)
+        hook(.subagentStart) { $0.toolUseId = "t0"; $0.title = "Дело" }
+        hook(.subagentRun) { $0.agentId = "a0" }
+        hook(.stop) { $0.backgroundTasks = self.running(0) }
+        #expect(w.app.chatLine(of: w.task, now: start).plain == "1 подчат · 1 работает")
+        let item = try #require(w.app.projectMenu("", now: start).compactMap(\.item).first { $0.title == "p" })
+        #expect(item.note == "работает" && item.status == ProjectBadge(state: .done, works: true))
+    }
+
     /// Whatever ends a subagent without a word of its own ends the chat's work too.
     @Test(arguments: ["list", "exit", "relaunch", "limit", "lost", "hidden"]) func aDeadSubagentNeverKeepsAChatWorking(_ end: String) {
         let w = World(at: start); defer { w.end() }

@@ -1205,13 +1205,13 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
         select(taskId: tasks[next].id)
     }
 
-    /// The palette's «Следующий работающий чат»: the selected chat's project's next chat with a working agent
-    /// (after the selected one, wrapping).
+    /// The palette's «Следующий работающий чат»: the selected chat's project's next chat where an agent or its
+    /// subagents behind the answer work (after the selected one, wrapping).
     func selectNextWorking() {
         guard let task = selectedTask else { return }
         let tasks = state.tasks(in: task.projectId)
         let working = Set(tasks.filter { t in
-            (t.tabs.flatMap(\.root.leaves) + [t.drawer.leaf].compactMap { $0 }).contains { displayState(ofLeaf: $0.id, kind: $0.kind) == .working }
+            (t.tabs.flatMap(\.root.leaves) + [t.drawer.leaf].compactMap { $0 }).contains { displayState(ofLeaf: $0.id, kind: $0.kind) == .working || subagentsWork(behind: $0.id) }
         }.map(\.id))
         if let next = nextWorking(tasks.map(\.id), working: working, after: task.id), next != task.id { select(taskId: next) }
     }

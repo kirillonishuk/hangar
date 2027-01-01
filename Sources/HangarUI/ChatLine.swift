@@ -45,6 +45,10 @@ extension AppState {
             if behind == nil || unfolded, let background = backgroundPrefix(of: task, unfolded: unfolded) { line.prefix.append(background) }
             if let folded { line.prefix.append(folded.text) }
         }
+        if !task.archived, let phase = copyPhase(of: task) {
+            if case .failed = phase { (line.lead, line.tone) = (L10n.copyNotMade, .failed) } else { line.put(L10n.copyBeingMade, ownWords: true) }
+            return line
+        }
         let leaves = chatLeaves(of: task)
         switch state {
         case .waiting:
@@ -161,9 +165,9 @@ extension AppState {
     return endingLine(text) ?? noticeBody(text)
 }
 
-/// StopFailure's `error` in words; one Hangar does not know — what the agent says itself.
+/// StopFailure's `error` in words; one Hangar does not know — what the agent says itself. An error without a text has its code there.
 @MainActor private func failureText(error: String?, text: String?) -> String {
-    error.flatMap(L10n.agentError) ?? text.flatMap(endingLine) ?? L10n.rowErrorUnknown
+    error.flatMap(L10n.agentError) ?? text.flatMap { L10n.agentError($0) ?? endingLine($0) } ?? L10n.rowErrorUnknown
 }
 
 /// «<1 мин», «12 мин», «3 ч»: one figure, the row's end is narrow.

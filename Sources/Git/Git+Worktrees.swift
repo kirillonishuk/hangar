@@ -51,6 +51,17 @@ public func worktreePlace(path: String, branch: String, in list: [WorktreeEntry]
     return worktreePlace(path: real, branch: branch, in: list)
 }
 
+/// As `worktreePlace`, but a copy known by its git record (`key`, `Git.copyPlaces`) is found by it whatever its folder and branch
+/// are called now. `certain`: by the record, not by a branch name another copy may have taken.
+public func copyPlace(path: String, branch: String, key: String?, in list: [WorktreeEntry], copies: [String: String],
+                      resolve: @Sendable (String) async -> String?) async -> (place: WorktreePlace, certain: Bool) {
+    guard let key, let now = copies[key], list.dropFirst().contains(where: { !$0.prunable && $0.path == now }) else {
+        return (await worktreePlace(path: path, branch: branch, in: list, resolve: resolve), false)
+    }
+    if now == path { return (.inPlace, true) }
+    return (await resolve(path) == now ? .inPlace : .moved(to: now), true)
+}
+
 func parseWorktreeList(_ out: String) -> [WorktreeEntry] {
     var result: [WorktreeEntry] = []
     for line in out.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -73,6 +84,40 @@ extension Git {
     /// Every worktree of the repository, the main checkout first (`git worktree list --porcelain`).
     public func worktrees() async throws -> [WorktreeEntry] {
         parseWorktreeList(try await exec(["--no-optional-locks", "worktree", "list", "--porcelain"]))
+    }
+
+    /// Every copy whose folder and git record name each other (not between a plain `mv` and `git worktree repair`): the record's
+    /// identity → the folder's real path. The identity is the record's name, inode and birth time: `branch -m` and
+    /// `worktree move` keep it, a copy made later under the same name has another. A file system that does not tell the birth
+    /// time gives none.
+    public func copyPlaces() async throws -> [String: String] {
+        let script = #"""
+        cd -- "$1" && c=$(git --no-optional-locks rev-parse --git-common-dir) && cd -- "$c" && c=$(pwd -P) || exit 1
+        for d in "$c"/worktrees/*; do
+          [ -f "$d/gitdir" ] || continue
+          IFS= read -r p < "$d/gitdir" || [ -n "$p" ] || continue
+          case $p in /*) ;; *) p=$d/$p ;; esac
+          p=${p%/.git}
+          [ -f "$p/.git" ] || continue
+          IFS= read -r b < "$p/.git" || [ -n "$b" ] || continue
+          b=${b#gitdir: }
+          case $b in /*) ;; *) b=$p/$b ;; esac
+          [ "$b" -ef "$d" ] || continue
+          s=$(stat -c '%i %W' "$d" 2>/dev/null || stat -f '%i %B' "$d" 2>/dev/null) || continue
+          r=$(cd -- "$p" && pwd -P) || continue
+          printf '%s\0%s\0%s\0' "${d##*/}" "$s" "$r"
+        done
+        """#
+        let r = try await runner.run(["sh", "-c", script, "sh", repo], "/")
+        guard r.status == 0 else { throw GitError(args: ["rev-parse", "--git-common-dir"], status: r.status, stderr: r.stderr.trimmed) }
+        let f = r.stdout.split(separator: "\0", omittingEmptySubsequences: false).map(String.init)
+        var places: [String: String] = [:]
+        for i in stride(from: 0, to: f.count - 2, by: 3) {
+            let stamp = f[i + 1].split(separator: " ")
+            guard stamp.count == 2, UInt64(stamp[0]) != nil, (Int64(stamp[1]) ?? 0) > 0 else { continue }
+            places[f[i] + " " + f[i + 1]] = f[i + 2]
+        }
+        return places
     }
 
     /// Everything in the copies folder, hidden entries too, in one command; empty when there is no such folder.

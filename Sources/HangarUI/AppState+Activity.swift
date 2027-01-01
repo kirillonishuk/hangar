@@ -78,7 +78,7 @@ extension AppState {
         let others = Set(chatLeaves(of: task).map(\.id)).subtracting([leaf])
         activity.unseen = task.activity?.unseen.filter { others.contains($0.leaf) } ?? []
         if let end = activity.end, end != .interrupted, !looksAtIt {
-            activity.unseen.append(.init(leaf: leaf, at: activity.at, end: end, text: activity.text ?? activity.error))
+            activity.unseen.append(.init(leaf: leaf, at: activity.at, end: end, text: activity.text ?? (end == .limit ? nil : activity.error)))  // as the live board (`stopFailure`)
         }
         perform { $0.setActivity(taskId: task.id, activity) }
     }
@@ -88,7 +88,9 @@ extension AppState {
         for ended in state.tasks.filter({ !$0.archived }).flatMap({ $0.activity?.unseen ?? [] }) {
             guard let leaf = liveLeaf(ended.leaf, tab: nil) else { continue }
             let state: AgentState = switch ended.end { case .done: .done; case .failed: .failed; case .limit: .limit; case .interrupted: .idle }
-            statuses.recall(ended.leaf, state, text: ended.text, at: ended.at, agent: sessionAgent(leaf.kind))
+            // 0.27.0 saved a limit's code as its text.
+            let text = ended.end == .limit && ended.text == "rate_limit" ? nil : ended.text
+            statuses.recall(ended.leaf, state, text: text, at: ended.at, agent: sessionAgent(leaf.kind))
         }
     }
 

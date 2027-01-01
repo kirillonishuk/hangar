@@ -100,10 +100,10 @@ extension AppState {
             case .success(let p): projectId = p
             case .failure(let e): return fail(e)
             }
-            var mode = TaskMode.mainFolder, setup: String?
+            var mode = TaskMode.mainFolder, setup: String?, made: MadeBranch?
             if worktree, let project = project(projectId) {
                 switch await countingCreation({ await worktreeMode(project, base: base, branch: branch) }) {
-                case .success(let m): (mode, setup) = m
+                case .success(let m): (mode, setup, made) = m
                 case .failure(let e): return fail(e)
                 }
                 // Removed while git ran: the worktree stays on disk.
@@ -113,7 +113,7 @@ extension AppState {
                     return fail(ControlError(code: .notFound, message: "project \"\(ref)\" was removed while creating the worktree" + left))
                 }
             }
-            let created = createTask(projectId: projectId, name: name, firstMessage: prompt ?? "", mode: mode, select: false, setup: setup)
+            let created = createTask(projectId: projectId, name: name, firstMessage: prompt ?? "", mode: mode, select: false, setup: setup, made: made)
             terminals?.start(created.tab)
             guard let task = state.tasks.first(where: { $0.id == created.task }) else {
                 return fail(ControlError(code: .failed, message: "session was not created"))
@@ -149,6 +149,7 @@ extension AppState {
             case .success(let t): taskId = t
             case .failure(let e): return fail(e)
             }
+            guard state.tasks.first(where: { $0.id == taskId })?.awaitsCopy != true else { return fail(noCopyYet) }
             var tabId = UUID()
             perform { s in
                 guard let i = s.tasks.firstIndex(where: { $0.id == taskId }) else { return }
@@ -500,19 +501,19 @@ extension AppState {
     }
 
     /// The new-task sheet's path without the sheet (decision HD-045): fetch, branch check, worktree path, copy; a failed fetch fails.
-    func worktreeMode(_ project: Project, base: String?, branch: String?) async -> Result<(TaskMode, setup: String?), ControlError> {
-        typealias R = Result<(TaskMode, setup: String?), ControlError>
+    func worktreeMode(_ project: Project, base: String?, branch: String?) async -> Result<(TaskMode, setup: String?, made: MadeBranch?), ControlError> {
+        typealias R = Result<(TaskMode, setup: String?, made: MadeBranch?), ControlError>
         let failed = { (message: String) in R.failure(ControlError(code: .failed, message: message)) }
         if let branch, branch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return .failure(ControlError(code: .badParams, message: "branch is empty"))
         }
-        let model = NewTaskModel(project: project, git: git(for: project), taskBranches: taskBranches(project.id),
-                                 copyPaths: { [weak self] in self?.copyPaths(host: project.host) ?? [] }, copyQueue: copyQueue)
+        let model = copyModel(project)
         await model.load()
         switch model.availability {
         case .notRepository: return failed("not a git repository")
         case .noCommits: return failed("repository has no commits")
         case .hostOffline(let host): return failed(RemoteHostError.notConnected(host).description)
+        case .unreadable(let message): return failed(message)
         case .loading, .ready: break
         }
         if let base {
@@ -524,7 +525,7 @@ extension AppState {
         guard model.base != nil else { return failed("no default branch; pass base") }
         model.worktree = true
         if let branch { model.nameBranch(branch) }
-        if let mode = await model.create(skipFetch: false) { return .success((mode, model.setupScript)) }
+        if let mode = await model.create(skipFetch: false) { return .success((mode, model.setupScript, model.madeBranch)) }
         var fetchError: String?
         if case .failed(let message) = model.fetch { fetchError = message }
         // branchError is L10n text for the sheet; the wire gets fixed English.

@@ -461,6 +461,27 @@ import TestSupport
         #expect(!FileManager.default.fileExists(atPath: s.server + ".worktrees/keep"))
     }
 
+    /// A copy on a server is known by its git record too: renamed and moved there, the chat follows (HD-207).
+    @Test func remoteCopyIsFollowed() async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try await setUp(h)
+        try await RemoteHostsTests.offMain { try Self.git(["worktree", "add", "-q", "-b", "wip", s.server + ".worktrees/wip", "main"], in: s.server) }
+        var id = UUID()
+        h.app.perform { st in id = st.addTask(projectId: s.project, name: "wip", mode: .worktree(path: s.mac + ".worktrees/wip", branch: "wip", base: "main")) }
+        func chat() -> HangarTask? { h.app.state.tasks.first { $0.id == id } }
+        h.app.recheckWorktree(of: id)
+        await h.app.worktreeChecksIdle()
+        #expect(chat()?.copyKey != nil && h.app.worktreePlaces[id] == .inPlace)
+        try await RemoteHostsTests.offMain {
+            try Self.git(["branch", "-m", "fix/map"], in: s.server + ".worktrees/wip")
+            try Self.git(["worktree", "move", s.server + ".worktrees/wip", s.server + ".worktrees/map"], in: s.server)
+        }
+        h.app.recheckWorktree(of: id)
+        await h.app.worktreeChecksIdle()
+        #expect(chat()?.branch == "fix/map" && h.app.worktreePlaces[id] == .inPlace)
+        #expect(h.app.path(of: .task(id)) == realPath(s.server + ".worktrees/map"))
+    }
+
     /// Archive on a host: the tab's tmux session is killed (awaited) before the server's worktree is checked the last time; its .env
     /// is a copy of the main folder's (`cmp` on the server), so nothing is asked; removed with the branch kept;
     /// restore re-creates the worktree there. The Mac's decoy is never touched.
@@ -607,5 +628,21 @@ import TestSupport
         let info = try JSONDecoder().decode(ProjectsResult.self, from: data).projects.first { $0.id == dev.id }
         #expect(info?.host == "dev")
         #expect(info?.exists == false)
+    }
+
+    /// ssh drops (255) or the server's folder is gone: the chat says so and waits, it never starts in the project folder by itself.
+    @Test(arguments: [true, false]) func aNewChatNeedsAnAnswer(dropped: Bool) async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try await setUp(h)
+        if dropped { try Data("offline".utf8).write(to: URL(fileURLWithPath: h.fakeDir + "/fail")) } else {
+            try FileManager.default.moveItem(atPath: s.server, toPath: s.server + "-away")
+        }
+        let id = try #require(h.app.newChat(in: s.project))
+        #expect(await waitUntil { h.app.chatCopies[id].map { $0.failure != nil } ?? true })
+        let chat = try #require(h.app.state.tasks.first { $0.id == id })
+        #expect(chat.awaitsCopy && chat.tabs.isEmpty)
+        // The drop may be noticed before git is asked.
+        let reason = try #require(h.app.chatCopies[id]?.failure?.reason)
+        #expect(reason == L10n.copyGitRefused || dropped && reason == L10n.hostOffline("dev"))
     }
 }

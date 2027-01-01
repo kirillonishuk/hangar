@@ -47,6 +47,8 @@ struct ProjectSettingsSheet: View {
     let onCancel: () -> Void
     /// Applied on «Сохранить», only when changed.
     var onNotifications: (ProjectNotifications) -> Void = { _ in }
+    /// Applied on «Сохранить», only when changed.
+    var onNewChatsInCopy: (Bool) -> Void = { _ in }
     /// «Хранить рядом с проектом»: applied at once (blank folder = the default one next to the project).
     var onKeepWorktreesBeside: () -> Void = {}
     /// «Действия» (HD-133): own actions and hidden repository ones, applied on «Сохранить» only when changed; `loadRepo`
@@ -68,6 +70,7 @@ struct ProjectSettingsSheet: View {
     @State private var name: String
     @State private var path: String
     @State private var baseBranch: String?
+    @State private var newChatsInCopy: Bool
     @State private var worktreeRoot: String
     @State private var copyText: String
     @State private var setupCommand: String
@@ -96,6 +99,7 @@ struct ProjectSettingsSheet: View {
     init(project: Project, git: Git, runner: Runner, known: NewTaskModel.Availability? = nil,
          onSave: @escaping (_ name: String, _ path: String, _ baseBranch: String?, _ worktreeRoot: String?, _ setup: WorktreeSetup) -> Void,
          onNotifications: @escaping (ProjectNotifications) -> Void = { _ in },
+         onNewChatsInCopy: @escaping (Bool) -> Void = { _ in },
          onKeepWorktreesBeside: @escaping () -> Void = {},
          onActions: @escaping ([ProjectAction], [String]) -> Void = { _, _ in },
          loadRepo: @escaping () async -> RepoActions = { RepoActions() },
@@ -110,6 +114,7 @@ struct ProjectSettingsSheet: View {
         _actionRows = State(initialValue: (project.actions ?? []).map(ActionDraft.init))
         _hiddenActions = State(initialValue: project.hiddenActions ?? [])
         self.onNotifications = onNotifications
+        self.onNewChatsInCopy = onNewChatsInCopy
         self.onKeepWorktreesBeside = onKeepWorktreesBeside
         self.project = project
         self.git = git
@@ -119,6 +124,7 @@ struct ProjectSettingsSheet: View {
         _name = State(initialValue: project.name)
         _path = State(initialValue: project.path)
         _baseBranch = State(initialValue: project.lastBaseBranch)
+        _newChatsInCopy = State(initialValue: project.newChatsInCopy)
         _worktreeRoot = State(initialValue: project.worktreeRoot ?? "")
         _copyText = State(initialValue: project.worktreeCopy?.joined(separator: ", ") ?? "")
         _setupCommand = State(initialValue: project.setupCommand ?? "")
@@ -191,7 +197,11 @@ struct ProjectSettingsSheet: View {
     }
 
     @ViewBuilder private var worktreeRows: some View {
-                CardRow(label: L10n.defaultBranch, first: true, note: branchesError, failed: true) {
+                CardRow(label: "", first: true, note: L10n.newChatsInCopyNote) {
+                    Checkbox(L10n.newChatsInCopy, isOn: $newChatsInCopy)
+                    Spacer(minLength: 0)
+                }
+                CardRow(label: L10n.defaultBranch, note: branchesError, failed: true) {
                     BranchPicker(selection: $baseBranch, branches: branches, defaultBase: defaultBase, taskBranches: [],
                                  defaultOption: L10n.branchAuto(defaultBase ?? "origin/HEAD"))
                     Spacer(minLength: 0)
@@ -372,6 +382,7 @@ struct ProjectSettingsSheet: View {
 
     private func commit(_ name: String, _ path: String, _ base: String?, _ root: String?, _ setup: WorktreeSetup) {
         if notifications != project.notifications { onNotifications(notifications) }
+        if newChatsInCopy != project.newChatsInCopy { onNewChatsInCopy(newChatsInCopy) }
         if case .success(let actions) = projectActionsInput(actionRows),
            actions != (project.actions ?? []) || hiddenActions != (project.hiddenActions ?? []) { onActions(actions, hiddenActions) }
         onSave(name, path, base, root, setup)

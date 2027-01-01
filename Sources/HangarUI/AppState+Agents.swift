@@ -129,6 +129,7 @@ extension AppState {
     func state(of tab: Tab) -> AgentState { taskState(tab.root.leaves.map { state(ofLeaf: $0.id) }) }
 
     func state(of task: HangarTask) -> AgentState {
+        if copyFailed(task) { return .failed }
         let leaves = task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 }
         return taskState(leaves.map { chatState(state(ofLeaf: $0.id), leaf: $0) })
     }
@@ -155,7 +156,8 @@ extension AppState {
 
     /// What the chat knows of itself, whatever the account's limit: tabs, «Все, кто ждёт» and folded parents call for it.
     func ownState(of task: HangarTask) -> AgentState {
-        taskState(allLeaves(of: task).map { chatState(ownState(ofLeaf: $0.id, kind: $0.kind), leaf: $0) })
+        if copyFailed(task) { return .failed }
+        return taskState(allLeaves(of: task).map { chatState(ownState(ofLeaf: $0.id, kind: $0.kind), leaf: $0) })
     }
 
     /// What a leaf shows. The account's limit is no state of a chat: the meter at the sidebar's bottom has it (HD-204).
@@ -205,7 +207,8 @@ extension AppState {
     /// The state the sidebar and the project tabs show (HD-206): an answered agent whose subagents still run works. Everything
     /// that asks whether the agent itself is done — notifications, inbox, Dock, `sessions_list`, archive — keeps `ownState`.
     func shownState(of task: HangarTask) -> AgentState {
-        taskState(allLeaves(of: task).map { leaf in
+        if copyFailed(task) { return .failed }
+        return taskState(allLeaves(of: task).map { leaf in
             let own = chatState(ownState(ofLeaf: leaf.id, kind: leaf.kind), leaf: leaf)
             return [.done, .idle].contains(own) && subagentsWork(behind: leaf.id) ? .working : own
         })

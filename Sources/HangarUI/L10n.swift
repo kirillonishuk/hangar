@@ -2,6 +2,7 @@ import AgentStatus
 import Exec
 import Foundation
 import GhosttyBridge
+import Git
 import Observation
 import Workspace
 
@@ -79,6 +80,8 @@ import Workspace
         case remoteFilesNoAccess, remoteFilesMissing, remoteFilesFailed, uploadUnreadable, uploadOffline, uploadNoAccess
         case uploadKindClash, uploadNoTar, uploadIncomplete, uploadFailed, uploadNameTooLong
         case sectionPinned, sectionArchived, sectionSSHHosts, newTask, newTaskHelp
+        case newChatsInCopy, newChatsInCopyNote, copyBeingMade, copyFetching, copyNotMade, copyInterrupted, copyGitRefused, copyGitFailed, copyNoBase, startInProjectFolder, inspectorNoCopyYet, copyNotMadeFor, copyBaseGone
+        case copyFromKnown, copyFromKnownAt, copyBaseUnknown, fetchNoConnection, fetchSlow, fetchRefused, fetchUnknownHost, fetchNotDone
         case newTaskIn, newTaskSheet, newChatNoFolder, folderBusy, newChatInCopy, newChatInCopyHelp, addProject, addProjectEllipsis, restore, rename
         case pin, unpin, archive, folderMissing
         case statusWorking, statusWaiting, statusDone, statusFailed, statusIdle, statusLimit, limitUntil, rowWithStatus
@@ -140,7 +143,7 @@ import Workspace
         case terminalFont, terminalFontHint, terminalFontNoFile, openFile
         case riskProgram, programRunning, programUnknown, programUnknownInfo, tabProgramInfo, paneProgramInfo, programsQuit, programsQuitInfo
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
-        case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptForgotten, restoreFolderLost, keptDeclined, restoredLeaving, restoredLeavingInfo, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
+        case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, copyFollowed, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptForgotten, restoreFolderLost, keptDeclined, keptHalfMade, restoredLeaving, restoredLeavingInfo, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
         case agentInCopy, agentInCopyDetached, adoptCopy, adoptCopyHelp, adoptCopyDetached, hideAgentBar, worktreesNotIgnoredNotice, excludeWillAdd, hideFromGitButtonLong
         case diffBinary, diffImageBefore, diffImageAfter, diffTooLarge, diffModeChange, diffRenamedFrom, diffNotChanged, diffNotAFile, diffTabHelp, diffNoChanges, diffChangeCounter, diffPrevChange, diffNextChange
         case terminalFindPlaceholder, terminalFindCounter, terminalFindNone, terminalFindUp, terminalFindDown, terminalFindClose
@@ -188,7 +191,7 @@ import Workspace
         case backgroundProcessOne, backgroundProcessFew, backgroundProcessMany, backgroundScheduled
         case subagentProgress, subagentRemove, subagentRemoveAll, subagentRemoveHelp
         case tabCountOne, tabCountFew, tabCountMany, noAgents, rowWaiting, sessionsViewHelp
-        case segmentGit, showGit, gitBranch, gitBranches, gitLocal, gitRemote, gitFetchHelp, gitSearch, gitAllBranches, gitAuthor, gitAllAuthors
+        case segmentGit, showGit, worktreeTag, chatCopyFolder, gitBranch, gitBranches, gitLocal, gitRemote, gitFetchHelp, gitSearch, gitAllBranches, gitAuthor, gitAllAuthors
         case gitFindAuthor, gitDate, gitAnyDate, gitToday, gitWeek, gitMonth, gitPath, gitPathPlaceholder, gitAnyPath, gitCommit
         case gitCommits, gitCopyHash, gitParents, gitNoCommits, gitNothingFound, gitYesterday, gitTodayAt, gitYesterdayAt
         case gitResizeHelp, gitAheadBehind, gitClearFilter, gitFound, gitFoundMore, opensMenu
@@ -390,6 +393,36 @@ import Workspace
     static var folderBusy: String { s(.folderBusy) }
     static var newChatInCopy: String { s(.newChatInCopy) }
     static var newChatInCopyHelp: String { s(.newChatInCopyHelp) }
+    static var newChatsInCopy: String { s(.newChatsInCopy) }
+    static var newChatsInCopyNote: String { s(.newChatsInCopyNote) }
+    static var copyBeingMade: String { s(.copyBeingMade) }
+    static var copyFetching: String { s(.copyFetching) }
+    static var copyNotMade: String { s(.copyNotMade) }
+    static var copyInterrupted: String { s(.copyInterrupted) }
+    static var copyGitRefused: String { s(.copyGitRefused) }
+    static var copyGitFailed: String { s(.copyGitFailed) }
+    static var copyNoBase: String { s(.copyNoBase) }
+    static var startInProjectFolder: String { s(.startInProjectFolder) }
+    static var inspectorNoCopyYet: String { s(.inspectorNoCopyYet) }
+    static func copyBaseGone(_ branch: String) -> String { f(.copyBaseGone, branch) }
+    private static func said(_ trouble: FetchTrouble, limit: Int) -> String {
+        switch trouble {
+        case .slow: f(.fetchSlow, Int32(clamping: limit))
+        case .unreachable: s(.fetchNoConnection)
+        case .refused: s(.fetchRefused)
+        case .unknownHost: s(.fetchUnknownHost)
+        case .other: s(.fetchNotDone)
+        }
+    }
+    static func copyBaseUnknown(_ trouble: FetchTrouble, _ branch: String, limit: Int) -> String { f(.copyBaseUnknown, said(trouble, limit: limit), branch) }
+    /// `date`: when the server was last seen to have the branch there; nil — not known, nothing is said of it.
+    static func copyFromKnown(_ trouble: FetchTrouble, _ branch: String, _ date: Date?, limit: Int) -> String {
+        guard let date else { return f(.copyFromKnown, said(trouble, limit: limit), branch) }
+        let style = Date.FormatStyle(locale: Locale(identifier: resolve(language).rawValue)).day().month(.abbreviated)
+        let thisYear = Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year)
+        return f(.copyFromKnownAt, said(trouble, limit: limit), branch, date.formatted(thisYear ? style.hour().minute() : style.year()))
+    }
+    static func copyNotMadeFor(_ chat: String) -> String { f(.copyNotMadeFor, chat) }
     static var addProject: String { s(.addProject) }
     static var addProjectEllipsis: String { s(.addProjectEllipsis) }
     static var restore: String { s(.restore) }
@@ -955,6 +988,7 @@ import Workspace
     static func gitFailed(_ message: String) -> String { f(.gitFailed, message) }
     static var inspectorWorktreeMoved: String { s(.inspectorWorktreeMoved) }
     static var inspectorWorktreeMissing: String { s(.inspectorWorktreeMissing) }
+    static func copyFollowed(_ folder: String) -> String { f(.copyFollowed, folder) }
     static func worktreeMovedTo(_ path: String) -> String { f(.worktreeMovedTo, path) }
     static func removingCopy(_ name: String) -> String { f(.removingCopy, name) }
     static func removeCopyFailed(_ name: String) -> String { f(.removeCopyFailed, name) }
@@ -963,6 +997,7 @@ import Workspace
     static var keptNoMark: String { s(.keptNoMark) }
     static func restoreFolderLost(_ branch: String, _ path: String) -> String { f(.restoreFolderLost, branch, path, shellQuote(path)) }
     static var keptDeclined: String { s(.keptDeclined) }
+    static var keptHalfMade: String { s(.keptHalfMade) }
     static func keptForgotten(_ folder: String) -> String { f(.keptForgotten, folder) }
     static var keptChanged: String { s(.keptChanged) }
     static func keptChangedFile(_ file: String) -> String { f(.keptChangedFile, file) }
@@ -986,6 +1021,8 @@ import Workspace
     // Git tab (redesign v1 §4)
     static var segmentGit: String { s(.segmentGit) }
     static var showGit: String { s(.showGit) }
+    static var worktreeTag: String { s(.worktreeTag) }
+    static func chatCopyFolder(_ path: String) -> String { f(.chatCopyFolder, path) }
     static var gitBranch: String { s(.gitBranch) }
     static var gitBranches: String { s(.gitBranches) }
     static var gitLocal: String { s(.gitLocal) }

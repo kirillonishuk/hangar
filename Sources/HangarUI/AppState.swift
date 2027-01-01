@@ -140,7 +140,7 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
     /// File tabs whose document may be opened in its app: «Открыть в приложении» in the header (HD-177).
     var editorOpenable: Set<UUID> = []
     /// The tab being shown right now doesn't take the keyboard from where it is (`openInEditor(focus: false)`).
-    @ObservationIgnored private(set) var tabKeepsKeyboardOut = false
+    @ObservationIgnored var tabKeepsKeyboardOut = false
     /// Moves an existing file tab's cursor (a line and column) and focuses it; set by `TerminalArea`.
     @ObservationIgnored var onOpenInEditor: ((UUID, String, Int?, Int?) -> Void)?
     /// Esc in an inspector list: the keyboard goes back to the active terminal (HD-161).
@@ -346,6 +346,14 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
     private(set) var controlCreating = 0
     /// Copies are made one at a time per copies folder, whoever asks (HD-182).
     @ObservationIgnored let copyQueue = CopyQueue()
+    /// The fetch before a copy made at once, one per repository (HD-205).
+    @ObservationIgnored let copyFetches = CopyFetches()
+    /// Seconds. A fetch over a working connection takes 1–3 s; a VPN that is off answers nothing for a minute and more.
+    @ObservationIgnored var copyFetchLimit = 10
+    /// The copies being made for chats that wait for them, and those that failed (HD-205).
+    var chatCopies: [UUID: ChatCopy] = [:]
+    /// The keyboard is in a text field: a tab that comes by itself doesn't take it. Set by the terminal area.
+    @ObservationIgnored var typesInField: () -> Bool = { false }
     /// Starts, types into and reads terminals for CLI/MCP; set by the terminal area.
     @ObservationIgnored var terminals: TerminalAccess?
     /// Runtime only, never saved; not observed (written on keystrokes).
@@ -638,6 +646,8 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
         if stepQueue.steps.keys.contains(where: { !live.contains($0) }) { stepQueue.retain(live); showSteps() }
         if lastAgentMessage.keys.contains(where: { !live.contains($0) }) { lastAgentMessage = lastAgentMessage.filter { live.contains($0.key) } }
         if turnEnds.keys.contains(where: { !live.contains($0) }) { turnEnds = turnEnds.filter { live.contains($0.key) } }
+        // A chat closed while its copy waits for the server: nobody needs that fetch.
+        for id in chatCopies.keys where !waitsForCopy(id) { copyFetches.leave(id) }
         wakeTabWaiters(nil)  // a closed tab's waiters answer «closed» now
         let dropped = statuses.leaves.filter { !live.contains($0.key) }
         if !dropped.isEmpty {
@@ -693,7 +703,7 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
         return try? await git(for: project).defaultBranch()
     }
 
-    /// Branches of the project's worktree tasks (archived too: archive keeps the branch), labelled in the base picker.
+    /// Branches of the project's worktree tasks (archived too: archive keeps a branch with work on it), labelled in the base picker.
     func taskBranches(_ projectId: UUID) -> Set<String> {
         Set(state.tasks.filter { $0.projectId == projectId }.compactMap(\.branch))
     }
@@ -784,7 +794,7 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
         switch target {
         case .project(let id): return project(id)?.path
         case .task(let id):
-            guard let task = state.tasks.first(where: { $0.id == id }) else { return nil }
+            guard let task = state.tasks.first(where: { $0.id == id }), !task.awaitsCopy else { return nil }
             if case .worktree(let path, _, _) = task.mode { return path }
             return project(task.projectId)?.path
         case .tab, .leaf: return nil
@@ -964,44 +974,46 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
         return id
     }
 
-    /// The new-task sheet remembers its choice (worktree toggle, base) for the next task in this project.
-    /// `select: false` (CLI/MCP) leaves the selected task and the sheet's remembered choice as they are (decision HD-045).
+    /// The new-task sheet remembers its base branch for the next task in this project.
+    /// `select: false` (CLI/MCP) leaves the selected task and the remembered base as they are (decision HD-045).
     @discardableResult
-    /// `setup` (a new worktree's `NewTaskModel.setupScript`) runs in a second, shell tab started at once behind the agent's;
-    /// the tab closes itself when it succeeds and stays, marked failed, when it does not (HD-127).
-    /// `autoNamed`: the name is the «Чат N» fallback; the agent's first prompt replaces it (HD-116).
+    /// `setup`: see `addFirstTabs`. `autoNamed`: the name is the «Чат N» fallback; the agent's first prompt replaces it (HD-116).
     func createTask(projectId: UUID, name: String, firstMessage: String, mode: TaskMode, select: Bool = true,
-                    setup: String? = nil, autoNamed: Bool = false, agent: LeafKind? = nil) -> (task: UUID, tab: UUID) {
+                    setup: String? = nil, autoNamed: Bool = false, agent: LeafKind? = nil, made: MadeBranch? = nil) -> (task: UUID, tab: UUID) {
         var created = (task: UUID(), tab: UUID())
         var setupTab: UUID?
         perform { s in
             let task = s.addTask(projectId: projectId, name: name, mode: mode)
+            s.setMadeBranch(taskId: task, made)
             if autoNamed, let i = s.tasks.firstIndex(where: { $0.id == task }) { s.tasks[i].autoNamed = true }
-            var base: String?
-            if case .worktree(_, _, let b) = mode { base = b }
             if select {
-                s.rememberNewTaskChoice(projectId: projectId, worktree: mode != .mainFolder, base: base)
+                if case .worktree(_, _, let base) = mode { s.rememberBaseBranch(projectId: projectId, base) }
                 s.select(taskId: task)
             }
-            let tab = s.addTab(taskId: task, kind: agent ?? config.defaultAgent)
-            created = (task, tab)
-            let message = firstMessage.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !message.isEmpty, let leaf = s.tasks.last?.tabs.first(where: { $0.id == tab })?.root.leaves.first {
-                pendingPrompts[leaf.id] = message
-            }
-            if let setup, let i = s.tasks.firstIndex(where: { $0.id == task }) {
-                let shell = s.addTab(taskId: task, kind: .shell)
-                s.tasks[i].activeTabId = tab
-                if let leaf = s.tasks[i].tabs.first(where: { $0.id == shell })?.root.leaves.first {
-                    pendingPrompts[leaf.id] = setup
-                    setupLeaves.insert(leaf.id)
-                }
-                setupTab = shell
-            }
+            let tabs = addFirstTabs(&s, task: task, agent: agent, message: firstMessage, setup: setup)
+            (created, setupTab) = ((task, tabs.agent), tabs.setup)
         }
         if let setupTab { terminals?.start(setupTab) }
+        if mode != .mainFolder, !select { checkWorktrees(projectId: projectId) }  // which copy it is; a selected chat is checked anyway
         if mode != .mainFolder { Task { await syncProjectStatuslines(host: state.projects.first { $0.id == projectId }?.host) } }
         return created
+    }
+
+    /// The agent's tab and, with `setup` (a new worktree's `NewTaskModel.setupScript`), a shell tab behind it, for the caller to
+    /// start at once: it closes itself when it succeeds and stays, marked failed, when it does not (HD-127).
+    func addFirstTabs(_ s: inout WorkspaceState, task: UUID, agent: LeafKind? = nil, message: String = "", setup: String? = nil) -> (agent: UUID, setup: UUID?) {
+        let tab = s.addTab(taskId: task, kind: agent ?? config.defaultAgent)
+        guard let i = s.tasks.firstIndex(where: { $0.id == task }) else { return (tab, nil) }
+        let message = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !message.isEmpty, let leaf = s.tasks[i].tabs.first(where: { $0.id == tab })?.root.leaves.first { pendingPrompts[leaf.id] = message }
+        guard let setup else { return (tab, nil) }
+        let shell = s.addTab(taskId: task, kind: .shell)
+        s.tasks[i].activeTabId = tab
+        if let leaf = s.tasks[i].tabs.first(where: { $0.id == shell })?.root.leaves.first {
+            pendingPrompts[leaf.id] = setup
+            setupLeaves.insert(leaf.id)
+        }
+        return (tab, shell)
     }
 
     /// Runs a CLI/MCP task creation, counted in `controlCreating` while it lasts (git may be running).
@@ -1065,7 +1077,7 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
     func setPinned(_ taskId: UUID, _ pinned: Bool) { perform { $0.setPinned(taskId: taskId, pinned) } }
 
     func addTab(_ kind: LeafKind) {
-        guard let task = selectedTask else { return }
+        guard let task = selectedTask, !refusesTabs(task) else { return }
         deactivateDiff()
         perform { $0.addTab(taskId: task.id, kind: kind) }
     }
@@ -1073,7 +1085,7 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
     /// Opens a past conversation as a new tab of the selected session: the leaf starts restored with its id,
     /// so the usual resume launch runs `claude --resume <id>` / `codex resume <id>`.
     func openConversation(_ c: Conversation) {
-        guard let task = selectedTask, let id = validSessionId(c.id) else { return }
+        guard let task = selectedTask, let id = validSessionId(c.id), !refusesTabs(task) else { return }
         deactivateDiff()
         // Marked inside `perform`: its sync starts the new tab's surface, whose first launch must already resume.
         perform { s in
@@ -1095,7 +1107,7 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
     /// open, else new (`preview`: a Files click, which reuses the task's preview tab). Without a selected task — nothing.
     /// `focus: false`: the keyboard stays where it is (a click in the tree, so F2 and ⌘⌫ still act on the row).
     func openInEditor(path: String, line: Int?, column: Int? = nil, preview: Bool = false, focus: Bool = true) {
-        guard let task = selectedTask else { return }
+        guard let task = selectedTask, !refusesTabs(task) else { return }
         if focus {  // the inspector's lists don't take the keyboard back a moment later
             inspector.dropListFocus()
             search.dropListFocus()

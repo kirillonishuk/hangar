@@ -125,7 +125,9 @@ extension AppState {
     let exited = a.reason == .failed ? a.exitCode.map(L10n.agentExited) : nil
     // Without a command: «Edit: /path». A tool alone still says more than the tab's name.
     let what = a.reason == .permission ? a.tool.map { t in a.text.map { "\(t): \($0)" } ?? t } : nil
-    let body = details ?? what ?? exited ?? a.text.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
+    // An error without a text has its code there.
+    let failure = a.reason == .failed ? a.text.flatMap(L10n.agentError) : nil
+    let body = details ?? what ?? exited ?? failure ?? a.text.flatMap { $0.isEmpty ? nil : $0 } ?? fallback
     let category: NoticeCategory = switch a.reason {
     case .permission: app.config.allowFromNotification && app.statuses.status(item.leafId).canAllow(a.requestKey) ? .permissionAllow : .permission
     case .question: app.acceptsReply(leaf: item.leafId) && !item.uncertain ? .questionReply : .open

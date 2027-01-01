@@ -27,7 +27,7 @@ import Workspace
     /// `projectPath`: the repo itself or its subfolder. Returns the app, task id and worktree path.
     private func flow(_ t: TempRepo, projectPath: String) async throws -> (AppState, UUID, String) {
         let root = t.root + "/my work trees"
-        let project = Project(name: "p", location: .local(path: projectPath), worktreeByDefault: true, worktreeRoot: root)
+        let project = Project(name: "p", location: .local(path: projectPath), newChatsInCopy: true, worktreeRoot: root)
         let m = NewTaskModel(project: project, git: Git(repo: projectPath), taskBranches: [])
         await m.load()
         m.branch = name  // the folder is `worktree-1` all the same (HD-182)

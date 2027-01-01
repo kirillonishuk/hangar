@@ -13,10 +13,10 @@ enum ChatNotice: Equatable {
     case folderBusy(HangarTask, copy: Bool)
 }
 
-/// ⌘N and every «+»: a chat at once, no sheet (HD-183).
+/// ⌘N and every «+»: a chat at once, no sheet (HD-183), in its own copy unless the project's setting is off (HD-205).
 extension AppState {
-    /// A «Чат N» with the default agent in the project's own folder, selected; its first prompt names it (HD-116).
-    /// nil: the selected tab's project, on «Чаты» and «Серверы» a chat without one, on «Чаты». The sheet's remembered choice stays as it was.
+    /// A «Чат N» with the default agent, selected; its first prompt names it (HD-116). In a copy the agent starts once that is made.
+    /// nil: the selected tab's project, on «Чаты» and «Серверы» a chat without one, on «Чаты». The sheet's remembered base stays as it was.
     /// No folder or no connection: nothing is created, the reason is shown.
     @discardableResult func newChat(in projectId: UUID? = nil) -> UUID? {
         guard let project = (projectId ?? state.selectedProjectId).flatMap({ project($0) }) else { return newFreeChat() }
@@ -37,14 +37,18 @@ extension AppState {
             created = s.addTask(projectId: project.id, name: name)
             if let i = s.tasks.firstIndex(where: { $0.id == created }) { s.tasks[i].autoNamed = true }
             s.select(taskId: created)
-            s.addTab(taskId: created, kind: config.defaultAgent)
+            if project.newChatsInCopy { s.awaitCopy(taskId: created) } else { s.addTab(taskId: created, kind: config.defaultAgent) }
         }
-        let id = created
+        if project.newChatsInCopy { makeCopy(for: created) } else { watchFolder(of: created, project) }
+        return created
+    }
+
+    /// From here on the row may say that another agent works in its folder.
+    func watchFolder(of id: UUID, _ project: Project) {
         freshChats[id] = false
         Task {
             if await probeRepository(project)?.availability == .ready, freshChats[id] != nil { freshChats[id] = true }
         }
-        return id
     }
 
     /// Says why there is no chat, at once when the server has already refused and again when this attempt is refused too.

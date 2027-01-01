@@ -35,7 +35,7 @@ import Workspace
     private func model(_ t: TempRepo, copy: [String]?, command: String? = nil, git: Git? = nil,
                        location: Location? = nil, root: String? = nil) -> NewTaskModel {
         let location = location ?? .local(path: t.repo)
-        let project = Project(name: "p", location: location, worktreeByDefault: true, worktreeRoot: root,
+        let project = Project(name: "p", location: location, newChatsInCopy: true, worktreeRoot: root,
                               worktreeCopy: copy, setupCommand: command)
         return NewTaskModel(project: project, git: git ?? Git(repo: project.path), taskBranches: [])
     }

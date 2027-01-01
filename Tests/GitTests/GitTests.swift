@@ -58,16 +58,15 @@ import Exec
         #expect(last >= before.addingTimeInterval(-1))
     }
 
-    @Test func failedFetchTruncatesFetchHeadAndLastFetchIsNil() async throws {
+    /// git empties FETCH_HEAD when a fetch fails; the former one comes back.
+    @Test func failedFetchKeepsTheLastOne() async throws {
         let t = try TempRepo(); defer { t.cleanup() }
         let g = Git(repo: t.repo)
         try await g.fetch(remote: "origin")
-        #expect(await g.lastFetch() != nil)
+        let before = try #require(await g.lastFetch())
         try t.git("remote", "set-url", "origin", "/nonexistent/x.git", in: t.repo)
         _ = try? await g.fetch(remote: "origin")
-        let size = try FileManager.default.attributesOfItem(atPath: t.repo + "/.git/FETCH_HEAD")[.size] as? Int
-        #expect(size == 0)
-        #expect(await g.lastFetch() == nil)
+        #expect(await g.lastFetch() == before)
     }
 
     @Test func fetchFailureCarriesStderr() async throws {
@@ -287,6 +286,29 @@ import Exec
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(atPath: dir) }
         #expect(try await Git(repo: dir).isRepository() == false)
+    }
+
+    /// «Not git» only when git refused and the search found no `.git`: a dropped ssh (255), a failed `cd` (1) or a search that did
+    /// not run is no answer.
+    @Test(arguments: [(255, 255), (1, 1), (128, 255), (128, 1), (128, 0)] as [(Int32, Int32)]) func noAnswerIsNotNotGit(git: Int32, search: Int32) async throws {
+        let broken = Runner { args, _ in RunResult(status: args[0] == "git" ? git : search, stdout: "", stderr: "lost connection") }
+        do {
+            _ = try await Git(repo: "/app", runner: broken).isReadableRepository()
+            Issue.record("answered")
+        } catch let e as GitError { #expect(e.stderr == "lost connection") }
+        if git != 128 {
+            await #expect(throws: GitError.self) { _ = try await Git(repo: "/app", runner: broken).isRepository() }
+            await #expect(throws: GitError.self) { _ = try await Git(repo: "/app", runner: broken).commitsExist() }
+        }
+    }
+
+    @Test func notGitIsSearchedFor() async throws {
+        let dir = NSTemporaryDirectory() + "hangar-git-\(UUID().uuidString)/a b/c"
+        try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(atPath: dir) }
+        #expect(try await Git(repo: dir).isReadableRepository() == false)
+        try "gitdir: /nowhere".write(toFile: (dir as NSString).deletingLastPathComponent + "/.git", atomically: true, encoding: .utf8)
+        await #expect(throws: GitError.self) { _ = try await Git(repo: dir).isReadableRepository() }
     }
 
     @Test func gitErrorDescriptionIsStderr() {

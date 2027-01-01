@@ -210,6 +210,37 @@ import Workspace
         #expect(w.app.tabStates(tab).isEmpty && w.app.waitingElsewhere().isEmpty)
     }
 
+    /// The reason is a case, its words follow the language.
+    @Test func theReasonFollowsTheLanguage() {
+        let saved = L10n.language
+        defer { L10n.language = saved }
+        let failure = ChatCopy.Failure(.baseUnknown(.slow, "origin/new", limit: 10))
+        L10n.language = .ru
+        let ru = failure.reason
+        L10n.language = .en
+        #expect(failure.reason != ru && failure.reason == L10n.copyBaseUnknown(.slow, "origin/new", limit: 10))
+    }
+
+    /// No copy, then «В папке проекта»: the branch button is there without another selection.
+    @Test func theProjectFolderShowsItsBranchAtOnce() async throws {
+        let t = try await TempRepo.offMain()
+        defer { t.cleanup() }
+        try hook(t, "fail")
+        let w = World(t)
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        let watch = InspectorWatch(app: w.app, window: window)
+        watch.windowVisible = { true }
+        w.app.didChange = { watch.update() }
+        w.app.perform { $0.inspectorVisible = false }
+        let id = try #require(w.app.newChat(in: w.project))
+        try await w.settled(id)
+        watch.update()
+        #expect(try w.app.shownBranch(of: w.chat(id)) == nil)
+        w.app.startInProjectFolder(id)
+        #expect(await waitUntil(polls: 1000) { w.app.shownBranch(of: w.app.state.tasks[0]) == "main" })
+    }
+
     @Test func noCommitsNoBaseNoGitAreSaid() async throws {
         let empty = try await TempRepo.offMain { try TempRepo(emptyWithBranch: "main") }, t = try await TempRepo.offMain()
         defer { empty.cleanup(); t.cleanup() }

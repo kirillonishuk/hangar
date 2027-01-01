@@ -289,4 +289,34 @@ import Workspace
         let new = try await move(t, old)
         #expect(await waitUntil(polls: 1000) { app.path(of: .task(w)) == new && self.task(app, w).branch == "fix/map" })
     }
+
+    /// Nothing is watched under other windows: what an agent did there is seen once the window shows again, by that alone —
+    /// no click, no focus. The branch first, then the folder too.
+    @Test(arguments: [false, true]) func anUncoveredWindowCatchesUp(inspector: Bool) async throws {
+        let (t, app, w, old) = try await make()
+        defer { t.cleanup() }
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        let watch = InspectorWatch(app: app, window: window)
+        var visible = true
+        watch.windowVisible = { visible }
+        func show(_ on: Bool) {
+            visible = on
+            NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: window)
+        }
+        app.perform { $0.inspectorVisible = inspector }
+        app.select(taskId: w)
+        await check(app, w)
+        watch.update()
+        #expect(await waitUntil(polls: 1000) { watch.watcher != nil || watch.headWatcher != nil })
+        show(false)
+        #expect(watch.watcher == nil && watch.headWatcher == nil && !app.windowOnScreen)
+        try await t.git("branch", "-m", "wip", in: old)
+        show(true)
+        #expect(await waitUntil(polls: 1000) { self.task(app, w).branch == "wip" && app.shownBranch(of: self.task(app, w)) == "wip" })
+        show(false)
+        let new = try await move(t, old)
+        show(true)
+        #expect(await waitUntil(polls: 1000) { app.path(of: .task(w)) == new && self.task(app, w).branch == "fix/map" && app.shownBranch(of: self.task(app, w)) == "fix/map" })
+    }
 }

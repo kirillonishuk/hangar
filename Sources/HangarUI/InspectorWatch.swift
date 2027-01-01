@@ -49,7 +49,11 @@ import Workspace
     /// Call after any change of the inspector flag, the selection or the window state; cheap when nothing changed.
     func update() {
         let onScreen = windowVisible()
-        if app.windowOnScreen != onScreen { app.windowOnScreen = onScreen }
+        if app.windowOnScreen != onScreen {
+            app.windowOnScreen = onScreen
+            // Nothing was watched meanwhile: an agent may have renamed the branch or moved the copy. HEAD reloads below.
+            if onScreen, let id = app.selectedTask?.id { app.recheckWorktree(of: id) }
+        }
         // The Git tab loads only while the inspector itself is on screen (a shown diff tab alone keeps the watch, not it).
         defer {
             app.gitPanel.setOnScreen(current != nil && app.inspectorShown)
@@ -130,7 +134,8 @@ import Workspace
     /// a rename over it included). A remote chat has no FSEvents: its HEAD reloads on focus, `done` and the host connecting.
     private func updateHeadWatch() {
         let task = app.selectedTask
-        guard windowVisible(), let task else { stopHeadWatch(); return }
+        // Without a folder yet (HD-205) the chat does not count as loaded: its HEAD loads when it gets one.
+        guard windowVisible(), let task, !task.awaitsCopy else { stopHeadWatch(); return }
         if headTask != task.id { app.selectedHead(task) }
         guard app.project(task.projectId)?.host == nil, current?.task != task.id, let root = app.gitFolder(of: task.id) else {
             stopHeadWatch()

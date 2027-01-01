@@ -8,9 +8,31 @@ import Workspace
 /// chat says its copy was not made.
 @MainActor @Observable final class ChatCopy {
     struct Failure: Equatable {
-        /// In Hangar's words; `details`: git's.
-        var reason: String
+        enum Reason: Equatable {
+            case interrupted, needsCommit, noBase, gitRefused, gitFailed
+            case noFolder(String), hostOffline(String), baseGone(String)
+            case baseUnknown(FetchTrouble, String, limit: Int)
+        }
+        var why: Reason
+        /// git's own words.
         var details: String?
+
+        init(_ why: Reason, details: String? = nil) { (self.why, self.details) = (why, details) }
+
+        /// Made when shown: the language may change meanwhile.
+        @MainActor var reason: String {
+            switch why {
+            case .interrupted: L10n.copyInterrupted
+            case .needsCommit: L10n.copyNeedsCommit
+            case .noBase: L10n.copyNoBase
+            case .gitRefused: L10n.copyGitRefused
+            case .gitFailed: L10n.copyGitFailed
+            case .noFolder(let path): L10n.newChatNoFolder(path)
+            case .hostOffline(let host): L10n.hostOffline(host)
+            case .baseGone(let branch): L10n.copyBaseGone(branch)
+            case .baseUnknown(let trouble, let branch, let limit): L10n.copyBaseUnknown(trouble, branch, limit: limit)
+            }
+        }
     }
 
     @ObservationIgnored let model: NewTaskModel
@@ -37,7 +59,7 @@ extension AppState {
     func copyPhase(of task: HangarTask) -> ChatCopyPhase? {
         guard task.awaitsCopy else { return nil }
         // Hangar was closed half-way, or the chat was archived then and is back.
-        guard let copy = chatCopies[task.id] else { return .failed(.init(reason: L10n.copyInterrupted)) }
+        guard let copy = chatCopies[task.id] else { return .failed(.init(.interrupted)) }
         if let failure = copy.failure { return .failed(failure) }
         guard copy.isRepository else { return .checking }
         return copy.fetching ? .fetching : .creating(entry: copy.model.progress)
@@ -92,26 +114,26 @@ extension AppState {
         let model = copy.model, git = git(for: project), name = state.tasks.first { $0.id == id }?.name ?? project.name
         if let host = project.host, remote.hosts[host]?.state != .connected { await remote.connect(host) }
         await noteHalfCopy(id, byMaking: true)
-        if project.host == nil, !folderExists(project.path) { return .init(reason: L10n.newChatNoFolder(abbreviatedHomePath(project.path))) }
+        if project.host == nil, !folderExists(project.path) { return .init(.noFolder(abbreviatedHomePath(project.path))) }
         do {
             guard try await git.isReadableRepository() else {
                 if waitsForCopy(id) { startInProjectFolder(id) }
                 return nil
             }
         } catch RemoteHostError.notConnected(let host) {
-            return .init(reason: L10n.hostOffline(host))
+            return .init(.hostOffline(host))
         } catch {
-            return .init(reason: L10n.copyGitRefused, details: (error as? GitError)?.errorDescription ?? error.localizedDescription)
+            return .init(.gitRefused, details: (error as? GitError)?.errorDescription ?? error.localizedDescription)
         }
         copy.isRepository = true
         await model.load(fetching: false)
         guard waitsForCopy(id) else { return nil }
         switch model.availability {
         case .ready: break
-        case .noCommits: return .init(reason: L10n.copyNeedsCommit)
-        case .hostOffline(let host): return .init(reason: L10n.hostOffline(host))
-        case .unreadable(let details): return .init(reason: L10n.copyGitRefused, details: details)
-        case .loading, .notRepository: return .init(reason: L10n.copyGitRefused)
+        case .noCommits: return .init(.needsCommit)
+        case .hostOffline(let host): return .init(.hostOffline(host))
+        case .unreadable(let details): return .init(.gitRefused, details: details)
+        case .loading, .notRepository: return .init(.gitRefused)
         }
         // Without the server the copy starts from what is known here, and that is said (HD-205).
         var trouble: GitError?, known: Date?
@@ -130,12 +152,12 @@ extension AppState {
         // The sheet shows that it took another base instead of a deleted one; here nobody would see it.
         if let last = project.lastBaseBranch {
             guard model.branches.contains(where: { $0.name == last }) else {
-                guard let trouble else { return .init(reason: L10n.copyBaseGone(last)) }
-                return .init(reason: L10n.copyBaseUnknown(trouble.fetchTrouble, last, limit: copyFetchLimit), details: trouble.stderr)
+                guard let trouble else { return .init(.baseGone(last)) }
+                return .init(.baseUnknown(trouble.fetchTrouble, last, limit: copyFetchLimit), details: trouble.stderr)
             }
             model.base = last
         }
-        guard let base = model.base else { return .init(reason: L10n.copyNoBase) }
+        guard let base = model.base else { return .init(.noBase) }
         model.worktree = true
         // On disk before git starts: a crash leaves a name to look for.
         model.willMake = { [weak self] path in
@@ -146,7 +168,7 @@ extension AppState {
         return await countingCreation {
             guard let mode = await model.create(skipFetch: true) else {
                 await noteHalfCopy(id, byMaking: true)  // git takes a failed copy back; not when that fails too
-                return ChatCopy.Failure(reason: L10n.copyGitFailed, details: model.createError)
+                return ChatCopy.Failure(.gitFailed, details: model.createError)
             }
             if waitsForCopy(id) {
                 settle(id, in: mode, setup: model.setupScript, made: model.madeBranch)

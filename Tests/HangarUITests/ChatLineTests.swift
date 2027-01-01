@@ -463,7 +463,7 @@ import Workspace
 
     /// An error without a text keeps only its code: words in the row and in «Входящие», before and after a restart, also once
     /// another agent's turn replaced the record.
-    @Test(arguments: ["server_error", "rate_limit"], [false, true]) func anErrorsCodeIsNeverShown(_ code: String, _ replaced: Bool) throws {
+    @Test(arguments: ["server_error", "rate_limit", "unknown", "brand_new"], [false, true]) func anErrorsCodeIsNeverShown(_ code: String, _ replaced: Bool) throws {
         let w = World([.claude, .claude], at: start); defer { w.end() }
         w.hook(.prompt)
         w.hook(.stopFailure) { $0.error = code }
@@ -475,6 +475,7 @@ import Workspace
             let shown = [world.app.chatLine(of: world.task, now: start).plain, notice(for: item, app: world.app).body]
             #expect(shown.allSatisfy { !$0.contains(code) }, "\(shown)")
             if code == "server_error" { #expect(shown.allSatisfy { $0.contains("сервер агента не ответил") }, "\(shown)") }
+            if code == "unknown" || code == "brand_new" { #expect(shown.allSatisfy { $0.contains("агент остановился") }, "\(shown)") }
         }
     }
 

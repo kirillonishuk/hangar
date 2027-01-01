@@ -11,6 +11,8 @@ struct PointerWatch: NSViewRepresentable {
         /// The pointer in the window and whether Hangar is active; tests set their own.
         var pointer: (NSWindow) -> NSPoint = { $0.mouseLocationOutsideOfEventStream }
         var isActive: () -> Bool = { NSApp.isActive }
+        /// No other window lies over the pointer's spot.
+        var isOnTop: (NSWindow) -> Bool = { NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == $0.windowNumber }
 
         override init(frame: NSRect) {
             super.init(frame: frame)
@@ -41,7 +43,7 @@ struct PointerWatch: NSViewRepresentable {
 
         @objc private func again() {
             onPointer(false)
-            guard let window, isActive(), !window.isMiniaturized, bounds.contains(convert(pointer(window), from: nil)) else { return }
+            guard let window, isActive(), !window.isMiniaturized, bounds.contains(convert(pointer(window), from: nil)), isOnTop(window) else { return }
             onPointer(true)
         }
     }

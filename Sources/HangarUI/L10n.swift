@@ -1506,6 +1506,10 @@ extension L10n {
         }
         return key.map { s($0) }
     }
+    /// The text of an agent's error: without one it is the code. A single word of code letters is a code Hangar does not know.
+    static func agentErrorText(_ text: String) -> String? {
+        agentError(text) ?? (text.wholeMatch(of: /[A-Za-z0-9_\-]+/) == nil ? nil : rowErrorUnknown)
+    }
     static var archiveRow: String { s(.archiveRow) }
     static func archiveAll(_ n: Int) -> String { f(.archiveAll, n) }
     static var archiveReturn: String { s(.archiveReturn) }

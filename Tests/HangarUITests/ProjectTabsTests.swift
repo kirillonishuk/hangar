@@ -597,8 +597,9 @@ import Workspace
         #expect(app.tabStates(.project(hidden)) == [.done] && app.state.tasks[0].id == chat)
         // Under the pointer a second state waits: the first icon and the line are as they were, no tab moves. The pointer gone, the tab is 16 wider.
         let one = try await picture(), watch = try #require(pointerWatch(in: view))
-        var over = true
+        var over = true, covered = false
         watch.isActive = { true }
+        watch.isOnTop = { _ in !covered }
         watch.pointer = { [unowned watch] _ in over ? watch.convert(NSPoint(x: watch.bounds.midX, y: watch.bounds.midY), to: nil) : NSPoint(x: -50, y: -50) }
         func move(_ type: NSEvent.EventType) throws {
             let event = try #require(NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
@@ -648,14 +649,15 @@ import Workspace
             ("restored", { post(NSWindow.didDeminiaturizeNotification) }),
         ]
         for (name, comeBack) in returns {
-            for there in [true, false] {
-                over = there
+            for (there, under) in [(true, false), (false, false), (true, true)] {
+                (over, covered) = (there, under)
                 works(true)
                 comeBack()
                 works(false)
                 let wider = try await isWider()
-                #expect(wider == there, "\(name) \(there)")
+                #expect(wider == (there && !under), "\(name) \(there) \(under)")
                 try move(.mouseExited)
+                covered = false
             }
         }
         let back = columns(one, try await picture())

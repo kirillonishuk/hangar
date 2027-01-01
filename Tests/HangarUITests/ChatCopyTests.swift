@@ -93,6 +93,23 @@ import Workspace
         #expect(w.app.project(w.project)?.lastBaseBranch == nil)
     }
 
+    /// A server that connects again in the middle of it (or a launch sweep): the copy being made is not a left-over.
+    @Test func aReconnectHalfWaySaysNothing() async throws {
+        let t = try await TempRepo.offMain()
+        defer { t.cleanup() }
+        try hook(t, "wait")
+        let w = World(t)
+        let id = try #require(w.app.newChat(in: w.project))
+        try #require(await waitUntil(polls: 600) { self.hookRan(t) })
+        #expect(try w.chat(id).halfCopy == w.copy(1) && FileManager.default.fileExists(atPath: w.copy(1)))
+        w.app.resumeRemovals(host: nil)
+        await w.app.noteHalfCopy(id)
+        #expect(try w.chat(id).halfCopy == w.copy(1))
+        try unhook(t, "wait")
+        try await w.settled(id)
+        #expect(try w.chat(id).branch == "worktree-1" && w.app.state.pendingRemovals.isEmpty && w.app.worktreeRemovals.items.isEmpty)
+    }
+
     @Test func twoAtOnceGetTheirOwn() async throws {
         let t = try await TempRepo.offMain()
         defer { t.cleanup() }

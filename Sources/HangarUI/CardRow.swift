@@ -3,6 +3,7 @@ import SwiftUI
 /// One row of a sheet card: the label `secondary` `text2` above its field (§3.11: no label column in sheets).
 /// `compact` report rows (read-only, the server check) keep a label column instead: they read as a table.
 struct CardRow<Value: View>: View {
+    /// Empty: the control says it itself (a checkbox), no line above it.
     let label: String
     var mono = false
     /// Report rows (read-only text): label and value side by side, tighter, so the whole server fits the sheet.
@@ -25,7 +26,7 @@ struct CardRow<Value: View>: View {
                 }
             } else {
                 VStack(alignment: .leading, spacing: Theme.Space.s1) {
-                    labelText.font((mono ? Theme.Typography.mono : Theme.Typography.secondary).font())
+                    if !label.isEmpty { labelText.font((mono ? Theme.Typography.mono : Theme.Typography.secondary).font()) }
                     HStack(spacing: Theme.pickGap) { value }
                         .frame(maxWidth: .infinity, minHeight: Theme.cardRowMinHeight, alignment: .leading)
                     if let note, !note.isEmpty {

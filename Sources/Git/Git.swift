@@ -41,26 +41,43 @@ public struct Git: Sendable {
 
     // MARK: Probes (non-zero exit is an answer, not an error; read-only, so `--no-optional-locks` as in the inspector)
 
-    /// Throws when the command can't run at all (e.g. the host is not connected): that is not "no repository".
-    public func isRepository() async throws -> Bool {
-        let r = try await runner.run(["git", "--no-optional-locks", "rev-parse", "--is-inside-work-tree"], repo)
-        return r.status == 0 && r.stdout.trimmed == "true"
+    /// Throws when git did not answer (the host is not connected, ssh dropped, the folder is gone): that is not "no repository".
+    public func isRepository() async throws -> Bool { try await insideWorkTree().inside }
+
+    /// 128 is git's own refusal, 127 — there is no git; anything else (ssh's 255, a failed `cd`) is no answer.
+    private func insideWorkTree() async throws -> (inside: Bool, refusal: GitError?) {
+        let args = ["--no-optional-locks", "rev-parse", "--is-inside-work-tree"]
+        let r = try await runner.run(["git"] + args, repo)
+        if r.status == 0 { return (r.stdout.trimmed == "true", nil) }
+        let error = GitError(args: args, status: r.status, stderr: r.stderr.trimmed)
+        guard r.status == 127 || r.status == 128 else { throw error }
+        return (false, error)
     }
 
     /// `isRepository`, but a folder with a `.git` that git refuses (another owner, damaged) throws what git said: such a
     /// folder is not «not in git».
     public func isReadableRepository() async throws -> Bool {
-        let args = ["--no-optional-locks", "rev-parse", "--is-inside-work-tree"]
-        let r = try await runner.run(["git"] + args, repo)
-        if r.status == 0 { return r.stdout.trimmed == "true" }
-        let find = #"d=$1; while [ -n "$d" ]; do [ -e "$d/.git" ] && exit 0; case $d in */*) d=${d%/*} ;; *) d= ;; esac; done; [ -e /.git ]"#
-        guard try await runner.run(["sh", "-c", find, "sh", repo], "/").status == 0 else { return false }
-        throw GitError(args: args, status: r.status, stderr: r.stderr.trimmed)
+        let answer = try await insideWorkTree()
+        guard let refusal = answer.refusal else { return answer.inside }
+        // 10: looked up to the root and there is none. Every other status is no answer.
+        let find = #"d=$(pwd -P) || exit 2; while :; do { [ -e "$d/.git" ] || [ -L "$d/.git" ]; } && exit 0; [ -n "${d%/}" ] || exit 10; d=${d%/*}; done"#
+        let r = try await runner.run(["sh", "-c", find], repo)
+        switch r.status {
+        case 10: return false
+        case 0: throw refusal
+        default: throw GitError(args: refusal.args, status: r.status, stderr: r.stderr.trimmed)
+        }
     }
 
-    public func hasCommits() async -> Bool {
-        let r = try? await runner.run(["git", "--no-optional-locks", "rev-parse", "--verify", "--quiet", "HEAD"], repo)
-        return r?.status == 0
+    public func hasCommits() async -> Bool { (try? await commitsExist()) ?? false }
+
+    /// `hasCommits`, but throws when git did not answer.
+    public func commitsExist() async throws -> Bool {
+        // Without `--quiet` git itself says no with 128; 1 is then a server's failed `cd`.
+        let args = ["--no-optional-locks", "rev-parse", "--verify", "HEAD"]
+        let r = try await runner.run(["git"] + args, repo)
+        guard r.status == 0 || r.status == 128 else { throw GitError(args: args, status: r.status, stderr: r.stderr.trimmed) }
+        return r.status == 0
     }
 
     /// The output must be the name itself: `--branch` expands `@{-1}` and `@{-N}` to a previous branch.

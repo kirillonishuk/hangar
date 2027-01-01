@@ -8,11 +8,14 @@ struct ChatCopyView: View {
     /// The fetch takes long: it can be left out. Usually it is over before the button would be read.
     @State private var slow = false
 
+    /// The first look at the folder (a server's, maybe one still connecting) is not over at once: then it is told.
+    @State private var lasting = false
+
     var body: some View {
         let _ = app.language
         Group {
             switch phase {
-            case .checking: Color.clear
+            case .checking: progress(" ").opacity(lasting ? 1 : 0)
             case .fetching: progress(L10n.copyFetching)
             case .creating(let entry): progress(entry.map(L10n.copyingEntry) ?? " ")
             case .failed(let failure): failed(failure)
@@ -20,6 +23,11 @@ struct ChatCopyView: View {
         }
         .padding(Theme.Space.s4)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .task(id: task) {
+            lasting = false
+            try? await Task.sleep(for: .milliseconds(400))
+            lasting = !Task.isCancelled
+        }
     }
 
     /// Every line keeps its height: nothing moves from step to step.

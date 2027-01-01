@@ -629,4 +629,18 @@ import TestSupport
         #expect(info?.host == "dev")
         #expect(info?.exists == false)
     }
+
+    /// ssh drops (255) or the server's folder is gone: the chat says so and waits, it never starts in the project folder by itself.
+    @Test(arguments: [true, false]) func aNewChatNeedsAnAnswer(dropped: Bool) async throws {
+        let h = try await Harness(); defer { h.cleanup() }
+        let s = try await setUp(h)
+        if dropped { try Data("offline".utf8).write(to: URL(fileURLWithPath: h.fakeDir + "/fail")) } else {
+            try FileManager.default.moveItem(atPath: s.server, toPath: s.server + "-away")
+        }
+        let id = try #require(h.app.newChat(in: s.project))
+        #expect(await waitUntil { h.app.chatCopies[id].map { $0.failure != nil } ?? true })
+        let chat = try #require(h.app.state.tasks.first { $0.id == id })
+        #expect(chat.awaitsCopy && chat.tabs.isEmpty)
+        #expect(h.app.chatCopies[id]?.failure?.reason == (dropped ? L10n.hostOffline("dev") : L10n.copyGitRefused) || h.app.chatCopies[id]?.failure?.reason == L10n.copyGitRefused)
+    }
 }

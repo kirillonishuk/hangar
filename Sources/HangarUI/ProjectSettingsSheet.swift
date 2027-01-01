@@ -197,8 +197,8 @@ struct ProjectSettingsSheet: View {
     }
 
     @ViewBuilder private var worktreeRows: some View {
-                CardRow(label: L10n.newChatsInCopy, first: true, note: L10n.newChatsInCopyNote) {
-                    CardSwitch(isOn: $newChatsInCopy)
+                CardRow(label: "", first: true, note: L10n.newChatsInCopyNote) {
+                    Checkbox(L10n.newChatsInCopy, isOn: $newChatsInCopy)
                     Spacer(minLength: 0)
                 }
                 CardRow(label: L10n.defaultBranch, note: branchesError, failed: true) {

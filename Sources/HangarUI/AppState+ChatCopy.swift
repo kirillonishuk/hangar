@@ -86,7 +86,7 @@ extension AppState {
     private func make(_ copy: ChatCopy, for id: UUID, _ project: Project, fetching: Bool) async -> ChatCopy.Failure? {
         let model = copy.model, git = git(for: project), name = state.tasks.first { $0.id == id }?.name ?? project.name
         if let host = project.host, remote.hosts[host]?.state != .connected { await remote.connect(host) }
-        await noteHalfCopy(id)
+        await noteHalfCopy(id, byMaking: true)
         if project.host == nil, !folderExists(project.path) { return .init(reason: L10n.newChatNoFolder(abbreviatedHomePath(project.path))) }
         do {
             guard try await git.isReadableRepository() else {
@@ -107,6 +107,7 @@ extension AppState {
         case .ready: break
         case .noCommits: return .init(reason: L10n.copyNeedsCommit)
         case .hostOffline(let host): return .init(reason: L10n.hostOffline(host))
+        case .unreadable(let details): return .init(reason: L10n.copyGitRefused, details: details)
         case .loading, .notRepository: return .init(reason: L10n.copyGitRefused)
         }
         if case .failed(let stderr) = model.fetch { return .init(reason: L10n.fetchFailed, details: stderr, withoutFetch: true) }
@@ -125,7 +126,7 @@ extension AppState {
         // Counted: a quit waits for it, as for the sheet's.
         return await countingCreation {
             guard let mode = await model.create(skipFetch: !fetching || model.fetch == .cancelled) else {
-                await noteHalfCopy(id)  // git takes a failed copy back; not when that fails too
+                await noteHalfCopy(id, byMaking: true)  // git takes a failed copy back; not when that fails too
                 return ChatCopy.Failure(reason: L10n.copyGitFailed, details: model.createError)
             }
             if waitsForCopy(id) { settle(id, in: mode, setup: model.setupScript) } else { await discard(mode, of: project, chat: id, name: name) }
@@ -164,10 +165,12 @@ extension AppState {
 
     /// What a cut-short creation left is named until the user closes the row (HD-178): nobody else knows of it, and it is never
     /// deleted, somebody may have found it. A server that does not answer: asked when it connects.
-    func noteHalfCopy(_ id: UUID) async {
-        guard let task = state.tasks.first(where: { $0.id == id }), let path = task.halfCopy, let project = project(task.projectId),
+    /// A copy being made right now is not one; `byMaking`: asked by the making itself.
+    func noteHalfCopy(_ id: UUID, byMaking: Bool = false) async {
+        func idle() -> Bool { byMaking || (chatCopies[id].map { $0.failure != nil } ?? true) }
+        guard idle(), let task = state.tasks.first(where: { $0.id == id }), let path = task.halfCopy, let project = project(task.projectId),
               let there = try? await isDirectory(path, runner: runner(for: project)),
-              state.tasks.first(where: { $0.id == id })?.halfCopy == path else { return }
+              idle(), state.tasks.first(where: { $0.id == id })?.halfCopy == path else { return }
         perform { $0.setHalfCopy(taskId: id, nil) }
         if there { keepHalfCopy(path, of: project, chat: id, name: task.name) }
     }

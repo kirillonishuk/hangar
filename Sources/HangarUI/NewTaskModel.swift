@@ -7,7 +7,10 @@ import Workspace
 /// Logic of the «Новый чат» sheet: name, where to work (project folder / separate copy), base branch, background fetch, branch validation, worktree creation.
 /// git runs only on open (`load`), on ↻ (`refresh`) and before create; no timers.
 @MainActor @Observable final class NewTaskModel {
-    enum Availability: Equatable { case loading, notRepository, noCommits, ready, hostOffline(String) }
+    enum Availability: Equatable { case loading, notRepository, noCommits, ready, hostOffline(String)
+        /// git did not answer: what it or ssh said.
+        case unreadable(String)
+    }
     enum FetchState: Equatable { case idle, running, done, failed(String), cancelled, noRemote }
 
     var name = ""
@@ -142,29 +145,32 @@ import Workspace
             return nil
         }
         let head = try? await git.head()
-        return Probe(availability: await git.hasCommits() ? .ready : .noCommits, head: head)
+        guard let commits = try? await git.commitsExist() else { return nil }
+        return Probe(availability: commits ? .ready : .noCommits, head: head)
     }
 
     /// `fetching: false`: the branches as they are here.
     func load(fetching: Bool = true) async {
-        let isRepository: Bool
-        do { isRepository = try await git.isRepository() } catch RemoteHostError.notConnected(let host) {
-            availability = .hostOffline(host)
-            worktree = false
-            return
-        } catch { isRepository = false }
-        guard isRepository else {
-            availability = .notRepository
+        do {
+            guard try await git.isRepository() else {
+                availability = .notRepository
+                worktree = false
+                return
+            }
+            head = try? await git.head()
+            guard try await git.commitsExist() else {
+                availability = .noCommits
+                worktree = false
+                return
+            }
+            branches = try await git.listBranches()
+        } catch {
+            availability = if case RemoteHostError.notConnected(let host) = error { .hostOffline(host) } else {
+                .unreadable((error as? GitError)?.errorDescription ?? error.localizedDescription)
+            }
             worktree = false
             return
         }
-        head = try? await git.head()
-        guard await git.hasCommits() else {
-            availability = .noCommits
-            worktree = false
-            return
-        }
-        branches = (try? await git.listBranches()) ?? []
         defaultBase = try? await git.defaultBranch()
         remotes = (try? await git.remotes()) ?? []
         await readWorktrees()

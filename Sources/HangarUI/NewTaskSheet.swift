@@ -117,6 +117,7 @@ struct NewTaskSheet: View {
         switch model.availability {
         case .noCommits: L10n.copyNeedsCommit
         case .hostOffline(let host): L10n.hostOffline(host)
+        case .unreadable: L10n.copyGitRefused
         default: L10n.whereCopyHint
         }
     }

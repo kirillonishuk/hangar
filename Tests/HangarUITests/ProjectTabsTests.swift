@@ -532,6 +532,10 @@ import Workspace
     }
 
     #if DEBUG
+    private func pointerWatch(in view: NSView) -> PointerWatch.WatchView? {
+        view as? PointerWatch.WatchView ?? view.subviews.lazy.compactMap { self.pointerWatch(in: $0) }.first
+    }
+
     /// One state changes its own tab alone: icon and name stand between equal sides, the tab is as wide as before, nothing else in the bar
     /// moves. Nor does «×».
     @Test func aStateMovesNothing() async throws {
@@ -592,20 +596,70 @@ import Workspace
         }
         #expect(app.tabStates(.project(hidden)) == [.done] && app.state.tasks[0].id == chat)
         // Under the pointer a second state waits: the first icon and the line are as they were, no tab moves. The pointer gone, the tab is 16 wider.
-        let one = try await picture(), hover = try #require(app.debugProjectHover)
-        hover(true)
+        let one = try await picture(), watch = try #require(pointerWatch(in: view))
+        var over = true
+        watch.isActive = { true }
+        watch.pointer = { [unowned watch] _ in over ? watch.convert(NSPoint(x: watch.bounds.midX, y: watch.bounds.midY), to: nil) : NSPoint(x: -50, y: -50) }
+        func move(_ type: NSEvent.EventType) throws {
+            let event = try #require(NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                            context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+            if type == .mouseEntered { watch.mouseEntered(with: event) } else { watch.mouseExited(with: event) }
+        }
         app.perform { let t = $0.addTask(projectId: hidden, name: "second"); $0.addTab(taskId: t, kind: .claude) }
         let second = try #require(app.state.tasks.last { $0.projectId == hidden }).tabs[0]
-        app.handle(.event(EventMessage(tab: second.id, leaf: second.root.leaves[0].id, kind: .prompt)))
-        #expect(app.tabStates(.project(hidden)) == [.done, .working])
-        let under = columns(one, try await picture())
-        #expect(under.isEmpty, "\(under)")
-        hover(false)
-        let wider = columns(one, try await picture())
-        #expect(wider.contains { $0 > end + Theme.tabGap }, "\(wider)")
-        app.handle(.event(EventMessage(tab: second.id, leaf: second.root.leaves[0].id, kind: .interrupt)))
+        func works(_ on: Bool) {
+            app.handle(.event(EventMessage(tab: second.id, leaf: second.root.leaves[0].id, kind: on ? .prompt : .interrupt)))
+            #expect(app.tabStates(.project(hidden)) == (on ? [.done, .working] : [.done]))
+        }
+        func isWider() async throws -> Bool { columns(one, try await picture()).contains { $0 > end + Theme.tabGap } }
+        /// The size ends as it was, so the pictures compare.
+        func resize() {
+            let frame = window.frame
+            window.setFrame(frame.insetBy(dx: 0, dy: -5), display: false)
+            window.setFrame(frame, display: false)
+        }
+        /// Hangar's own has no sender: a pane drag in another suite, which asks for it, is not ended.
+        func post(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: name.rawValue.hasPrefix("NSWindow") ? window : nil) }
+        let ends: [(String, Bool, () throws -> Void)] = [
+            ("left", false, { try move(.mouseExited) }),
+            ("miniaturised", true, { post(NSWindow.didMiniaturizeNotification) }),
+            ("deactivated", true, { post(NSApplication.didResignActiveNotification) }),
+            ("resized away", false, { resize() }),
+        ]
+        for (name, stays, end) in ends {
+            over = true
+            try move(.mouseEntered)
+            works(true)
+            let under = columns(one, try await picture())
+            #expect(under.isEmpty, "\(name) \(under)")
+            over = stays
+            try end()
+            var wider = try await isWider()
+            #expect(wider, "\(name)")
+            // Nothing holds the width any more.
+            works(false)
+            wider = try await isWider()
+            #expect(!wider, "\(name)")
+        }
+        // Resized or back in Hangar with the pointer still there: the bar is held anew, as it is now. Without it — not.
+        let returns: [(String, () -> Void)] = [
+            ("resized", { resize() }),
+            ("activated", { post(NSApplication.didBecomeActiveNotification) }),
+            ("restored", { post(NSWindow.didDeminiaturizeNotification) }),
+        ]
+        for (name, comeBack) in returns {
+            for there in [true, false] {
+                over = there
+                works(true)
+                comeBack()
+                works(false)
+                let wider = try await isWider()
+                #expect(wider == there, "\(name) \(there)")
+                try move(.mouseExited)
+            }
+        }
         let back = columns(one, try await picture())
-        #expect(app.tabStates(.project(hidden)) == [.done] && back.isEmpty, "\(back)")
+        #expect(back.isEmpty, "\(back)")
         let done = columns(before, try await picture())
         // Under the pointer: the third tab changes inside itself.
         app.debugHover = .project(third)

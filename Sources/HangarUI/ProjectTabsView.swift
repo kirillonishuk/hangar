@@ -62,7 +62,7 @@ struct ProjectTabsView: View {
         }
         // The bar's whole place, its gaps and the empty end too: between two tabs the pointer has not left it.
         .background(WindowDragArea())
-        .onHover(perform: hold)
+        .background(PointerWatch(onPointer: hold))
         .onAppear {
             app.showProjectsMenu = showAll
             app.showAddProjectMenu = showAdd
@@ -71,7 +71,6 @@ struct ProjectTabsView: View {
                 if let offset { scroll = offset }
                 return scroll
             }
-            app.debugProjectHover = { hold($0) }
             app.debugProjectDrag = { id, dx in
                 let shown = app.shownProjects
                 let w = widths(shown, icons(shown, room: room), room: room)

@@ -389,6 +389,7 @@
 "gitFailed" = "git: %@";
 "inspectorWorktreeMoved" = "Копия перенесена — обновите путь";
 "inspectorWorktreeMissing" = "Копия не найдена";
+"copyFollowed" = "Копия перенесена: %@";
 "worktreeMovedTo" = "Копия перенесена в %@";
 "removingCopy" = "Удаление копии «%@»…";
 "removeCopyFailed" = "Не удалось удалить копию «%@»";

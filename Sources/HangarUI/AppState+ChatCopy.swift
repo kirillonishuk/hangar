@@ -148,6 +148,7 @@ extension AppState {
             setupTab = addFirstTabs(&s, task: id, setup: setup).setup
         }
         if let setupTab { terminals?.start(setupTab) }
+        if mode != .mainFolder { checkWorktrees(projectId: task.projectId) }  // which copy it is, before an agent renames it
         if mode != .mainFolder { Task { await syncProjectStatuslines(host: project(task.projectId)?.host) } }
     }
 

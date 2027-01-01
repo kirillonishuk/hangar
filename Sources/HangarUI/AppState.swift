@@ -989,6 +989,7 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
             (created, setupTab) = ((task, tabs.agent), tabs.setup)
         }
         if let setupTab { terminals?.start(setupTab) }
+        if mode != .mainFolder, !select { checkWorktrees(projectId: projectId) }  // which copy it is; a selected chat is checked anyway
         if mode != .mainFolder { Task { await syncProjectStatuslines(host: state.projects.first { $0.id == projectId }?.host) } }
         return created
     }

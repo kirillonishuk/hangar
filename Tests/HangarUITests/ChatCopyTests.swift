@@ -1,4 +1,5 @@
 import AgentStatus
+import AppKit
 import ControlServer
 import Foundation
 import Git
@@ -205,6 +206,28 @@ import Workspace
         w.app.makeCopy(for: id)
         try await w.settled(id)
         #expect(try w.chat(id).branch == "worktree-1" && w.chat(id).tabs.count == 1)
+    }
+
+    /// The chat was on screen before its copy: what the agent then does to the branch and the folder is seen at once (HD-207).
+    @Test func theNewCopyIsWatched() async throws {
+        let t = try await TempRepo.offMain()
+        defer { t.cleanup() }
+        let w = World(t)
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        let watch = InspectorWatch(app: w.app, window: window)
+        watch.windowVisible = { true }
+        w.app.didChange = { watch.update() }
+        w.app.perform { $0.inspectorVisible = false }
+        let id = try #require(w.app.newChat(in: w.project))
+        watch.update()
+        try await w.settled(id)
+        try #require(await waitUntil(polls: 1000) { watch.headWatcher != nil })
+        #expect(w.app.shownBranch(of: try w.chat(id)) == "worktree-1" && w.app.state.tasks[0].copyKey != nil)
+        try await t.git("branch", "-m", "fix/map", in: w.copy(1))
+        #expect(await waitUntil(polls: 1000) { w.app.shownBranch(of: w.app.state.tasks[0]) == "fix/map" && w.app.state.tasks[0].branch == "fix/map" })
+        try await t.git("worktree", "move", w.copy(1), t.repo + ".worktrees/map", in: t.repo)
+        #expect(await waitUntil(polls: 1000) { w.app.path(of: .task(id)) == realPath(t.repo + ".worktrees/map") })
     }
 
     /// What a hook left in it is not Hangar's to delete: the copy stays, with a row until the user closes it.

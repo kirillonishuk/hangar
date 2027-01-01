@@ -262,8 +262,14 @@ extension AppState {
             guard state.tasks.contains(where: { $0.id == id && $0.archived }) else { return .restored }
             restore(taskId: id, fresh: true)
             return .restored
-        } else if case .worktree(let path, var branch, _) = task.mode, let project = project(task.projectId) {
+        } else if case .worktree(var path, var branch, _) = task.mode, let project = project(task.projectId) {
             let git = git(for: project), runner = runner(for: project)
+            // Its folder was left whole and moved since (HD-207).
+            if let key = task.copyKey, state.pendingRemoval(host: project.host, path: path) == nil,
+               let now = (try? await git.copyPlaces())?[key], now != path, now != (project.host == nil ? realPath(path) : await git.resolvedPath(path)) {
+                perform { $0.relinkWorktree(taskId: id, to: now, key: key) }
+                path = now
+            }
             // Mid removal: the folder is either there or gone, never half (revive then adds it back from the branch).
             // Asked back: even if it can't be, the folder is not wiped at its time.
             let release = claimRemovals(of: [id])

@@ -141,7 +141,7 @@ import Workspace
         case terminalFont, terminalFontHint, terminalFontNoFile, openFile
         case riskProgram, programRunning, programUnknown, programUnknownInfo, tabProgramInfo, paneProgramInfo, programsQuit, programsQuitInfo
         case baseMissing, baseMissingUnknown, noChanges, statusTruncated, filesTruncated, gitFailed
-        case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptForgotten, restoreFolderLost, keptDeclined, keptHalfMade, restoredLeaving, restoredLeavingInfo, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
+        case inspectorWorktreeMoved, inspectorWorktreeMissing, worktreeMovedTo, copyFollowed, worktreeNotFound, removingCopy, removeCopyFailed, copyKept, keptNotACopy, keptNoMark, keptForgotten, restoreFolderLost, keptDeclined, keptHalfMade, restoredLeaving, restoredLeavingInfo, keptChanged, keptChangedFile, keptRestoreFailed, relinkWorktree, relinkWorktreeHelp, notGitNoCopies, preparingConversation
         case agentInCopy, agentInCopyDetached, adoptCopy, adoptCopyHelp, adoptCopyDetached, hideAgentBar, worktreesNotIgnoredNotice, excludeWillAdd, hideFromGitButtonLong
         case diffBinary, diffImageBefore, diffImageAfter, diffTooLarge, diffModeChange, diffRenamedFrom, diffNotChanged, diffNotAFile, diffTabHelp, diffNoChanges, diffChangeCounter, diffPrevChange, diffNextChange
         case terminalFindPlaceholder, terminalFindCounter, terminalFindNone, terminalFindUp, terminalFindDown, terminalFindClose
@@ -968,6 +968,7 @@ import Workspace
     static func gitFailed(_ message: String) -> String { f(.gitFailed, message) }
     static var inspectorWorktreeMoved: String { s(.inspectorWorktreeMoved) }
     static var inspectorWorktreeMissing: String { s(.inspectorWorktreeMissing) }
+    static func copyFollowed(_ folder: String) -> String { f(.copyFollowed, folder) }
     static func worktreeMovedTo(_ path: String) -> String { f(.worktreeMovedTo, path) }
     static func removingCopy(_ name: String) -> String { f(.removingCopy, name) }
     static func removeCopyFailed(_ name: String) -> String { f(.removeCopyFailed, name) }

@@ -358,6 +358,8 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
     public internal(set) var awaitsCopy = false
     /// The folder of the copy git is making for it now. Found in a saved state: the making was cut short, something may lie there.
     public internal(set) var halfCopy: String?
+    /// Which copy it works in, whatever its folder and branch are called now (`Git.copyPlaces`); learned while it is in place.
+    public internal(set) var copyKey: String?
 
     /// Branch of a worktree task; nil for main-folder tasks.
     public var branch: String? {
@@ -384,7 +386,7 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, projectId, name, mode, order, archived, tabs, activeTabId, pinned, drawer, port, archivedAt, archivedChanges, muted
         case autoNamed, parentTaskId, subsCollapsed, note, openFolders, conversations, conversationsPartial
-        case activity, subagentsShown, awaitsCopy, halfCopy
+        case activity, subagentsShown, awaitsCopy, halfCopy, copyKey
     }
 
     /// `pinned`, `drawer`, `port` and the `archived…` details were added later; older files decode with the default.
@@ -411,6 +413,7 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
         subagentsShown = (try? c.decodeIfPresent(Bool.self, forKey: .subagentsShown)) ?? false
         awaitsCopy = (try? c.decodeIfPresent(Bool.self, forKey: .awaitsCopy)) ?? false
         halfCopy = (try? c.decodeIfPresent(String.self, forKey: .halfCopy)) ?? nil
+        copyKey = (try? c.decodeIfPresent(String.self, forKey: .copyKey)) ?? nil
         if let list = try? c.decode([ChatConversation].self, forKey: .conversations) {
             conversations = list
             conversationsPartial = (try? c.decodeIfPresent(Bool.self, forKey: .conversationsPartial)) ?? false
@@ -893,6 +896,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     public mutating func detachWorktree(taskId: UUID) {
         guard let i = tasks.firstIndex(where: { $0.id == taskId }), case .worktree(let path, _, _) = tasks[i].mode else { return }
         tasks[i].mode = .mainFolder
+        tasks[i].copyKey = nil
         let folder = cwd(for: tasks[i])
         func move(_ leaf: Leaf) -> Leaf {
             var leaf = leaf
@@ -907,10 +911,12 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     /// The worktree was moved (`git worktree move`): the task and its saved cwds follow it; running terminals keep
     /// theirs until relaunched. Session ids stay: it is the same checkout and branch; an agent leaf with one remembers
     /// where its conversation was recorded (`relinkedFrom`, the first such place when moved again before a launch).
-    public mutating func relinkWorktree(taskId: UUID, to newPath: String) {
+    /// `key`: the same copy for sure; without it another one may be there, and it is learned anew.
+    public mutating func relinkWorktree(taskId: UUID, to newPath: String, key: String? = nil) {
         guard let i = tasks.firstIndex(where: { $0.id == taskId }), case .worktree(let path, let branch, let base) = tasks[i].mode,
               path != newPath else { return }
         moveTask(i, from: path, to: .worktree(path: newPath, branch: branch, base: base))
+        tasks[i].copyKey = key
     }
 
     /// «Сделать чатом этой копии» (HD-134): the chat's agent works in another worktree (made by the agent itself); the chat,
@@ -932,6 +938,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     private mutating func moveTask(_ i: Int, from path: String, to mode: TaskMode) {
         guard case .worktree(let newPath, _, _) = mode else { return }
         tasks[i].mode = mode
+        tasks[i].copyKey = nil
         // A path already in the new folder (nested in the old one: an agent's `.claude/worktrees/x`) stays.
         let nested = newPath.hasPrefix(path + "/")
         func moved(_ p: String) -> String {
@@ -1026,6 +1033,11 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     public mutating func awaitCopy(taskId: UUID) {
         guard let i = tasks.firstIndex(where: { $0.id == taskId }), tasks[i].tabs.isEmpty else { return }
         tasks[i].awaitsCopy = true
+    }
+
+    public mutating func setCopyKey(taskId: UUID, _ key: String?) {
+        guard let i = tasks.firstIndex(where: { $0.id == taskId }) else { return }
+        tasks[i].copyKey = key
     }
 
     public mutating func setHalfCopy(taskId: UUID, _ path: String?) {

@@ -1,6 +1,8 @@
+import AppKit
 import Exec
 import Foundation
 import Testing
+import TestSupport
 import Git
 @testable import HangarUI
 import Workspace
@@ -68,6 +70,8 @@ import Workspace
         try FileManager.default.createDirectory(atPath: t.worktrees, withIntermediateDirectories: true)
         try await t.git("worktree", "move", old, new, in: t.repo)
         try FileManager.default.createDirectory(atPath: old + "/.claude", withIntermediateDirectories: true)
+        // Known by its branch only (a chat of an older Hangar whose copy moved before the first check): a suggestion.
+        app.perform { $0.setCopyKey(taskId: w, nil) }
         await check(app, w)
         #expect(app.worktreePlaces[w] == .moved(to: real(new)))
         #expect(app.gitFolder(of: w) == nil)
@@ -164,5 +168,125 @@ import Workspace
         // Nothing to relink to: the path stays.
         app.relinkWorktree(w)
         #expect(task(app, w).mode == .worktree(path: old, branch: "feat/x", base: "main"))
+    }
+
+    // MARK: Following without a click (HD-207)
+
+    private func move(_ t: TempRepo, _ old: String, branch: String? = "fix/map", to name: String = "map") async throws -> String {
+        let new = t.worktrees + "/" + name
+        try FileManager.default.createDirectory(atPath: t.worktrees, withIntermediateDirectories: true)
+        if let branch { try await t.git("branch", "-m", branch, in: old) }
+        try await t.git("worktree", "move", old, new, in: t.repo)
+        return real(new)
+    }
+
+    /// The agent renames the branch and moves the folder in one turn: the chat is there, new tabs open there, a relaunch resumes there.
+    @Test func followsItsCopy() async throws {
+        let (t, app, w, old) = try await make()
+        defer { t.cleanup() }
+        var said: [String] = []
+        app.showToast = { said.append($0) }
+        _ = app.branchModel.request(w)
+        await check(app, w)
+        #expect(task(app, w).copyKey != nil)
+        app.perform { s in
+            let tab = s.addTab(taskId: w, kind: .editor)
+            guard let i = s.tasks[0].tabs.firstIndex(where: { $0.id == tab }), case .leaf(var leaf) = s.tasks[0].tabs[i].root else { return }
+            leaf.openFile = old + "/a.txt"
+            s.tasks[0].tabs[i].root = .leaf(leaf)
+        }
+        // Only the branch: the button and the stored branch follow, nothing is said.
+        try await t.git("branch", "-m", "wip", in: old)
+        await check(app, w)
+        #expect(app.shownBranch(of: task(app, w)) == "wip" && task(app, w).branch == "wip" && said.isEmpty)
+
+        let new = try await move(t, old)
+        app.refreshHead(ofLeaf: task(app, w).tabs[1].root.leaves[0].id)  // the agent's `done`
+        await app.worktreeChecksIdle()
+        await app.worktreeChecksIdle()
+        await app.branchModel.idle()
+        #expect(task(app, w).mode == .worktree(path: new, branch: "fix/map", base: "main") && app.worktreePlaces[w] == .inPlace)
+        #expect(app.shownBranch(of: task(app, w)) == "fix/map" && said == [L10n.copyFollowed("map")])
+        let leaves = task(app, w).tabs.map { $0.root.leaves[0] }
+        #expect(leaves.allSatisfy { $0.cwd == new } && leaves[1].relinkedFrom == old && leaves[2].openFile == new + "/a.txt")
+        app.perform { $0.select(taskId: w) }
+        app.addTab(.shell)
+        #expect(task(app, w).tabs.last?.root.leaves[0].cwd == new && app.selectedWorktreeProblem == nil)
+        await check(app, w)
+        #expect(said.count == 1)  // once
+
+        let saved = try JSONDecoder().decode(WorkspaceState.self, from: JSONEncoder().encode(app.state))
+        let dir = URL(fileURLWithPath: t.root + "/state2")
+        let again = AppState(state: saved, store: StateStore(directory: dir), config: HangarConfig(), configURL: dir.appendingPathComponent("config.toml"))
+        #expect(task(again, w).tabs[1].root.leaves[0].cwd == new && again.path(of: .task(w)) == new)
+        // Moved again while Hangar was away.
+        let third = try await move(t, new, branch: "fix/map-2", to: "map-2")
+        await check(again, w)
+        #expect(task(again, w).mode == .worktree(path: third, branch: "fix/map-2", base: "main"))
+    }
+
+    /// A chat being archived or brought back, or with an unsaved diff, keeps its folder until that is over.
+    @Test func waitsWhileTheOldFolderIsNeeded() async throws {
+        let (t, app, w, old) = try await make()
+        defer { t.cleanup() }
+        await check(app, w)
+        let new = try await move(t, old)
+        app.archivingTasks = [w]
+        await check(app, w)
+        #expect(app.worktreePlaces[w] == .moved(to: new) && app.path(of: .task(w)) == old)
+        app.archivingTasks = []
+        app.diffUnsavedPaths = { [old + "/a.txt"] }
+        await check(app, w)
+        #expect(app.path(of: .task(w)) == old)
+        app.diffUnsavedPaths = { [] }
+        await check(app, w)
+        #expect(app.path(of: .task(w)) == new)
+    }
+
+    /// Another copy has the chat's old branch: only a suggestion. So is the copy an agent works in by its own choice (HD-134).
+    @Test func aBranchNameAloneOnlySuggests() async throws {
+        let (t, app, w, old) = try await make()
+        defer { t.cleanup() }
+        await check(app, w)
+        try await t.git("worktree", "remove", "--force", old, in: t.repo)
+        let other = t.worktrees + "/feat-x"
+        try FileManager.default.createDirectory(atPath: t.worktrees, withIntermediateDirectories: true)
+        try await t.git("worktree", "add", "-q", other, "feat/x", in: t.repo)
+        await check(app, w)
+        #expect(app.worktreePlaces[w] == .moved(to: real(other)) && app.path(of: .task(w)) == old)
+        app.relinkWorktree(w)
+        await check(app, w)
+        #expect(app.path(of: .task(w)) == real(other) && task(app, w).copyKey != nil)
+    }
+
+    /// The copy stayed after the archive (another chat works in it) and was moved: the chat comes back to where it is.
+    @Test func restoredIntoTheMovedCopy() async throws {
+        let (t, app, w, old) = try await make()
+        defer { t.cleanup() }
+        await check(app, w)
+        app.perform { $0.archiveTask(id: w) }
+        let new = try await move(t, old)
+        #expect(await app.restoreFromArchive(w) == .restored)
+        #expect(task(app, w).mode == .worktree(path: new, branch: "fix/map", base: "main") && !task(app, w).archived)
+        #expect(!FileManager.default.fileExists(atPath: old + "/a.txt"))
+    }
+
+    /// The selected chat's own file events: seen without a click, a `done` or a focus, the inspector shown or not.
+    @Test(arguments: [false, true]) func theMoveItselfIsSeen(inspector: Bool) async throws {
+        let (t, app, w, old) = try await make()
+        defer { t.cleanup() }
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: true)
+        let watch = InspectorWatch(app: app, window: window)
+        watch.windowVisible = { true }
+        app.perform { $0.inspectorVisible = inspector }
+        app.select(taskId: w)
+        await check(app, w)
+        watch.update()
+        #expect(await waitUntil(polls: 1000) { watch.watcher != nil || watch.headWatcher != nil })
+        try await t.git("branch", "-m", "wip", in: old)
+        #expect(await waitUntil(polls: 1000) { self.task(app, w).branch == "wip" && app.shownBranch(of: self.task(app, w)) == "wip" })
+        let new = try await move(t, old)
+        #expect(await waitUntil(polls: 1000) { app.path(of: .task(w)) == new && self.task(app, w).branch == "fix/map" })
     }
 }

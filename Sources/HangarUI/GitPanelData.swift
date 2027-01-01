@@ -234,6 +234,14 @@ func commitFileTotals(_ files: [ChangedFile]) -> (added: Int, deleted: Int) {
 extension RefreshParts {
     /// HEAD or a ref moved (commit, checkout, fetch): the Git tab reloads; the inspector itself ignores it.
     static let refs = RefreshParts(rawValue: 8)
+    /// A copy's branch or folder has another name (`git branch -m`, `git worktree move`): its chat is checked at once.
+    static let place = RefreshParts(rawValue: 16)
+}
+
+/// In a linked worktree's git dir: `HEAD` (its branch) or `gitdir` (its folder) was written. Never for a main checkout.
+func copyRenamed(_ events: [FSEvent], gitDir: String?) -> Bool {
+    guard let gitDir, (gitDir as NSString).deletingLastPathComponent.hasSuffix("/worktrees") else { return false }
+    return events.contains { $0.path == gitDir + "/HEAD" || $0.path == gitDir + "/gitdir" }
 }
 
 /// FSEvents that move HEAD or a ref: in the git dir (`HEAD`, `refs/…`, `packed-refs`) or the common dir of a

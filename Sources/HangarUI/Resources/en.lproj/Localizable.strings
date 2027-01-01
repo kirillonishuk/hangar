@@ -389,6 +389,7 @@
 "gitFailed" = "git: %@";
 "inspectorWorktreeMoved" = "The copy was moved — update its path";
 "inspectorWorktreeMissing" = "Copy not found";
+"copyFollowed" = "The copy was moved: %@";
 "worktreeMovedTo" = "The copy was moved to %@";
 "removingCopy" = "Removing the copy of “%@”…";
 "removeCopyFailed" = "Couldn’t remove the copy of “%@”";

@@ -2,6 +2,7 @@ import AgentStatus
 import Exec
 import Foundation
 import GhosttyBridge
+import Git
 import Observation
 import Workspace
 
@@ -80,6 +81,7 @@ import Workspace
         case uploadKindClash, uploadNoTar, uploadIncomplete, uploadFailed, uploadNameTooLong
         case sectionPinned, sectionArchived, sectionSSHHosts, newTask, newTaskHelp
         case newChatsInCopy, newChatsInCopyNote, copyBeingMade, copyFetching, copyNotMade, copyInterrupted, copyGitRefused, copyGitFailed, copyNoBase, startInProjectFolder, inspectorNoCopyYet, copyNotMadeFor, copyBaseGone
+        case copyFromKnown, copyFromKnownAt, copyBaseUnknown, fetchNoConnection, fetchSlow, fetchRefused, fetchUnknownHost, fetchNotDone
         case newTaskIn, newTaskSheet, newChatNoFolder, folderBusy, newChatInCopy, newChatInCopyHelp, addProject, addProjectEllipsis, restore, rename
         case pin, unpin, archive, folderMissing
         case statusWorking, statusWaiting, statusDone, statusFailed, statusIdle, statusLimit, limitUntil, rowWithStatus
@@ -402,6 +404,23 @@ import Workspace
     static var startInProjectFolder: String { s(.startInProjectFolder) }
     static var inspectorNoCopyYet: String { s(.inspectorNoCopyYet) }
     static func copyBaseGone(_ branch: String) -> String { f(.copyBaseGone, branch) }
+    private static func said(_ trouble: FetchTrouble, limit: Int) -> String {
+        switch trouble {
+        case .slow: f(.fetchSlow, Int32(clamping: limit))
+        case .unreachable: s(.fetchNoConnection)
+        case .refused: s(.fetchRefused)
+        case .unknownHost: s(.fetchUnknownHost)
+        case .other: s(.fetchNotDone)
+        }
+    }
+    static func copyBaseUnknown(_ trouble: FetchTrouble, _ branch: String, limit: Int) -> String { f(.copyBaseUnknown, said(trouble, limit: limit), branch) }
+    /// `date`: when the server was last seen to have the branch there; nil — not known, nothing is said of it.
+    static func copyFromKnown(_ trouble: FetchTrouble, _ branch: String, _ date: Date?, limit: Int) -> String {
+        guard let date else { return f(.copyFromKnown, said(trouble, limit: limit), branch) }
+        let style = Date.FormatStyle(locale: Locale(identifier: resolve(language).rawValue)).day().month(.abbreviated)
+        let thisYear = Calendar.current.isDate(date, equalTo: Date(), toGranularity: .year)
+        return f(.copyFromKnownAt, said(trouble, limit: limit), branch, date.formatted(thisYear ? style.hour().minute() : style.year()))
+    }
     static func copyNotMadeFor(_ chat: String) -> String { f(.copyNotMadeFor, chat) }
     static var addProject: String { s(.addProject) }
     static var addProjectEllipsis: String { s(.addProjectEllipsis) }

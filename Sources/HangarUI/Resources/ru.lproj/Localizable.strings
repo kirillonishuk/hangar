@@ -19,6 +19,14 @@
 "copyGitRefused" = "Git не может прочитать папку проекта.";
 "copyGitFailed" = "Git не смог создать копию.";
 "copyBaseGone" = "Ветки «%@» нет. Выберите ветку по умолчанию в настройках проекта.";
+"copyFromKnown" = "%1$@, копия от %2$@";
+"copyFromKnownAt" = "%1$@, копия от %2$@ за %3$@";
+"copyBaseUnknown" = "%1$@, а ветки «%2$@» здесь ещё нет.";
+"fetchNoConnection" = "Нет связи";
+"fetchSlow" = "Ветки не обновились за %d с";
+"fetchRefused" = "Сервер git отказал в доступе";
+"fetchUnknownHost" = "Ключ сервера git не подтверждён";
+"fetchNotDone" = "Ветки не обновились";
 "copyNoBase" = "Не найдена ветка, от которой создать копию. Выберите её в настройках проекта.";
 "startInProjectFolder" = "Начать в папке проекта";
 "inspectorNoCopyYet" = "Копии ещё нет";

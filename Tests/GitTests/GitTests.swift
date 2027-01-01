@@ -58,16 +58,15 @@ import Exec
         #expect(last >= before.addingTimeInterval(-1))
     }
 
-    @Test func failedFetchTruncatesFetchHeadAndLastFetchIsNil() async throws {
+    /// git empties FETCH_HEAD when a fetch fails; the former one comes back.
+    @Test func failedFetchKeepsTheLastOne() async throws {
         let t = try TempRepo(); defer { t.cleanup() }
         let g = Git(repo: t.repo)
         try await g.fetch(remote: "origin")
-        #expect(await g.lastFetch() != nil)
+        let before = try #require(await g.lastFetch())
         try t.git("remote", "set-url", "origin", "/nonexistent/x.git", in: t.repo)
         _ = try? await g.fetch(remote: "origin")
-        let size = try FileManager.default.attributesOfItem(atPath: t.repo + "/.git/FETCH_HEAD")[.size] as? Int
-        #expect(size == 0)
-        #expect(await g.lastFetch() == nil)
+        #expect(await g.lastFetch() == before)
     }
 
     @Test func fetchFailureCarriesStderr() async throws {

@@ -19,6 +19,14 @@
 "copyGitRefused" = "Git can’t read the project folder.";
 "copyGitFailed" = "Git couldn’t create the copy.";
 "copyBaseGone" = "There is no branch “%@”. Choose the default branch in the project settings.";
+"copyFromKnown" = "%1$@; the copy is from %2$@";
+"copyFromKnownAt" = "%1$@; the copy is from %2$@ as of %3$@";
+"copyBaseUnknown" = "%1$@, and there is no branch “%2$@” here yet.";
+"fetchNoConnection" = "No connection";
+"fetchSlow" = "Branches were not updated within %d s";
+"fetchRefused" = "The git server refused access";
+"fetchUnknownHost" = "The git server’s key is not confirmed";
+"fetchNotDone" = "Branches were not updated";
 "copyNoBase" = "No branch to create the copy from. Choose one in the project settings.";
 "startInProjectFolder" = "Start in the Project Folder";
 "inspectorNoCopyYet" = "No copy yet";

@@ -193,17 +193,88 @@ import Workspace
         #expect(try w.chat(broken).tabs.isEmpty)
     }
 
-    @Test func withoutTheServerFromWhatIsHere() async throws {
+    private func ssh(_ t: TempRepo, _ mode: String) async throws -> GitSSH {
+        let ssh = try GitSSH(in: t.root, mode: mode)
+        try await t.git("config", "core.sshCommand", "'" + ssh.path + "'", in: t.repo)
+        try await t.git("remote", "set-url", "origin", "ssh://git@dev/app.git", in: t.repo)
+        return ssh
+    }
+
+    /// No connection, or no access: the copy is made from what is known here, and that is said with the time of the last fetch.
+    @Test(arguments: [("down", .unreachable), ("refused", .refused), ("unknown", .unknownHost)] as [(String, FetchTrouble)])
+    func withoutTheServerFromWhatIsHere(mode: String, why: FetchTrouble) async throws {
         let t = try await TempRepo.offMain()
         defer { t.cleanup() }
-        try FileManager.default.moveItem(atPath: t.origin, toPath: t.origin + "-away")
+        try await Git(repo: t.repo).fetch(remote: "origin")
+        let known = try #require(await Git(repo: t.repo).baseFetched("origin/main", remote: "origin"))
+        _ = try await ssh(t, mode)
         let w = World(t)
+        for n in 1...2 {  // the second one knows the time too
+            let id = try #require(w.app.newChat(in: w.project))
+            try await w.settled(id)
+            #expect(try w.chat(id).mode == .worktree(path: w.copy(n), branch: "worktree-\(n)", base: "origin/main") && w.chat(id).tabs.count == 1)
+        }
+        let said = L10n.copyFromKnown(why, "origin/main", known, limit: 10)
+        #expect(w.said == [said, said] && said != L10n.copyFromKnown(why, "origin/main", nil, limit: 10))
+    }
+
+    /// Never fetched: no time is said. No remote: there is nothing to say at all. A base nobody has here: the true reason.
+    @Test func whatIsNotKnownIsNotSaid() async throws {
+        let t = try await TempRepo.offMain(), lone = try await TempRepo.offMain {
+            let t = try TempRepo(emptyWithBranch: "main")
+            try t.commit(file: "a.txt", on: "main")
+            return t
+        }
+        defer { t.cleanup(); lone.cleanup() }
+        _ = try await ssh(t, "down")
+        let w = World(t), l = World(lone)
+        let first = try #require(w.app.newChat(in: w.project)), alone = try #require(l.app.newChat(in: l.project))
+        try await w.settled(first)
+        try await l.settled(alone)
+        #expect(try w.chat(first).branch == "worktree-1" && w.said == [L10n.copyFromKnown(.unreachable, "origin/main", nil, limit: 10)])
+        #expect(try l.chat(alone).mode == .worktree(path: l.copy(1), branch: "worktree-1", base: "main") && l.said.isEmpty)
+
+        w.app.perform { $0.rememberBaseBranch(projectId: w.project, "origin/new") }
         let id = try #require(w.app.newChat(in: w.project))
         try await w.settled(id)
-        #expect(try w.failure(id)?.reason == L10n.fetchFailed && w.failure(id)?.withoutFetch == true)
-        w.app.makeCopy(for: id, fetching: false)
+        #expect(try w.failure(id)?.reason == L10n.copyBaseUnknown(.unreachable, "origin/new", limit: 10) && w.chat(id).tabs.isEmpty)
+        #expect(try w.failure(id)?.details?.contains("Connection refused") == true)
+    }
+
+    /// A server that never answers: chats made one after another share one fetch and its limit.
+    @Test func aHangingServerHoldsNobodyLong() async throws {
+        let t = try await TempRepo.offMain()
+        defer { t.cleanup() }
+        let ssh = try await ssh(t, "hang")
+        let w = World(t)
+        w.app.copyFetchLimit = 3
+        let ids = [try #require(w.app.newChat(in: w.project)), try #require(w.app.newChat(in: w.project)), try #require(w.app.newChat(in: w.project))]
+        try #require(await waitUntil { ids.allSatisfy { w.app.chatCopies[$0]?.fetching == true } })
+        #expect(w.app.copyPhase(of: try w.chat(ids[0])) == .fetching)
+        for id in ids { try await w.settled(id) }
+        #expect(Set(try ids.map { try w.chat($0).branch }) == ["worktree-1", "worktree-2", "worktree-3"])
+        #expect(ssh.calls == 1 && w.said == Array(repeating: L10n.copyFromKnown(.slow, "origin/main", nil, limit: 3), count: 3))
+        #expect(await waitUntil { ssh.running.isEmpty })
+    }
+
+    /// Closed while it waits for the server: its fetch goes with the last chat that waits, and the next chat has its own.
+    @Test(arguments: [false, true]) func aClosedChatLetsGoOfTheFetch(deleted: Bool) async throws {
+        let t = try await TempRepo.offMain()
+        defer { t.cleanup() }
+        let ssh = try await ssh(t, "hang")
+        let w = World(t)
+        w.app.copyFetchLimit = 600
+        let one = try #require(w.app.newChat(in: w.project)), two = try #require(w.app.newChat(in: w.project))
+        try #require(await waitUntil { ssh.running.count == 2 && w.app.chatCopies[two]?.fetching == true })
+        w.app.perform { $0.archiveTask(id: one); if deleted { $0.deleteTask(id: one) } }
+        try #require(await waitUntil { w.app.chatCopies[one] == nil })
+        #expect(ssh.running.count == 2 && w.app.chatCopies[two]?.fetching == true)
+        w.app.perform { $0.archiveTask(id: two); if deleted { $0.deleteTask(id: two) } }
+        #expect(await waitUntil { w.app.chatCopies.isEmpty && ssh.running.isEmpty })
+        try ssh.set("down")
+        let id = try #require(w.app.newChat(in: w.project))
         try await w.settled(id)
-        #expect(try w.chat(id).branch == "worktree-1")
+        #expect(try w.chat(id).branch == "worktree-1" && ssh.calls == 2)
     }
 
     /// Archived half-way: the copy goes again; back from the archive, the chat offers to make it.

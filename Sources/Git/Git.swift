@@ -20,6 +20,8 @@ public struct GitError: Error, LocalizedError, Equatable, Sendable {
     /// Trimmed stderr of git.
     public var stderr: String
 
+    public init(args: [String], status: Int32, stderr: String) { (self.args, self.status, self.stderr) = (args, status, stderr) }
+
     /// git's own message; falls back to the command line when stderr is empty.
     public var errorDescription: String? {
         stderr.isEmpty ? "git \(args.joined(separator: " ")) exited \(status)" : stderr
@@ -141,11 +143,7 @@ public struct Git: Sendable {
         try await exec(["remote"]).split(separator: "\n").map(String.init)
     }
 
-    public func fetch(remote: String) async throws {
-        try await exec(["fetch", "--quiet", "--", remote])
-    }
-
-    /// mtime of FETCH_HEAD in the common git dir (shared by worktrees); nil if never fetched or the last fetch failed (empty file).
+    /// mtime of FETCH_HEAD in the common git dir (shared by worktrees); nil if never fetched or somebody's last fetch failed (empty file).
     public func lastFetch() async -> Date? {
         guard let dir = try? await exec(["rev-parse", "--git-common-dir"]).trimmed, !dir.isEmpty else { return nil }
         let base = dir.hasPrefix("/") ? dir : repo + "/" + dir

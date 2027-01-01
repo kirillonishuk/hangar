@@ -11,13 +11,12 @@ import Workspace
         /// In Hangar's words; `details`: git's.
         var reason: String
         var details: String?
-        /// The branches could not be refreshed: the copy can be made from what is here.
-        var withoutFetch = false
     }
 
     @ObservationIgnored let model: NewTaskModel
     /// git answered: until then nothing is said, a folder without git gets its agent at once.
     fileprivate(set) var isRepository = false
+    fileprivate(set) var fetching = false
     fileprivate(set) var failure: Failure?
 
     init(model: NewTaskModel) { self.model = model }
@@ -41,7 +40,7 @@ extension AppState {
         guard let copy = chatCopies[task.id] else { return .failed(.init(reason: L10n.copyInterrupted)) }
         if let failure = copy.failure { return .failed(failure) }
         guard copy.isRepository else { return .checking }
-        return copy.model.fetch == .running ? .fetching : .creating(entry: copy.model.progress)
+        return copy.fetching ? .fetching : .creating(entry: copy.model.progress)
     }
 
     /// The «Новый чат» sheet's own model, for a copy made without the sheet.
@@ -50,14 +49,14 @@ extension AppState {
                      copyPaths: { [weak self] in self?.copyPaths(host: project.host) ?? [] }, copyQueue: copyQueue)
     }
 
-    /// Makes the copy the chat waits for; again after a failure. `fetching: false`: from the branches as they are here.
-    func makeCopy(for id: UUID, fetching: Bool = true) {
+    /// Makes the copy the chat waits for; again after a failure.
+    func makeCopy(for id: UUID) {
         guard let task = state.tasks.first(where: { $0.id == id }), task.awaitsCopy, let project = project(task.projectId),
               chatCopies[id] == nil || chatCopies[id]?.failure != nil else { return }
         let copy = ChatCopy(model: copyModel(project))
         chatCopies[id] = copy
         Task {
-            if let failure = await make(copy, for: id, project, fetching: fetching) {
+            if let failure = await make(copy, for: id, project) {
                 copy.failure = failure
                 if waitsForCopy(id), selectedTask?.id != id { showToast?(L10n.copyNotMadeFor(task.name)) }
             }
@@ -83,7 +82,7 @@ extension AppState {
     var noCopyYet: ControlError { ControlError(code: .busy, message: "the session has no worktree yet: it is being created, or that failed and the user decides") }
 
     /// nil: done, or nobody waits for it any more.
-    private func make(_ copy: ChatCopy, for id: UUID, _ project: Project, fetching: Bool) async -> ChatCopy.Failure? {
+    private func make(_ copy: ChatCopy, for id: UUID, _ project: Project) async -> ChatCopy.Failure? {
         let model = copy.model, git = git(for: project), name = state.tasks.first { $0.id == id }?.name ?? project.name
         if let host = project.host, remote.hosts[host]?.state != .connected { await remote.connect(host) }
         await noteHalfCopy(id, byMaking: true)
@@ -99,9 +98,7 @@ extension AppState {
             return .init(reason: L10n.copyGitRefused, details: (error as? GitError)?.errorDescription ?? error.localizedDescription)
         }
         copy.isRepository = true
-        await copyLoads.run(host: project.host, folder: project.path) {
-            if waitsForCopy(id) { await model.load(fetching: fetching) }
-        }
+        await model.load(fetching: false)
         guard waitsForCopy(id) else { return nil }
         switch model.availability {
         case .ready: break
@@ -110,13 +107,29 @@ extension AppState {
         case .unreadable(let details): return .init(reason: L10n.copyGitRefused, details: details)
         case .loading, .notRepository: return .init(reason: L10n.copyGitRefused)
         }
-        if case .failed(let stderr) = model.fetch { return .init(reason: L10n.fetchFailed, details: stderr, withoutFetch: true) }
+        // Without the server the copy starts from what is known here, and that is said (HD-205).
+        var trouble: GitError?, known: Date?
+        if let remote = model.remote(of: project.lastBaseBranch ?? model.base) {
+            copy.fetching = true
+            defer { copy.fetching = false }
+            switch await copyFetches.fetch(remote, of: git, key: (project.host ?? "") + "\n" + project.path, for: id, within: copyFetchLimit) {
+            case .left: return nil
+            case .done: await model.rereadNames()
+            case .failed(let error):
+                trouble = error
+                if let base = project.lastBaseBranch ?? model.base { known = await git.baseFetched(base, remote: remote) }
+            }
+        }
+        guard waitsForCopy(id) else { return nil }
         // The sheet shows that it took another base instead of a deleted one; here nobody would see it.
         if let last = project.lastBaseBranch {
-            guard model.branches.contains(where: { $0.name == last }) else { return .init(reason: L10n.copyBaseGone(last)) }
+            guard model.branches.contains(where: { $0.name == last }) else {
+                guard let trouble else { return .init(reason: L10n.copyBaseGone(last)) }
+                return .init(reason: L10n.copyBaseUnknown(trouble.fetchTrouble, last, limit: copyFetchLimit), details: trouble.stderr)
+            }
             model.base = last
         }
-        guard model.base != nil else { return .init(reason: L10n.copyNoBase) }
+        guard let base = model.base else { return .init(reason: L10n.copyNoBase) }
         model.worktree = true
         // On disk before git starts: a crash leaves a name to look for.
         model.willMake = { [weak self] path in
@@ -125,17 +138,20 @@ extension AppState {
         }
         // Counted: a quit waits for it, as for the sheet's.
         return await countingCreation {
-            guard let mode = await model.create(skipFetch: !fetching || model.fetch == .cancelled) else {
+            guard let mode = await model.create(skipFetch: true) else {
                 await noteHalfCopy(id, byMaking: true)  // git takes a failed copy back; not when that fails too
                 return ChatCopy.Failure(reason: L10n.copyGitFailed, details: model.createError)
             }
-            if waitsForCopy(id) { settle(id, in: mode, setup: model.setupScript) } else { await discard(mode, of: project, chat: id, name: name) }
+            if waitsForCopy(id) {
+                settle(id, in: mode, setup: model.setupScript)
+                if let trouble { showToast?(L10n.copyFromKnown(trouble.fetchTrouble, base, known, limit: copyFetchLimit)) }
+            } else { await discard(mode, of: project, chat: id, name: name) }
             return nil
         }
     }
 
     /// The chat is open and still without a place.
-    private func waitsForCopy(_ id: UUID) -> Bool { state.tasks.contains { $0.id == id && !$0.archived && $0.awaitsCopy } }
+    func waitsForCopy(_ id: UUID) -> Bool { state.tasks.contains { $0.id == id && !$0.archived && $0.awaitsCopy } }
 
     private func settle(_ id: UUID, in mode: TaskMode, setup: String? = nil) {
         guard let task = state.tasks.first(where: { $0.id == id }) else { return }

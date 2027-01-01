@@ -346,8 +346,10 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
     private(set) var controlCreating = 0
     /// Copies are made one at a time per copies folder, whoever asks (HD-182).
     @ObservationIgnored let copyQueue = CopyQueue()
-    /// One fetch at a time per project for chats made at once: two of git's would fight for the same refs.
-    @ObservationIgnored let copyLoads = CopyQueue()
+    /// The fetch before a copy made at once, one per repository (HD-205).
+    @ObservationIgnored let copyFetches = CopyFetches()
+    /// Seconds. A fetch over a working connection takes 1–3 s; a VPN that is off answers nothing for a minute and more.
+    @ObservationIgnored var copyFetchLimit = 10
     /// The copies being made for chats that wait for them, and those that failed (HD-205).
     var chatCopies: [UUID: ChatCopy] = [:]
     /// The keyboard is in a text field: a tab that comes by itself doesn't take it. Set by the terminal area.
@@ -644,6 +646,8 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
         if stepQueue.steps.keys.contains(where: { !live.contains($0) }) { stepQueue.retain(live); showSteps() }
         if lastAgentMessage.keys.contains(where: { !live.contains($0) }) { lastAgentMessage = lastAgentMessage.filter { live.contains($0.key) } }
         if turnEnds.keys.contains(where: { !live.contains($0) }) { turnEnds = turnEnds.filter { live.contains($0.key) } }
+        // A chat closed while its copy waits for the server: nobody needs that fetch.
+        for id in chatCopies.keys where !waitsForCopy(id) { copyFetches.leave(id) }
         wakeTabWaiters(nil)  // a closed tab's waiters answer «closed» now
         let dropped = statuses.leaves.filter { !live.contains($0.key) }
         if !dropped.isEmpty {

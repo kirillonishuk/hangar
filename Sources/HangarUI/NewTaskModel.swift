@@ -198,7 +198,7 @@ import Workspace
 
     private func runFetch() async {
         guard availability == .ready, fetch != .running else { return }
-        guard let remote = remoteOfBase() else {
+        guard let remote = remote(of: base) else {
             fetch = .noRemote
             return
         }
@@ -310,7 +310,7 @@ import Workspace
             .map(\.lastPathComponent)
     }
 
-    private func rereadNames() async {
+    func rereadNames() async {
         branches = (try? await git.listBranches()) ?? branches
         await readWorktrees()
         folderNames = await git.namesInCopiesFolder(copiesRoot)
@@ -368,7 +368,7 @@ import Workspace
 
     /// `origin/x` → `origin`; a local base → `origin` if the repo has it; otherwise nil (nothing to fetch).
     /// shortcut: an existing branch on another remote than the base's isn't fetched separately; change if projects with two remotes ask for it.
-    private func remoteOfBase() -> String? {
+    func remote(of base: String?) -> String? {
         guard let base else { return nil }
         if let r = remotes.first(where: { base.hasPrefix($0 + "/") }) { return r }
         return remotes.contains("origin") ? "origin" : nil

@@ -641,6 +641,8 @@ import TestSupport
         #expect(await waitUntil { h.app.chatCopies[id].map { $0.failure != nil } ?? true })
         let chat = try #require(h.app.state.tasks.first { $0.id == id })
         #expect(chat.awaitsCopy && chat.tabs.isEmpty)
-        #expect(h.app.chatCopies[id]?.failure?.reason == (dropped ? L10n.hostOffline("dev") : L10n.copyGitRefused) || h.app.chatCopies[id]?.failure?.reason == L10n.copyGitRefused)
+        // The drop may be noticed before git is asked.
+        let reason = try #require(h.app.chatCopies[id]?.failure?.reason)
+        #expect(reason == L10n.copyGitRefused || dropped && reason == L10n.hostOffline("dev"))
     }
 }

@@ -5,8 +5,6 @@ struct ChatCopyView: View {
     let app: AppState
     let task: UUID
     let phase: ChatCopyPhase
-    /// The fetch takes long: it can be left out. Usually it is over before the button would be read.
-    @State private var slow = false
 
     /// The first look at the folder (a server's, maybe one still connecting) is not over at once: then it is told.
     @State private var lasting = false
@@ -40,15 +38,6 @@ struct ChatCopyView: View {
             Text(verbatim: step)
                 .font(Theme.Typography.secondary.font()).foregroundStyle(Theme.ui.text3)
                 .lineLimit(1).truncationMode(.middle)
-            let skippable = slow && phase == .fetching
-            Button(L10n.createWithoutFetch) { app.chatCopies[task]?.model.cancelFetch() }
-                .buttonStyle(.hangar())
-                .opacity(skippable ? 1 : 0)
-                .disabled(!skippable)
-        }
-        .task {
-            try? await Task.sleep(for: .seconds(3))
-            slow = !Task.isCancelled
         }
     }
 
@@ -67,9 +56,6 @@ struct ChatCopyView: View {
                     .buttonStyle(.hangar(.primary))
                     .keyboardShortcut(.return, modifiers: .command)
                     .help("\(L10n.retry) — ⌘↩")
-                if failure.withoutFetch {
-                    Button(L10n.createWithoutFetch) { app.makeCopy(for: task, fetching: false) }.buttonStyle(.hangar())
-                }
                 Button(L10n.startInProjectFolder) { app.startInProjectFolder(task) }
                     .buttonStyle(.hangar())
                     .keyboardShortcut(.return, modifiers: [.command, .shift])

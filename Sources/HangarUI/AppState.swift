@@ -253,6 +253,8 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
     /// Debug hook: a tab drag fed to the tab strip as its gesture would (tab, x translation, pointer; nil pointer = end).
     /// An inactive window drops synthetic clicks, so `mouse` can't start one.
     @ObservationIgnored var debugProjectDrag: ((UUID, CGFloat?) -> Void)?
+    /// The pointer over the project tabs, in or out.
+    @ObservationIgnored var debugProjectHover: ((Bool) -> Void)?
     /// Scrolls the project tabs when given an offset; the offset they stand at.
     @ObservationIgnored var debugProjectScroll: ((CGFloat?) -> CGFloat)?
     @ObservationIgnored var debugTabDrag: ((UUID, CGFloat, CGPoint?) -> Void)?

@@ -59,16 +59,14 @@ struct ProjectBadge: Equatable {
     var state: AgentState
     /// Only for done: every finished chat was looked at.
     var seen = false
-    /// Only for an unseen done: the same chat's subagents still run.
-    var works = false
 }
 
-/// waiting > limit > error > done unseen > working > unknown > done seen; nil when no chat is in any of them.
+/// The order of states inside a project: the first leads (its line, its place in «⌄»), the rest follow as icons (HD-206).
+let tabOrder: [AgentState] = [.waiting, .limit, .failed, .done, .working, .unknown]
+
+/// The first of `tabOrder` some chat is in, «done» only unseen; else a seen done; nil when no chat is in any of them.
 func projectBadge(_ chats: [(state: AgentState, seen: Bool)]) -> ProjectBadge? {
-    for state in [AgentState.waiting, .limit, .failed] where chats.contains(where: { $0.state == state }) { return ProjectBadge(state: state) }
-    if chats.contains(where: { $0.state == .done && !$0.seen }) { return ProjectBadge(state: .done) }
-    if chats.contains(where: { $0.state == .working }) { return ProjectBadge(state: .working) }
-    if chats.contains(where: { $0.state == .unknown }) { return ProjectBadge(state: .unknown) }
+    if let first = tabOrder.first(where: { s in chats.contains { $0.state == s && !(s == .done && $0.seen) } }) { return ProjectBadge(state: first) }
     return chats.contains { $0.state == .done } ? ProjectBadge(state: .done, seen: true) : nil
 }
 

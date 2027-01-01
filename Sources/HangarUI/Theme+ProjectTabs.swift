@@ -10,10 +10,12 @@ extension Theme {
         /// A longer name is cut at the end; a tab is narrower than its name only when the bar has no room for one tab.
         public static let maxWidth: CGFloat = 200
         public static let minWidth: CGFloat = tabMinWidth
-        /// Both sides of a name alone. The icon of a state and its gap take half of their room from each, so the tab's width never
-        /// depends on the state (HD-206). «×» of a tab without a state stands in the left one.
+        /// Both sides of a name alone. One icon and its gap take half of their room from each; every further icon widens the tab
+        /// (HD-206). «×» of a tab without a state stands in the left one.
         public static let side: CGFloat = Space.s6
-        /// The line of a state along the tab's top edge, between its rounded corners; «?» on the filled mark of who waits.
+        /// Between the icons of a tab with several states.
+        public static let iconsGap: CGFloat = Space.s1
+        /// The line of the leading state along the tab's top edge, between its rounded corners; «?» on the filled mark of who waits.
         public static let stateLine: CGFloat = 2
         public static let stateLineInset: CGFloat = Radius.control
         public static let askGlyph: CGFloat = 8

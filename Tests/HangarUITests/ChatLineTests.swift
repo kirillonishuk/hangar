@@ -256,7 +256,7 @@ import Workspace
         #expect(line.plain == "Дело 0 · 2 субагента в фоне" && line.slot == "6 мин" && !line.dim && w.app.rowTicks(w.task))
         #expect(w.app.shownState(of: w.task) == .working && w.app.outline(of: w.task, nests: true) == .working && w.app.outline(of: w.task, nests: false) == .working)
         // Unseen: the tab shows the answer first and tells of the work in words.
-        #expect(w.app.tabBadge(tab) == ProjectBadge(state: .done, works: true) && w.app.tabStatusLine(tab).hasSuffix(" · работает"))
+        #expect(w.app.tabStates(tab) == [.done, .working] && w.app.tabStatusLine(tab).hasSuffix(" · работает"))
         // The notification, the inbox and what asks about the agent itself: done.
         #expect(w.app.displayState(of: w.task) == .done && w.app.state(of: w.task) == .done && w.app.attentionItems.map(\.attention.reason) == [.done])
         w.app.statuses.markSeen(w.leaf())
@@ -334,7 +334,7 @@ import Workspace
         hook(.stop) { $0.backgroundTasks = self.running(0) }
         #expect(w.app.chatLine(of: w.task, now: start).plain == "1 подчат · 1 работает")
         let item = try #require(w.app.projectMenu("", now: start).compactMap(\.item).first { $0.title == "p" })
-        #expect(item.note == "работает" && item.status == ProjectBadge(state: .done, works: true))
+        #expect(item.status == ProjectBadge(state: .done) && item.moreStatuses == [.working])
     }
 
     /// Whatever ends a subagent without a word of its own ends the chat's work too.
@@ -353,7 +353,7 @@ import Workspace
         default: w.app.hideSubagents(w.app.subagentRows(of: w.task))
         }
         #expect(w.app.shownState(of: w.task) != .working && w.app.outline(of: w.task, nests: true) != .working, "\(end)")
-        #expect(w.app.tabBadge(.project(w.project))?.works != true && w.app.tabBadge(.project(w.project))?.state != .working)
+        #expect(!w.app.tabStates(.project(w.project)).contains(.working))
         #expect(w.app.workingLeafCount == 0)
     }
 

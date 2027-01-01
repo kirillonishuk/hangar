@@ -143,9 +143,9 @@ extension AppState {
                 return ChatCopy.Failure(reason: L10n.copyGitFailed, details: model.createError)
             }
             if waitsForCopy(id) {
-                settle(id, in: mode, setup: model.setupScript)
+                settle(id, in: mode, setup: model.setupScript, made: model.madeBranch)
                 if let trouble { showToast?(L10n.copyFromKnown(trouble.fetchTrouble, base, known, limit: copyFetchLimit)) }
-            } else { await discard(mode, of: project, chat: id, name: name) }
+            } else { await discard(mode, made: model.madeBranch, of: project, chat: id, name: name) }
             return nil
         }
     }
@@ -153,7 +153,7 @@ extension AppState {
     /// The chat is open and still without a place.
     func waitsForCopy(_ id: UUID) -> Bool { state.tasks.contains { $0.id == id && !$0.archived && $0.awaitsCopy } }
 
-    private func settle(_ id: UUID, in mode: TaskMode, setup: String? = nil) {
+    private func settle(_ id: UUID, in mode: TaskMode, setup: String? = nil, made: MadeBranch? = nil) {
         guard let task = state.tasks.first(where: { $0.id == id }) else { return }
         var setupTab: UUID?
         // It comes when it is ready, maybe in the middle of a word typed elsewhere.
@@ -161,6 +161,7 @@ extension AppState {
         defer { tabKeepsKeyboardOut = false }
         perform { s in
             s.settle(taskId: id, in: mode)
+            s.setMadeBranch(taskId: id, made)
             if mode != .mainFolder { s.setHalfCopy(taskId: id, nil) }
             setupTab = addFirstTabs(&s, task: id, setup: setup).setup
         }
@@ -170,9 +171,9 @@ extension AppState {
     }
 
     /// The chat was closed meanwhile: its copy goes. git refuses when something of its own is in it, then it stays with a row.
-    private func discard(_ mode: TaskMode, of project: Project, chat: UUID, name: String) async {
-        guard case .worktree(let path, let branch, let base) = mode else { return }
-        do { try await git(for: project).discardNewWorktree(path: path, branch: branch, base: base) } catch {
+    private func discard(_ mode: TaskMode, made: MadeBranch?, of project: Project, chat: UUID, name: String) async {
+        guard case .worktree(let path, _, _) = mode, let made else { return }
+        do { try await git(for: project).discardNewWorktree(path: path, branch: made.name, madeAt: made.commit, base: made.base) } catch {
             uiLog.error("copy of a closed chat: \(error.localizedDescription, privacy: .public)")
             if (try? await isDirectory(path, runner: runner(for: project))) != false { keepHalfCopy(path, of: project, chat: chat, name: name) }
         }

@@ -95,6 +95,16 @@ public enum TaskMode: Codable, Equatable, Sendable {
     case worktree(path: String, branch: String, base: String)
 }
 
+/// A branch Hangar created for a chat's copy, as it was then (HD-205): only such a one may ever go with the copy.
+public struct MadeBranch: Codable, Equatable, Sendable {
+    public var name: String
+    /// The commit it was created from.
+    public var commit: String
+    public var base: String
+
+    public init(name: String, commit: String, base: String) { (self.name, self.commit, self.base) = (name, commit, base) }
+}
+
 public enum Axis: String, Codable, Equatable, Sendable { case horizontal, vertical }
 
 /// `choose` is a pane that runs nothing yet: the user picks its kind. It is never saved (`prunedChoosers`).
@@ -360,6 +370,10 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
     public internal(set) var halfCopy: String?
     /// Which copy it works in, whatever its folder and branch are called now (`Git.copyPlaces`); learned while it is in place.
     public internal(set) var copyKey: String?
+    /// nil: its branch was there before, or the chat is from a version that did not note it.
+    public internal(set) var madeBranch: MadeBranch?
+    /// Its branch went with its copy, unused; this commit brings it back.
+    public internal(set) var branchTip: String?
 
     /// Branch of a worktree task; nil for main-folder tasks.
     public var branch: String? {
@@ -386,7 +400,7 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, projectId, name, mode, order, archived, tabs, activeTabId, pinned, drawer, port, archivedAt, archivedChanges, muted
         case autoNamed, parentTaskId, subsCollapsed, note, openFolders, conversations, conversationsPartial
-        case activity, subagentsShown, awaitsCopy, halfCopy, copyKey
+        case activity, subagentsShown, awaitsCopy, halfCopy, copyKey, madeBranch, branchTip
     }
 
     /// `pinned`, `drawer`, `port` and the `archived…` details were added later; older files decode with the default.
@@ -414,6 +428,8 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
         awaitsCopy = (try? c.decodeIfPresent(Bool.self, forKey: .awaitsCopy)) ?? false
         halfCopy = (try? c.decodeIfPresent(String.self, forKey: .halfCopy)) ?? nil
         copyKey = (try? c.decodeIfPresent(String.self, forKey: .copyKey)) ?? nil
+        madeBranch = (try? c.decodeIfPresent(MadeBranch.self, forKey: .madeBranch)) ?? nil
+        branchTip = (try? c.decodeIfPresent(String.self, forKey: .branchTip)) ?? nil
         if let list = try? c.decode([ChatConversation].self, forKey: .conversations) {
             conversations = list
             conversationsPartial = (try? c.decodeIfPresent(Bool.self, forKey: .conversationsPartial)) ?? false
@@ -897,6 +913,8 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         guard let i = tasks.firstIndex(where: { $0.id == taskId }), case .worktree(let path, _, _) = tasks[i].mode else { return }
         tasks[i].mode = .mainFolder
         tasks[i].copyKey = nil
+        tasks[i].madeBranch = nil
+        tasks[i].branchTip = nil
         let folder = cwd(for: tasks[i])
         func move(_ leaf: Leaf) -> Leaf {
             var leaf = leaf
@@ -926,6 +944,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         let path = cwd(for: tasks[i])
         guard path != newPath, !path.isEmpty else { return }
         moveTask(i, from: path, to: .worktree(path: newPath, branch: branch, base: base))
+        tasks[i].madeBranch = nil
     }
 
     /// git has another branch checked out in the chat's worktree (an agent's `branch -m` / `checkout -b`, HD-134).
@@ -1033,6 +1052,16 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     public mutating func awaitCopy(taskId: UUID) {
         guard let i = tasks.firstIndex(where: { $0.id == taskId }), tasks[i].tabs.isEmpty else { return }
         tasks[i].awaitsCopy = true
+    }
+
+    public mutating func setMadeBranch(taskId: UUID, _ made: MadeBranch?) {
+        guard let i = tasks.firstIndex(where: { $0.id == taskId }) else { return }
+        tasks[i].madeBranch = made
+    }
+
+    /// Of every chat that had this copy (sub-chats share it, HD-131).
+    public mutating func setBranchTip(_ tip: String?, taskIds: [UUID]) {
+        for i in tasks.indices where taskIds.contains(tasks[i].id) { tasks[i].branchTip = tip }
     }
 
     public mutating func setCopyKey(taskId: UUID, _ key: String?) {

@@ -703,7 +703,7 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
         return try? await git(for: project).defaultBranch()
     }
 
-    /// Branches of the project's worktree tasks (archived too: archive keeps the branch), labelled in the base picker.
+    /// Branches of the project's worktree tasks (archived too: archive keeps a branch with work on it), labelled in the base picker.
     func taskBranches(_ projectId: UUID) -> Set<String> {
         Set(state.tasks.filter { $0.projectId == projectId }.compactMap(\.branch))
     }
@@ -979,11 +979,12 @@ public let uiLog = Logger(subsystem: "dev.hangar", category: "UI")
     @discardableResult
     /// `setup`: see `addFirstTabs`. `autoNamed`: the name is the «Чат N» fallback; the agent's first prompt replaces it (HD-116).
     func createTask(projectId: UUID, name: String, firstMessage: String, mode: TaskMode, select: Bool = true,
-                    setup: String? = nil, autoNamed: Bool = false, agent: LeafKind? = nil) -> (task: UUID, tab: UUID) {
+                    setup: String? = nil, autoNamed: Bool = false, agent: LeafKind? = nil, made: MadeBranch? = nil) -> (task: UUID, tab: UUID) {
         var created = (task: UUID(), tab: UUID())
         var setupTab: UUID?
         perform { s in
             let task = s.addTask(projectId: projectId, name: name, mode: mode)
+            s.setMadeBranch(taskId: task, made)
             if autoNamed, let i = s.tasks.firstIndex(where: { $0.id == task }) { s.tasks[i].autoNamed = true }
             if select {
                 if case .worktree(_, _, let base) = mode { s.rememberBaseBranch(projectId: projectId, base) }

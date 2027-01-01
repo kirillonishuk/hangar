@@ -64,6 +64,8 @@ import Workspace
     var setupSuggested: Bool { project.setupCommand == nil && setupCommand != nil }
     /// After a create that ran a suggestion: save it to the project (the user's opt-in).
     private(set) var commandToSave: String?
+    /// After a create that made a new branch.
+    private(set) var madeBranch: MadeBranch?
     let taskBranches: Set<String>
 
     @ObservationIgnored private let chatNames: @MainActor () -> [String]
@@ -244,6 +246,7 @@ import Workspace
         createError = nil
         setupScript = nil
         commandToSave = nil
+        madeBranch = nil
         if !skipFetch, !fetchedThisOpen {
             if fetch == .running { await fetchSettled() } else { await runFetch() }
             switch fetch {
@@ -282,7 +285,8 @@ import Workspace
             willMake(path)
             do {
                 switch target {
-                case .new: try await git.addWorktree(path: path, newBranch: branch, base: base)
+                case .new:
+                    madeBranch = MadeBranch(name: branch, commit: try await git.addWorktree(path: path, newBranch: branch, base: base), base: base)
                 case .local: try await git.addWorktree(path: path, existingBranch: branch, undoing: true)
                 case .remote(_, let upstream): try await git.addWorktree(path: path, newBranch: branch, base: upstream, track: true)
                 case .checkedOut: return nil

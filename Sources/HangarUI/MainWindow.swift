@@ -1276,7 +1276,7 @@ public final class MainWindowController: NSWindowController, NSWindowDelegate, N
                                     app.perform { $0.setWorktreeSetup(id: id, copy: p.worktreeCopy, command: command) }
                                 }
                                 app.createTask(projectId: id, name: name, firstMessage: message, mode: mode, setup: model.setupScript,
-                                               autoNamed: model.chatNameIsAuto, agent: model.agent)
+                                               autoNamed: model.chatNameIsAuto, agent: model.agent, made: model.madeBranch)
                             },
                             onCancel: { [weak self] in self?.closeNewTask() })
     }

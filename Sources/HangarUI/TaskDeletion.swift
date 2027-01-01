@@ -44,6 +44,8 @@ import Workspace
         ctx.toast(withConversations ? L10n.chatDeletedWithConversations : L10n.chatDeleted)
         // The branch stays while another chat of the project keeps it (a closed one restores onto it).
         guard copyGone, let git, case .worktree(_, let branch, _) = task.mode, ctx.app.state.branchKeepers(of: task).isEmpty else { return }
+        // Gone with the copy already: nothing was done on it (HD-205).
+        if (try? await git.hasBranch(branch)) == false { return }
         do { try await git.deleteBranch(branch) } catch { ctx.showError(L10n.branchKept(branch), error.localizedDescription) }
     }
 

@@ -220,7 +220,7 @@ import Workspace
             let left = task.conversations.filter { !(terms.withConversations && $0.origin == .here) }.count
             switch await app.removeChatAutomatically(id, withConversations: terms.withConversations, agents: agents) {
             case .removed:
-                stored.went(id, .init(name: task.name, branch: task.branch, conversationsLeft: left))
+                stored.went(id, .init(name: task.name, branch: task.branchTip == nil ? task.branch : nil, conversationsLeft: left))
                 continue
             case .notClosed: break
             case .skipped(let why): stayed(id, why == .copyWaits ? .copyWaits : why == .busy ? .busy : why == .subChats ? .family : .pinned)

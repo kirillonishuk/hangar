@@ -14,7 +14,7 @@ usage:
   hangar sessions list [--project P] [--git] [--json]   (--git: +added −removed lines and files vs the base, dirty, ↑ahead ↓behind)
   hangar sessions create --project P --name N [--worktree [--base B] [--branch NAME]] [--prompt TEXT] [--json]
     (--worktree: a separate copy named worktree-N, on a new branch of that name; --branch: another new branch, or an existing one as it is)
-  hangar sessions archive --session S --yes [--force] [--json]   (a worktree is removed after 2 minutes, its branch stays; --force: even if files are lost, or an agent or a program in a terminal stops, but never unsaved text or a locked worktree)
+  hangar sessions archive --session S --yes [--force] [--json]   (a worktree is removed after 2 minutes, its branch stays unless Hangar made it and nothing was done on it; --force: even if files are lost, or an agent or a program in a terminal stops, but never unsaved text or a locked worktree)
   hangar sessions spawn --name N --prompt TEXT [--agent claude|codex] [--worktree [--base B] [--branch NAME]] [--parent S] [--json]
     (a sub-session of the calling chat, from HANGAR_LEAF_ID, or of --parent, shown under it in the sidebar; works in the
     parent's folder, --worktree: in a new worktree; nothing reaches the parent, the user is notified when it finishes)
@@ -298,7 +298,7 @@ public func formatHuman(_ call: ControlCall, result: Data) -> String {
     case .sshOpen:
         text = (try? d.decode(TabResult.self, from: result)).map { "tab \(id($0.tab.id))" }
     case .tasksArchive:
-        text = (try? d.decode(ArchiveResult.self, from: result)).map { "archived \(id($0.task))" + ($0.worktreeRemoved ? "; its worktree is removed in 2 minutes (restore before that keeps every file), branch kept" : "") }
+        text = (try? d.decode(ArchiveResult.self, from: result)).map { "archived \(id($0.task))" + ($0.worktreeRemoved ? "; its worktree is removed in 2 minutes (restore before that keeps every file), branch kept unless unused" : "") }
     case .linksCreate:
         text = (try? d.decode(LinkResult.self, from: result))?.url
     case .tasksSpawn:

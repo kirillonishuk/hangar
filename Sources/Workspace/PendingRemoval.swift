@@ -32,6 +32,8 @@ public struct PendingRemoval: Codable, Identifiable, Equatable, Sendable {
     public var failure: String?
     /// The kept folder is at `movedAside`: it could not be moved back, or git forgot it there.
     public var keptAside: Bool?
+    /// Hangar made this branch for the copy, the copy is still on it and held nothing uncommitted: it goes too if it is unused (HD-205).
+    public var branch: MadeBranch?
 
     public init(id: UUID, projectId: UUID, taskIds: [UUID], name: String, host: String?, path: String, realPath: String,
                 mainFolder: String, deadline: Date, fingerprint: String, lockAgreed: Bool) {

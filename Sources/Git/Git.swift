@@ -158,9 +158,11 @@ public struct Git: Sendable {
     /// The branch first, on its own: `git branch` either creates it or refuses, so whose it is is never a guess (a
     /// refusal is a `GitError` with `args[0] == "branch"`). When the copy then fails, only what this call made is removed.
     /// `track`: the new branch follows `base` (a remote-only branch checked out as itself, HD-169); otherwise no upstream (HD-042).
-    public func addWorktree(path: String, newBranch: String, base: String, track: Bool = false) async throws {
+    /// Returns the commit the branch starts from.
+    @discardableResult
+    public func addWorktree(path: String, newBranch: String, base: String, track: Bool = false) async throws -> String {
         let commit = try await exec(["rev-parse", "--verify", base + "^{commit}"]).trimmed
-        try await exec(["branch", "--no-track", "--", newBranch, base])
+        try await exec(["branch", "--no-track", "--", newBranch, commit])
         do {
             // Apart from the creation: `--track` can make the branch, fail on the config and look like a refusal.
             if track { try await exec(["branch", "--set-upstream-to=" + base, newBranch]) }
@@ -172,6 +174,7 @@ public struct Git: Sendable {
             }
             throw error
         }
+        return commit
     }
 
     /// Checks out an existing branch: nothing is created but the copy. `undoing`: a failed add can still leave the copy (a
@@ -202,11 +205,10 @@ public struct Git: Sendable {
     }
 
     /// Takes back a copy made a moment ago that nobody worked in. Without force: git keeps a folder with anything of its own in
-    /// it, and then this throws. The branch goes only while `base` has all its commits.
-    public func discardNewWorktree(path: String, branch: String, base: String) async throws {
+    /// it, and then this throws. The branch goes by the same rules as later (`unusedBranch`).
+    public func discardNewWorktree(path: String, branch: String, madeAt commit: String, base: String) async throws {
         try await removeWorktree(path: path, force: false)
-        try await exec(["merge-base", "--is-ancestor", "refs/heads/" + branch, base])
-        try await exec(["branch", "-D", "--", branch])
+        if let tip = try await unusedBranch(branch, madeAt: commit, base: base) { try await deleteBranch(branch, at: tip) }
     }
 
     /// Fixes the links between a worktree and the main repo (the worktree's `.git` file, the admin dir's `gitdir`).

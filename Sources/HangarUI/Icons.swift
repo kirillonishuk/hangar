@@ -6,7 +6,7 @@ import Workspace
 /// Every icon in the UI (icons-v2.html, decision HD-056): line glyphs drawn in code on a 16 grid, 1.5 pt stroke at every
 /// size, round caps and joins; only the agents keep their brand logos. No glyph data outside this file.
 enum Icon: CaseIterable {
-    case sidebarLeft, sidebarRight, add, project, projectOpen, chats, branch, sshHost, mac, editor, shell, diff, keepAwake, cupEmpty, cupFull, limits, settings
+    case sidebarLeft, sidebarRight, add, project, projectOpen, chats, branch, worktree, sshHost, mac, editor, shell, diff, keepAwake, cupEmpty, cupFull, limits, settings
     case archive, splitRight, splitDown, close, pin, chevronDown, chevronUp, chevronLeft, chevronRight, more
     case rename, finder, copy, openExternal, restore, trash, remove, refresh, reconnect, disconnect, checkServer
     case history, schedule
@@ -44,6 +44,9 @@ enum Icon: CaseIterable {
         case .branch:
             [.line(p(4, 2.25), p(4, 10.25)), .circle(p(4, 12), 1.75), .circle(p(12, 4), 1.75),
              .arc(from: p(12, 5.75), to: p(5.75, 12), r: 6.25, large: false, sweep: true)]
+        case .worktree:  // a chat's own copy (HD-207): folders on one trunk, square where the branch has circles
+            [.line(p(3, 2.25), p(3, 11.75, r: 1.5), p(8.25, 11.75)), .line(p(3, 4.75), p(8.25, 4.75)),
+             .rect(8.25, 2.5, 5.5, 4.5, 1.25), .rect(8.25, 9.5, 5.5, 4.5, 1.25)]
         case .sshHost:
             [.rect(1.75, 2.75, 12.5, 4.5, 2), .rect(1.75, 8.75, 12.5, 4.5, 2), .dot(p(4.75, 5)), .dot(p(4.75, 11))]
         case .mac: [.rect(2.75, 3.25, 10.5, 7.25, 1.5), .line(p(1.25, 12.75), p(14.75, 12.75))]  // «Этот Mac» (sessions-v2.html)

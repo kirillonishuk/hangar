@@ -645,6 +645,8 @@
 "sessionsViewHelp" = "История";
 "segmentGit" = "Git";
 "showGit" = "Показать Git";
+"worktreeTag" = "worktree";
+"chatCopyFolder" = "Отдельная копия (worktree): %@";
 "gitBranch" = "Ветка";
 "gitBranches" = "Ветки";
 "gitLocal" = "Локальные";

@@ -589,6 +589,12 @@ import Workspace
             for w in [nil, 47, BranchButton.nameWidth(name)] as [CGFloat?] {
                 #expect(NSHostingView(rootView: BranchButton(app: app, task: chat, branch: name, name: w)).fittingSize.width == BranchButton.width(name: w))
             }
+            var copy = chat
+            copy.mode = .worktree(path: "/tmp/w", branch: name, base: "main")
+            let tag = try #require(BranchButton.tagWidth(of: copy, branch: name)), width = BranchButton.nameWidth(name)
+            #expect(NSHostingView(rootView: BranchButton(app: app, task: copy, branch: name, name: width, tagged: true)).fittingSize.width
+                == BranchButton.width(name: width, tag: tag))
+            #expect(BranchButton.tagWidth(of: chat, branch: name) == nil && BranchButton.tagWidth(of: copy, branch: "worktree-12") == nil)
             let action = ResolvedAction(ProjectAction(name: name, command: "true"), source: .repo)
             for shows in [true, false] {
                 #expect(NSHostingView(rootView: RunActionButton(app: app, task: chat, action: action, showsName: shows)).fittingSize.width

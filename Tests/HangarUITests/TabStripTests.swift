@@ -152,6 +152,25 @@ import Workspace
         #expect(TabStrip.bar(width: 520, branch: long, action: long).branch == long)
     }
 
+    /// «worktree» before the branch (HD-207) is there only when every name is whole and every tab has its room, and is the first to go.
+    @Test func theCopysWordGoesFirst() {
+        var seen: Set<Bool> = []
+        for width in stride(from: CGFloat(300), through: 1400, by: 10) {
+            for chat in [nil, 120] as [CGFloat?] {
+                let with = TabStrip.bar(width: width, chat: chat, tabs: 400, branch: 150, short: 100, tag: 50, action: 60)
+                var without = TabStrip.bar(width: width, chat: chat, tabs: 400, branch: 150, short: 100, action: 60)
+                seen.insert(with.tagged)
+                if with.tagged {
+                    #expect(with.strip >= 400 && with.branch == 150 && !with.short && with.action && with.chat == chat, "\(width)")
+                    without.strip -= Theme.Space.s1 + 50
+                    without.tagged = true
+                }
+                #expect(with == without, "\(width)")
+            }
+        }
+        #expect(seen == [true, false])
+    }
+
     /// The chat's name beside a rail: whole while the tabs fit, cut to its least before the branch gives anything up, gone
     /// only when even that has no room; nothing sticks out.
     @Test func theChatsNameGivesWayFirst() throws {

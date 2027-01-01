@@ -188,7 +188,7 @@ import Workspace
         case backgroundProcessOne, backgroundProcessFew, backgroundProcessMany, backgroundScheduled
         case subagentProgress, subagentRemove, subagentRemoveAll, subagentRemoveHelp
         case tabCountOne, tabCountFew, tabCountMany, noAgents, rowWaiting, sessionsViewHelp
-        case segmentGit, showGit, gitBranch, gitBranches, gitLocal, gitRemote, gitFetchHelp, gitSearch, gitAllBranches, gitAuthor, gitAllAuthors
+        case segmentGit, showGit, worktreeTag, chatCopyFolder, gitBranch, gitBranches, gitLocal, gitRemote, gitFetchHelp, gitSearch, gitAllBranches, gitAuthor, gitAllAuthors
         case gitFindAuthor, gitDate, gitAnyDate, gitToday, gitWeek, gitMonth, gitPath, gitPathPlaceholder, gitAnyPath, gitCommit
         case gitCommits, gitCopyHash, gitParents, gitNoCommits, gitNothingFound, gitYesterday, gitTodayAt, gitYesterdayAt
         case gitResizeHelp, gitAheadBehind, gitClearFilter, gitFound, gitFoundMore, opensMenu
@@ -1000,6 +1000,8 @@ import Workspace
     // Git tab (redesign v1 §4)
     static var segmentGit: String { s(.segmentGit) }
     static var showGit: String { s(.showGit) }
+    static var worktreeTag: String { s(.worktreeTag) }
+    static func chatCopyFolder(_ path: String) -> String { f(.chatCopyFolder, path) }
     static var gitBranch: String { s(.gitBranch) }
     static var gitBranches: String { s(.gitBranches) }
     static var gitLocal: String { s(.gitLocal) }

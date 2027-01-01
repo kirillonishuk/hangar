@@ -13,8 +13,9 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
     public var name: String
     public var location: Location
     public var lastBaseBranch: String?
-    /// New-task sheet starts with the worktree toggle on.
-    public var worktreeByDefault: Bool
+    /// New chats, at once and in the sheet, get their own copy (HD-205); no key — on. Before it the sheet's last choice was kept
+    /// under `worktreeByDefault`: its `false` is not «off», so the old key is not read.
+    public var newChatsInCopy: Bool
     /// Parent folder for this project's worktrees; nil = the default location.
     public var worktreeRoot: String?
     /// Gitignored paths/globs copied from the main checkout into a new worktree; nil = the default for the repo's
@@ -39,20 +40,20 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
     public var formerFolders: [String]?
 
     public init(id: UUID = UUID(), name: String, location: Location, lastBaseBranch: String? = nil,
-                worktreeByDefault: Bool = false, worktreeRoot: String? = nil, worktreeCopy: [String]? = nil,
+                newChatsInCopy: Bool = true, worktreeRoot: String? = nil, worktreeCopy: [String]? = nil,
                 setupCommand: String? = nil) {
         self.id = id
         self.name = name
         self.location = location
         self.lastBaseBranch = lastBaseBranch
-        self.worktreeByDefault = worktreeByDefault
+        self.newChatsInCopy = newChatsInCopy
         self.worktreeRoot = worktreeRoot
         self.worktreeCopy = worktreeCopy
         self.setupCommand = setupCommand
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, location, lastBaseBranch, worktreeByDefault, worktreeRoot, worktreeCopy, setupCommand, notifications
+        case id, name, location, lastBaseBranch, newChatsInCopy, worktreeRoot, worktreeCopy, setupCommand, notifications
         case actions, approvedActions, lastAction, hiddenActions, tabHidden, lastTaskId, formerFolders
     }
 
@@ -62,7 +63,7 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
         self.init(id: try c.decode(UUID.self, forKey: .id), name: try c.decode(String.self, forKey: .name),
                   location: try c.decode(Location.self, forKey: .location),
                   lastBaseBranch: try c.decodeIfPresent(String.self, forKey: .lastBaseBranch),
-                  worktreeByDefault: try c.decodeIfPresent(Bool.self, forKey: .worktreeByDefault) ?? false,
+                  newChatsInCopy: try c.decodeIfPresent(Bool.self, forKey: .newChatsInCopy) ?? true,
                   worktreeRoot: try c.decodeIfPresent(String.self, forKey: .worktreeRoot),
                   worktreeCopy: try c.decodeIfPresent([String].self, forKey: .worktreeCopy),
                   setupCommand: try c.decodeIfPresent(String.self, forKey: .setupCommand))
@@ -92,6 +93,16 @@ public struct Project: Codable, Identifiable, Equatable, Sendable {
 public enum TaskMode: Codable, Equatable, Sendable {
     case mainFolder
     case worktree(path: String, branch: String, base: String)
+}
+
+/// A branch Hangar created and named for a chat's copy, as it was then (HD-205): only such a one may ever go with the copy.
+public struct MadeBranch: Codable, Equatable, Sendable {
+    public var name: String
+    /// The commit it was created from.
+    public var commit: String
+    public var base: String
+
+    public init(name: String, commit: String, base: String) { (self.name, self.commit, self.base) = (name, commit, base) }
 }
 
 public enum Axis: String, Codable, Equatable, Sendable { case horizontal, vertical }
@@ -352,6 +363,18 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
     /// It was saved before HD-192: conversations of its tabs closed until then are unknown for good.
     public internal(set) var conversationsPartial = false
 
+    /// Made at once, its copy is not there yet (HD-205): it has no tabs and no folder. Saved, so a quit half-way is told, not
+    /// taken for a chat in the project's folder. Older versions skip the key and show an empty chat.
+    public internal(set) var awaitsCopy = false
+    /// The folder of the copy git is making for it now. Found in a saved state: the making was cut short, something may lie there.
+    public internal(set) var halfCopy: String?
+    /// Which copy it works in, whatever its folder and branch are called now (`Git.copyPlaces`); learned while it is in place.
+    public internal(set) var copyKey: String?
+    /// nil: its branch was there before, or the chat is from a version that did not note it.
+    public internal(set) var madeBranch: MadeBranch?
+    /// Its branch went with its copy, unused; this commit brings it back.
+    public internal(set) var branchTip: String?
+
     /// Branch of a worktree task; nil for main-folder tasks.
     public var branch: String? {
         if case .worktree(_, let branch, _) = mode { return branch }
@@ -377,7 +400,7 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
     private enum CodingKeys: String, CodingKey {
         case id, projectId, name, mode, order, archived, tabs, activeTabId, pinned, drawer, port, archivedAt, archivedChanges, muted
         case autoNamed, parentTaskId, subsCollapsed, note, openFolders, conversations, conversationsPartial
-        case activity, subagentsShown
+        case activity, subagentsShown, awaitsCopy, halfCopy, copyKey, madeBranch, branchTip
     }
 
     /// `pinned`, `drawer`, `port` and the `archived…` details were added later; older files decode with the default.
@@ -402,6 +425,11 @@ public struct HangarTask: Codable, Identifiable, Equatable, Sendable {
         // A detail: an unreadable one must not cost the whole state.
         activity = (try? c.decodeIfPresent(ChatActivity.self, forKey: .activity)) ?? nil
         subagentsShown = (try? c.decodeIfPresent(Bool.self, forKey: .subagentsShown)) ?? false
+        awaitsCopy = (try? c.decodeIfPresent(Bool.self, forKey: .awaitsCopy)) ?? false
+        halfCopy = (try? c.decodeIfPresent(String.self, forKey: .halfCopy)) ?? nil
+        copyKey = (try? c.decodeIfPresent(String.self, forKey: .copyKey)) ?? nil
+        madeBranch = (try? c.decodeIfPresent(MadeBranch.self, forKey: .madeBranch)) ?? nil
+        branchTip = (try? c.decodeIfPresent(String.self, forKey: .branchTip)) ?? nil
         if let list = try? c.decode([ChatConversation].self, forKey: .conversations) {
             conversations = list
             conversationsPartial = (try? c.decodeIfPresent(Bool.self, forKey: .conversationsPartial)) ?? false
@@ -884,6 +912,9 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     public mutating func detachWorktree(taskId: UUID) {
         guard let i = tasks.firstIndex(where: { $0.id == taskId }), case .worktree(let path, _, _) = tasks[i].mode else { return }
         tasks[i].mode = .mainFolder
+        tasks[i].copyKey = nil
+        tasks[i].madeBranch = nil
+        tasks[i].branchTip = nil
         let folder = cwd(for: tasks[i])
         func move(_ leaf: Leaf) -> Leaf {
             var leaf = leaf
@@ -898,10 +929,12 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     /// The worktree was moved (`git worktree move`): the task and its saved cwds follow it; running terminals keep
     /// theirs until relaunched. Session ids stay: it is the same checkout and branch; an agent leaf with one remembers
     /// where its conversation was recorded (`relinkedFrom`, the first such place when moved again before a launch).
-    public mutating func relinkWorktree(taskId: UUID, to newPath: String) {
+    /// `key`: the same copy for sure; without it another one may be there, and it is learned anew.
+    public mutating func relinkWorktree(taskId: UUID, to newPath: String, key: String? = nil) {
         guard let i = tasks.firstIndex(where: { $0.id == taskId }), case .worktree(let path, let branch, let base) = tasks[i].mode,
               path != newPath else { return }
         moveTask(i, from: path, to: .worktree(path: newPath, branch: branch, base: base))
+        tasks[i].copyKey = key
     }
 
     /// «Сделать чатом этой копии» (HD-134): the chat's agent works in another worktree (made by the agent itself); the chat,
@@ -911,6 +944,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         let path = cwd(for: tasks[i])
         guard path != newPath, !path.isEmpty else { return }
         moveTask(i, from: path, to: .worktree(path: newPath, branch: branch, base: base))
+        tasks[i].madeBranch = nil
     }
 
     /// git has another branch checked out in the chat's worktree (an agent's `branch -m` / `checkout -b`, HD-134).
@@ -923,6 +957,7 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
     private mutating func moveTask(_ i: Int, from path: String, to mode: TaskMode) {
         guard case .worktree(let newPath, _, _) = mode else { return }
         tasks[i].mode = mode
+        tasks[i].copyKey = nil
         // A path already in the new folder (nested in the old one: an agent's `.claude/worktrees/x`) stays.
         let nested = newPath.hasPrefix(path + "/")
         func moved(_ p: String) -> String {
@@ -1002,11 +1037,48 @@ public struct WorkspaceState: Codable, Equatable, Sendable {
         projects.insert(project, at: min(max(index, 0), projects.count))
     }
 
-    /// Remembers the last choice from the new-task sheet; a nil `base` keeps the previous one.
-    public mutating func rememberNewTaskChoice(projectId: UUID, worktree: Bool, base: String?) {
+    /// Remembers the base branch last chosen in the new-task sheet.
+    public mutating func rememberBaseBranch(projectId: UUID, _ base: String) {
         guard let i = projects.firstIndex(where: { $0.id == projectId }) else { return }
-        projects[i].worktreeByDefault = worktree
-        if let base { projects[i].lastBaseBranch = base }
+        projects[i].lastBaseBranch = base
+    }
+
+    public mutating func setNewChatsInCopy(projectId: UUID, _ on: Bool) {
+        guard let i = projects.firstIndex(where: { $0.id == projectId }) else { return }
+        projects[i].newChatsInCopy = on
+    }
+
+    /// The chat has no place to work in yet: its copy is being made (HD-205).
+    public mutating func awaitCopy(taskId: UUID) {
+        guard let i = tasks.firstIndex(where: { $0.id == taskId }), tasks[i].tabs.isEmpty else { return }
+        tasks[i].awaitsCopy = true
+    }
+
+    public mutating func setMadeBranch(taskId: UUID, _ made: MadeBranch?) {
+        guard let i = tasks.firstIndex(where: { $0.id == taskId }) else { return }
+        tasks[i].madeBranch = made
+    }
+
+    /// Of every chat that had this copy (sub-chats share it, HD-131).
+    public mutating func setBranchTip(_ tip: String?, taskIds: [UUID]) {
+        for i in tasks.indices where taskIds.contains(tasks[i].id) { tasks[i].branchTip = tip }
+    }
+
+    public mutating func setCopyKey(taskId: UUID, _ key: String?) {
+        guard let i = tasks.firstIndex(where: { $0.id == taskId }) else { return }
+        tasks[i].copyKey = key
+    }
+
+    public mutating func setHalfCopy(taskId: UUID, _ path: String?) {
+        guard let i = tasks.firstIndex(where: { $0.id == taskId }) else { return }
+        tasks[i].halfCopy = path
+    }
+
+    /// Where the chat works after all: its new copy or, by the user's choice, the project's folder.
+    public mutating func settle(taskId: UUID, in mode: TaskMode) {
+        guard let i = tasks.firstIndex(where: { $0.id == taskId }), tasks[i].awaitsCopy else { return }
+        tasks[i].mode = mode
+        tasks[i].awaitsCopy = false
     }
 
     /// Blank entries are dropped; nil = the default (list or command), an empty list / blank command = none.

@@ -7,7 +7,10 @@ import Workspace
 /// Logic of the «Новый чат» sheet: name, where to work (project folder / separate copy), base branch, background fetch, branch validation, worktree creation.
 /// git runs only on open (`load`), on ↻ (`refresh`) and before create; no timers.
 @MainActor @Observable final class NewTaskModel {
-    enum Availability: Equatable { case loading, notRepository, noCommits, ready, hostOffline(String) }
+    enum Availability: Equatable { case loading, notRepository, noCommits, ready, hostOffline(String)
+        /// git did not answer: what it or ssh said.
+        case unreadable(String)
+    }
     enum FetchState: Equatable { case idle, running, done, failed(String), cancelled, noRemote }
 
     var name = ""
@@ -61,6 +64,8 @@ import Workspace
     var setupSuggested: Bool { project.setupCommand == nil && setupCommand != nil }
     /// After a create that ran a suggestion: save it to the project (the user's opt-in).
     private(set) var commandToSave: String?
+    /// After a create that made a new branch under a name of Hangar's own: one the user typed never goes by itself (HD-205).
+    private(set) var madeBranch: MadeBranch?
     let taskBranches: Set<String>
 
     @ObservationIgnored private let chatNames: @MainActor () -> [String]
@@ -69,6 +74,8 @@ import Workspace
     /// Every copy the app knows of on the project's machine: all its projects' chats, archived ones too (HD-182).
     @ObservationIgnored private let copyPaths: @MainActor () -> [String]
     @ObservationIgnored private let copyQueue: CopyQueue
+    /// The folder git is about to make; called again when another number is tried.
+    @ObservationIgnored var willMake: (String) -> Void = { _ in }
     /// What was in the copies folder when it was last read (load, fetch, create).
     @ObservationIgnored private var folderNames: [String] = []
     @ObservationIgnored private let project: Project
@@ -104,7 +111,7 @@ import Workspace
         self.copyQueue = copyQueue
         self.git = git
         self.taskBranches = taskBranches
-        worktree = project.worktreeByDefault
+        worktree = project.newChatsInCopy
         // A repository loads its branches as before (`.loading`); the rest is final until `load` says otherwise.
         head = known?.head
         if let known, known.availability != .ready, known.availability != .loading {
@@ -140,28 +147,32 @@ import Workspace
             return nil
         }
         let head = try? await git.head()
-        return Probe(availability: await git.hasCommits() ? .ready : .noCommits, head: head)
+        guard let commits = try? await git.commitsExist() else { return nil }
+        return Probe(availability: commits ? .ready : .noCommits, head: head)
     }
 
-    func load() async {
-        let isRepository: Bool
-        do { isRepository = try await git.isRepository() } catch RemoteHostError.notConnected(let host) {
-            availability = .hostOffline(host)
-            worktree = false
-            return
-        } catch { isRepository = false }
-        guard isRepository else {
-            availability = .notRepository
+    /// `fetching: false`: the branches as they are here.
+    func load(fetching: Bool = true) async {
+        do {
+            guard try await git.isRepository() else {
+                availability = .notRepository
+                worktree = false
+                return
+            }
+            head = try? await git.head()
+            guard try await git.commitsExist() else {
+                availability = .noCommits
+                worktree = false
+                return
+            }
+            branches = try await git.listBranches()
+        } catch {
+            availability = if case RemoteHostError.notConnected(let host) = error { .hostOffline(host) } else {
+                .unreadable((error as? GitError)?.errorDescription ?? error.localizedDescription)
+            }
             worktree = false
             return
         }
-        head = try? await git.head()
-        guard await git.hasCommits() else {
-            availability = .noCommits
-            worktree = false
-            return
-        }
-        branches = (try? await git.listBranches()) ?? []
         defaultBase = try? await git.defaultBranch()
         remotes = (try? await git.remotes()) ?? []
         await readWorktrees()
@@ -176,7 +187,7 @@ import Workspace
         availability = .ready
         suggestBranch()
         // The sheet closed while loading: its fetch would outlive it (`runFetch`'s task doesn't inherit cancellation).
-        guard !Task.isCancelled else { return }
+        guard fetching, !Task.isCancelled else { return }
         await refresh()
     }
 
@@ -189,7 +200,7 @@ import Workspace
 
     private func runFetch() async {
         guard availability == .ready, fetch != .running else { return }
-        guard let remote = remoteOfBase() else {
+        guard let remote = remote(of: base) else {
             fetch = .noRemote
             return
         }
@@ -235,6 +246,7 @@ import Workspace
         createError = nil
         setupScript = nil
         commandToSave = nil
+        madeBranch = nil
         if !skipFetch, !fetchedThisOpen {
             if fetch == .running { await fetchSettled() } else { await runFetch() }
             switch fetch {
@@ -270,9 +282,12 @@ import Workspace
                 guard branchError == nil else { return nil }
             }
             let path = copyPath(in: copiesRoot, name: copyName(number)), branch = target.name
+            willMake(path)
             do {
                 switch target {
-                case .new: try await git.addWorktree(path: path, newBranch: branch, base: base)
+                case .new:
+                    let commit = try await git.addWorktree(path: path, newBranch: branch, base: base)
+                    if typed == nil { madeBranch = MadeBranch(name: branch, commit: commit, base: base) }
                 case .local: try await git.addWorktree(path: path, existingBranch: branch, undoing: true)
                 case .remote(_, let upstream): try await git.addWorktree(path: path, newBranch: branch, base: upstream, track: true)
                 case .checkedOut: return nil
@@ -300,7 +315,7 @@ import Workspace
             .map(\.lastPathComponent)
     }
 
-    private func rereadNames() async {
+    func rereadNames() async {
         branches = (try? await git.listBranches()) ?? branches
         await readWorktrees()
         folderNames = await git.namesInCopiesFolder(copiesRoot)
@@ -358,7 +373,7 @@ import Workspace
 
     /// `origin/x` → `origin`; a local base → `origin` if the repo has it; otherwise nil (nothing to fetch).
     /// shortcut: an existing branch on another remote than the base's isn't fetched separately; change if projects with two remotes ask for it.
-    private func remoteOfBase() -> String? {
+    func remote(of base: String?) -> String? {
         guard let base else { return nil }
         if let r = remotes.first(where: { base.hasPrefix($0 + "/") }) { return r }
         return remotes.contains("origin") ? "origin" : nil

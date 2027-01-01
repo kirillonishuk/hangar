@@ -31,18 +31,18 @@ description: Hangar design system v2 (direction B, macOS-native) — tokens (spa
 | Иконки | 16 полоса окна/сайдбар · 14 строки/меню · 12 шевроны/инлайн; статус — иконка 12, на углу плитки/вкладки 10 (HD-144) |
 | Линии | `line` 1 px разделители · `line2` 1 px рамки |
 | Глубина | 0 плоско · 1 поповер/меню/тост `bg2` + `0 8 24 .4` · 2 лист `bg2` + `0 20 50 .5` + затемнение .35 |
-| Прозрачности | .4 неактивно · .15 заливка цветом роли · .25 кольцо фокуса · .35 затемнение |
+| Прозрачности | .4 неактивно · .15 заливка цветом роли · .25 кольцо фокуса · .35 затемнение · обводка чата .4 / .6 (HD-206) |
 | Движение | мгновенно; сайдбар 180 мс; «ждёт» — один пульс; «работает» — спиннер крутится (CoreAnimation, только пока окно на экране, HD-144); Reduce Motion — ничего |
 
-Имена в Swift (`Theme+Tokens.swift`): `Theme.Space.s1…s8`, `Space.iconGap` · `Theme.Typography.title/body/secondary/caption/mono/monoSmall` → `.font(.semibold)` / `.nsFont()` · `Theme.Radius.control/segmentItem/popover/window` · `Theme.Height.controlRegular/controlSmall/rowSidebar/rowList/rowLarge/barToolbar/barTabs/tab/barPane/cardRow` · `Theme.Icon.toolbar/row/inline/statusDot/statusBadge/tabDot` · `Theme.Badge.height/paddingH` · `Theme.Opacity.inactive/fill/ring/scrim`. Роли — `Theme.<роль>` (NSColor) и `Theme.ui.<роль>` (SwiftUI). `barToolbar` = 52 — шапка Истории и настроек, не полоса окна (она `barTabs`). Старых алиасов нет; числа вне токенов и разрешённые файлы — спека §7.1, литералы ловит тест-растяжка `DesignTokenGuardTests` (не доказательство — смотри и сам).
+Имена в Swift (`Theme+Tokens.swift`): `Theme.Space.s1…s8`, `Space.iconGap` · `Theme.Typography.title/body/secondary/caption/mono/monoSmall` → `.font(.semibold)` / `.nsFont()` · `Theme.Radius.control/segmentItem/popover/window` · `Theme.Height.controlRegular/controlSmall/rowSidebar/rowList/rowLarge/barToolbar/barTabs/tab/barPane/cardRow` · `Theme.Icon.toolbar/row/inline/statusDot/statusBadge/tabDot` · `Theme.Badge.height/paddingH` · `Theme.Opacity.inactive/fill/ring/scrim/outline/outlineFailed`. Роли — `Theme.<роль>` (NSColor) и `Theme.ui.<роль>` (SwiftUI). `barToolbar` = 52 — шапка Истории и настроек, не полоса окна (она `barTabs`). Старых алиасов нет; числа вне токенов и разрешённые файлы — спека §7.1, литералы ловит тест-растяжка `DesignTokenGuardTests` (не доказательство — смотри и сам).
 
 Роли цвета (каждая тема заполняет все): `bg0` контент · `bg1` хром (полоса окна, оба сайдбара, вкладки, карточки) · `bg2` всплывающее · `field` · `hover` · `hover2` (нажатие, активная вкладка/сегмент) · `selected` · `selectedFocus` + `onAccent` · `line` `line2` · `text0` `text1` `text2` `text3` · `accent` `accentText` · `working` `waiting` `done` `failed` `failedText` `idle` · `gitA` `gitM` `gitD` · `diffAdd` `diffDel` · `limOk` `limTrack` · `ansi`, `editor*`.
 
 Состояния: наведение `hover` · нажатие `hover2` · выбрано в фокусе `selectedFocus`/`onAccent`, вне фокуса `selected` · фокус — рамка + кольцо `accent` 3 pt .25 · ошибка поля — рамка `failed` + текст `failedText` под полем · неактивно .4 + причина в тултипе.
 
 ## Компоненты — чек-лист
-- Полоса окна 36 (HD-184, тулбара нет): «Чаты» и «Серверы» иконками, вкладки проектов 28, «⌄», «+»; кнопка ветки — в полосе вкладок чата; справа только при наличии «Обновить до X»; всегда чашка «не гасить экран» (HD-189), колокольчик и инспектор.
-- Сайдбар: чаты выбранной вкладки (HD-185; иконка статуса, имя, справа только статус-слово или счётчик подчатов; ветки нет, HD-141); «Ждут в других вкладках»; лимиты; подвал — иконки «Новый чат», «История», «Настройки».
+- Полоса окна 36 (HD-184, тулбара нет): «Чаты» и «Серверы» иконками, вкладки проектов (иконки состояний, линия 2, HD-206), «+», «⌄»; кнопка ветки — в полосе вкладок чата; справа только при наличии «Обновить до X»; всегда чашка «не гасить экран» (HD-189), колокольчик и инспектор.
+- Сайдбар: чаты выбранной вкладки (HD-204: две линии, справа время; обводка: работает, готово, ошибка, ждёт — HD-206; ветки нет); «Ждут в других вкладках»; лимиты; подвал — «История», «Настройки».
 - Вкладки 26 в полосе 36, активная — `hover2`; точка 6 на иконке.
 - Заголовок панели 28: путь + переключатели; у редактора — язык/LSP и «Миникарта».
 - Инспектор: сегмент «Файлы · Изменения N · Git · Поиск»; строки 24.

@@ -165,7 +165,7 @@ import Workspace
         #expect(app.controlCreating == 0)
         // The sheet's remembered choice is the user's, not the CLI's.
         let repoProject = try #require(app.state.projects.first { $0.name == "repo" })
-        #expect(!repoProject.worktreeByDefault && repoProject.lastBaseBranch == nil)
+        #expect(repoProject.newChatsInCopy && repoProject.lastBaseBranch == nil)
 
         // Wire messages are English, never L10n.
         let taken = await error(app, .tasksCreate(project: "repo", name: "Again", worktree: true, base: nil, branch: "feat/JS-13333", prompt: nil))
@@ -327,7 +327,7 @@ import Workspace
         _ = try await ok(app, .tasksRestore(task: id), TaskResult.self)
     }
 
-    /// tasks.restore finds only archived tasks and re-creates the worktree from its kept branch.
+    /// tasks.restore finds only archived tasks and re-creates the worktree from its branch, an unused one included (HD-205).
     @Test func restoreRecreatesWorktree() async throws {
         let t = try await repoWithCommit()
         defer { t.cleanup() }
@@ -343,7 +343,8 @@ import Workspace
         #expect(app.state.tasks.first { $0.id == wt.task.id }?.archived == false)
         #expect(FileManager.default.fileExists(atPath: wt.task.path))
 
-        // Branch gone: nothing changes, the error says why.
+        // Branch gone (it had work on it, so the archive keeps it): nothing changes, the error says why.
+        _ = try await t.git("commit", "-q", "--allow-empty", "-m", "work", in: wt.task.path)
         _ = try await ok(app, .tasksArchive(task: "y"), ArchiveResult.self)
         #expect(await app.wipeNow())
         _ = try await t.git("branch", "-D", "worktree-1", in: t.repo)

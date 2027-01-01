@@ -94,9 +94,10 @@ import Workspace
         #expect([I.toolbar, I.row, I.inline, I.statusDot, I.tabDot].allSatisfy { $0.truncatingRemainder(dividingBy: 2) == 0 })
     }
 
-    /// §2.7: the only four opacities.
-    @Test func fourOpacities() {
-        #expect([Theme.Opacity.inactive, Theme.Opacity.fill, Theme.Opacity.ring, Theme.Opacity.scrim] == [0.4, 0.15, 0.25, 0.35])
+    /// §2.7: the only six opacities.
+    @Test func sixOpacities() {
+        #expect([Theme.Opacity.inactive, Theme.Opacity.fill, Theme.Opacity.ring, Theme.Opacity.scrim, Theme.Opacity.outline,
+                 Theme.Opacity.outlineFailed] == [0.4, 0.15, 0.25, 0.35, 0.4, 0.6])
         #expect(Theme.Typography.body.nsFont().pointSize == 13)
         #expect(Theme.Typography.mono.nsFont(.semibold).isFixedPitch)
     }

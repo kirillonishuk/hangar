@@ -93,4 +93,82 @@ import Testing
         try t.git("worktree", "add", "-q", other, "a", in: t.repo)
         #expect(try await place(t, wt, "a") == .moved(to: real(other)))
     }
+
+    // MARK: Which copy it is (HD-207)
+
+    private func found(_ t: TempRepo, _ path: String, _ branch: String, _ key: String?) async throws -> (place: WorktreePlace, certain: Bool) {
+        let git = Git(repo: t.repo)
+        return await copyPlace(path: path, branch: branch, key: key, in: try await git.worktrees(), copies: try await git.copyPlaces()) { [self] in real($0) }
+    }
+
+    /// A copy `worktree-1` and what it is known by.
+    private func copy(_ t: TempRepo) async throws -> (path: String, key: String) {
+        let path = t.worktrees + "/worktree-1"
+        try t.git("worktree", "add", "-q", "-b", "worktree-1", path, "main", in: t.repo)
+        let copies = try await Git(repo: t.repo).copyPlaces()
+        #expect(copies.count == 1 && copies.values.first == real(path))
+        return (path, try #require(copies.keys.first))
+    }
+
+    /// Agents do both in one turn: by the branch alone the copy is lost, by its record it is found.
+    @Test(arguments: [(true, false), (false, true), (true, true)], [false, true]) func renamedCopyIsFound(_ what: (branch: Bool, folder: Bool), _ folderFirst: Bool) async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        let (old, key) = try await copy(t), new = t.worktrees + "/map form"
+        func branch(in dir: String) throws { if what.branch { try t.git("branch", "-m", "fix/map", in: dir) } }
+        if !folderFirst { try branch(in: old) }
+        if what.folder { try t.git("worktree", "move", old, new, in: t.repo) }
+        if folderFirst { try branch(in: what.folder ? new : old) }
+        let now = try await found(t, old, "worktree-1", key)
+        #expect(now.certain && now.place == (what.folder ? .moved(to: real(new)) : .inPlace))
+        let byName = try await place(t, old, "worktree-1")
+        #expect(byName == (!what.folder ? .inPlace : what.branch ? .missing : .moved(to: real(new))))
+    }
+
+    /// A plain `mv` is no answer until git knows the new folder.
+    @Test func movedByHandCountsOnceRepaired() async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        let (old, key) = try await copy(t), new = t.worktrees + "/by-hand"
+        try t.git("branch", "-m", "fix/map", in: old)
+        try FileManager.default.moveItem(atPath: old, toPath: new)
+        let between = try await found(t, old, "worktree-1", key)
+        #expect(between.place == .missing && !between.certain)
+        try t.git("worktree", "repair", in: new)
+        let after = try await found(t, old, "worktree-1", key)
+        #expect(after.place == .moved(to: real(new)) && after.certain)
+    }
+
+    /// git gives a new copy the deleted one's record name: it is another copy.
+    @Test func reusedRecordNameIsAnotherCopy() async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        let (old, key) = try await copy(t)
+        try t.git("worktree", "remove", old, in: t.repo)
+        let new = t.worktrees + "/elsewhere/worktree-1"
+        try t.git("worktree", "add", "-q", "-b", "other", new, "main", in: t.repo)
+        let copies = try await Git(repo: t.repo).copyPlaces()
+        #expect(copies.count == 1 && copies.keys.first?.hasPrefix("worktree-1 ") == true && copies[key] == nil)
+        #expect(try await found(t, old, "worktree-1", key).place == .missing)
+        // Its old branch checked out there: only the name says so.
+        try t.git("switch", "-q", "worktree-1", in: new)
+        let named = try await found(t, old, "worktree-1", key)
+        #expect(named.place == .moved(to: real(new)) && !named.certain)
+    }
+
+    /// Its own copy moved away and another made in its old folder: it follows its own.
+    @Test func anotherCopyInTheOldFolder() async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        let (old, key) = try await copy(t), new = t.worktrees + "/mine"
+        try t.git("worktree", "move", old, new, in: t.repo)
+        try t.git("worktree", "add", "-q", "-b", "second", old, "main", in: t.repo)
+        let now = try await found(t, old, "worktree-1", key)
+        #expect(now.place == .moved(to: real(new)) && now.certain)
+    }
+
+    /// Paths of git's record can be relative to it.
+    @Test func relativeRecordsAreRead() async throws {
+        let t = try TempRepo(); defer { t.cleanup() }
+        let (path, key) = try await copy(t)
+        try "../../../../../проект с пробелом.worktrees/worktree-1/.git\n".write(toFile: t.repo + "/.git/worktrees/worktree-1/gitdir", atomically: true, encoding: .utf8)
+        try "gitdir: ../../проект с пробелом/repo/.git/worktrees/worktree-1\n".write(toFile: path + "/.git", atomically: true, encoding: .utf8)
+        #expect(try await Git(repo: t.repo).copyPlaces() == [key: real(path)])
+    }
 }

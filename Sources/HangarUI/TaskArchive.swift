@@ -3,7 +3,7 @@ import Foundation
 import Git
 import Workspace
 
-/// Archive leaves a worktree task's folder whole for `removalDelay`, then removes it and keeps its branch (HD-057, HD-178);
+/// Archive leaves a worktree task's folder whole for `removalDelay`, then removes it; its branch stays unless nothing was done on it (HD-057, HD-178, HD-205);
 /// restore opens the chat in that folder, or checks the branch out again once it is gone.
 enum ArchiveOutcome: Equatable {
     /// `worktreeRemoved`: the folder goes after `removalDelay` (or was gone already).
@@ -262,8 +262,14 @@ extension AppState {
             guard state.tasks.contains(where: { $0.id == id && $0.archived }) else { return .restored }
             restore(taskId: id, fresh: true)
             return .restored
-        } else if case .worktree(let path, var branch, _) = task.mode, let project = project(task.projectId) {
+        } else if case .worktree(var path, var branch, _) = task.mode, let project = project(task.projectId) {
             let git = git(for: project), runner = runner(for: project)
+            // Its folder was left whole and moved since (HD-207).
+            if let key = task.copyKey, state.pendingRemoval(host: project.host, path: path) == nil,
+               let now = (try? await git.copyPlaces())?[key], now != path, now != (project.host == nil ? realPath(path) : await git.resolvedPath(path)) {
+                perform { $0.relinkWorktree(taskId: id, to: now, key: key) }
+                path = now
+            }
             // Mid removal: the folder is either there or gone, never half (revive then adds it back from the branch).
             // Asked back: even if it can't be, the folder is not wiped at its time.
             let release = claimRemovals(of: [id])
@@ -277,6 +283,7 @@ extension AppState {
                 let cancelled = try await cancelRemoval(host: project.host, path: path)
                 // A folder still registered (kept by a failed removal) is found by its path, whatever its branch is called now.
                 branch = await followRegisteredBranch(id, path: path, git: git, project: project) ?? branch
+                try await bringBackBranch(branch, of: id, git: git)
                 var outcome = try await reviveWorktree(path, branch: branch, copies: project.worktreeRoot, keeping: state.pendingRemovals.map(\.id), git: git, runner: runner)
                 switch outcome {
                 case .restored:

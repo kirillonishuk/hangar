@@ -6,7 +6,7 @@ import Workspace
 /// Every icon in the UI (icons-v2.html, decision HD-056): line glyphs drawn in code on a 16 grid, 1.5 pt stroke at every
 /// size, round caps and joins; only the agents keep their brand logos. No glyph data outside this file.
 enum Icon: CaseIterable {
-    case sidebarLeft, sidebarRight, add, project, projectOpen, chats, branch, sshHost, mac, editor, shell, diff, keepAwake, cupEmpty, cupFull, limits, settings
+    case sidebarLeft, sidebarRight, add, project, projectOpen, chats, branch, worktree, sshHost, mac, editor, shell, diff, keepAwake, cupEmpty, cupFull, limits, settings
     case archive, splitRight, splitDown, close, pin, chevronDown, chevronUp, chevronLeft, chevronRight, more
     case rename, finder, copy, openExternal, restore, trash, remove, refresh, reconnect, disconnect, checkServer
     case history, schedule
@@ -44,6 +44,9 @@ enum Icon: CaseIterable {
         case .branch:
             [.line(p(4, 2.25), p(4, 10.25)), .circle(p(4, 12), 1.75), .circle(p(12, 4), 1.75),
              .arc(from: p(12, 5.75), to: p(5.75, 12), r: 6.25, large: false, sweep: true)]
+        case .worktree:  // a chat's own copy (HD-207): folders on one trunk, square where the branch has circles
+            [.line(p(3, 2.25), p(3, 11.75, r: 1.5), p(8.25, 11.75)), .line(p(3, 4.75), p(8.25, 4.75)),
+             .rect(8.25, 2.5, 5.5, 4.5, 1.25), .rect(8.25, 9.5, 5.5, 4.5, 1.25)]
         case .sshHost:
             [.rect(1.75, 2.75, 12.5, 4.5, 2), .rect(1.75, 8.75, 12.5, 4.5, 2), .dot(p(4.75, 5)), .dot(p(4.75, 11))]
         case .mac: [.rect(2.75, 3.25, 10.5, 7.25, 1.5), .line(p(1.25, 12.75), p(14.75, 12.75))]  // «Этот Mac» (sessions-v2.html)
@@ -182,6 +185,13 @@ enum Icon: CaseIterable {
 
     /// All strokes as one path in the 16 grid (tests check the keylines on it).
     var outline: NSBezierPath { path(scale: 1) }
+
+    /// How to draw it so that its strokes, not its grid, fill a `box`: the size, the shift that centres it, how wide it then is.
+    /// Next to text unequal sides show, and each glyph leaves its own margins on the grid.
+    func fitted(_ box: CGFloat) -> (size: CGFloat, shift: CGSize, width: CGFloat) {
+        let b = outline.bounds, scale = (box - Theme.iconStroke) / max(b.width, b.height), middle = Theme.iconGrid / 2
+        return (scale * Theme.iconGrid, CGSize(width: (middle - b.midX) * scale, height: (middle - b.midY) * scale), b.width * scale + Theme.iconStroke)
+    }
 
     private func path(scale: CGFloat) -> NSBezierPath {
         let path = NSBezierPath()
@@ -397,7 +407,6 @@ struct StatusDot: View {
     /// A disc of this color behind the icon (a badge on a rail tile's or a tab icon's corner); the halo sits outside it.
     var border: Color?
     var borderWidth: CGFloat = 0
-    var halo = Theme.haloWidth
     @State private var scale: CGFloat = 1
 
     var body: some View {
@@ -416,7 +425,7 @@ struct StatusDot: View {
         }
         .background {
             if state == .waiting {
-                Circle().fill(Theme.ui.waiting.opacity(Theme.Opacity.ring)).padding(-(borderWidth + halo))
+                Circle().fill(Theme.ui.waiting.opacity(Theme.Opacity.ring)).padding(-(borderWidth + Theme.haloWidth))
             }
         }
         .scaleEffect(scale)
@@ -438,14 +447,14 @@ struct StatusDot: View {
 /// The working spinner, one turn per `Theme.spinDuration` (HD-144). A CoreAnimation layer turns it — the render server
 /// runs the loop, no SwiftUI body or app code per frame — and only while `StatusMark.spins` says so; it re-checks on
 /// window occlusion, minimising and the accessibility options.
-private struct Spinner: NSViewRepresentable {
+struct Spinner: NSViewRepresentable {
     let color: NSColor
 
     func makeNSView(context: Context) -> SpinnerView { SpinnerView() }
     func updateNSView(_ view: SpinnerView, context: Context) { view.color = color }
 }
 
-private final class SpinnerView: NSView {
+final class SpinnerView: NSView {
     private let arc = CAShapeLayer()
     private var observer: NSObjectProtocol?
     private static let spinKey = "spin"

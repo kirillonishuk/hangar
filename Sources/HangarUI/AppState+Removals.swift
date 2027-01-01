@@ -64,9 +64,11 @@ extension AppState {
                 return .atRisk(check)
             }
             let fingerprint = try await git.copyFingerprint(path: real)
-            return .ready(PendingRemoval(id: id, projectId: task.projectId, taskIds: leaving, name: task.name, host: project(task.projectId)?.host,
+            var removal = PendingRemoval(id: id, projectId: task.projectId, taskIds: leaving, name: task.name, host: project(task.projectId)?.host,
                                          path: path, realPath: real, mainFolder: git.repo, deadline: Date() + delay, fingerprint: fingerprint,
-                                         lockAgreed: check.own.lock != nil))
+                                         lockAgreed: check.own.lock != nil)
+            removal.branch = await branchToGo(of: task.id, path: path, check: check, real: real, runner: runner)
+            return .ready(removal)
         } catch {
             try? await git.clearPendingMark(path: real)
             throw error
@@ -211,6 +213,7 @@ extension AppState {
         if host == nil {
             for r in state.pendingRemovals where r.host != nil && r.keptReason != nil { showKept(r.id) }
         }
+        for task in state.tasks where task.halfCopy != nil && project(task.projectId)?.host == host { Task { await noteHalfCopy(task.id) } }
         for r in state.pendingRemovals where r.host == host {
             // One asked back goes to its place now if it can.
             if r.stage == .removing || (r.isAside && r.keptReason != nil) {
@@ -322,8 +325,62 @@ extension AppState {
             return false
         }
         givenUpRemovals.insert(id)
+        await deleteUnusedBranch(r, git: git)
         Task { await deleteGivenUp(r, runner: runner) }
         return true
+    }
+
+    /// The chats that had this copy, and the rest of those working in its repository.
+    private func chats(of r: PendingRemoval) -> (own: [HangarTask], others: [HangarTask]) {
+        let projects = Set(state.projects.filter { $0.host == r.host && ($0.id == r.projectId || $0.path == r.mainFolder) }.map(\.id))
+        let keys = [worktreeKey(r.path), worktreeKey(r.realPath)]
+        let all = state.tasks.filter { projects.contains($0.projectId) }
+        func inCopy(_ t: HangarTask) -> Bool { if case .worktree(let path, _, _) = t.mode { keys.contains(worktreeKey(path)) } else { false } }
+        return (all.filter(inCopy), all.filter { !inCopy($0) })
+    }
+
+    /// The branch Hangar made for the copy, while the copy is on it under that name and holds nothing uncommitted.
+    private func branchToGo(of id: UUID, path: String, check: WorktreeCheck, real: String, runner: Runner) async -> MadeBranch? {
+        guard let task = state.tasks.first(where: { $0.id == id }),
+              let made = ([task] + state.worktreeSharers(of: task, openOnly: false)).compactMap(\.madeBranch).first, task.branch == made.name else { return nil }
+        var own = check.own
+        own.lock = nil  // agreed to, and no work
+        guard check.changes.isEmpty, own == CopyRisks(), (try? await Git(repo: real, runner: runner).currentBranch()) == made.name else { return nil }
+        return made
+    }
+
+    /// The copy is gone: its branch goes too if nothing was done on it (HD-205). Anything in doubt keeps it, without a word. The
+    /// commit it was on is on disk first: a chat that comes back gets the branch again.
+    private func deleteUnusedBranch(_ r: PendingRemoval, git: Git) async {
+        guard let made = r.branch else { return }
+        let (own, others) = chats(of: r)
+        guard !others.contains(where: { if case .worktree(_, let branch, let base) = $0.mode { branch == made.name || base == made.name } else { false } }),
+              !state.projects.contains(where: { $0.id == r.projectId && $0.lastBaseBranch == made.name }) else { return }
+        let ids = own.filter { $0.branch == made.name }.map(\.id)
+        do {
+            guard let tip = try await git.unusedBranch(made.name, madeAt: made.commit, base: made.base),
+                  // Noted before a quit: another commit under this name is somebody else's branch.
+                  own.allSatisfy({ $0.branchTip == nil || $0.branchTip == tip }) else { return }
+            perform { $0.setBranchTip(tip, taskIds: ids) }
+            try saveState()
+            try await git.deleteBranch(made.name, at: tip)
+        } catch {
+            uiLog.info("branch kept: \(error.localizedDescription, privacy: .public)")
+            // Not when nobody can tell: the commit is what brings it back.
+            if (try? await git.hasBranch(made.name)) == true {
+                perform { $0.setBranchTip(nil, taskIds: ids) }
+                saveNow()
+            }
+        }
+    }
+
+    /// Before the chat's copy is made again from its branch: one that went unused is back where it was. Its commit gone too, the
+    /// restore says that the branch is.
+    func bringBackBranch(_ branch: String, of id: UUID, git: Git) async throws {
+        guard let task = state.tasks.first(where: { $0.id == id }), let tip = task.branchTip else { return }
+        if try await !git.hasBranch(branch), try await !git.recreateBranch(branch, at: tip) { return }
+        let ids = [id] + state.worktreeSharers(of: task, openOnly: false).map(\.id)
+        perform { $0.setBranchTip(nil, taskIds: ids) }
     }
 
     /// nil: this very copy, unchanged since the user agreed. The commits no ref holds are saved on the way.
@@ -364,6 +421,7 @@ extension AppState {
     func keptText(_ why: KeptReason, at path: String) -> String {
         switch why {
         case .declined: L10n.keptDeclined
+        case .halfMade: L10n.keptHalfMade
         case .notACopy: L10n.keptNotACopy
         case .noMark: L10n.keptNoMark
         case .changed: L10n.keptChanged

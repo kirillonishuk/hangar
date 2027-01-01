@@ -192,7 +192,7 @@ import ControlServer
         #expect(formatHuman(.tasksArchive(task: "t"), result: try JSONEncoder().encode(ArchiveResult(task: taskId, archived: true)))
                 == "archived abcdef12-0000-0000-0000-000000000001")
         #expect(formatHuman(.tasksArchive(task: "t"), result: try JSONEncoder().encode(ArchiveResult(task: taskId, archived: true, worktreeRemoved: true)))
-                == "archived abcdef12-0000-0000-0000-000000000001; its worktree is removed in 2 minutes (restore before that keeps every file), branch kept")
+                == "archived abcdef12-0000-0000-0000-000000000001; its worktree is removed in 2 minutes (restore before that keeps every file), branch kept unless unused")
     }
 
     @Test func archivePassesTheCallingTab() {

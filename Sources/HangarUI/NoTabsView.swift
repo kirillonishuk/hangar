@@ -22,7 +22,11 @@ struct NoTabsView: View {
     }
 
     var body: some View {
-        GeometryReader { geo in content(continueFit(geo.size, extra: 1)) }.clipped()
+        if let task = app.selectedTask, let phase = app.copyPhase(of: task) {
+            ChatCopyView(app: app, task: task.id, phase: phase).id(task.id)
+        } else {
+            GeometryReader { geo in content(continueFit(geo.size, extra: 1)) }.clipped()
+        }
     }
 
     @ViewBuilder private func content(_ fit: (rows: Int, width: CGFloat)) -> some View {

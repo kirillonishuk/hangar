@@ -12,6 +12,8 @@ import Workspace
     /// Coloured by `tone`: «Ждёт разрешения».
     var lead = ""
     var text = ""
+    /// «1 субагент в фоне»: after the text, never cut off by it.
+    var suffix = ""
     var tone = Tone.normal
     /// Nothing new: a seen answer, a quiet chat, an unknown state.
     var dim = false
@@ -20,7 +22,7 @@ import Workspace
 
     /// The text after the prefix and the lead's colon.
     var rest: String { lead.isEmpty || text.isEmpty ? text : ": " + text }
-    var plain: String { (prefix + [lead + rest].filter { !$0.isEmpty }).joined(separator: " · ") }
+    var plain: String { (prefix + [lead + rest, suffix].filter { !$0.isEmpty }).joined(separator: " · ") }
 
     /// `ownWords`: Hangar's («Изменил a.ts»), which go on in lower case after a prefix; an answer stays as written.
     mutating func put(_ words: String, ownWords: Bool) {
@@ -31,15 +33,21 @@ import Workspace
 extension AppState {
     /// The row's words. `nests`: the row stands in its own list, so its folded sub-chats and unfolded subagents are its own.
     func chatLine(of task: HangarTask, nests: Bool = true, now: Date) -> ChatLine {
-        let state = task.archived ? AgentState.idle : displayState(of: task)
+        let state = task.archived ? AgentState.idle : shownState(of: task)
         let folded = nests ? foldedSubChats(of: task) : nil
         if let folded, let calls = folded.state, ChatRow.subChatSpeaks(calls, own: state) {
             return ChatLine(lead: folded.text.prefix(1).uppercased() + folded.text.dropFirst(), tone: calls == .failed ? .failed : .waiting)
         }
         var line = ChatLine()
+        let behind = state == .working && workingLeaf(of: task) == nil ? workBehind(task) : nil
+        let unfolded = nests && !shownSubagents(of: task).isEmpty
         if !needsAction(state) {
-            if let background = backgroundPrefix(of: task, unfolded: nests && !shownSubagents(of: task).isEmpty) { line.prefix.append(background) }
+            if behind == nil || unfolded, let background = backgroundPrefix(of: task, unfolded: unfolded) { line.prefix.append(background) }
             if let folded { line.prefix.append(folded.text) }
+        }
+        if !task.archived, let phase = copyPhase(of: task) {
+            if case .failed = phase { (line.lead, line.tone) = (L10n.copyNotMade, .failed) } else { line.put(L10n.copyBeingMade, ownWords: true) }
+            return line
         }
         let leaves = chatLeaves(of: task)
         switch state {
@@ -49,6 +57,14 @@ extension AppState {
             line.lead = wait?.reason == .permission ? L10n.rowAsksPermission : L10n.rowAsks
             line.text = wait.map(askedFor) ?? ""
             line.slot = wait.map { rowElapsed(since: $0.since, now: now) }
+        case .working where behind != nil:
+            // The agent answered, its subagents go on: what they do; while they stand below by name, the answer.
+            guard let behind else { break }
+            if unfolded { answer(&line, task) } else {
+                line.put(behind.lead.title, ownWords: false)
+                line.suffix = L10n.subagentsBehind(behind.count)
+            }
+            line.slot = behind.lead.startKnown ? rowElapsed(since: behind.lead.started, now: now) : nil
         case .working:
             let leaf = workingLeaf(of: task)
             if let step = leaf.flatMap({ steps[$0.id] }) { line.put(L10n.step(step), ownWords: true) }
@@ -78,21 +94,25 @@ extension AppState {
             }
         case .done:
             line.dim = doneSeen(task)
-            // A restart forgets the board, so the saved end speaks first; another agent's later event may have replaced it.
-            let done = leaves.compactMap { l in statuses.status(l.id).attention.flatMap { $0.reason == .done ? $0 : nil } }.max { $0.since < $1.since }
-            if let ended = task.activity, ended.end == .done {
-                line.put(ended.text ?? L10n.rowDone, ownWords: ended.text == nil)
-                line.slot = rowClock(ended.at, now: now)
-            } else {
-                let text = done?.text.flatMap(endingLine)
-                line.put(text ?? L10n.rowDone, ownWords: text == nil)
-                line.slot = done.map { rowClock($0.since, now: now) }
-            }
+            line.slot = answer(&line, task).map { rowClock($0, now: now) }
         case .idle:
             line.dim = true
             quiet(&line, task, now: now)
         }
         return line
+    }
+
+    /// The first line of what the agent answered, and when.
+    @discardableResult private func answer(_ line: inout ChatLine, _ task: HangarTask) -> Date? {
+        // A restart forgets the board, so the saved end speaks first; another agent's later event may have replaced it.
+        if let ended = task.activity, ended.end == .done {
+            line.put(ended.text ?? L10n.rowDone, ownWords: ended.text == nil)
+            return ended.at
+        }
+        let done = chatLeaves(of: task).compactMap { l in statuses.status(l.id).attention.flatMap { $0.reason == .done ? $0 : nil } }.max { $0.since < $1.since }
+        let text = done?.text.flatMap(endingLine)
+        line.put(text ?? L10n.rowDone, ownWords: text == nil)
+        return done?.since
     }
 
     /// Nothing goes on: how the last turn ended, else when it was. Nothing known — no words: the same «готов» in every row tells nothing.
@@ -115,9 +135,9 @@ extension AppState {
     /// The words go stale by themselves: a tick a minute, only for a row that says how long (HD-204).
     func rowTicks(_ task: HangarTask) -> Bool {
         guard !task.archived else { return false }
-        return switch displayState(of: task) {
+        return switch shownState(of: task) {
         case .waiting: longestWait(of: task) != nil
-        case .working: workingLeaf(of: task).map { statuses.status($0.id).turnStart != nil } ?? false
+        case .working: workingLeaf(of: task).map { statuses.status($0.id).turnStart != nil } ?? workBehind(task)?.lead.startKnown ?? false
         default: false
         }
     }
@@ -145,9 +165,9 @@ extension AppState {
     return endingLine(text) ?? noticeBody(text)
 }
 
-/// StopFailure's `error` in words; one Hangar does not know — what the agent says itself.
+/// StopFailure's `error` in words; one Hangar does not know — what the agent says itself. An error without a text has its code there.
 @MainActor private func failureText(error: String?, text: String?) -> String {
-    error.flatMap(L10n.agentError) ?? text.flatMap(endingLine) ?? L10n.rowErrorUnknown
+    error.flatMap(L10n.agentError) ?? text.flatMap { L10n.agentErrorText($0) ?? endingLine($0) } ?? L10n.rowErrorUnknown
 }
 
 /// «<1 мин», «12 мин», «3 ч»: one figure, the row's end is narrow.

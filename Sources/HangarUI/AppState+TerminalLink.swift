@@ -5,6 +5,7 @@ extension AppState {
     /// The folder the inspector shows for this chat (HD-044): the checked copy (its subfolder for a subfolder project),
     /// the project's folder, or the free chats' folder; nil while a moved copy isn't found.
     func inspectorRoot(of task: HangarTask) -> String? {
+        if task.awaitsCopy { return nil }
         let project = project(task.projectId)
         switch task.mode {
         case .worktree:

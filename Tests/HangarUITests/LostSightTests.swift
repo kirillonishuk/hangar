@@ -33,6 +33,7 @@ import Workspace
         #expect(h.app.waitingElsewhere().map(\.name) == ["dev"])
         h.killMaster()
         #expect(await waitUntil { h.app.state(ofLeaf: dev.leaf) == .unknown })
+        L10n.language = .ru  // global: another suite may have changed it during the wait
         // Nowhere does it claim to wait or to work; the entry stays, marked and without «Разрешить».
         let t = task(h, dev)
         #expect(h.app.longestWait(of: t) == nil)
@@ -47,6 +48,7 @@ import Workspace
         #expect(h.app.state(ofLeaf: local.leaf) == .working)
         // Back: a subagent proves nothing about the main agent, whose own event does.
         #expect(await h.remote.connect("dev") == .connected)
+        L10n.language = .ru
         #expect(h.app.sessionStatus(of: t).text.hasPrefix("неизвестно: связь прерывалась\n"))
         hook(h, dev, .tool) { $0.tool = "Read"; $0.fromAgent = "a1"; $0.inSubagent = true }
         #expect(h.app.state(ofLeaf: dev.leaf) == .unknown)

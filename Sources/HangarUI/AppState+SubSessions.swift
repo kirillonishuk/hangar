@@ -39,7 +39,7 @@ extension AppState {
         if waiting > 0 { return (L10n.subChatsWaiting(waiting), .waiting) }
         if states.contains(.limit) { return (L10n.subChatLimit, .limit) }
         if states.contains(.failed) { return (L10n.subChatError, .failed) }
-        return (L10n.subChatsCounter(subs.count, working: subs.filter { displayState(of: $0) == .working }.count), nil)
+        return (L10n.subChatsCounter(subs.count, working: subs.filter { shownState(of: $0) == .working }.count), nil)
     }
 
     // MARK: Creation
@@ -51,14 +51,15 @@ extension AppState {
         guard let parent = state.tasks.first(where: { $0.id == parentId && !$0.archived }) else {
             return .failure(ControlError(code: .notFound, message: "parent is gone"))
         }
+        guard !parent.awaitsCopy else { return .failure(noCopyYet) }
         let free = state.isFreeChatTask(parent)
-        var mode: TaskMode?, setup: String?
+        var mode: TaskMode?, setup: String?, made: MadeBranch?
         if worktree {
             guard !free, let project = project(parent.projectId) else {
                 return .failure(ControlError(code: .badParams, message: "a chat without a project has no repository for a worktree"))
             }
             switch await countingCreation({ await worktreeMode(project, base: base, branch: branch) }) {
-            case .success(let m): (mode, setup) = m
+            case .success(let m): (mode, setup, made) = m
             case .failure(let e): return .failure(e)
             }
         }
@@ -71,6 +72,7 @@ extension AppState {
             guard let c = s.addSubSession(parent: parentId, name: name, kind: kind, mode: mode),
                   let i = s.tasks.firstIndex(where: { $0.id == c.task }) else { return }
             created = c
+            s.setMadeBranch(taskId: c.task, made)
             if let leaf = s.tasks[i].tabs.first(where: { $0.id == c.tab })?.root.leaves.first { pendingPrompts[leaf.id] = text }
             if let setup {
                 let shell = s.addTab(taskId: c.task, kind: .shell)

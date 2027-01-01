@@ -49,7 +49,11 @@ import Workspace
     /// Call after any change of the inspector flag, the selection or the window state; cheap when nothing changed.
     func update() {
         let onScreen = windowVisible()
-        if app.windowOnScreen != onScreen { app.windowOnScreen = onScreen }
+        if app.windowOnScreen != onScreen {
+            app.windowOnScreen = onScreen
+            // Nothing was watched meanwhile: an agent may have renamed the branch or moved the copy. HEAD reloads below.
+            if onScreen, let id = app.selectedTask?.id { app.recheckWorktree(of: id) }
+        }
         // The Git tab loads only while the inspector itself is on screen (a shown diff tab alone keeps the watch, not it).
         defer {
             app.gitPanel.setOnScreen(current != nil && app.inspectorShown)
@@ -94,22 +98,24 @@ import Workspace
             // A project in a subfolder of a repository: the ancestors' `.gitignore` files, up to the top level.
             let top = gitDir == nil ? nil : try? await git.toplevel()
             guard let self, gen == self.generation else { return }
-            self.start(root: root, top: top, gitDir: gitDir, commonDir: commonDir)
+            self.start(id, root: root, top: top, gitDir: gitDir, commonDir: commonDir)
         }
     }
 
-    private func start(root: String, top: String?, gitDir: String?, commonDir: String?) {
+    private func start(_ id: UUID, root: String, top: String?, gitDir: String?, commonDir: String?) {
         // FSEvents reports real paths (/var → /private/var, symlinked project folders).
         let realRoot = realPath(root)
         let realGit = gitDir.map(realPath), realCommon = commonDir.map(realPath)
         let ignored = app.inspector.ignored
         watcher = FileWatcher(paths: watchPaths(root: realRoot, gitDir: realGit, commonDir: realCommon, top: top.map(realPath)),
                               onChange: { [weak self] parts in
-                                  self?.app.inspector.refresh(parts.subtracting(.refs))
+                                  self?.app.inspector.refresh(parts.subtracting([.refs, .place]))
+                                  if parts.contains(.place) { self?.app.recheckWorktree(of: id) }
                                   if parts.contains(.refs) { self?.app.gitPanel.refresh() }
                               },
                               classify: { events in
-                                  let parts = classify(events, root: realRoot, gitDir: realGit, commonDir: realCommon, ignored: ignored.paths)
+                                  var parts = classify(events, root: realRoot, gitDir: realGit, commonDir: realCommon, ignored: ignored.paths)
+                                  if copyRenamed(events, gitDir: realGit) { parts.formUnion(.place) }
                                   return refsMoved(events, gitDir: realGit, commonDir: realCommon) ? parts.union(.refs) : parts
                               })
         uiLog.info("watch start root=\(root, privacy: .public)")
@@ -128,7 +134,8 @@ import Workspace
     /// a rename over it included). A remote chat has no FSEvents: its HEAD reloads on focus, `done` and the host connecting.
     private func updateHeadWatch() {
         let task = app.selectedTask
-        guard windowVisible(), let task else { stopHeadWatch(); return }
+        // Without a folder yet (HD-205) the chat does not count as loaded: its HEAD loads when it gets one.
+        guard windowVisible(), let task, !task.awaitsCopy else { stopHeadWatch(); return }
         if headTask != task.id { app.selectedHead(task) }
         guard app.project(task.projectId)?.host == nil, current?.task != task.id, let root = app.gitFolder(of: task.id) else {
             stopHeadWatch()
@@ -144,9 +151,15 @@ import Workspace
             let gitDir = try? await Git(repo: root).gitDir()
             // Not a repository: `headPending` stays set, no lookup again until the selection changes.
             guard let self, gen == self.headGeneration, let gitDir else { return }
-            let head = realPath(gitDir) + "/HEAD"
-            self.headWatcher = FileWatcher(paths: [head], onChange: { [weak self] _ in self?.app.refreshHead(taskId: id) },
-                                           classify: { events in events.contains { $0.path == head } ? .status : [] })
+            let dir = realPath(gitDir), head = dir + "/HEAD", folder = dir + "/gitdir"
+            self.headWatcher = FileWatcher(paths: FileManager.default.fileExists(atPath: folder) ? [head, folder] : [head], onChange: { [weak self] parts in
+                self?.app.refreshHead(taskId: id)
+                if parts.contains(.place) { self?.app.recheckWorktree(of: id) }
+            }, classify: { events in
+                var parts: RefreshParts = events.contains { $0.path == head } ? .status : []
+                if copyRenamed(events, gitDir: dir) { parts.formUnion(.place) }
+                return parts
+            })
         }
     }
 

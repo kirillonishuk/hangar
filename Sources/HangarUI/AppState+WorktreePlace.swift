@@ -48,20 +48,27 @@ extension AppState {
         guard let project = project(projectId), isAvailable(project) else { return }
         let git = git(for: project)
         let local = project.host == nil
-        let chats = state.tasks.compactMap { t -> (id: UUID, path: String, branch: String)? in
+        let chats = state.tasks.compactMap { t -> CheckedCopy? in
             guard t.projectId == projectId, !t.archived, case .worktree(let path, let branch, _) = t.mode else { return nil }
-            return (t.id, path, branch)
+            return CheckedCopy(id: t.id, path: path, branch: branch, key: t.copyKey)
         }
         worktreeChecks[projectId] = Task { [weak self] in
             let list = try? await git.worktrees()
-            var places: [UUID: WorktreePlace] = [:]
+            var places: [UUID: FoundCopy] = [:]
             if let list {
+                // After the list: a folder moved in between is in one of them only, and then nothing is certain.
+                let copies = chats.isEmpty ? [:] : (try? await git.copyPlaces()) ?? [:]
                 for chat in chats {
                     // Local: realpath(3) gives the on-disk case too (a stored path typed in another case is the same folder);
                     // `pwd -P` keeps the typed case, so it is only for a server's paths.
-                    places[chat.id] = local
-                        ? worktreePlace(path: chat.path, branch: chat.branch, in: list) { realPath($0) == realPath($1) }
-                        : await worktreePlace(path: chat.path, branch: chat.branch, in: list) { await git.resolvedPath($0) }
+                    let resolve: @Sendable (String) async -> String? = { local ? realPath($0) : await git.resolvedPath($0) }
+                    let (place, certain) = await copyPlace(path: chat.path, branch: chat.branch, key: chat.key, in: list, copies: copies, resolve: resolve)
+                    var key = certain ? chat.key : nil
+                    if !certain, place == .inPlace, !copies.isEmpty {
+                        let real = await resolve(chat.path) ?? chat.path
+                        key = copies.first { $0.value == real }?.key
+                    }
+                    places[chat.id] = FoundCopy(place: place, certain: certain, key: key)
                 }
             }
             guard let self else { return }
@@ -72,7 +79,11 @@ extension AppState {
         }
     }
 
-    private func apply(_ places: [UUID: WorktreePlace], checked chats: [(id: UUID, path: String, branch: String)], failed: Bool) {
+    private struct CheckedCopy { var id: UUID, path: String, branch: String, key: String? }
+    /// `key`: which copy is there; nil — not known.
+    private struct FoundCopy { var place: WorktreePlace, certain: Bool, key: String? }
+
+    private func apply(_ places: [UUID: FoundCopy], checked chats: [CheckedCopy], failed: Bool) {
         var changed: [UUID] = []
         for chat in chats {
             // Relinked or archived meanwhile: this answer is about the old folder.
@@ -80,7 +91,13 @@ extension AppState {
                   case .worktree(chat.path, _, _) = task.mode else { continue }
             let place: WorktreePlace
             if let known = places[chat.id] {
-                place = known
+                if case .moved(let path) = known.place, known.certain, task.copyKey == known.key, mayFollow(task) {
+                    follow(chat.id, to: path, key: known.key)
+                    showToast?(L10n.copyFollowed((path as NSString).lastPathComponent))
+                    continue
+                }
+                place = known.place
+                if place == .inPlace, let key = known.key, key != task.copyKey { perform { $0.setCopyKey(taskId: chat.id, key) } }
             } else {
                 guard failed, worktreePlaces[chat.id] == nil else { continue }
                 place = .inPlace
@@ -108,7 +125,19 @@ extension AppState {
     /// conversations were recorded; each is copied over when the tab next launches (`syncRelinkedTranscript`).
     func relinkWorktree(_ id: UUID) {
         guard case .moved(let path) = worktreePlaces[id] else { return }
-        perform { $0.relinkWorktree(taskId: id, to: path) }
+        follow(id, to: path, key: nil)
+    }
+
+    /// Its own copy for sure (HD-207) and nothing under way that holds the old folder: no question then. An unsaved diff can't be
+    /// handed another path, so the line waits with the button until it is saved.
+    private func mayFollow(_ task: HangarTask) -> Bool {
+        guard !archivingTasks.contains(task.id), !restoring.contains(task.id), !task.awaitsCopy, case .worktree(let path, _, _) = task.mode else { return false }
+        let folders = [path, realPath(path)]
+        return !(diffUnsavedPaths?() ?? []).contains { file in folders.contains { pathIsInside(file, folder: $0) } }
+    }
+
+    private func follow(_ id: UUID, to path: String, key: String?) {
+        perform { $0.relinkWorktree(taskId: id, to: path, key: key) }
         editorsFollow(id)
         worktreePlaces[id] = .inPlace
         refreshHead(taskId: id)

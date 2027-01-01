@@ -9,6 +9,9 @@ extension AppState {
     /// An accepted claude hook (a tab's, or of one run by hand in a shell); any other leaves the lists (and the sidebar) alone.
     /// `before`: the status it found; `interrupted`: it ended the turn (Esc).
     func subagentHook(leaf: UUID, _ e: EventMessage, before: LeafStatus, interrupted: Bool) {
+        if e.kind != .stopFailure, let id = e.fromAgent, subagents[leaf]?.items.contains(where: { $0.errored && $0.agentId == id }) == true {
+            updateSubagents(leaf, .heard(agentId: id))
+        }
         if let event = subagentEvent(e, before: before, interrupted: interrupted) { updateSubagents(leaf, event) }
         // Its transcript may be written after SubagentStart: the shown subagent's own next event looks again.
         if let panel = subagentPanel, panel.leaf == leaf, panel.url == nil, let id = panel.item?.agentId, e.fromAgent == id || e.agentId == id {
@@ -51,7 +54,8 @@ extension AppState {
         // The tab's own hook (HD-119) tells of the same prompt first: the rows wait for the installed one, as the status does.
         case .prompt where e.inSubagent != true && e.agentPid == nil: return .turnStart
         case .stop: return .turnEnd(tasks: e.backgroundTasks)
-        case .stopFailure where e.inSubagent != true: return .turnEnd(tasks: nil)  // a subagent's error ends no turn (HD-166)
+        // A subagent's error ends no turn (HD-166), only its own row: the event names it (HD-206).
+        case .stopFailure: return e.inSubagent == true ? e.fromAgent.map { .errored(agentId: $0) } : .turnEnd(tasks: nil)
         case .interrupt where interrupted: return .turnInterrupted
         case .sessionStart:
             // compact keeps the conversation and its subagents.
@@ -151,10 +155,23 @@ extension AppState {
         return statuses.status(leaf).requests.contains { $0.owner == id && !$0.stale }
     }
 
-    /// The chat's card in the expanded sidebar: folded, its height is always the same.
+    /// Subagents that work on behind the leaf's answer. Not those of a turn that a limit or an error ended: they may have died
+    /// of the same, and nothing would tell (HD-190). A dead one goes with the next Stop's list, the next process or «Убрать».
+    func subagentsWork(behind leaf: UUID) -> Bool {
+        subagents[leaf].map { !$0.shown.isEmpty } == true && ![.limit, .failed].contains(statuses.status(leaf).turn)
+    }
+
+    /// Whose task the row of an answered chat names, and how many run: the one at work longest, so the words stay as others come
+    /// and go; one that only waits for its own subagents gives way.
+    func workBehind(_ task: HangarTask) -> (lead: Subagent, count: Int)? {
+        let rows = agentLeaves(of: task).filter { subagentsWork(behind: $0.id) }.flatMap { subagents[$0.id]?.shown ?? [] }
+        return (rows.filter { !$0.waiting }.min { $0.started < $1.started } ?? rows.min { $0.started < $1.started }).map { ($0, rows.count) }
+    }
+
+    /// The chat's card in the expanded sidebar with the gap below it: folded, its height is always the same.
     func blockHeight(of task: HangarTask) -> CGFloat {
         let n = shownSubagents(of: task).count
-        return Theme.Height.cardRow + (n > 0 ? Theme.Height.rowList * CGFloat(n) + Theme.subagentRowsBottom : 0)
+        return Theme.Height.cardRow + Theme.chatGap + (n > 0 ? Theme.Height.rowList * CGFloat(n) + Theme.subagentRowsBottom : 0)
     }
 
     private func agentLeaves(of task: HangarTask) -> [Leaf] { task.tabs.flatMap(\.root.leaves) + [task.drawer.leaf].compactMap { $0 } }

@@ -112,40 +112,143 @@ import Workspace
         #expect(AgentState.allCases.filter(needsAction) == [.waiting, .failed, .limit])
     }
 
-    /// A tab of another project draws only what calls the user; «работает» is in its tooltip, the selected tab draws nothing (HD-201).
-    @Test func aTabDrawsOnlyWhatCallsTheUser() throws {
+    /// A tab, chosen or not, has the icon and the line of its most urgent chat; a seen answer leaves it quiet (HD-206).
+    @Test func aTabDrawsItsStateChosenOrNot() throws {
         let (app, shown, hidden, chat, leaf) = try makeApp()
         defer { cleanup() }
         let tab = app.state.tasks[0].tabs[0].id, own = WindowTab.project(hidden)
         func hook(_ kind: HookKind, type: String? = nil, error: String? = nil) {
             app.handle(.event(EventMessage(tab: tab, leaf: leaf, kind: kind, notificationType: type, message: "m", error: error)))
         }
-        #expect(app.tabMark(own) == nil && app.tabStatusLine(own) == "")
+        #expect(app.tabStates(own).isEmpty && app.tabStatusLine(own) == "")
         hook(.prompt)
-        #expect(app.tabMark(own) == nil && app.tabStatusLine(own) == "\n" + L10n.statusLabel(.working))
+        #expect(app.tabStates(own).first == .working && app.tabStatusLine(own) == "\n" + L10n.statusLabel(.working))
         hook(.notification, type: "permission_prompt")
-        #expect(app.tabMark(own)?.state == .waiting)
-        // Selected: its chats are in sight. Another tab selected: it calls again.
+        #expect(app.tabStates(own).first == .waiting)
         app.selectProject(hidden)
-        #expect(app.tabMark(own) == nil && app.tabStatusLine(own) != "")
+        #expect(app.tabStates(own).first == .waiting && app.tabStatusLine(own) != "")
         app.selectProject(shown)
-        #expect(app.tabMark(own)?.state == .waiting)
+        #expect(app.tabStates(own).first == .waiting)
         hook(.prompt)
         hook(.stopFailure, error: "boom")
-        #expect(app.tabMark(own)?.state == .failed)
+        #expect(app.tabStates(own).first == .failed)
         hook(.prompt)
         hook(.stopFailure, error: "rate_limit")
-        #expect(app.tabMark(own)?.state == .limit)
+        #expect(app.tabStates(own).first == .limit)
         hook(.prompt)
         hook(.stop)
-        #expect(app.tabMark(own) == ProjectBadge(state: .done))
-        // Under the pointer «×» only where no state stands.
-        #expect(!ProjectStrip.closes(hover: true, lifted: false, mark: app.tabMark(own)))
-        #expect(ProjectStrip.closes(hover: true, lifted: false, mark: nil) && !ProjectStrip.closes(hover: true, lifted: true, mark: nil))
+        #expect(app.tabStates(own) == [.done])
+        #expect(ProjectStrip.closes(hover: true, lifted: false) && !ProjectStrip.closes(hover: true, lifted: true) && !ProjectStrip.closes(hover: false, lifted: false))
         app.select(taskId: chat)
         app.statuses.markSeen(leaf)
         app.selectProject(shown)
-        #expect(app.tabMark(own) == nil)
+        #expect(app.tabStates(own).isEmpty)
+    }
+
+    /// Every state inside a project once, in one order; «?» speaks for the limit too, the tooltip names all (HD-206).
+    @Test func aTabHasAnIconForEachState() throws {
+        L10n.language = .ru
+        defer { L10n.language = .system }
+        let (app, _, hidden, _, _) = try makeApp()
+        defer { cleanup() }
+        let own = WindowTab.project(hidden)
+        func chat(_ end: HookKind?, type: String? = nil, error: String? = nil, subagent: Bool = false) throws {
+            var id = UUID()
+            app.perform { id = $0.addTask(projectId: hidden, name: "c"); $0.addTab(taskId: id, kind: .claude) }
+            let tab = try #require(app.state.tasks.first { $0.id == id }).tabs[0], leaf = tab.root.leaves[0].id
+            func hook(_ kind: HookKind, _ change: (inout EventMessage) -> Void = { _ in }) {
+                var e = EventMessage(tab: tab.id, leaf: leaf, kind: kind, notificationType: type, error: error)
+                change(&e)
+                app.handle(.event(e))
+            }
+            hook(.prompt)
+            if subagent { hook(.subagentStart) { $0.toolUseId = "t" }; hook(.subagentRun) { $0.agentId = "a" } }
+            if let end { hook(end) { if subagent { $0.backgroundTasks = [BackgroundTask(id: "a", kind: .subagent)] } } }
+        }
+        try chat(nil)
+        #expect(app.tabStates(own) == [.working])
+        try chat(nil)
+        #expect(app.tabStates(own) == [.working])  // each once
+        try chat(.stop)
+        #expect(app.tabStates(own) == [.done, .working] && app.tabStatusLine(own) == "\n" + L10n.statusLabel(.done, seen: false) + " · работает")
+        try chat(.stopFailure, error: "boom")
+        try chat(.stopFailure, error: "rate_limit")
+        #expect(app.tabStates(own) == [.limit, .failed, .done, .working])
+        try chat(.notification, type: "permission_prompt")
+        #expect(app.tabStates(own) == [.waiting, .limit, .failed, .done, .working] && app.tabBadge(own) == ProjectBadge(state: .waiting))
+        #expect(app.tabStatusLine(own) == "\n" + [AgentState.waiting, .limit, .failed, .done, .working].map { L10n.statusLabel($0, seen: false) }.joined(separator: " · "))
+        let item = try #require(app.projectMenu("").compactMap(\.item).first { $0.title == "hidden" })
+        #expect(item.status == ProjectBadge(state: .waiting) && item.moreStatuses == [.failed, .done, .working])
+        #expect(PopoverMenuLayout(app.projectMenu("")).moreStatuses == 3)
+        // One chat alone: its answer is new, its subagent works on.
+        let other = app.addProject(path: try folder("other"), select: false)
+        var id = UUID()
+        app.perform { id = $0.addTask(projectId: other, name: "c"); $0.addTab(taskId: id, kind: .claude) }
+        let tab = try #require(app.state.tasks.first { $0.id == id }).tabs[0], leaf = tab.root.leaves[0].id
+        for (kind, change) in [(.prompt, { _ in }), (.subagentStart, { $0.toolUseId = "t" }), (.subagentRun, { $0.agentId = "a" }),
+                               (.stop, { $0.backgroundTasks = [BackgroundTask(id: "a", kind: .subagent)] })] as [(HookKind, (inout EventMessage) -> Void)] {
+            var e = EventMessage(tab: tab.id, leaf: leaf, kind: kind)
+            change(&e)
+            app.handle(.event(e))
+        }
+        #expect(app.tabStates(.project(other)) == [.done, .working])
+        app.statuses.markSeen(leaf)
+        #expect(app.tabStates(.project(other)) == [.working])
+    }
+
+    /// No room for all: the leading one and «works», else the next. Asked of the full widths, so what is drawn never changes the answer.
+    @Test func aCrowdedBarHasTwoIconsAtMost() {
+        let all: [AgentState] = [.waiting, .limit, .failed, .done, .working, .unknown]
+        #expect(ProjectStrip.icons(all, two: false) == [.waiting, .failed, .done, .working, .unknown])
+        #expect(ProjectStrip.icons(all, two: true) == [.waiting, .working])
+        #expect(ProjectStrip.icons([.limit, .failed, .done], two: true) == [.limit, .failed])
+        #expect(ProjectStrip.icons([.done, .working], two: true) == [.done, .working] && ProjectStrip.icons([], two: true).isEmpty)
+        let one = ProjectStrip.natural(name: "api", server: false, icons: 1)
+        #expect(one == ProjectStrip.natural(name: "api", server: false) && ProjectStrip.natural(name: "api", server: false, icons: 3) == one + 32)
+        let full = [ProjectStrip.natural(name: "api", server: false, icons: 3), one], fits = TabStrip.content(full)
+        #expect(!ProjectStrip.crowded(full: full, room: fits) && ProjectStrip.crowded(full: full, room: fits - 1))
+        #expect(TabStrip.content([one + 16, one]) <= fits - 1)  // two icons fit there; the answer stays, it knows only the full widths
+        // The name gives way first: the tab is never over its limit.
+        #expect(!ProjectStrip.crowded(full: [500], room: Theme.ProjectTabs.maxWidth))
+    }
+
+    /// Under the pointer the first icon tells the state at once, the others and the number of places wait.
+    @Test func thePointerHoldsTheIcons() {
+        let drawn: [AgentState?] = [.waiting, .done, .working]
+        #expect(ProjectStrip.held([.failed, .working], as: drawn) == [.failed, .done, .working])
+        #expect(ProjectStrip.held([.done, .working], as: drawn) == [.done, nil, .working])
+        #expect(ProjectStrip.held([], as: drawn) == [nil, .done, .working])
+        #expect(ProjectStrip.held([.waiting, .working], as: []) == [.waiting] && ProjectStrip.held([.done, .working], as: [.working]) == [.done])
+        #expect(ProjectStrip.held([], as: [.working]).isEmpty)
+    }
+
+    /// The line: every colour role that says something; a lost sight has none, a quiet tab neither.
+    @Test func whichStatesHaveTheLine() {
+        for state in AgentState.allCases where state != .idle {
+            #expect(ProjectStrip.hasLine(state) == (state != .unknown), "\(state)")
+        }
+        #expect(!ProjectStrip.hasLine(nil))
+    }
+
+    /// The width is the letters as seen and two sides; a cut name still fits, whatever it is made of.
+    @Test func aLongNameIsCutToItsRoom() {
+        #expect(ProjectStrip.label("api", max: 100).text == "api" && ProjectStrip.label("", max: 100).width == 0)
+        for name in ["warehouse-inventory-service", "Интернет-магазин инструментов", "🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀", String(repeating: "j", count: 400)] {
+            for max in [CGFloat(20), 62, 134, 152] {
+                let cut = ProjectStrip.label(name, max: max)
+                #expect(cut.width <= max && cut.text.hasSuffix("…"), "\(name) \(max) \(cut)")
+            }
+        }
+        #expect(ProjectStrip.natural(name: "api", server: true) == ProjectStrip.natural(name: "api", server: false) + ProjectStrip.serverMark)
+    }
+
+    /// The strokes of every icon fill the same 12, whatever margins the glyph has on its grid.
+    @Test func iconsAreFittedByTheirStrokes() {
+        for state in [AgentState.working, .failed, .done, .limit, .unknown] {
+            let icon = StatusMark.icon(state)!, fit = icon.fitted(Theme.Icon.inline), scale = fit.size / Theme.iconGrid
+            let high = icon.outline.bounds.height * scale + Theme.iconStroke
+            #expect(abs(max(fit.width, high) - Theme.Icon.inline) < 0.01 && fit.width <= Theme.Icon.inline + 0.01, "\(state) \(fit)")
+        }
     }
 
     /// A chat that waits in a closed tab counts on «⌄» also when every other tab fits, and leads the menu.
@@ -429,7 +532,12 @@ import Workspace
     }
 
     #if DEBUG
-    /// Names stand between equal sides, and a state only fills its place: nothing else in the bar moves. Nor does «×».
+    private func pointerWatch(in view: NSView) -> PointerWatch.WatchView? {
+        view as? PointerWatch.WatchView ?? view.subviews.lazy.compactMap { self.pointerWatch(in: $0) }.first
+    }
+
+    /// One state changes its own tab alone: icon and name stand between equal sides, the tab is as wide as before, nothing else in the bar
+    /// moves. Nor does «×».
     @Test func aStateMovesNothing() async throws {
         let (app, _, hidden, chat, leaf) = try makeApp()
         defer { cleanup() }
@@ -462,12 +570,99 @@ import Workspace
         let widths = app.shownProjects.map { ProjectStrip.natural(name: $0.name, server: false) }
         let start = 2 + 3 * Theme.Space.s1 + Theme.ProjectTabs.iconWidth
         let end = start + widths[0] + Theme.tabGap + widths[1]  // of the second tab
-        app.handle(.event(EventMessage(tab: app.state.tasks[0].tabs[0].id, leaf: leaf, kind: .prompt)))
-        #expect(columns(before, try await picture()).isEmpty)  // «работает» draws nothing
-        app.handle(.event(EventMessage(tab: app.state.tasks[0].tabs[0].id, leaf: leaf, kind: .stop)))
-        #expect(app.tabMark(.project(hidden)) == ProjectBadge(state: .done) && app.state.tasks[0].id == chat)
+        /// How far what is drawn in the second tab at the name's height stands from its sides.
+        func sides(_ rep: NSBitmapImageRep) throws -> (left: CGFloat, right: CGFloat) {
+            let scale = CGFloat(rep.pixelsWide) / view.bounds.width, middle = rep.pixelsHigh / 2, half = Int(6 * scale)
+            let empty = rep.colorAt(x: Int((end - 2) * scale), y: middle)
+            let drawn = (Int((end - widths[1] + 1) * scale)..<Int((end - 1) * scale)).filter { x in (middle - half..<middle + half).contains { rep.colorAt(x: x, y: $0) != empty } }
+            return (CGFloat(try #require(drawn.first)) / scale - (end - widths[1]), end - CGFloat(try #require(drawn.last) + 1) / scale)
+        }
+        let quiet = try sides(before)
+        #expect(abs(quiet.left - quiet.right) <= 1 && abs(quiet.left - Theme.ProjectTabs.side) <= 1, "\(quiet)")
+        func hook(_ kind: HookKind, type: String? = nil, error: String? = nil) {
+            app.handle(.event(EventMessage(tab: app.state.tasks[0].tabs[0].id, leaf: leaf, kind: kind, notificationType: type, error: error)))
+        }
+        for state in [AgentState.waiting, .failed, .limit, .done] {
+            hook(.prompt)
+            switch state {
+            case .waiting: hook(.notification, type: "permission_prompt")
+            case .done: hook(.stop)
+            default: hook(.stopFailure, error: state == .limit ? "rate_limit" : "boom")
+            }
+            #expect(app.tabStates(.project(hidden)).first == state)
+            let now = try await picture(), changed = columns(before, now), side = try sides(now)
+            #expect(!changed.isEmpty && changed.allSatisfy { $0 >= end - widths[1] && $0 <= end }, "\(state) \(changed)")
+            #expect(abs(side.left - side.right) <= 1 && (state == .limit || abs(side.left - 15) <= 1), "\(state) \(side)")
+        }
+        #expect(app.tabStates(.project(hidden)) == [.done] && app.state.tasks[0].id == chat)
+        // Under the pointer a second state waits: the first icon and the line are as they were, no tab moves. The pointer gone, the tab is 16 wider.
+        let one = try await picture(), watch = try #require(pointerWatch(in: view))
+        var over = true, covered = false
+        watch.isActive = { true }
+        watch.isOnTop = { _ in !covered }
+        watch.pointer = { [unowned watch] _ in over ? watch.convert(NSPoint(x: watch.bounds.midX, y: watch.bounds.midY), to: nil) : NSPoint(x: -50, y: -50) }
+        func move(_ type: NSEvent.EventType) throws {
+            let event = try #require(NSEvent.enterExitEvent(with: type, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: window.windowNumber,
+                                                            context: nil, eventNumber: 0, trackingNumber: 0, userData: nil))
+            if type == .mouseEntered { watch.mouseEntered(with: event) } else { watch.mouseExited(with: event) }
+        }
+        app.perform { let t = $0.addTask(projectId: hidden, name: "second"); $0.addTab(taskId: t, kind: .claude) }
+        let second = try #require(app.state.tasks.last { $0.projectId == hidden }).tabs[0]
+        func works(_ on: Bool) {
+            app.handle(.event(EventMessage(tab: second.id, leaf: second.root.leaves[0].id, kind: on ? .prompt : .interrupt)))
+            #expect(app.tabStates(.project(hidden)) == (on ? [.done, .working] : [.done]))
+        }
+        func isWider() async throws -> Bool { columns(one, try await picture()).contains { $0 > end + Theme.tabGap } }
+        /// The size ends as it was, so the pictures compare.
+        func resize() {
+            let frame = window.frame
+            window.setFrame(frame.insetBy(dx: 0, dy: -5), display: false)
+            window.setFrame(frame, display: false)
+        }
+        /// Hangar's own has no sender: a pane drag in another suite, which asks for it, is not ended.
+        func post(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: name.rawValue.hasPrefix("NSWindow") ? window : nil) }
+        let ends: [(String, Bool, () throws -> Void)] = [
+            ("left", false, { try move(.mouseExited) }),
+            ("miniaturised", true, { post(NSWindow.didMiniaturizeNotification) }),
+            ("deactivated", true, { post(NSApplication.didResignActiveNotification) }),
+            ("resized away", false, { resize() }),
+        ]
+        for (name, stays, end) in ends {
+            over = true
+            try move(.mouseEntered)
+            works(true)
+            let under = columns(one, try await picture())
+            #expect(under.isEmpty, "\(name) \(under)")
+            over = stays
+            try end()
+            var wider = try await isWider()
+            #expect(wider, "\(name)")
+            // Nothing holds the width any more.
+            works(false)
+            wider = try await isWider()
+            #expect(!wider, "\(name)")
+        }
+        // Resized or back in Hangar with the pointer still there: the bar is held anew, as it is now. Without it — not.
+        let returns: [(String, () -> Void)] = [
+            ("resized", { resize() }),
+            ("activated", { post(NSApplication.didBecomeActiveNotification) }),
+            ("restored", { post(NSWindow.didDeminiaturizeNotification) }),
+        ]
+        for (name, comeBack) in returns {
+            for (there, under) in [(true, false), (false, false), (true, true)] {
+                (over, covered) = (there, under)
+                works(true)
+                comeBack()
+                works(false)
+                let wider = try await isWider()
+                #expect(wider == (there && !under), "\(name) \(there) \(under)")
+                try move(.mouseExited)
+                covered = false
+            }
+        }
+        let back = columns(one, try await picture())
+        #expect(back.isEmpty, "\(back)")
         let done = columns(before, try await picture())
-        #expect(!done.isEmpty && done.allSatisfy { $0 >= end - Theme.ProjectTabs.side && $0 <= end }, "\(done) \(end)")
         // Under the pointer: the third tab changes inside itself.
         app.debugHover = .project(third)
         let hovered = columns(before, try await picture()).filter { !done.contains($0) }
@@ -589,6 +784,12 @@ import Workspace
             for w in [nil, 47, BranchButton.nameWidth(name)] as [CGFloat?] {
                 #expect(NSHostingView(rootView: BranchButton(app: app, task: chat, branch: name, name: w)).fittingSize.width == BranchButton.width(name: w))
             }
+            var copy = chat
+            copy.mode = .worktree(path: "/tmp/w", branch: name, base: "main")
+            let tag = try #require(BranchButton.tagWidth(of: copy, branch: name)), width = BranchButton.nameWidth(name)
+            #expect(NSHostingView(rootView: BranchButton(app: app, task: copy, branch: name, name: width, tagged: true)).fittingSize.width
+                == BranchButton.width(name: width, tag: tag))
+            #expect(BranchButton.tagWidth(of: chat, branch: name) == nil && BranchButton.tagWidth(of: copy, branch: "worktree-12") == nil)
             let action = ResolvedAction(ProjectAction(name: name, command: "true"), source: .repo)
             for shows in [true, false] {
                 #expect(NSHostingView(rootView: RunActionButton(app: app, task: chat, action: action, showsName: shows)).fittingSize.width

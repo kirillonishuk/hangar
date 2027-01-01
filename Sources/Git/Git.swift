@@ -20,6 +20,8 @@ public struct GitError: Error, LocalizedError, Equatable, Sendable {
     /// Trimmed stderr of git.
     public var stderr: String
 
+    public init(args: [String], status: Int32, stderr: String) { (self.args, self.status, self.stderr) = (args, status, stderr) }
+
     /// git's own message; falls back to the command line when stderr is empty.
     public var errorDescription: String? {
         stderr.isEmpty ? "git \(args.joined(separator: " ")) exited \(status)" : stderr
@@ -41,15 +43,43 @@ public struct Git: Sendable {
 
     // MARK: Probes (non-zero exit is an answer, not an error; read-only, so `--no-optional-locks` as in the inspector)
 
-    /// Throws when the command can't run at all (e.g. the host is not connected): that is not "no repository".
-    public func isRepository() async throws -> Bool {
-        let r = try await runner.run(["git", "--no-optional-locks", "rev-parse", "--is-inside-work-tree"], repo)
-        return r.status == 0 && r.stdout.trimmed == "true"
+    /// Throws when git did not answer (the host is not connected, ssh dropped, the folder is gone): that is not "no repository".
+    public func isRepository() async throws -> Bool { try await insideWorkTree().inside }
+
+    /// 128 is git's own refusal, 127 — there is no git; anything else (ssh's 255, a failed `cd`) is no answer.
+    private func insideWorkTree() async throws -> (inside: Bool, refusal: GitError?) {
+        let args = ["--no-optional-locks", "rev-parse", "--is-inside-work-tree"]
+        let r = try await runner.run(["git"] + args, repo)
+        if r.status == 0 { return (r.stdout.trimmed == "true", nil) }
+        let error = GitError(args: args, status: r.status, stderr: r.stderr.trimmed)
+        guard r.status == 127 || r.status == 128 else { throw error }
+        return (false, error)
     }
 
-    public func hasCommits() async -> Bool {
-        let r = try? await runner.run(["git", "--no-optional-locks", "rev-parse", "--verify", "--quiet", "HEAD"], repo)
-        return r?.status == 0
+    /// `isRepository`, but a folder with a `.git` that git refuses (another owner, damaged) throws what git said: such a
+    /// folder is not «not in git».
+    public func isReadableRepository() async throws -> Bool {
+        let answer = try await insideWorkTree()
+        guard let refusal = answer.refusal else { return answer.inside }
+        // 10: looked up to the root and there is none. Every other status is no answer.
+        let find = #"d=$(pwd -P) || exit 2; while :; do { [ -e "$d/.git" ] || [ -L "$d/.git" ]; } && exit 0; [ -n "${d%/}" ] || exit 10; d=${d%/*}; done"#
+        let r = try await runner.run(["sh", "-c", find], repo)
+        switch r.status {
+        case 10: return false
+        case 0: throw refusal
+        default: throw GitError(args: refusal.args, status: r.status, stderr: r.stderr.trimmed)
+        }
+    }
+
+    public func hasCommits() async -> Bool { (try? await commitsExist()) ?? false }
+
+    /// `hasCommits`, but throws when git did not answer.
+    public func commitsExist() async throws -> Bool {
+        // Without `--quiet` git itself says no with 128; 1 is then a server's failed `cd`.
+        let args = ["--no-optional-locks", "rev-parse", "--verify", "HEAD"]
+        let r = try await runner.run(["git"] + args, repo)
+        guard r.status == 0 || r.status == 128 else { throw GitError(args: args, status: r.status, stderr: r.stderr.trimmed) }
+        return r.status == 0
     }
 
     /// The output must be the name itself: `--branch` expands `@{-1}` and `@{-N}` to a previous branch.
@@ -113,11 +143,7 @@ public struct Git: Sendable {
         try await exec(["remote"]).split(separator: "\n").map(String.init)
     }
 
-    public func fetch(remote: String) async throws {
-        try await exec(["fetch", "--quiet", "--", remote])
-    }
-
-    /// mtime of FETCH_HEAD in the common git dir (shared by worktrees); nil if never fetched or the last fetch failed (empty file).
+    /// mtime of FETCH_HEAD in the common git dir (shared by worktrees); nil if never fetched or somebody's last fetch failed (empty file).
     public func lastFetch() async -> Date? {
         guard let dir = try? await exec(["rev-parse", "--git-common-dir"]).trimmed, !dir.isEmpty else { return nil }
         let base = dir.hasPrefix("/") ? dir : repo + "/" + dir
@@ -132,9 +158,11 @@ public struct Git: Sendable {
     /// The branch first, on its own: `git branch` either creates it or refuses, so whose it is is never a guess (a
     /// refusal is a `GitError` with `args[0] == "branch"`). When the copy then fails, only what this call made is removed.
     /// `track`: the new branch follows `base` (a remote-only branch checked out as itself, HD-169); otherwise no upstream (HD-042).
-    public func addWorktree(path: String, newBranch: String, base: String, track: Bool = false) async throws {
+    /// Returns the commit the branch starts from.
+    @discardableResult
+    public func addWorktree(path: String, newBranch: String, base: String, track: Bool = false) async throws -> String {
         let commit = try await exec(["rev-parse", "--verify", base + "^{commit}"]).trimmed
-        try await exec(["branch", "--no-track", "--", newBranch, base])
+        try await exec(["branch", "--no-track", "--", newBranch, commit])
         do {
             // Apart from the creation: `--track` can make the branch, fail on the config and look like a refusal.
             if track { try await exec(["branch", "--set-upstream-to=" + base, newBranch]) }
@@ -146,6 +174,7 @@ public struct Git: Sendable {
             }
             throw error
         }
+        return commit
     }
 
     /// Checks out an existing branch: nothing is created but the copy. `undoing`: a failed add can still leave the copy (a
@@ -173,6 +202,13 @@ public struct Git: Sendable {
 
     public func removeWorktree(path: String, force: Bool) async throws {
         try await exec(["worktree", "remove"] + (force ? ["--force"] : []) + ["--", path])
+    }
+
+    /// Takes back a copy made a moment ago that nobody worked in. Without force: git keeps a folder with anything of its own in
+    /// it, and then this throws. The branch goes by the same rules as later (`unusedBranch`).
+    public func discardNewWorktree(path: String, branch: String, madeAt commit: String, base: String) async throws {
+        try await removeWorktree(path: path, force: false)
+        if let tip = try await unusedBranch(branch, madeAt: commit, base: base) { try await deleteBranch(branch, at: tip) }
     }
 
     /// Fixes the links between a worktree and the main repo (the worktree's `.git` file, the admin dir's `gitdir`).

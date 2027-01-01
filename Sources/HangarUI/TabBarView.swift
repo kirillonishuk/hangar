@@ -129,6 +129,7 @@ enum TabStrip {
             var width: CGFloat
             var chat: String?
             var branch: String?
+            var copy = false
             var action: String?
         }
 
@@ -168,6 +169,8 @@ enum TabStrip {
         var branch: CGFloat?
         /// The branch by its useful part (`branchShortName`).
         var short = false
+        /// «worktree» before the branch.
+        var tagged = false
         var action: Bool
     }
 
@@ -175,8 +178,8 @@ enum TabStrip {
     /// the action's name, then from the branch: its type prefix goes, then its tail down to `branchNameShort`; then they
     /// shrink and scroll. The branch goes under that, and away, only for the strip's least. The chat's name, there while the sidebar is a rail, is cut first, as soon as the tabs (`tabs`:
     /// the strip that shows them all) lack room, but keeps its least until the end. `chat`, `branch`, `action`: the names'
-    /// own widths, nil without them; `short`: the width of the branch's useful part.
-    static func bar(width: CGFloat, chat: CGFloat? = nil, tabs: CGFloat = 0, branch: CGFloat?, short: CGFloat? = nil, action: CGFloat?) -> Bar {
+    /// own widths, nil without them; `short`: the width of the branch's useful part; `tag`: of «worktree» before it, the first to go.
+    static func bar(width: CGFloat, chat: CGFloat? = nil, tabs: CGFloat = 0, branch: CGFloat?, short: CGFloat? = nil, tag: CGFloat? = nil, action: CGFloat?) -> Bar {
         // Tabs that all fit in less than the least strip need no «⌄» and no more room than their own.
         let strip = tabs > 0 ? Swift.min(tabs, Theme.tabStripMin) : Theme.tabStripMin
         var room = width - Theme.tabTitleTrailing - strip
@@ -205,7 +208,10 @@ enum TabStrip {
             name = least + more
             room -= more
         }
-        return Bar(chat: name, strip: Swift.max(strip + room, 0), branch: branchName, short: branchName != nil && isShort, action: showsAction)
+        // Only from what everything else leaves.
+        let tagged = tag.map { branchName != nil && !isShort && name == chat && showsAction == (action != nil) && room - want >= Theme.Space.s1 + $0 } ?? false
+        if tagged, let tag { room -= Theme.Space.s1 + tag }
+        return Bar(chat: name, strip: Swift.max(strip + room, 0), branch: branchName, short: branchName != nil && isShort, tagged: tagged, action: showsAction)
     }
 
     /// Around the chat's name: 12 from the bar's edge, 4 to the strip (which starts with its own 8).
@@ -350,7 +356,7 @@ struct TabBarView: View {
                             .help(chat)
                     }
                     tabs.frame(width: bar.strip)
-                    if let branch { BranchButton(app: app, task: task, branch: branch, name: bar.branch, short: bar.short) }
+                    if let branch { BranchButton(app: app, task: task, branch: branch, name: bar.branch, short: bar.short, tagged: bar.tagged) }
                     if let action { RunActionButton(app: app, task: task, action: action, showsName: bar.action) }
                 }
             }
@@ -412,7 +418,7 @@ struct TabBarView: View {
         TabStrip.Still.Key(task: task.id, width: width,
                            // The rail has no names; the open sidebar says it itself (HD-106).
                            chat: app.sidebarRail ? app.state.hostShell(ofTask: task.id).map { L10n.hostTerminal($0.host) } ?? task.name : nil,
-                           branch: app.isOutsideProjects(task) ? nil : app.shownBranch(of: task), action: app.primaryAction(of: task)?.name)
+                           branch: app.isOutsideProjects(task) ? nil : app.shownBranch(of: task), copy: task.mode != .mainFolder, action: app.primaryAction(of: task)?.name)
     }
 
     /// The diff tab goes by the chat's id.
@@ -431,12 +437,12 @@ struct TabBarView: View {
     /// The bar and the tabs' natural widths: with the room held for terminal titles, while there is room for all of it.
     private func sharing(_ task: HangarTask, key: TabStrip.Still.Key) -> (bar: TabStrip.Bar, natural: [CGFloat]) {
         let chat = key.chat.map(Self.chatNameWidth), branch = key.branch.map(BranchButton.nameWidth), action = key.action.map(RunActionButton.nameWidth)
-        let short = key.branch.map { BranchButton.nameWidth(branchShortName($0)) }
+        let short = key.branch.map { BranchButton.nameWidth(branchShortName($0)) }, tag = key.branch.flatMap { BranchButton.tagWidth(of: task, branch: $0) }
         func bar(_ natural: [CGFloat]) -> (bar: TabStrip.Bar, tabs: CGFloat) {
             // The strip that shows every tab at its own width, with «+».
             let tabs = TabStrip.layout(natural: natural, whole: whole(task), width: .infinity).content
                 + Theme.tabGap + Theme.Height.controlRegular + Theme.tabTitleLeading + Theme.tabTitleTrailing
-            return (TabStrip.bar(width: key.width, chat: chat, tabs: tabs, branch: branch, short: short, action: action), tabs)
+            return (TabStrip.bar(width: key.width, chat: chat, tabs: tabs, branch: branch, short: short, tag: tag, action: action), tabs)
         }
         let wide = natural(task, holding: true), held = bar(wide)
         if TabStrip.roomy(held.bar, tabs: held.tabs, chat: chat, branch: branch, action: action) { return (held.bar, wide) }

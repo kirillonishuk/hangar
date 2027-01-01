@@ -28,6 +28,8 @@ struct PopoverMenuItem {
     var dotSeen = false
     /// A project's status in the icon slot instead of `icon`; idle leaves the slot empty.
     var status: ProjectBadge?
+    /// The project's other states after it, in their order.
+    var moreStatuses: [AgentState] = []
     /// A small glyph after the title (a server's project).
     var mark: Icon?
     var noteTone = PopoverMenuNote.Tone.plain
@@ -209,6 +211,8 @@ struct PopoverMenuLayout: Equatable {
     /// a path pick). Without icons the check takes the icon's place.
     var checkColumn = false
     var iconColumn = false
+    /// Places for further states after the icon, the same in every row: the names stay in one column.
+    var moreStatuses = 0
     /// The list's natural height (items and headers `row.list`, separators 1 + 6 + 6), before the scroll cap.
     var height: CGFloat = 0
 
@@ -217,6 +221,7 @@ struct PopoverMenuLayout: Equatable {
         let checks = entries.contains { $0.item?.checked == true }
         checkColumn = checks && icons
         iconColumn = icons || checks
+        moreStatuses = entries.compactMap { $0.item?.moreStatuses.count }.max() ?? 0
         height = entries.reduce(0) { sum, e in
             if case .separator = e { return sum + 1 + 2 * Theme.menuPadding }
             return sum + Theme.Height.rowList
@@ -367,6 +372,7 @@ struct PopoverMenuLayout: Equatable {
         layout = PopoverMenuLayout(entries)
         layout.checkColumn = content.checkColumn ?? (layout.checkColumn || was.checkColumn)
         layout.iconColumn = layout.iconColumn || was.iconColumn
+        layout.moreStatuses = max(layout.moreStatuses, was.moreStatuses)
         if let h = highlighted, !entries.indices.contains(h) || entries[h].item?.enabled != true { highlighted = nil }
         changed()
     }
@@ -539,6 +545,12 @@ struct PopoverMenuView: View {
                                 if let dot = item.dot { StatusDot(state: dot, seen: item.dotSeen, size: Theme.Icon.statusBadge) }
                             }
                     }
+                }
+                if layout.moreStatuses > 0 {
+                    let step = Theme.Icon.inline + Theme.ProjectTabs.iconsGap
+                    HStack(spacing: Theme.ProjectTabs.iconsGap) { ForEach(item.moreStatuses, id: \.self) { StatusDot(state: $0) } }
+                        .frame(width: CGFloat(layout.moreStatuses) * step - Theme.ProjectTabs.iconsGap, alignment: .leading)
+                        .padding(.leading, Theme.ProjectTabs.iconsGap - Theme.Space.s2)
                 }
             }
             Text(monoSpan(item.title, span: item.mono ? item.title : item.monoSpan, font: Theme.Typography.body.font(),

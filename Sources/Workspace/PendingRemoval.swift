@@ -32,6 +32,8 @@ public struct PendingRemoval: Codable, Identifiable, Equatable, Sendable {
     public var failure: String?
     /// The kept folder is at `movedAside`: it could not be moved back, or git forgot it there.
     public var keptAside: Bool?
+    /// Hangar made this branch for the copy, the copy is still on it and held nothing uncommitted: it goes too if it is unused (HD-205).
+    public var branch: MadeBranch?
 
     public init(id: UUID, projectId: UUID, taskIds: [UUID], name: String, host: String?, path: String, realPath: String,
                 mainFolder: String, deadline: Date, fingerprint: String, lockAgreed: Bool) {
@@ -72,10 +74,12 @@ public struct PendingRemoval: Codable, Identifiable, Equatable, Sendable {
 public enum KeptReason: Codable, Equatable, Sendable {
     /// The chat was deleted without its copy, or the project removed.
     case declined
+    /// Making it for a new chat was cut short, or the chat was closed meanwhile and something of its own is in it (HD-205).
+    case halfMade
     case notACopy, noMark, changed, changedFile(String), forgotten, restoreFailed
     case unknown(String)
 
-    private static let plain: [String: KeptReason] = ["declined": .declined, "notACopy": .notACopy, "noMark": .noMark, "changed": .changed,
+    private static let plain: [String: KeptReason] = ["declined": .declined, "halfMade": .halfMade, "notACopy": .notACopy, "noMark": .noMark, "changed": .changed,
                                                       "forgotten": .forgotten, "restoreFailed": .restoreFailed]
     private static let file = "changedFile:"
 

@@ -15,10 +15,11 @@ extension Theme {
     public static let subChatChevronDX: CGFloat = -Icon.row
     /// Server row: its actions end 4 before the highlight's edge (12 from the sidebar's).
     public static let projectRowTrailing: CGFloat = Space.s3
-    /// Session row: name and badge end 8 inside the highlight (16 from the sidebar's edge); the actions overhang it by 4.
-    public static let sessionRowTrailing: CGFloat = Space.s4
+    /// Session row: the time ends 12 inside the highlight (20 from the sidebar's edge), as far as the icon stands from its left
+    /// edge: inside an outline unequal sides show (HD-206). The actions overhang it, up to 4 before the edge.
+    public static let sessionRowTrailing: CGFloat = Space.s5
     /// Inline row actions (`control.small` icon buttons) overhang the row's edge by this much.
-    public static let rowActionsOverhang: CGFloat = Space.s1
+    public static let rowActionsOverhang: CGFloat = sessionRowTrailing - projectRowTrailing
     /// Section header (§3.3, `bar.pane` high): 8 above, text at x 20, its button 12 from the edge.
     public static let sectionHeaderTop: CGFloat = Space.s2
     public static let sectionHeaderX: CGFloat = Space.s5
@@ -26,6 +27,9 @@ extension Theme {
     /// Two-line chat row (HD-204, `card.row` 40): 4 + name 18 + words 14 + 4. Its icon stands on the first line, the subagents' triangle on the second.
     public static let chatMarkerDY: CGFloat = Space.s1 + Typography.body.lineHeight / 2 - Height.cardRow / 2
     public static let chatSecondLineDY: CGFloat = (Typography.body.lineHeight + Typography.caption.lineHeight) / 2
+    /// Between two chats' cards, whatever their state, and the line round one (HD-206).
+    public static let chatGap: CGFloat = Space.s1
+    public static let outlineWidth: CGFloat = 1
     /// Below a chat's unfolded subagents, inside its card.
     public static let subagentRowsBottom: CGFloat = Space.s1
     /// Counts, not sizes: a project's name on a row of another tab is cut to so many characters; the open archive lists so many chats.
@@ -38,7 +42,7 @@ extension Theme {
     /// «Ждут в других вкладках»: a count, not a size; the rest are «Ещё N».
     public static let waitingElsewhereRows = 3
     /// The same block at its lowest: its title, one chat, «Ещё N».
-    public static let waitingBlockMin: CGFloat = 2 * Space.s1 + Height.barPane + Height.cardRow + Height.rowSidebar
+    public static let waitingBlockMin: CGFloat = 2 * Space.s1 + Height.barPane + Height.cardRow + chatGap + Height.rowSidebar
     /// Footer (§3.3): 44 high, icon buttons 28 at 12 from the edges, 4 apart; in the rail they stack, 8 above and below.
     public static let sidebarFooterHeight: CGFloat = 44
 
